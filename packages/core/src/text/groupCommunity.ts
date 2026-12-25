@@ -6,6 +6,8 @@
  * moves its reward from the one who asked to the one who helped. Paying for referrals breaks many companies' referral
  * policies and could cost students their offers, so nothing here is worth anything outside Orbit.
  */
+import { todayKey } from '../util/ids';
+import { dateText } from '../util/memo';
 
 export const FORUM_TRACKS = [
   { id: 'banking', name: 'Banking', hint: 'Investment banking, S&T, ER' },
@@ -41,6 +43,24 @@ export const POST_MAX = 1500;
 export const ASK_MAX = 200;
 /** The few words under a bounty: who is asking, and why. */
 export const BOUNTY_BIO_MAX = 300;
+/** The note a helper offers with, and the asker's word of thanks at the end. */
+export const BOUNTY_NOTE_MAX = 200;
+/** One message in a bounty's private chat, and how many a member may write a day. */
+export const BOUNTY_MESSAGE_MAX = 1000;
+export const BOUNTY_MESSAGES_PER_DAY = 60;
+/** Members who may be helping with one bounty at once, and bounties one member may offer on a day. */
+export const BOUNTY_CLAIMS_MAX = 8;
+export const CLAIMS_PER_DAY = 10;
+/** How many times the asker may keep a bounty open for another BOUNTY_DAYS. */
+export const BOUNTY_EXTENDS_MAX = 2;
+/** How long after it was done, or ran out, the asker may open a bounty again. */
+export const REOPEN_DONE_DAYS = 7;
+export const REOPEN_EXPIRED_DAYS = 14;
+/** The furthest off a needed-by day may be, and how many days before it the label turns to a warning. */
+export const NEEDED_BY_MAX_DAYS = 60;
+export const NEEDED_SOON_DAYS = 3;
+/** Emails about bounties one member gets a day, at most. */
+export const BOUNTY_EMAILS_PER_DAY = 3;
 
 /** The score at which a student reads as Trusted: it also earns the Connector medal. */
 export const ELO_TRUSTED = 1050;
@@ -153,4 +173,93 @@ export function orderPosts<T extends Ranked & { parentId: string | null }>(
     for (const a of answers.get(p.id) ?? []) out.push({ post: a, depth: 1 });
   }
   return out;
+}
+
+// ---- bounties: the needed-by day and the order of the list ----------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+
+/** A YYYY-MM-DD day as a count of days, or undefined for anything that is not a day on the calendar. */
+function dayNumber(day: unknown): number | undefined {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return undefined;
+  const at = new Date(`${day}T00:00:00Z`);
+  // the 30th of February is not a day: some engines roll it into March, some refuse it
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) return undefined;
+  return at.getTime() / DAY_MS;
+}
+
+/** Whole days from today to a day: 0 today, below zero once it passed. `tz` as in `neededWords`. */
+function daysUntil(day: unknown, now: Date, tz?: string): number | undefined {
+  const to = dayNumber(day);
+  return to === undefined ? undefined : to - dayNumber(todayKey(now, tz))!;
+}
+
+/** The first and last day a bounty may be needed by, YYYY-MM-DD: today, and NEEDED_BY_MAX_DAYS on. */
+export function neededByRange(now: Date, tz?: string): { min: string; max: string } {
+  const min = todayKey(now, tz);
+  const max = new Date((dayNumber(min)! + NEEDED_BY_MAX_DAYS) * DAY_MS).toISOString().slice(0, 10);
+  return { min, max };
+}
+
+/**
+ * Whether a bounty may be needed by this day: a real YYYY-MM-DD from today to NEEDED_BY_MAX_DAYS on, both included.
+ * The server passes the student's own zone: their evening is already tomorrow in UTC, and today would be refused.
+ */
+export function validNeededBy(neededBy: unknown, now: Date, tz?: string): neededBy is string {
+  const days = daysUntil(neededBy, now, tz);
+  return days !== undefined && days >= 0 && days <= NEEDED_BY_MAX_DAYS;
+}
+
+export interface NeededWords {
+  /** "by Fri", "by Jan 9", "today", "2 days left", "was by Jan 3" */
+  label: string;
+  /** today or less than NEEDED_SOON_DAYS off: shown as a warning */
+  soon: boolean;
+  /** the day is over: shown in grey */
+  passed: boolean;
+}
+
+/**
+ * When a bounty is needed, in a few words; undefined when no day was given. A weekday names only the coming week, so
+ * the same weekday next week reads as a date. `tz` is an IANA zone; without one the day is the device's.
+ */
+export function neededWords(
+  neededBy: string | null | undefined,
+  now: Date,
+  tz?: string,
+): NeededWords | undefined {
+  const days = daysUntil(neededBy, now, tz);
+  if (days === undefined) return undefined;
+  const at = new Date(`${neededBy}T00:00:00Z`);
+  const date = dateText(at, 'en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  if (days < 0) return { label: `was by ${date}`, soon: false, passed: true };
+  if (days === 0) return { label: 'today', soon: true, passed: false };
+  if (days < NEEDED_SOON_DAYS)
+    return { label: days === 1 ? '1 day left' : `${days} days left`, soon: true, passed: false };
+  const weekday = dateText(at, 'en-US', { weekday: 'short', timeZone: 'UTC' });
+  return { label: `by ${days < 7 ? weekday : date}`, soon: false, passed: false };
+}
+
+type Orderable = { id: string; status: string; neededBy?: string | null; createdAt: string };
+
+/** Open first ('claimed' is an older word for open), then the ones that ended with nothing, then done. */
+const endRank = (status: string) =>
+  status === 'open' || status === 'claimed' ? 0 : status === 'done' ? 2 : 1;
+
+/**
+ * The order bounties are listed in, for Array.sort: open ones first, the soonest needed-by day that has not passed on
+ * top, then the newest; done ones last. A day that passed counts as no day.
+ */
+export function bountyOrder(a: Orderable, b: Orderable, now: Date, tz?: string): number {
+  const rank = endRank(a.status) - endRank(b.status);
+  if (rank) return rank;
+  if (!endRank(a.status)) {
+    const due = (x: Orderable) => {
+      const days = daysUntil(x.neededBy, now, tz);
+      return days === undefined || days < 0 ? Number.MAX_SAFE_INTEGER : days;
+    };
+    const byDay = due(a) - due(b);
+    if (byDay) return byDay;
+  }
+  return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || a.id.localeCompare(b.id);
 }

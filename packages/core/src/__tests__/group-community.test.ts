@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bountyOrder,
   ELO_START,
   ELO_TRUSTED,
   eloLevel,
@@ -7,8 +8,11 @@ import {
   FORUM_TRACK_IDS,
   forumTrack,
   hotScore,
+  neededByRange,
+  neededWords,
   orderPosts,
   sortThreads,
+  validNeededBy,
   wilson,
 } from '../text/groupCommunity';
 
@@ -106,5 +110,110 @@ describe('forum ranking', () => {
     const fresh = orderPosts(posts, 'new').map((x) => x.post.id);
     expect(fresh).toEqual(['op', 'orphan', 'toOp', 'good', 'ans1', 'ans2', 'weak']);
     expect(orderPosts([], 'top')).toEqual([]);
+  });
+});
+
+describe('the day a bounty is needed by', () => {
+  // a Friday
+  const now = new Date('2026-12-25T12:00:00Z');
+  const label = (day: string, at = now, tz = 'UTC') => neededWords(day, at, tz)?.label;
+
+  it('reads as a weekday this week and a date after it, across the year end', () => {
+    expect(neededWords('2026-12-28', now, 'UTC')).toEqual({ label: 'by Mon', soon: false, passed: false });
+    expect(label('2026-12-31')).toBe('by Thu');
+    // a week on is the same weekday: the date says which
+    expect(label('2027-01-01')).toBe('by Jan 1');
+    expect(label('2027-01-09')).toBe('by Jan 9');
+  });
+
+  it('warns inside three days, and goes quiet once the day is over', () => {
+    expect(neededWords('2026-12-27', now, 'UTC')).toEqual({
+      label: '2 days left',
+      soon: true,
+      passed: false,
+    });
+    expect(label('2026-12-26')).toBe('1 day left');
+    expect(neededWords('2026-12-25', now, 'UTC')).toEqual({ label: 'today', soon: true, passed: false });
+    expect(neededWords('2026-12-24', now, 'UTC')).toEqual({
+      label: 'was by Dec 24',
+      soon: false,
+      passed: true,
+    });
+    expect(label('2026-12-31', new Date('2027-01-01T00:00:00Z'))).toBe('was by Dec 31');
+    expect(label('2027-01-01', new Date('2026-12-31T23:59:59Z'))).toBe('1 day left');
+  });
+
+  it('turns over at midnight where the student is', () => {
+    expect(label('2026-12-25', new Date('2026-12-25T23:59:59Z'))).toBe('today');
+    expect(label('2026-12-25', new Date('2026-12-26T00:00:00Z'))).toBe('was by Dec 25');
+    // still the 25th in California
+    expect(label('2026-12-25', new Date('2026-12-26T07:59:00Z'), 'America/Los_Angeles')).toBe('today');
+    expect(label('2026-12-25', new Date('2026-12-26T08:00:00Z'), 'America/Los_Angeles')).toBe(
+      'was by Dec 25',
+    );
+  });
+
+  it('says nothing without a day', () => {
+    expect(neededWords(undefined, now)).toBeUndefined();
+    expect(neededWords(null, now)).toBeUndefined();
+    expect(neededWords('soon', now)).toBeUndefined();
+  });
+
+  it('may be today to 60 days on, and a real day', () => {
+    expect(neededByRange(now, 'UTC')).toEqual({ min: '2026-12-25', max: '2027-02-23' });
+    for (const day of ['2026-12-25', '2027-01-01', '2027-02-23'])
+      expect(validNeededBy(day, now, 'UTC'), day).toBe(true);
+    for (const day of [
+      '2026-12-24',
+      '2027-02-24',
+      '2027-02-30',
+      '2027-1-5',
+      '2027-01-05T00:00:00Z',
+      '',
+      null,
+      5,
+    ])
+      expect(validNeededBy(day, now, 'UTC'), String(day)).toBe(false);
+    const evening = new Date('2026-12-26T02:00:00Z');
+    expect(validNeededBy('2026-12-25', evening, 'America/Los_Angeles')).toBe(true);
+    expect(validNeededBy('2026-12-25', evening, 'UTC')).toBe(false);
+  });
+});
+
+describe('the order of bounties', () => {
+  const now = new Date('2026-12-25T12:00:00Z');
+  const b = (id: string, status: string, created: string, neededBy?: string) => ({
+    id,
+    status,
+    createdAt: `2026-12-${created}T10:00:00Z`,
+    neededBy,
+  });
+
+  it('open first: the soonest day that has not passed, then the newest; done last', () => {
+    const list = [
+      b('done', 'done', '24', '2026-12-26'),
+      b('old', 'open', '10'),
+      b('expired', 'expired', '02'),
+      b('january', 'open', '05', '2027-01-03'),
+      b('new', 'claimed', '23'),
+      b('passed', 'open', '20', '2026-12-24'),
+      b('today', 'open', '01', '2026-12-25'),
+      b('january-newer', 'open', '06', '2027-01-03'),
+      b('done-newer', 'done', '25'),
+    ];
+    const want = [
+      'today',
+      'january-newer',
+      'january',
+      'new',
+      'passed',
+      'old',
+      'expired',
+      'done-newer',
+      'done',
+    ];
+    const ids = (l: typeof list) => [...l].sort((x, y) => bountyOrder(x, y, now, 'UTC')).map((x) => x.id);
+    expect(ids(list)).toEqual(want);
+    expect(ids([...list].reverse())).toEqual(want);
   });
 });

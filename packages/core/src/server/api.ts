@@ -15,7 +15,7 @@ import type { OwnWords } from '../ownWords';
 import type { ContactState } from '../scoring/contact';
 import type { TieBand } from '../scoring/tieScore';
 import type { SchoolGroupSlug } from '../text/schoolGroups';
-import type { Dossier, Goal, GoalKind, MessageKind, StyleCard } from '../types';
+import type { BountyChat, Dossier, Goal, GoalKind, MessageKind, StyleCard } from '../types';
 
 export type ApiChannel = 'gmail' | 'linkedin';
 
@@ -938,6 +938,8 @@ export interface ProfileSettingsRequest {
    * turns it off and brings them back (users.settings.hide_empty_profiles); on unless turned off
    */
   hideEmptyProfiles?: boolean;
+  /** email about bounty chats while the app is closed: false turns it off (users.settings.bounty_emails); on otherwise */
+  bountyEmails?: boolean;
   /** Find people shows only those who posted in the last year (users.settings.only_active_linkedin); off by default */
   onlyActiveOnLinkedIn?: boolean;
   /**
@@ -1455,7 +1457,31 @@ export interface ForumPostResponse {
   threadGone?: boolean;
 }
 
+/** `claimed` is what a browser from before claims is told when the asker chose a helper; it means open */
 export type BountyStatus = 'open' | 'claimed' | 'done' | 'cancelled' | 'expired';
+/**
+ * One member's offer to help with a bounty (plan 52): `withdrawn` by the helper, `passed` by the asker, `helped` once
+ * the asker thanked them or their forward went, `closed` when the bounty ended around it.
+ */
+export type BountyClaimStatus = 'active' | 'withdrawn' | 'passed' | 'helped' | 'closed';
+/** Why a claim is `closed`. */
+export type BountyClosedReason = 'resolved' | 'cancelled' | 'expired' | 'left' | 'blocked' | 'reported';
+/** A claim as the asker sees it. */
+export interface BountyClaim {
+  id: string;
+  helper: CommunityMember;
+  status: BountyClaimStatus;
+  /** what they offered with; empty when they wrote nothing */
+  note: string;
+  createdAt: string;
+  /** the newest words in the chat, cut to 140 characters, and when */
+  lastText?: string;
+  lastAt?: string;
+  /** messages the asker has not read */
+  unread: number;
+  /** already a friend of the asker on Orbit */
+  isFriend: boolean;
+}
 export interface BountyOffer {
   member: CommunityMember;
   note: string;
@@ -1482,6 +1508,25 @@ export interface Bounty {
   offered: boolean;
   /** the one chosen to help */
   helper?: CommunityMember;
+  // plan 52: absent from a server older than claims
+  /** the day it is needed by, YYYY-MM-DD; it sorts and labels, and never closes the bounty */
+  neededBy?: string;
+  /** members helping now (active claims) */
+  claimCount?: number;
+  /** the viewer's own claim, in whatever state it is */
+  myClaim?: { id: string; status: BountyClaimStatus };
+  /** for the asker only: every claim ever made, ended ones too (any at all locks the ask and the company) */
+  claims?: BountyClaim[];
+  /** once done, for everyone: who the asker thanked */
+  helpers?: CommunityMember[];
+  /** for the asker: it ended recently enough to open again */
+  canReopen?: boolean;
+  /** for the asker, while open: how many times it can still be kept open longer */
+  extendsLeft?: number;
+  /** for the asker: hidden from the group after reports */
+  hidden?: boolean;
+  /** the group it was asked in, for a list across groups */
+  groupSlug?: SchoolGroupSlug;
 }
 /** POST /friends/groups/bounties { slug } */
 export interface BountiesResponse {
@@ -1489,11 +1534,159 @@ export interface BountiesResponse {
   bounties: Bounty[];
   standing: GroupStanding;
 }
-/** POST /friends/groups/bounty (new), /bio, /offer, /pick, /done, /cancel */
+/**
+ * POST /friends/groups/bounty (new), and /bio, /edit, /offer, /claim, /withdraw, /pick, /pass, /done, /resolve,
+ * /reopen, /extend, /cancel and /report under it
+ */
 export interface BountyResponse {
   bounty: Bounty;
   standing: GroupStanding;
 }
+/** POST /friends/groups/bounty: `neededBy` is YYYY-MM-DD, today to 60 days on (`validNeededBy`) */
+export interface BountyNewRequest extends SchoolGroupRequest {
+  ask: string;
+  company?: string;
+  bio?: string;
+  reward: number;
+  neededBy?: string;
+}
+/** POST /friends/groups/bounty/withdraw, /reopen, /extend, /done and /cancel */
+export interface BountyIdRequest extends SchoolGroupRequest {
+  id: string;
+}
+/**
+ * POST /friends/groups/bounty/edit: only the fields sent change. An empty bio or company clears it, and a null
+ * neededBy takes the day away. The ask and the company are refused (`has_claims`) once anyone offered.
+ */
+export interface BountyEditRequest extends BountyIdRequest {
+  bio?: string;
+  neededBy?: string | null;
+  reward?: number;
+  ask?: string;
+  company?: string;
+}
+/** POST /friends/groups/bounty/claim, and /offer, its older name: "I can help". The note opens the chat */
+export interface BountyClaimRequest extends BountyIdRequest {
+  note?: string;
+}
+/** POST /friends/groups/bounty/pass: the asker goes another way; `undo` brings the helper back */
+export interface BountyPassRequest extends BountyIdRequest {
+  helperUserId: string;
+  undo?: boolean;
+}
+/** POST /friends/groups/bounty/resolve: found. `helped` is the user ids of who helped, none or several */
+export interface BountyResolveRequest extends BountyIdRequest {
+  helped: string[];
+  /** posted in the chat of each one who helped */
+  thanks?: string;
+}
+/** POST /friends/groups/bounty/report: the bounty itself, or with `claimId` the reporter's own chat about it */
+export interface BountyReportRequest extends BountyIdRequest {
+  claimId?: string;
+  reason?: string;
+}
+/** POST /friends/bounties/mine {}: across every group the student is in; open ones, and 30 days of ended ones */
+export interface BountiesMineResponse {
+  asked: Bounty[];
+  helping: Bounty[];
+  standing: GroupStanding;
+}
+
+/** `note` is the offer that opened the chat, `thanks` the asker's at the end, `system` a line nobody wrote */
+export type BountyMessageKind = 'note' | 'text' | 'thanks' | 'system';
+export interface BountyMessage {
+  id: string;
+  kind: BountyMessageKind;
+  body: string;
+  /** who wrote it; null for a system line */
+  userId: string | null;
+  /** the viewer wrote it */
+  mine: boolean;
+  createdAt: string;
+  /** on the viewer's own: the id their browser sent it under */
+  clientId?: string;
+  /** on a system line that leads somewhere: an intro ask between the two, which the thread links to */
+  askId?: string;
+}
+/** Why a chat can only be read. `former_member`: one of the two is no longer in the group, though the claim stands */
+export type BountyChatWhy = 'withdrawn' | 'passed' | BountyClosedReason | 'former_member';
+/**
+ * POST /friends/bounties/chat: the newest messages, or the ones next to a message the browser holds (`before` and
+ * `after` are message ids, one or the other). Anyone but its two people gets 404.
+ */
+export interface BountyChatRequest {
+  claimId: string;
+  before?: string;
+  after?: string;
+}
+export interface BountyChatResponse {
+  /** the viewer's own line for this chat, as the pull sends it, with unset fields left out */
+  chat: BountyChat;
+  bounty: Bounty;
+  /** oldest first, at most 50 */
+  messages: BountyMessage[];
+  /** there are more in the direction asked: newer with `after`, older otherwise */
+  more: boolean;
+  canWrite: boolean;
+  /** set when `canWrite` is false */
+  why?: BountyChatWhy;
+  other: {
+    member: CommunityMember;
+    isFriend: boolean;
+    /** the viewer already asked to be friends */
+    requested: boolean;
+    /** how many people they share with the group, for an intro ask */
+    shares: number;
+  };
+}
+/** POST /friends/bounties/chat/send: `clientId` is a uuid, and sending the same one again returns the stored message */
+export interface BountyChatSendRequest {
+  claimId: string;
+  body: string;
+  clientId: string;
+}
+export interface BountyChatSendResponse {
+  message: BountyMessage;
+}
+/** POST /friends/bounties/chat/read: answers { ok } */
+export interface BountyChatReadRequest {
+  claimId: string;
+}
+/** POST /friends/block and /friends/unblock: answers { ok }. Only the one who blocked can unblock */
+export interface FriendBlockRequest {
+  userId: string;
+}
+/** The error codes the bounty and chat routes refuse with, beside `bad_request` (400). */
+export type BountyErrorCode =
+  /** 403: the viewer is not in the group; or it is for the asker alone */
+  | 'not_a_member'
+  | 'not_yours'
+  /** 404: no such bounty here, or a chat that is not the viewer's */
+  | 'not_found'
+  /** 429: over a day's claims or messages */
+  | 'rate_limited'
+  // the rest are 409
+  | 'own_bounty'
+  /** also what a blocked member is told, with 403 */
+  | 'not_open'
+  /** the asker passed on this helper, who cannot offer again */
+  | 'passed'
+  /** BOUNTY_CLAIMS_MAX are helping */
+  | 'full'
+  /** the ask and the company are locked: someone offered on this wording */
+  | 'has_claims'
+  /** they hold no claim on this bounty */
+  | 'no_offer'
+  /** done, with nobody chosen */
+  | 'not_claimed'
+  /** past the days to reopen */
+  | 'too_late'
+  /** BOUNTIES_OPEN_MAX are open already */
+  | 'too_many'
+  /** kept open BOUNTY_EXTENDS_MAX times already */
+  | 'no_more'
+  /** cancel: already closed. A message: the chat is read-only, and the error's message says why */
+  | 'closed';
 
 /** An intro asked of a friend (plan 29 A4): the friend forwards or declines; the target is never written to directly. */
 export interface FriendIntroAsk {
@@ -1754,6 +1947,21 @@ export const API_ROUTES = [
   '/friends/groups/bounty/pick',
   '/friends/groups/bounty/done',
   '/friends/groups/bounty/cancel',
+  '/friends/groups/bounty/edit',
+  '/friends/groups/bounty/claim',
+  '/friends/groups/bounty/withdraw',
+  '/friends/groups/bounty/pass',
+  '/friends/groups/bounty/resolve',
+  '/friends/groups/bounty/reopen',
+  '/friends/groups/bounty/extend',
+  '/friends/groups/bounty/report',
+  // plan 52: a student's bounties across groups, and the private chat of each claim
+  '/friends/bounties/mine',
+  '/friends/bounties/chat',
+  '/friends/bounties/chat/send',
+  '/friends/bounties/chat/read',
+  '/friends/block',
+  '/friends/unblock',
   // plan 29 Part B: replies and voice
   '/replies/answer',
   '/voice',
