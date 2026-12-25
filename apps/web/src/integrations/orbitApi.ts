@@ -1140,7 +1140,8 @@ export function refreshSession(opts: { force?: boolean } = {}): Promise<boolean>
  * Plain reads several parts of a page ask for in the same moment (the page, its rail, the chat beside it): one request
  * answers all of them, and the answer is kept for this many milliseconds. 0 shares a request that is on its way and
  * keeps nothing. Only reads that take no input are here, and a change to the same part of the server (`/friends/accept`
- * for `/friends`) drops what is kept, so a student never sees a list from before their own change.
+ * for `/friends`) drops what is kept, so a student never sees a list from before their own change. A change to any
+ * part also stops a read that is still on its way from being handed to anyone who asks after it.
  */
 const READ_KEEP_MS: Record<string, number> = {
   '/goals/list': 15_000,
@@ -1155,23 +1156,50 @@ const READ_KEEP_MS: Record<string, number> = {
   '/friends/groups': 0,
   '/zoom/status': 0,
   '/meet/status': 0,
+  // the page that opens and the sync engine's own look ask in the same moment
+  '/sync/status': 0,
 };
-/** Reads that take input: they change nothing, so they drop nothing. */
-const OTHER_READS = new Set(['/friends/routes', '/friends/preview', '/friends/search', '/memory/search']);
+/**
+ * Reads that take input (whose people, which group, which words). They change nothing, so they drop nothing, and two
+ * that ask the same thing in the same moment (the same route with the same body) share one request. Nothing is kept
+ * once it lands. Only routes the server answers without writing anything are here: a route missing from both lists is
+ * taken for a change and is never shared.
+ */
+const OTHER_READS = new Set([
+  '/friends/routes',
+  '/friends/preview',
+  '/friends/search',
+  '/memory/search',
+  '/friends/shares',
+  '/friends/network',
+  '/friends/groups/members',
+  '/friends/groups/forum',
+  '/friends/groups/forum/posts',
+]);
 
 type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean };
+/** by route for a read with no input, by route and body for one with */
 const reads = new Map<string, Read>();
+const routeOf = (key: string) => key.split('\n')[0]!;
 
 /** Forget what was read: everything, or one part of the server ("friends"). */
 export function forgetReads(part?: string): void {
-  for (const route of [...reads.keys()]) if (!part || partOf(route) === part) reads.delete(route);
+  for (const key of [...reads.keys()]) if (!part || partOf(routeOf(key)) === part) reads.delete(key);
+}
+/**
+ * A change was made somewhere: a read that is still on its way may have been answered before it, so nobody who asks
+ * from now on is given that answer (whoever asked for it still gets it).
+ */
+function forgetReadsOnTheirWay(): void {
+  for (const [key, read] of [...reads]) if (!read.done) reads.delete(key);
 }
 const partOf = (route: string) => route.split('/')[1] ?? '';
 
 /**
  * Call an orbit-api route with the session. The reads in READ_KEEP_MS are shared while they are on their way and for
- * a few seconds after; everything else goes to the server every time. Never throws; the failure says why in plain
- * words.
+ * a few seconds after; the reads in OTHER_READS are shared while they are on their way, by what they ask; everything
+ * else goes to the server every time, and a change is never shared or sent again. Never throws; the failure says why
+ * in plain words.
  */
 export async function callApi<R extends ClientRoute>(
   route: R,
@@ -1182,15 +1210,21 @@ export async function callApi<R extends ClientRoute>(
     onStream?: (res: Response) => Promise<ApiResult<ApiRoutes[R][1]>>;
   } = {},
 ): Promise<ApiResult<ApiRoutes[R][1]>> {
-  const keep = READ_KEEP_MS[route];
-  if (keep === undefined) {
-    if (OTHER_READS.has(route)) return callServer(route, body, opts);
+  const timed = READ_KEEP_MS[route];
+  if (timed === undefined && !OTHER_READS.has(route)) {
     // a change: what was read before it is out of date, and so is anything read while it was being made
     const part = partOf(route);
-    forgetReads(part);
-    return callServer(route, body, opts).finally(() => forgetReads(part));
+    const forget = () => {
+      forgetReads(part);
+      forgetReadsOnTheirWay();
+    };
+    forget();
+    return callServer(route, body, opts).finally(forget);
   }
-  const kept = reads.get(route);
+  // a read with input is the same question only with the same input, and is never kept once answered
+  const keep = timed ?? 0;
+  const key = timed === undefined ? `${route}\n${JSON.stringify(body ?? {})}` : route;
+  const kept = reads.get(key);
   if (kept && (!kept.done || Date.now() - kept.at < keep)) {
     const r = (await kept.answer) as ApiResult<ApiRoutes[R][1]>;
     if (opts.signal?.aborted) return failure('network', 'Stopped.');
@@ -1200,12 +1234,12 @@ export async function callApi<R extends ClientRoute>(
   // a request its caller can stop is that caller's alone: stopping it must not fail the others
   if (opts.signal) return callServer(route, body, opts);
   const read: Read = { at: Date.now(), answer: callServer(route, body, opts), done: false };
-  reads.set(route, read);
+  reads.set(key, read);
   const r = (await read.answer) as ApiResult<ApiRoutes[R][1]>;
   read.done = true;
   read.at = Date.now();
   // a failure is never kept: the next caller asks again
-  if ((!r.ok || !keep) && reads.get(route) === read) reads.delete(route);
+  if ((!r.ok || !keep) && reads.get(key) === read) reads.delete(key);
   return r.ok && keep ? structuredClone(r) : r;
 }
 

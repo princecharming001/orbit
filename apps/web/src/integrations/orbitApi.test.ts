@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createFakeOrbitApi, FAKE_API_BASE, type FakeOrbitApi } from '../test/fakeOrbitApi';
+import {
+  ANA_USER_ID,
+  createFakeOrbitApi,
+  FAKE_API_BASE,
+  type FakeOrbitApi,
+  withFriend,
+} from '../test/fakeOrbitApi';
 import { onMembershipRequired } from './membershipRequired';
 import {
   accountUser,
@@ -389,6 +395,65 @@ describe('the same read asked twice', () => {
     await callApi('/friends', {});
     await callApi('/friends', {});
     expect(api.routes()).toEqual(['/friends', '/friends']);
+  });
+
+  it('a read with input is one request for the same input asked at once, and is never kept', async () => {
+    withFriend(api, { id: api.state.user.id, firstName: 'Maya' });
+    api.calls.length = 0;
+    const ana = { friendUserId: ANA_USER_ID };
+    const [a, b, other] = await Promise.all([
+      callApi('/friends/shares', ana),
+      callApi('/friends/shares', { ...ana }),
+      callApi('/friends/shares', { ...ana, q: 'dan' }),
+    ]);
+    // the same question twice is one request; other words are another question
+    expect(api.calls.map((c) => [c.route, c.body.q])).toEqual([
+      ['/friends/shares', undefined],
+      ['/friends/shares', 'dan'],
+    ]);
+    if (!a.ok || !b.ok || !other.ok) throw new Error('not read');
+    expect(a.value).toEqual(b.value);
+    expect(a.value).not.toBe(b.value);
+    expect(other.value.shares.length).toBeLessThan(a.value.shares.length);
+    // nothing is kept once it has landed: asked again, it is read again
+    await callApi('/friends/shares', ana);
+    expect(api.routes()).toHaveLength(3);
+    // and a read with input drops nothing: the friends list kept a moment ago still stands
+    api.calls.length = 0;
+    await callApi('/friends', {});
+    await callApi('/friends/shares', ana);
+    await callApi('/friends/network', { friendUserIds: [ANA_USER_ID] });
+    await callApi('/friends', {});
+    expect(api.routes()).toEqual(['/friends', '/friends/shares', '/friends/network']);
+  });
+
+  it('the sync status asked by two parts of a page at once is one request, and never one from before a change', async () => {
+    await Promise.all([callApi('/sync/status', {}), callApi('/sync/status', {})]);
+    expect(api.routes()).toEqual(['/sync/status']);
+    await callApi('/sync/status', {});
+    expect(api.routes()).toEqual(['/sync/status', '/sync/status']);
+    // a status read still on its way when a change is made is not handed to whoever asks after the change
+    api.calls.length = 0;
+    const before = callApi('/sync/status', {});
+    const change = callApi('/goals/archive', { id: 'nope' });
+    const after = callApi('/sync/status', {});
+    await Promise.all([before, change, after]);
+    expect(api.routes().filter((r) => r === '/sync/status')).toHaveLength(2);
+  });
+
+  it('a change is never shared: the same change made twice is sent twice', async () => {
+    await Promise.all([
+      callApi('/goals/archive', { id: 'nope' }),
+      callApi('/goals/archive', { id: 'nope' }),
+      callApi('/friends/groups/bounties', { slug: 'berkeley' }),
+      callApi('/friends/groups/bounties', { slug: 'berkeley' }),
+    ]);
+    expect(api.routes().sort()).toEqual([
+      '/friends/groups/bounties',
+      '/friends/groups/bounties',
+      '/goals/archive',
+      '/goals/archive',
+    ]);
   });
 
   it('never gives one student the answer of another', async () => {
