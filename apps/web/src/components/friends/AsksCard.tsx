@@ -232,7 +232,6 @@ function QuietRow({
 
 /** One of the student's own asks: who they want to meet, through whom, and where the ask went. */
 function MyAskRow({ ask, onSend }: { ask: FriendIntroAsk; onSend?: (ask: FriendIntroAsk) => Promise<void> }) {
-  const [sending, setSending] = useState(false);
   const friend = firstOf(ask.friendName);
   return (
     <li
@@ -249,15 +248,8 @@ function MyAskRow({ ask, onSend }: { ask: FriendIntroAsk; onSend?: (ask: FriendI
           ask.status === 'asked' &&
           !ask.sent &&
           onSend && (
-            <Act
-              disabled={sending}
-              onClick={() => {
-                setSending(true);
-                void onSend(ask).finally(() => setSending(false));
-              }}
-              testId="friend-ask-linkedin-send"
-            >
-              {sending ? 'Sending' : 'Send on LinkedIn'}
+            <Act onClick={() => void onSend(ask)} testId="friend-ask-linkedin-send">
+              Send on LinkedIn
             </Act>
           )
         }
