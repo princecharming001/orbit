@@ -608,11 +608,14 @@ type BountyRow = {
   expires_at: Date | string;
 };
 
-/** Bounties that ran out close. */
-async function expireBounties(db: Db, slug: string, now: Date): Promise<void> {
-  await db.sql`
-    update orbit.group_bounties set status = 'expired'
-     where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz`;
+/**
+ * A bounty as it stands now. One that ran out reads as expired from that moment, whether or not the nightly sweep
+ * (orbit.expire_group_bounties) has closed its row yet: reading the list writes nothing.
+ */
+function bountyNow<T extends BountyRow>(r: T, now: Date): T {
+  return (r.status === 'open' || r.status === 'claimed') && new Date(r.expires_at).getTime() < now.getTime()
+    ? { ...r, status: 'expired' }
+    : r;
 }
 
 async function bountyViews(db: Db, me: string, rows: BountyRow[]): Promise<Bounty[]> {
@@ -660,13 +663,13 @@ async function bountyViews(db: Db, me: string, rows: BountyRow[]): Promise<Bount
 
 const BOUNTY_COLUMNS = 'id, user_id, ask, company, reward, status, helper_user_id, created_at, expires_at';
 
-async function bountyIn(db: Db, slug: string, id: string): Promise<BountyRow> {
+async function bountyIn(db: Db, slug: string, id: string, now: Date): Promise<BountyRow> {
   const [r] = await db.query<BountyRow & { group_slug: string }>(
     `select ${BOUNTY_COLUMNS}, group_slug from orbit.group_bounties where id = $1`,
     [id],
   );
   if (!r || r.group_slug !== slug) throw new HttpError(404, 'not_found', 'that bounty is not in this group');
-  return r;
+  return bountyNow(r, now);
 }
 
 async function oneBounty(ctx: Ctx, me: string, id: string): Promise<BountyResponse> {
@@ -674,19 +677,24 @@ async function oneBounty(ctx: Ctx, me: string, id: string): Promise<BountyRespon
     `select ${BOUNTY_COLUMNS} from orbit.group_bounties where id = $1`,
     [id],
   );
-  const [[bounty], standing] = await Promise.all([bountyViews(ctx.db, me, [r!]), standingOf(ctx.db, me)]);
+  const [[bounty], standing] = await Promise.all([
+    bountyViews(ctx.db, me, [bountyNow(r!, ctx.now())]),
+    standingOf(ctx.db, me),
+  ]);
   return { bounty: bounty!, standing };
 }
 
 async function bounties(ctx: Ctx): Promise<Response> {
   const { def, me } = await memberOnly(ctx);
-  await expireBounties(ctx.db, def.slug, ctx.now());
-  const since = new Date(ctx.now().getTime() - 30 * DAY_MS);
+  const now = ctx.now();
+  const since = new Date(now.getTime() - 30 * DAY_MS);
+  // one that ran out is not listed, swept or not
   const rows = await ctx.db.query<BountyRow>(
     `select ${BOUNTY_COLUMNS} from orbit.group_bounties
-      where group_slug = $1 and (status in ('open', 'claimed') or (status = 'done' and done_at > $2))
+      where group_slug = $1
+        and ((status in ('open', 'claimed') and expires_at >= $3) or (status = 'done' and done_at > $2))
       order by (status = 'open') desc, created_at desc limit 100`,
-    [def.slug, since],
+    [def.slug, since, now],
   );
   const [views, standing] = await Promise.all([bountyViews(ctx.db, me, rows), standingOf(ctx.db, me)]);
   const out: BountiesResponse = { slug: def.slug, bounties: views, standing };
@@ -704,7 +712,7 @@ async function newBounty(ctx: Ctx): Promise<Response> {
   const id = await ctx.db.begin(async (tx) => {
     const [open] = await tx.sql<{ n: number }>`
       select count(*)::int as n from orbit.group_bounties
-       where user_id = ${me}::uuid and status in ('open', 'claimed')`;
+       where user_id = ${me}::uuid and status in ('open', 'claimed') and expires_at >= ${now}::timestamptz`;
     if ((open?.n ?? 0) >= BOUNTIES_OPEN_MAX)
       throw new HttpError(
         409,
@@ -723,7 +731,7 @@ async function newBounty(ctx: Ctx): Promise<Response> {
 
 async function offer(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
-  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'));
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'), ctx.now());
   if (r.user_id === me) throw new HttpError(409, 'own_bounty', 'You asked for this one.');
   if (r.status !== 'open') throw new HttpError(409, 'not_open', 'This bounty is no longer open.');
   const note = typeof b.note === 'string' ? b.note.trim().slice(0, 200) : '';
@@ -735,7 +743,7 @@ async function offer(ctx: Ctx): Promise<Response> {
 
 async function pick(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
-  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'));
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'), ctx.now());
   if (r.user_id !== me) throw new HttpError(403, 'not_yours', 'Only the one who asked can choose.');
   if (r.status !== 'open') throw new HttpError(409, 'not_open', 'This bounty is no longer open.');
   const helper = uuid(b, 'helperUserId');
@@ -761,7 +769,7 @@ async function settle(db: Db, bountyId: string, now: Date): Promise<boolean> {
 
 async function done(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
-  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'));
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'), ctx.now());
   if (r.user_id !== me)
     throw new HttpError(403, 'not_yours', 'Only the one who asked can confirm the intro.');
   if (r.status !== 'claimed') throw new HttpError(409, 'not_claimed', 'Choose who is helping first.');
@@ -771,7 +779,7 @@ async function done(ctx: Ctx): Promise<Response> {
 
 async function cancel(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
-  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'));
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'), ctx.now());
   if (r.user_id !== me) throw new HttpError(403, 'not_yours', 'Only the one who asked can cancel.');
   if (r.status !== 'open' && r.status !== 'claimed')
     throw new HttpError(409, 'closed', 'This bounty is already closed.');
@@ -811,6 +819,7 @@ export async function settleBountyForAsk(
     select id from orbit.group_bounties
      where group_slug = ${ask.group_slug} and user_id = ${ask.asker_user_id}::uuid
        and helper_user_id = ${ask.friend_user_id}::uuid and status = 'claimed'
+       and expires_at >= ${now}::timestamptz
      order by claimed_at limit 1`;
   return b ? settle(db, b.id, now) : false;
 }
