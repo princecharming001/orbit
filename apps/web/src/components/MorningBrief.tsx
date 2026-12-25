@@ -4,7 +4,7 @@ import { ArrowUpRight, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, X 
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
-import { markWarmUpAction, redraftOnceKnown, startWarmUpOrOutreach } from '../engine/brief';
+import { markWarmUpAction, redraftOnceKnown } from '../engine/brief';
 import { composeDraft } from '../engine/drafts';
 import { runEnrichment } from '../engine/enrichment';
 import {
@@ -26,7 +26,6 @@ import {
   NO_EXTRAS,
 } from '../engine/morningExtras';
 import { photoWanted } from '../engine/photoSignals';
-import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast } from '../ui';
 import { DeckLayer, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
@@ -38,7 +37,6 @@ import { type MorningLine, publishMorningLine } from './MorningDock';
 import { EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
 import { onOpenMorningBrief } from './morningAsk';
 import { useOpenPrep } from './people/PrepHost';
-import { useStartWarmUp } from './StartWarmUp';
 
 /** The people slide shows this many to reach out to. */
 export const MORNING_PEOPLE = 2;
@@ -601,7 +599,7 @@ function Overview({
               {wrote.map((p, k) => (
                 <span
                   key={p.id}
-                  className="mb-pop rounded-full ring-2 ring-canvas"
+                  className="mb-pop flex rounded-full ring-2 ring-canvas"
                   style={{ marginLeft: k ? -16 : 0, animationDelay: `${0.2 + k * 0.08}s` }}
                 >
                   <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={56} />
@@ -631,7 +629,7 @@ function Overview({
   );
 }
 
-/** One person to reach out to, written to right there (or a warm-up started first, when Orbit suggests one). */
+/** One person to reach out to, written to right there (a warm-up is an option on the draft). */
 function MoveRow({
   m,
   user,
@@ -648,20 +646,19 @@ function MoveRow({
   onLeave: (to?: string) => void;
   onWritten?: (name: string) => void;
   delay?: number;
-  /** one of two side by side: a big photo over the name, centered (a draft or a choice opens across both) */
+  /** one of two side by side: a big photo over the name, centered (a draft opens across both) */
   column?: boolean;
   /** the left one of the two: no line before it */
   leading?: boolean;
 }) {
   const toast = useToast();
-  const oneClick = useStartWarmUp();
   const person = useLiveQuery(() => db.people.get(m.personId), [m.personId], known);
   // what they do, so a line about someone new says who they are
   const role = person
     ? [person.currentTitle, person.currentOrganizationRaw].filter(Boolean).join(' at ') || person.headline
     : undefined;
   const [busy, setBusy] = useState(false);
-  const [phase, setPhase] = useState<'idle' | 'choice' | 'composing' | 'done'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'composing' | 'done'>('idle');
   const [doneText, setDoneText] = useState('');
   const [draftId, setDraftId] = useState<string>();
   const [opened, setOpened] = useState(false);
@@ -681,17 +678,13 @@ function MoveRow({
       setBusy(false);
     }
   };
-  const write = (opts: { confirmed?: boolean; skipWarmUp?: boolean } = {}) =>
+  const write = () =>
     act(async () => {
       // someone whose LinkedIn Orbit has not read yet: the draft opens now, and once the read is in it opens on what
       // they do rather than asking the student why them
       const known = role ? undefined : roleWithin(user, m.personId, 6000);
-      const r = await composeDraft(user, m.personId, 'outreach', opts);
-      if (r.kind === 'warmup_choice') setPhase('choice');
-      else if (r.kind === 'warmup_started') {
-        setDoneText(`Warm-up started for ${first}. The first step shows in Drafts.`);
-        setPhase('done');
-      } else if (r.kind === 'draft') {
+      const r = await composeDraft(user, m.personId, 'outreach');
+      if (r.kind === 'draft') {
         if (known) redraftOnceKnown(user, r.draft, known);
         setDraftId(r.draft.id);
         setPhase('composing');
@@ -717,7 +710,7 @@ function MoveRow({
   };
   const openPrep = useOpenPrep();
   let button: ReactNode = null;
-  if (phase === 'idle' || phase === 'choice') {
+  if (phase === 'idle') {
     if (m.kind === 'prep')
       button = (
         <Button
@@ -766,7 +759,7 @@ function MoveRow({
           Open LinkedIn <ExternalLink size={12} />
         </a>
       );
-    else if (phase === 'idle')
+    else
       button = (
         <Button
           size="sm"
@@ -780,7 +773,7 @@ function MoveRow({
         </Button>
       );
   }
-  const wide = phase === 'composing' || phase === 'choice';
+  const wide = phase === 'composing';
   // the company is already written under the name: "At Linear, on your list" says only "On your list"
   const org = person?.currentOrganizationRaw;
   const reason = (
@@ -897,49 +890,6 @@ function MoveRow({
           <span className="shrink-0">{button}</span>
         )}
       </div>
-      {phase === 'choice' && (
-        <div
-          className="mt-2 ml-14 rounded-[12px] bg-canvas-2 p-3 text-[12.5px]"
-          data-testid="morning-move-choice"
-        >
-          <p className="text-ink-2">
-            You only have {first} on LinkedIn and have never talked, so Orbit suggests a short warm-up before
-            the connection request.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy}
-              onClick={() =>
-                act(async () => {
-                  const source = m.kind === 'reach_out' ? 'recommendation' : 'manual';
-                  if (await orbitRunsWarmUp(user, m.personId)) {
-                    const r = await oneClick.start(m.personId, source);
-                    if (r && r.kind !== 'refused') {
-                      setDoneText(r.notice.text);
-                      setPhase('done');
-                    }
-                    return;
-                  }
-                  await startWarmUpOrOutreach(user, m.personId, 'linkedin', source);
-                  setDoneText(`Warm-up started for ${first}. The first step shows in Drafts.`);
-                  setPhase('done');
-                })
-              }
-            >
-              Warm up
-            </Button>
-            <Button
-              size="sm"
-              disabled={busy}
-              onClick={() => void write({ confirmed: true, skipWarmUp: true })}
-            >
-              Write now instead
-            </Button>
-          </div>
-        </div>
-      )}
       {phase === 'composing' && draft && (
         <div className="mt-2.5" data-testid="morning-move-composer">
           <DraftEditor

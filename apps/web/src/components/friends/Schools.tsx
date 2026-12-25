@@ -5,14 +5,7 @@
  * shared; the card reads Joined the moment it is confirmed and goes back, with the reason, if the school could not
  * be checked. A joined card opens the members: ask one for an intro, invite classmates, or leave.
  */
-import type {
-  FriendShare,
-  GroupStanding,
-  SchoolGroup,
-  SchoolGroupMember,
-  SchoolGroupSlug,
-  User,
-} from '@orbit/core';
+import type { FriendShare, SchoolGroup, SchoolGroupMember, SchoolGroupSlug, User } from '@orbit/core';
 import { BadgeCheck, Check, Eye, Link2, Search, UserPlus } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react';
 import berkeleySeal from '../../assets/groups/berkeley.webp';
@@ -20,8 +13,9 @@ import berkeleyMark from '../../assets/groups/berkeley-mark.webp';
 import hustlersMark from '../../assets/groups/hustlers.png';
 import stanfordSeal from '../../assets/groups/stanford.webp';
 import stanfordMark from '../../assets/groups/stanford-mark.webp';
-import { savedStanding } from '../../engine/community';
+import { usePersonRow } from '../../db/rows';
 import { groupMembers } from '../../engine/friends';
+import { useSession } from '../../state/session';
 import {
   Avatar,
   Button,
@@ -37,7 +31,7 @@ import {
 } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
-import { BountiesTab, StandingStrip } from './GroupCommunity';
+import { BountiesTab } from './GroupCommunity';
 import { ForumTab } from './GroupForum';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -156,7 +150,7 @@ function FaceStack({ faces }: { faces: SchoolGroup['faces'] }) {
   return (
     <span className="flex shrink-0 -space-x-1" aria-hidden>
       {faces.slice(0, 3).map((f) => (
-        <span key={f.userId} className="rounded-full ring-[1.5px] ring-(--field)">
+        <span key={f.userId} className="flex rounded-full ring-[1.5px] ring-(--field)">
           <Avatar name={f.name} src={f.avatarUrl ?? undefined} size={20} lazy />
         </span>
       ))}
@@ -213,19 +207,22 @@ function SchoolCard({
         <Crest slug={group.slug} size={60} onField />
         <div className="flex min-w-0 flex-1 items-center gap-2 @xl:flex-none @xl:items-end">
           <div className="min-w-0 flex-1">
-            <h3 className="flex items-center gap-1.5 text-[15px] font-semibold leading-snug tracking-[-0.01em]">
-              <span className="min-w-0 [overflow-wrap:anywhere]">{group.name}</span>
-              {group.joined && (
-                <span
-                  className="check-pop inline-flex shrink-0 items-center justify-center rounded-full bg-white text-(--field)"
-                  style={{ width: 15, height: 15 }}
-                  title="You are in this group"
-                  data-testid="group-joined-mark"
-                >
-                  <Check size={10} strokeWidth={3.5} aria-hidden />
-                  <span className="sr-only">Joined</span>
-                </span>
-              )}
+            <h3 className="text-[15px] font-semibold leading-snug tracking-[-0.01em] [overflow-wrap:break-word]">
+              {/* the check follows the last word, on whichever line that lands, and never wraps off on its own */}
+              {group.name.split(' ').slice(0, -1).join(' ')}{' '}
+              <span className="whitespace-nowrap">
+                {group.name.split(' ').at(-1)}
+                {group.joined && (
+                  <span
+                    className="check-pop ml-1.5 inline-flex h-[15px] w-[15px] items-center justify-center rounded-full bg-white align-[0.5px] text-(--field)"
+                    title="You are in this group"
+                    data-testid="group-joined-mark"
+                  >
+                    <Check size={10} strokeWidth={3.5} aria-hidden />
+                    <span className="sr-only">Joined</span>
+                  </span>
+                )}
+              </span>
             </h3>
             <p
               className="mt-0.5 text-[13px] leading-snug text-white/75"
@@ -445,8 +442,8 @@ export function memberLine(
 
 /**
  * One person in a group, a row like a team directory's: their photo, their name (opening their record or LinkedIn),
- * the size of their network, then the LinkedIn and Gmail marks that reach them (only those they have), Add as a
- * friend, and whatever else the row offers (Ask). The student's own row says You and offers nothing to themselves.
+ * the size of their network, then Add as a friend and whatever else the row offers (Ask), and the LinkedIn and Gmail
+ * marks at the right edge, on every row: grey, and not pressable, where there is no link or address yet. The student's own row says You and offers nothing to themselves.
  */
 function MemberRow({
   m,
@@ -464,8 +461,14 @@ function MemberRow({
   extra?: ReactNode;
 }) {
   const who = first ?? m.name.split(/\s+/)[0] ?? m.name;
-  const slot = 'inline-flex h-9 w-9 shrink-0 pointer-coarse:h-11 pointer-coarse:w-11';
-  const mark = `${slot} items-center justify-center rounded-[8px] transition-colors hover:bg-canvas-2`;
+  // the student's own link is in their profile, and someone already in their People has an address there
+  const { user } = useSession();
+  const known = usePersonRow(m.personId);
+  const linkedinUrl = m.linkedinUrl ?? (me ? user?.linkedinUrl : known?.linkedinUrl);
+  const email = m.email ?? known?.primaryEmail;
+  const none =
+    'inline-flex h-9 w-9 shrink-0 items-center justify-center pointer-coarse:h-11 pointer-coarse:w-11';
+  const mark = `${none} rounded-[8px] transition-colors hover:bg-canvas-2`;
   return (
     <>
       <div className="flex items-center gap-3 py-1.5">
@@ -474,10 +477,10 @@ function MemberRow({
           <div className="flex min-w-0 items-center gap-1.5">
             <NameLink
               to={m.personId ? `/people/${m.personId}` : undefined}
-              href={m.linkedinUrl}
+              href={linkedinUrl}
               className={cx(
                 'block truncate text-[14.5px] font-medium leading-snug',
-                (m.personId || m.linkedinUrl) && 'hover:underline underline-offset-2',
+                (m.personId || linkedinUrl) && 'hover:underline underline-offset-2',
               )}
               testId="group-member-name"
             >
@@ -496,38 +499,9 @@ function MemberRow({
             {memberLine(m)}
           </div>
         </div>
-        <div className="flex shrink-0 items-center">
-          {m.linkedinUrl ? (
-            <a
-              href={m.linkedinUrl}
-              target="_blank"
-              rel="noreferrer"
-              className={mark}
-              aria-label={me ? 'Your LinkedIn' : `${who} on LinkedIn`}
-              title={me ? 'Your LinkedIn' : `${who} on LinkedIn`}
-              data-testid="group-member-linkedin"
-            >
-              <LinkedInGlyph size={17} />
-            </a>
-          ) : (
-            <span className={slot} aria-hidden />
-          )}
-          {m.email ? (
-            <a
-              href={`mailto:${m.email}`}
-              className={mark}
-              aria-label={me ? `Your email, ${m.email}` : `Email ${who} at ${m.email}`}
-              title={m.email}
-              data-testid="group-member-email"
-            >
-              <GmailLogo size={18} />
-            </a>
-          ) : (
-            <span className={slot} aria-hidden />
-          )}
-          {me || m.isFriend ? (
-            <span className={slot} aria-hidden />
-          ) : added ? (
+        {/* what the row offers first, then LinkedIn and Gmail at the right edge, on every row, so they form a column */}
+        <div className="-mr-2 flex shrink-0 items-center">
+          {me || m.isFriend ? null : added ? (
             <span
               className={cx(mark, 'text-ink-3')}
               title="Friend request sent"
@@ -548,9 +522,43 @@ function MemberRow({
               <UserPlus size={17} aria-hidden />
             </button>
           )}
+          {extra && <div className="mx-1.5 flex shrink-0">{extra}</div>}
+          {linkedinUrl ? (
+            <a
+              href={linkedinUrl}
+              target="_blank"
+              rel="noreferrer"
+              className={mark}
+              aria-label={me ? 'Your LinkedIn' : `${who} on LinkedIn`}
+              title={me ? 'Your LinkedIn' : `${who} on LinkedIn`}
+              data-testid="group-member-linkedin"
+            >
+              <LinkedInGlyph size={17} />
+            </a>
+          ) : (
+            <span
+              className={none}
+              title={me ? 'No LinkedIn link in your profile yet' : 'No LinkedIn link yet'}
+            >
+              <LinkedInGlyph size={17} muted />
+            </span>
+          )}
+          {email ? (
+            <a
+              href={`mailto:${email}`}
+              className={mark}
+              aria-label={me ? `Your email, ${email}` : `Email ${who} at ${email}`}
+              title={email}
+              data-testid="group-member-email"
+            >
+              <GmailLogo size={18} />
+            </a>
+          ) : (
+            <span className={none} title={`${who} has not shared an email`}>
+              <GmailLogo size={18} muted />
+            </span>
+          )}
         </div>
-        {/* Ask, or the room it takes, so the marks above and below line up */}
-        <div className="flex w-[54px] shrink-0 justify-end">{extra}</div>
       </div>
     </>
   );
@@ -598,11 +606,6 @@ export function GroupMembersPanel({
   const [leaving, setLeaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [tab, setTab] = useState<GroupTab>('members');
-  const [standing, setStanding] = useState<GroupStanding>();
-  useEffect(() => {
-    // the panel is mounted before it opens: read what the group list kept when a group is opened
-    if (slug) void savedStanding(user.id).then((s) => setStanding((cur) => cur ?? s));
-  }, [user.id, slug]);
   useEffect(() => {
     setTab('members');
     setMembers(undefined);
@@ -664,9 +667,6 @@ export function GroupMembersPanel({
               </div>
             </div>
           </div>
-          <div className="mt-4">
-            <StandingStrip standing={standing} />
-          </div>
           <div className="mt-3">
             <Tabs<GroupTab>
               variant="line"
@@ -692,9 +692,9 @@ export function GroupMembersPanel({
         </div>
         <div className="flex-1 px-5 py-4">
           {tab === 'forums' ? (
-            <ForumTab user={user} group={group} onStanding={setStanding} />
+            <ForumTab user={user} group={group} />
           ) : tab === 'bounties' ? (
-            <BountiesTab user={user} group={group} standing={standing} onStanding={setStanding} />
+            <BountiesTab user={user} group={group} />
           ) : !members ? (
             <div className="space-y-4" data-testid="group-members-loading">
               {[0, 1, 2].map((i) => (

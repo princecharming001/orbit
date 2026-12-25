@@ -29,12 +29,10 @@ export const forumTrack = (id: string | undefined | null) => FORUM_TRACKS.find((
 export const ELO_START = 1000;
 /** What a helpful vote on a post gives its author. */
 export const ELO_HELPFUL = 2;
-/** The smallest and largest reward a bounty may stake. */
-export const BOUNTY_MIN = 10;
-export const BOUNTY_MAX = 100;
-/** A member never stakes below this: the reward comes out of what they have earned above it. */
-export const ELO_FLOOR = 900;
-/** How long a bounty stands before it runs out and the stake goes back. */
+/** What a bounty is worth to the one asking, in play dollars: a sign of how much it matters, never paid or held. */
+export const BOUNTY_MIN = 1;
+export const BOUNTY_MAX = 50;
+/** How long a bounty stands before it runs out. */
 export const BOUNTY_DAYS = 21;
 /** Open bounties one member may have at once, and posts a day. */
 export const BOUNTIES_OPEN_MAX = 3;
@@ -64,11 +62,6 @@ export function eloLevel(elo: number): EloLevel {
 export function eloNext(elo: number): { name: EloLevel; away: number } | undefined {
   const next = [...LEVELS].reverse().find((l) => l.at > elo);
   return next ? { name: next.name, away: next.at - elo } : undefined;
-}
-
-/** The most a member may stake now, or 0 when they have nothing above the floor. */
-export function maxStake(elo: number): number {
-  return Math.max(0, Math.min(BOUNTY_MAX, elo - ELO_FLOOR));
 }
 
 // ---- forum ranking: one set of rules for the server, the browser and the tests ------------------------------------

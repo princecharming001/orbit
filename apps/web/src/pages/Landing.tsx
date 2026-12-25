@@ -983,7 +983,7 @@ function DemoFaces() {
     <div className="lg:text-right" aria-hidden>
       <div className="flex lg:justify-end -space-x-2.5">
         {people.map(([first, name]) => (
-          <span key={name} className="rounded-full ring-[3px] ring-accent">
+          <span key={name} className="flex rounded-full ring-[3px] ring-accent">
             <Avatar name={name} src={demoFace(first)} size={44} />
           </span>
         ))}

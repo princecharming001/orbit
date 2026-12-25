@@ -33457,9 +33457,8 @@ var FORUM_TRACK_IDS = FORUM_TRACKS.map((t) => t.id);
 var FORUM_CHANNEL = "general";
 var ELO_START = 1e3;
 var ELO_HELPFUL = 2;
-var BOUNTY_MIN = 10;
-var BOUNTY_MAX = 100;
-var ELO_FLOOR = 900;
+var BOUNTY_MIN = 1;
+var BOUNTY_MAX = 50;
 var BOUNTY_DAYS = 21;
 var BOUNTIES_OPEN_MAX = 3;
 var POSTS_PER_DAY = 20;
@@ -33475,9 +33474,6 @@ var LEVELS = [
 ];
 function eloLevel(elo) {
   return LEVELS.find((l) => elo >= l.at).name;
-}
-function maxStake(elo) {
-  return Math.max(0, Math.min(BOUNTY_MAX, elo - ELO_FLOOR));
 }
 var FORUM_SORTS = ["hot", "new", "top"];
 var REPORTS_TO_HIDE = 3;
@@ -33518,11 +33514,6 @@ async function standingOf(db2, me2) {
   ]);
   const elo = ELO_START + (rep?.n ?? 0);
   return { elo, level: eloLevel(elo), reach: reach?.n ?? 0, helped: helped?.n ?? 0 };
-}
-async function eloOf(db2, userId) {
-  const [r] = await db2.sql`
-    select coalesce(sum(delta), 0)::int as n from orbit.reputation_events where user_id = ${userId}::uuid`;
-  return ELO_START + (r?.n ?? 0);
 }
 async function cards(db2, ids) {
   const out = /* @__PURE__ */ new Map();
@@ -33914,18 +33905,9 @@ async function report(ctx) {
   return postResponse(ctx, me2, postId);
 }
 async function expireBounties(db2, slug, now) {
-  await db2.begin(async (tx) => {
-    const gone = await tx.sql`
-      update orbit.group_bounties set status = 'expired'
-       where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz
-       returning id, user_id, reward`;
-    if (gone.length)
-      await tx.sql`
-        insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-        select g.user_id, ${slug}, g.reward, 'bounty_refund', g.id
-          from jsonb_to_recordset(${JSON.stringify(gone)}::jsonb) as g(id uuid, user_id uuid, reward int)
-        on conflict do nothing`;
-  });
+  await db2.sql`
+    update orbit.group_bounties set status = 'expired'
+     where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz`;
 }
 async function bountyViews(db2, me2, rows) {
   if (!rows.length) return [];
@@ -34014,21 +33996,11 @@ async function newBounty(ctx) {
         "too_many",
         `You have ${BOUNTIES_OPEN_MAX} bounties open. Finish or cancel one first.`
       );
-    const elo = await eloOf(tx, me2);
-    if (reward > maxStake(elo))
-      throw new HttpError(
-        409,
-        "not_enough_elo",
-        `You can stake up to ${maxStake(elo)} ELO now. Help someone or write a helpful post to earn more.`
-      );
     const [r] = await tx.sql`
       insert into orbit.group_bounties (group_slug, user_id, ask, company, reward, expires_at, created_at)
       values (${def.slug}, ${me2}::uuid, ${ask3}, ${company}, ${reward},
               ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS6)}::timestamptz, ${now}::timestamptz)
       returning id`;
-    await tx.sql`
-      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-      values (${me2}::uuid, ${def.slug}, ${-reward}, 'bounty_stake', ${r.id}::uuid)`;
     return r.id;
   });
   return json(200, await oneBounty(ctx, me2, id));
@@ -34061,18 +34033,11 @@ async function pick2(ctx) {
   return json(200, await oneBounty(ctx, me2, r.id));
 }
 async function settle(db2, bountyId, now) {
-  return db2.begin(async (tx) => {
-    const [r] = await tx.sql`
-      update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz
-       where id = ${bountyId}::uuid and status = 'claimed' and helper_user_id is not null
-       returning helper_user_id, reward, group_slug`;
-    if (!r) return false;
-    await tx.sql`
-      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-      values (${r.helper_user_id}::uuid, ${r.group_slug}, ${r.reward}, 'bounty_paid', ${bountyId}::uuid)
-      on conflict do nothing`;
-    return true;
-  });
+  const rows = await db2.sql`
+    update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz
+     where id = ${bountyId}::uuid and status = 'claimed' and helper_user_id is not null
+     returning id`;
+  return rows.length > 0;
 }
 async function done2(ctx) {
   const { def, b, me: me2 } = await memberOnly(ctx);
@@ -34083,30 +34048,21 @@ async function done2(ctx) {
   await settle(ctx.db, r.id, ctx.now());
   return json(200, await oneBounty(ctx, me2, r.id));
 }
-async function cancelOne(tx, id, slug) {
-  const [r] = await tx.sql`
-    update orbit.group_bounties set status = 'cancelled'
-     where id = ${id}::uuid and status in ('open', 'claimed') returning user_id, reward`;
-  if (!r) return false;
-  await tx.sql`
-    insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-    values (${r.user_id}::uuid, ${slug}, ${r.reward}, 'bounty_refund', ${id}::uuid) on conflict do nothing`;
-  return true;
-}
 async function cancel(ctx) {
   const { def, b, me: me2 } = await memberOnly(ctx);
   const r = await bountyIn(ctx.db, def.slug, uuid(b, "id"));
   if (r.user_id !== me2) throw new HttpError(403, "not_yours", "Only the one who asked can cancel.");
   if (r.status !== "open" && r.status !== "claimed")
     throw new HttpError(409, "closed", "This bounty is already closed.");
-  await ctx.db.begin((tx) => cancelOne(tx, r.id, def.slug));
+  await ctx.db.sql`
+    update orbit.group_bounties set status = 'cancelled'
+     where id = ${r.id}::uuid and status in ('open', 'claimed')`;
   return json(200, await oneBounty(ctx, me2, r.id));
 }
 async function releaseBounties(tx, slug, userId) {
-  const mine = await tx.sql`
-    select id from orbit.group_bounties
+  await tx.sql`
+    update orbit.group_bounties set status = 'cancelled'
      where group_slug = ${slug} and user_id = ${userId}::uuid and status in ('open', 'claimed')`;
-  for (const m of mine) await cancelOne(tx, m.id, slug);
   await tx.sql`
     update orbit.group_bounties set status = 'open', helper_user_id = null, claimed_at = null
      where group_slug = ${slug} and helper_user_id = ${userId}::uuid and status = 'claimed'`;
@@ -35377,7 +35333,7 @@ async function friendLinks(db2, me2, otherIds) {
   const out = /* @__PURE__ */ new Map();
   if (!otherIds.length) return out;
   const rows = await db2.sql`
-    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url) as linkedin_url
+    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url, account.linkedin_url) as linkedin_url
       from orbit.users u
       left join lateral (
         select p.id::text as person_id, p.linkedin_url
@@ -35389,6 +35345,13 @@ async function friendLinks(db2, me2, otherIds) {
         select p.linkedin_url from orbit.people p
          where p.user_id = u.id and p.is_self and p.deleted_at is null and p.linkedin_url is not null
          limit 1) theirs on true
+      left join lateral (
+        -- their connected LinkedIn: the member id its sync keeps opens their profile, as a slug does
+        select 'https://www.linkedin.com/in/' || (a.sync_state->'linkedin'->>'selfMemberId') as linkedin_url
+          from orbit.integration_accounts a
+         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+           and a.sync_state->'linkedin'->>'selfMemberId' like 'ACo%'
+         limit 1) account on true
      where u.id = any(${[...otherIds]}::uuid[])`;
   for (const r of rows)
     out.set(r.other, {

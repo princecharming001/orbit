@@ -138,7 +138,7 @@ async function walk(user: User, deck: MorningDeck) {
               !!q(dialog, 'morning-move-choice') ||
               rows[0]!.textContent!.includes('Warm-up started') ||
               !!document.body.textContent?.includes('has no email or LinkedIn'),
-            'a draft, a warm-up choice or a way to reach them',
+            'a draft or a way to reach them',
             2000,
           );
           tally.composed++;

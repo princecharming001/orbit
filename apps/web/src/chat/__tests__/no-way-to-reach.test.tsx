@@ -97,7 +97,7 @@ describe('Write to someone with no email and no LinkedIn', () => {
     const p = await db.people.get('p1');
     expect(p?.primaryEmail).toBe('nobody@example.com');
     expect(p?.emails).toEqual(['nobody@example.com']);
-    const r = await composeDraft(user, 'p1', 'outreach', { confirmed: true, skipWarmUp: true });
+    const r = await composeDraft(user, 'p1', 'outreach', { skipWarmUp: true });
     expect(r.kind).toBe('draft');
     expect(await db.outbound.count()).toBe(1);
   });
@@ -129,7 +129,7 @@ describe('Write to someone with no email and no LinkedIn', () => {
 
   it('a draft already started is still reopened (it was written when there was a way)', async () => {
     await person('p1', 'Priya Shah', { emails: ['priya@example.com'], primaryEmail: 'priya@example.com' });
-    const first = await composeDraft(user, 'p1', 'outreach', { confirmed: true, skipWarmUp: true });
+    const first = await composeDraft(user, 'p1', 'outreach', { skipWarmUp: true });
     expect(first.kind).toBe('draft');
     await db.people.update('p1', { emails: [], primaryEmail: undefined });
     const again = await composeDraft(user, 'p1', 'outreach');

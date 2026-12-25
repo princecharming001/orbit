@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BOUNTY_MAX,
-  ELO_FLOOR,
   ELO_START,
   ELO_TRUSTED,
   eloLevel,
@@ -9,7 +7,6 @@ import {
   FORUM_TRACK_IDS,
   forumTrack,
   hotScore,
-  maxStake,
   orderPosts,
   sortThreads,
   wilson,
@@ -45,14 +42,6 @@ describe('group community', () => {
     expect(eloNext(1000)).toEqual({ name: 'Regular', away: 10 });
     expect(eloNext(1049)).toEqual({ name: 'Trusted', away: 1 });
     expect(eloNext(1250)).toBeUndefined();
-  });
-
-  it('a stake never takes the score below the floor, and never passes the cap', () => {
-    expect(maxStake(1000)).toBe(BOUNTY_MAX);
-    expect(maxStake(950)).toBe(950 - ELO_FLOOR);
-    expect(maxStake(900)).toBe(0);
-    expect(maxStake(800)).toBe(0);
-    expect(maxStake(5000)).toBe(BOUNTY_MAX);
   });
 });
 

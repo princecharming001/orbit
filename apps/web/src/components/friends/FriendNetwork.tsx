@@ -21,7 +21,8 @@ import { CLOSENESS_WORDS, groupNetwork } from '../../engine/friends';
 import { Avatar, Button, Chip, cx, Input, LinkedInMark, SkeletonRows, useToast, Working } from '../../ui';
 import { SegmentedControl } from '../../ui/SegmentedControl';
 import { Bars } from '../../ui/table';
-import { AskIntroBox, shareTagline } from './AskIntroBox';
+import { shareTagline } from './AskIntroBox';
+import { AskNote } from './AskNote';
 import { NameLink } from './Discover';
 import { firstOf, NetworkPicker, type Picked } from './NetworkPicker';
 
@@ -437,8 +438,7 @@ export function FriendNetwork({
                   )}
                 </div>
                 {open && through?.by.kind === 'friend' && share && askKey && (
-                  <AskIntroBox
-                    user={user}
+                  <AskNote
                     friend={through.by.friend}
                     target={share}
                     onSend={(s, note) => {

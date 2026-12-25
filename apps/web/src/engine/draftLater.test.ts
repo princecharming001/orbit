@@ -87,7 +87,7 @@ function claude(opts: { stream?: boolean } = {}) {
 }
 
 const compose = async (): Promise<OutboundMessage> => {
-  const r = await composeDraft(user, 'p1', 'outreach', { confirmed: true, skipWarmUp: true });
+  const r = await composeDraft(user, 'p1', 'outreach', { skipWarmUp: true });
   if (r.kind !== 'draft') throw new Error(r.kind);
   return r.draft;
 };

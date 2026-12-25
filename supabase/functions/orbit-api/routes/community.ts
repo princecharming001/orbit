@@ -12,15 +12,16 @@
  *   POST /friends/groups/forum/delete {slug, postId}           → the author takes a post down
  *   POST /friends/groups/forum/report {slug, postId, reason?}  → a flag; three hide the post
  *   POST /friends/groups/bounties {slug}                       → the open and recent bounties
- *   POST /friends/groups/bounty {slug, ask, company?, reward}  → asks for an intro, staking ELO
+ *   POST /friends/groups/bounty {slug, ask, company?, reward}  → asks for an intro; reward is 1 to 50 play dollars
  *   POST /friends/groups/bounty/offer {slug, id, note?}        → "I can help"
  *   POST /friends/groups/bounty/pick {slug, id, helperUserId}  → the asker chooses who helps
- *   POST /friends/groups/bounty/done {slug, id}                → the asker confirms the intro; the helper is paid
- *   POST /friends/groups/bounty/cancel {slug, id}              → the stake goes back
+ *   POST /friends/groups/bounty/done {slug, id}                → the asker confirms the intro
+ *   POST /friends/groups/bounty/cancel {slug, id}              → the asker takes it down
  *
  * The intro itself is never made here: the asker finds the helper's people in the group and asks the normal way, and
  * the helper forwards (orbit.friend_intro_asks), so the friend always forwards. When that forward goes out the bounty
- * settles on its own (settleBountyForAsk). Reputation is a ledger (orbit.reputation_events): 1000 plus its sum.
+ * closes on its own (settleBountyForAsk). A bounty's dollars are play money that say how much it matters: nothing is
+ * held, paid or taken from anyone's ELO. Reputation is a ledger (orbit.reputation_events): 1000 plus its sum.
  */
 import type {
   BountiesResponse,
@@ -50,7 +51,6 @@ import {
   FORUM_TRACK_IDS,
   FORUM_TRACKS,
   type ForumSort,
-  maxStake,
   POST_MAX,
   POSTS_PER_DAY,
   REPORTS_TO_HIDE,
@@ -96,12 +96,6 @@ export async function standingOf(db: Db, me: string): Promise<GroupStanding> {
   ]);
   const elo = ELO_START + (rep?.n ?? 0);
   return { elo, level: eloLevel(elo), reach: reach?.n ?? 0, helped: helped?.n ?? 0 };
-}
-
-async function eloOf(db: Db | { sql: Db['sql'] }, userId: string): Promise<number> {
-  const [r] = await db.sql<{ n: number }>`
-    select coalesce(sum(delta), 0)::int as n from orbit.reputation_events where user_id = ${userId}::uuid`;
-  return ELO_START + (r?.n ?? 0);
 }
 
 /** The members as the community shows them: name, face and reputation, in one read each. */
@@ -614,20 +608,11 @@ type BountyRow = {
   expires_at: Date | string;
 };
 
-/** Bounties that ran out give the stake back to the one who asked, once. */
+/** Bounties that ran out close. */
 async function expireBounties(db: Db, slug: string, now: Date): Promise<void> {
-  await db.begin(async (tx) => {
-    const gone = await tx.sql<{ id: string; user_id: string; reward: number }>`
-      update orbit.group_bounties set status = 'expired'
-       where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz
-       returning id, user_id, reward`;
-    if (gone.length)
-      await tx.sql`
-        insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-        select g.user_id, ${slug}, g.reward, 'bounty_refund', g.id
-          from jsonb_to_recordset(${JSON.stringify(gone)}::jsonb) as g(id uuid, user_id uuid, reward int)
-        on conflict do nothing`;
-  });
+  await db.sql`
+    update orbit.group_bounties set status = 'expired'
+     where group_slug = ${slug} and status in ('open', 'claimed') and expires_at < ${now}::timestamptz`;
 }
 
 async function bountyViews(db: Db, me: string, rows: BountyRow[]): Promise<Bounty[]> {
@@ -726,21 +711,11 @@ async function newBounty(ctx: Ctx): Promise<Response> {
         'too_many',
         `You have ${BOUNTIES_OPEN_MAX} bounties open. Finish or cancel one first.`,
       );
-    const elo = await eloOf(tx, me);
-    if (reward > maxStake(elo))
-      throw new HttpError(
-        409,
-        'not_enough_elo',
-        `You can stake up to ${maxStake(elo)} ELO now. Help someone or write a helpful post to earn more.`,
-      );
     const [r] = await tx.sql<{ id: string }>`
       insert into orbit.group_bounties (group_slug, user_id, ask, company, reward, expires_at, created_at)
       values (${def.slug}, ${me}::uuid, ${ask}, ${company}, ${reward},
               ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS)}::timestamptz, ${now}::timestamptz)
       returning id`;
-    await tx.sql`
-      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-      values (${me}::uuid, ${def.slug}, ${-reward}, 'bounty_stake', ${r!.id}::uuid)`;
     return r!.id;
   });
   return json(200, await oneBounty(ctx, me, id));
@@ -775,20 +750,13 @@ async function pick(ctx: Ctx): Promise<Response> {
   return json(200, await oneBounty(ctx, me, r.id));
 }
 
-/** Pays the helper the stake. Once: a bounty that is not 'claimed' pays nobody. */
+/** The intro was made. Once: a bounty that is not 'claimed' stays as it is. */
 async function settle(db: Db, bountyId: string, now: Date): Promise<boolean> {
-  return db.begin(async (tx) => {
-    const [r] = await tx.sql<{ helper_user_id: string | null; reward: number; group_slug: string }>`
-      update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz
-       where id = ${bountyId}::uuid and status = 'claimed' and helper_user_id is not null
-       returning helper_user_id, reward, group_slug`;
-    if (!r) return false;
-    await tx.sql`
-      insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-      values (${r.helper_user_id}::uuid, ${r.group_slug}, ${r.reward}, 'bounty_paid', ${bountyId}::uuid)
-      on conflict do nothing`;
-    return true;
-  });
+  const rows = await db.sql<{ id: string }>`
+    update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz
+     where id = ${bountyId}::uuid and status = 'claimed' and helper_user_id is not null
+     returning id`;
+  return rows.length > 0;
 }
 
 async function done(ctx: Ctx): Promise<Response> {
@@ -801,36 +769,26 @@ async function done(ctx: Ctx): Promise<Response> {
   return json(200, await oneBounty(ctx, me, r.id));
 }
 
-async function cancelOne(tx: Db, id: string, slug: string): Promise<boolean> {
-  const [r] = await tx.sql<{ user_id: string; reward: number }>`
-    update orbit.group_bounties set status = 'cancelled'
-     where id = ${id}::uuid and status in ('open', 'claimed') returning user_id, reward`;
-  if (!r) return false;
-  await tx.sql`
-    insert into orbit.reputation_events (user_id, group_slug, delta, kind, ref)
-    values (${r.user_id}::uuid, ${slug}, ${r.reward}, 'bounty_refund', ${id}::uuid) on conflict do nothing`;
-  return true;
-}
-
 async function cancel(ctx: Ctx): Promise<Response> {
   const { def, b, me } = await memberOnly(ctx);
   const r = await bountyIn(ctx.db, def.slug, uuid(b, 'id'));
   if (r.user_id !== me) throw new HttpError(403, 'not_yours', 'Only the one who asked can cancel.');
   if (r.status !== 'open' && r.status !== 'claimed')
     throw new HttpError(409, 'closed', 'This bounty is already closed.');
-  await ctx.db.begin((tx) => cancelOne(tx, r.id, def.slug));
+  await ctx.db.sql`
+    update orbit.group_bounties set status = 'cancelled'
+     where id = ${r.id}::uuid and status in ('open', 'claimed')`;
   return json(200, await oneBounty(ctx, me, r.id));
 }
 
 /**
- * A student leaves a group: what they asked there is cancelled and the stake goes back; where they were the one
+ * A student leaves a group: what they asked there is cancelled; where they were the one
  * helping, the bounty opens again for the others.
  */
 export async function releaseBounties(tx: Db, slug: string, userId: string): Promise<void> {
-  const mine = await tx.sql<{ id: string }>`
-    select id from orbit.group_bounties
+  await tx.sql`
+    update orbit.group_bounties set status = 'cancelled'
      where group_slug = ${slug} and user_id = ${userId}::uuid and status in ('open', 'claimed')`;
-  for (const m of mine) await cancelOne(tx, m.id, slug);
   await tx.sql`
     update orbit.group_bounties set status = 'open', helper_user_id = null, claimed_at = null
      where group_slug = ${slug} and helper_user_id = ${userId}::uuid and status = 'claimed'`;
@@ -841,7 +799,7 @@ export async function releaseBounties(tx: Db, slug: string, userId: string): Pro
 
 /**
  * An intro a friend just forwarded: when it answers a bounty the asker posted and this friend was chosen for, the
- * bounty settles and the friend is paid. A forward that matches no bounty changes nothing.
+ * bounty is done. A forward that matches no bounty changes nothing.
  */
 export async function settleBountyForAsk(
   db: Db,

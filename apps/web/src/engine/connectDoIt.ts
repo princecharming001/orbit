@@ -162,7 +162,6 @@ export async function prepareConnectionRequest(user: User, personId: string): Pr
 
   const composed = await composeDraft(user, personId, 'outreach', {
     channel: 'linkedin',
-    confirmed: true,
     skipWarmUp: true,
   });
   if (composed.kind === 'no_way_to_reach' || composed.kind === 'no_person')

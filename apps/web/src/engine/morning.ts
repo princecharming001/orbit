@@ -790,17 +790,17 @@ export function decisionActions(
       if (ctx.coldStart)
         return [
           {
-            id: 'start_warm_up',
-            label: 'Warm up',
-            effect: 'resolve',
+            id: 'review',
+            label: ctx.hasDraft ? 'Review and send' : 'Write it',
+            effect: 'compose',
             primary: true,
-            hint: `Two days at most on LinkedIn, then the connection request to ${first}`,
+            hint: 'Opens the draft here. Nothing is sent until you approve it',
           },
           {
-            id: 'review',
-            label: 'Write now instead',
-            effect: 'compose',
-            hint: 'Opens the draft here',
+            id: 'start_warm_up',
+            label: 'Warm up first',
+            effect: 'resolve',
+            hint: `Two days at most on LinkedIn, then the connection request to ${first}`,
           },
           TOMORROW,
         ];

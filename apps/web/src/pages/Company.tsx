@@ -196,7 +196,7 @@ export function CompanyPage() {
     await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {
       const r = await composeDraft(user, c.person.id, 'outreach');
       if (r.kind === 'draft') openDraft(r.draft.id);
-      // a cold contact's choice between a warm-up and writing now is made on their page
+      // no email and no LinkedIn yet: their page asks for one
       else nav(`/people/${c.person.id}?draft=outreach`);
     });
   };

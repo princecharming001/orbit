@@ -104,12 +104,15 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(page.getByTestId('friend-ask-closest')).toHaveText('Ana knows best');
     const best = page.getByTestId('friend-ask-matches').locator('li');
     await expect(best).toHaveCount(6);
-    await expect(best.first()).toContainText('close');
+    await expect(best.first().getByTestId('friend-ask-closeness')).toHaveAccessibleName(
+      'Ana is close to Dan',
+    );
     // a name is searched over everyone she shares
     await page.getByTestId('friend-ask-target').fill('Dan Lee');
-    await expect(page.getByTestId('friend-ask-picked')).toContainText(
-      'Dan Lee, Staff Engineer, Payments at Stripe. Ana is close to Dan.',
-    );
+    await expect(best).toHaveCount(1);
+    await page.getByTestId('friend-ask-target').press('Enter');
+    await expect(page.getByTestId('friend-ask-picked')).toContainText('Staff Engineer, Payments at Stripe');
+    await expect(page.getByTestId('friend-ask-through')).toHaveText('Ana is close to Dan');
     // what Ana sees of the student's own people, row for row
     await row.getByTestId('friend-row-menu').click();
     await row.getByTestId('friend-row-preview').click();
@@ -291,7 +294,11 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await page.goto('friends');
     await page.getByTestId('friend-ask-intro').first().click();
     await page.getByTestId('friend-ask-target').fill('Dan Lee');
+    await expect(page.getByTestId('friend-ask-match')).toHaveCount(1);
+    await page.getByTestId('friend-ask-match').click();
     await expect(page.getByTestId('friend-ask-picked')).toContainText('Dan Lee');
+    // Orbit has written the note; the student may write their own
+    await expect(page.getByTestId('friend-ask-note')).toHaveValue(/^Hi Dan, /);
     await page
       .getByTestId('friend-ask-note')
       .fill('Junior at Cornell on payments infra, would love 15 minutes.');

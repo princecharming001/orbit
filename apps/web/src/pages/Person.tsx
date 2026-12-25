@@ -1,9 +1,5 @@
 import {
-  acceptedLine,
-  afterAcceptApproved,
-  afterAcceptEdited,
   afterAcceptState,
-  afterAcceptWaitLine,
   type CoffeeChat,
   composeKindFor,
   composeKinds,
@@ -63,9 +59,9 @@ import { TieScoreCard } from '../components/people/TieScoreCard';
 import { ownNoteEntries, TimelineNote } from '../components/people/TimelineNote';
 import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
-import { StartWarmUpOffer, useStartWarmUp } from '../components/StartWarmUp';
+import { StartWarmUpOffer } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
-import { useAutoWarmUp, WarmUpCard } from '../components/WarmUpCard';
+import { WarmUpCard } from '../components/WarmUpCard';
 import { eventsWith, notesAbout } from '../db/reads';
 import { db } from '../db/schema';
 import { isMessageSuggestion, refreshPersonSummary } from '../engine/brief';
@@ -101,7 +97,6 @@ import { useSources } from '../engine/sources';
 import { pullUntilHere } from '../engine/sourcing';
 import { conversationCounts, groupTimeline, type TimelineEntry, type TimelineRow } from '../engine/timeline';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
-import { CONNECT_LINE } from '../engine/warmupOneClick';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import {
@@ -110,8 +105,6 @@ import {
   ButtonLink,
   Card,
   Chip,
-  cx,
-  Modal,
   NotFound,
   relDate,
   Select,
@@ -388,15 +381,12 @@ export function PersonPage() {
   const busy = sending;
   // the summary rewrite has its own, so it never holds up writing to them
   const summarizing = useWorking();
-  const [warmUpChoice, setWarmUpChoice] = useState(false);
   // no email and no LinkedIn: what was asked for waits here while they are added, and no draft is saved before
   const [needWay, setNeedWay] = useState<{
     kind: MessageKind;
-    opts: { skipWarmUp?: boolean; confirmed?: boolean; channel?: 'gmail' | 'linkedin' };
+    opts: { channel?: 'gmail' | 'linkedin' };
     key: string;
   }>();
-  const canAutoWarmUp = useAutoWarmUp(user ?? undefined);
-  const oneClick = useStartWarmUp();
   const [asking, setAsking] = useState(false);
   const [inviting, setInviting] = useState(false);
   const [early, setEarly] = useState<string>();
@@ -519,7 +509,7 @@ export function PersonPage() {
   /** `key` names the clicked button, so it alone spins (`drafting.busy`). */
   const compose = async (
     kind: MessageKind,
-    opts: { skipWarmUp?: boolean; confirmed?: boolean; channel?: 'gmail' | 'linkedin' } = {},
+    opts: { channel?: 'gmail' | 'linkedin' } = {},
     key = `compose:${kind}`,
   ) => {
     // a draft the page already has is reopened without a round trip; the engine reads the database for the rest
@@ -534,20 +524,6 @@ export function PersonPage() {
       // nothing to send to: ask for an email or a LinkedIn link first; nothing was written
       if (r.kind === 'no_way_to_reach') {
         setNeedWay({ kind, opts, key });
-        return;
-      }
-      // A cold LinkedIn-only contact: explain the warm-up and let the student choose before anything starts.
-      if (r.kind === 'warmup_choice') {
-        setWarmUpChoice(true);
-        return;
-      }
-      if (r.kind === 'warmup_started') {
-        toast.push({
-          text: `Warm-up started for ${person.firstName}. The first step is outlined below.`,
-          tone: 'good',
-          ttl: 6000,
-        });
-        nav(`/inbox?person=${person.id}`);
         return;
       }
       if (r.kind !== 'draft') return;
@@ -870,7 +846,8 @@ export function PersonPage() {
             {!(chat?.warmUp && chat.stage === 'warming') && (
               <ConnectButton personId={person.id} first={person.firstName || person.displayName} />
             )}
-            <StartWarmUpOffer personId={person.id} chat={chat} />
+            {/* while a draft is open here, the option is beside its Send (WarmUpFirst) */}
+            {!composing && <StartWarmUpOffer personId={person.id} chat={chat} />}
             {/* the one other thing to do from here: who could introduce them, under Who they know. The rarer
                 things (edit, merge, hide, remove) are at the foot of About */}
             <FindIntroButton
@@ -948,72 +925,6 @@ export function PersonPage() {
           if (again) await compose(again.kind, again.opts, again.key);
         }}
       />
-      <Modal
-        open={warmUpChoice}
-        onClose={() => setWarmUpChoice(false)}
-        title={`Write to ${person.firstName}`}
-      >
-        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="warmup-choice">
-          {canAutoWarmUp ? (
-            <p data-testid="warmup-choice-auto">
-              You only have {person.firstName} on LinkedIn and you haven't talked yet. Cold messages get far
-              more replies when your name is already familiar, so Orbit suggests a short warm-up first. Orbit
-              runs it from your LinkedIn: a profile view and a like, then the connection request the next day,
-              with a note and a follow-up you can edit. Someone not active on LinkedIn gets the request the
-              same day.
-            </p>
-          ) : (
-            <>
-              <p>
-                You only have {person.firstName} on LinkedIn and you haven't talked yet. Cold messages get far
-                more replies when your name is already familiar, so Orbit suggests a short warm-up first: view
-                their profile and react to one of their posts today, then send the connection request
-                tomorrow. Each step shows up in Drafts.
-              </p>
-              {/* the steps are by hand here only because LinkedIn is not connected: say how Orbit would run it */}
-              <p className="text-[12.5px] text-ink-3" data-testid="warmup-choice-connect">
-                {CONNECT_LINE}{' '}
-                <Link to="/settings/integrations" className="underline underline-offset-2">
-                  Connect
-                </Link>
-              </p>
-            </>
-          )}
-          <div className="flex flex-wrap gap-2 pt-1">
-            {/* the choice stays open while Claude writes, so the click shows; it closes once there is something */}
-            <Button
-              variant="primary"
-              disabled={busy || oneClick.isBusy(person.id)}
-              loading={drafting.isBusy('warmup')}
-              onClick={async () => {
-                // Orbit can run it: it starts here in one click; the comment waits for the student's OK on the plan
-                if (canAutoWarmUp) {
-                  const r = await oneClick.start(person.id, 'manual');
-                  if (r && r.kind !== 'refused') setWarmUpChoice(false);
-                  return;
-                }
-                await compose('outreach', { confirmed: true }, 'warmup');
-                setWarmUpChoice(false);
-              }}
-              data-testid="warmup-first"
-            >
-              Warm up first (recommended)
-            </Button>
-            <Button
-              disabled={busy}
-              loading={drafting.isBusy('warmup-skip')}
-              onClick={async () => {
-                await compose('outreach', { confirmed: true, skipWarmUp: true }, 'warmup-skip');
-                setWarmUpChoice(false);
-              }}
-              data-testid="warmup-skip"
-            >
-              Message {person.firstName} now
-            </Button>
-          </div>
-        </div>
-      </Modal>
-
       <PersonAsks personId={person.id} />
       {(() => {
         const cardDrafts = new Set(waiting.map((w) => w.outboundMessageId).filter(Boolean));
@@ -1126,8 +1037,6 @@ export function PersonPage() {
                     // one is dropped
                     if (draft.status === 'draft' && !draft.bodyFinal && !draft.suggestionId)
                       discardDraft(draft.id, true);
-                    // not `confirmed`: for someone known only from LinkedIn a first message asks about the warm-up
-                    // first (warm up, or message now). A click here never starts one on its own
                     compose(k);
                   }}
                   options={composeKinds(chat?.stage, composing, { referral: referralFits }).map((k) => ({

@@ -56,16 +56,8 @@ export function useWriteHere(user: User | null | undefined, working?: ReturnType
       await run(writeKey(personId, kind), `Writing to ${first}…`, async () => {
         const r = await composeDraft(user, personId, kind);
         if (r.kind === 'draft') openDraft(r.draft.id);
-        else if (r.kind === 'warmup_started')
-          toast.push({
-            text: `Warm-up started for ${first}. The first step is in Drafts.`,
-            tone: 'good',
-            ttl: 8000,
-            action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${personId}`) },
-          });
-        // their page asks which way, or for an email or a LinkedIn link when there is none
-        else if (r.kind === 'warmup_choice' || r.kind === 'no_way_to_reach')
-          nav(`/people/${personId}?draft=${kind}`);
+        // their page asks for an email or a LinkedIn link when there is none
+        else if (r.kind === 'no_way_to_reach') nav(`/people/${personId}?draft=${kind}`);
         else toast.push({ text: 'Orbit could not find them to write to.', tone: 'bad' });
       });
     },

@@ -156,13 +156,8 @@ test.describe('a 2nd degree person with a LinkedIn conversation', () => {
 
     // someone with no conversation: still a connection note now and a follow-up for when they accept
     await ask(page, 'Draft a LinkedIn message to Nina Castellano about the role');
-    // a stranger may be offered a warm-up first: the student writes now
+    // a stranger gets the draft straight away, with a warm-up only as an option on it
     const other = page.getByTestId('result-draft').last();
-    const writeNow = page.getByTestId('turn-assistant').last().getByText('Write now', { exact: true });
-    await expect(other.filter({ hasText: 'Nina Castellano' }).or(writeNow).first()).toBeVisible({
-      timeout: 60_000,
-    });
-    if (await writeNow.isVisible()) await writeNow.click();
     await expect(other).toContainText('Nina Castellano', { timeout: 60_000 });
     await expect(other).toContainText('Two messages to Nina Castellano');
     await expect(other.getByTestId('draft-after-accept')).toBeVisible();

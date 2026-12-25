@@ -201,8 +201,6 @@ test.describe('Research', () => {
     expect(stranger).toBeTruthy();
     await page.goto(`people/${stranger}`);
     await page.getByTestId('person-write').click();
-    const skip = page.getByTestId('warmup-skip');
-    if (await skip.isVisible().catch(() => false)) await skip.click();
     const link = page.getByTestId('compose-research-first');
     await expect(link).toBeVisible({ timeout: 15_000 });
     expect(await briefs(page)).toEqual([]);
@@ -317,8 +315,6 @@ test.describe('Research', () => {
     });
     await page.goto(`people/${id}`);
     await page.getByTestId('person-write').click();
-    const skip = page.getByTestId('warmup-skip');
-    if (await skip.isVisible().catch(() => false)) await skip.click();
     const body = page.getByLabel('Message body');
     await expect(body).toHaveValue(/Your post on shipping small changes every day stuck with me\./, {
       timeout: 15_000,

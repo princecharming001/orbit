@@ -27,7 +27,6 @@ export async function emailDraftFor(user: User, personId: string, now = new Date
   const kind = 'wait' in next ? 'bump' : next.kind;
   return composeDraft(user, personId, kind, {
     channel: 'gmail',
-    confirmed: true,
     skipWarmUp: true,
     chat: next.chat ?? null,
   });

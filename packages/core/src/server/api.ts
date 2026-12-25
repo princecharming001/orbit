@@ -1462,7 +1462,7 @@ export interface Bounty {
   /** "an intro to someone at Sequoia" */
   ask: string;
   company?: string;
-  /** ELO staked: moves to the helper when the intro is made */
+  /** play dollars, 1 to 50: how much it matters to the one asking. Nothing is held or paid */
   reward: number;
   status: BountyStatus;
   author: CommunityMember;

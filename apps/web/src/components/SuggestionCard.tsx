@@ -356,7 +356,8 @@ export function SuggestionCard({
       ttl: 6000,
     });
   };
-  // a first message suggested from a recommendation, to someone known only from LinkedIn and never talked to
+  // a first message suggested from a recommendation, to someone known only from LinkedIn and never talked to: the
+  // draft comes first, and a warm-up is an option beside it
   const coldStart =
     s.kind === 'new_outreach' &&
     !s.chatId &&
@@ -423,11 +424,18 @@ export function SuggestionCard({
   if (draft && !inFlight && !open)
     actions = coldStart ? (
       <>
-        <Button variant="primary" size={sm} onClick={startWarmUp} disabled={busy}>
-          Warm up
+        <Button variant="primary" size={sm} onClick={() => setOpen(true)} data-testid="draft-review">
+          Review draft
         </Button>
-        <Button size={sm} variant="ghost" onClick={() => setOpen(true)} data-testid="draft-review">
-          Write now instead
+        <Button
+          size={sm}
+          variant="ghost"
+          onClick={startWarmUp}
+          disabled={busy}
+          title={`Two days at most on LinkedIn, then the connection request to ${first}`}
+          data-testid="card-warm-up-first"
+        >
+          Warm up first
         </Button>
       </>
     ) : (
@@ -704,14 +712,6 @@ export function SuggestionCard({
           )}
         </button>
       )}
-      {draft && !inFlight && !open && coldStart && (
-        // the same rule as Discover: someone known only from LinkedIn gets a warm-up first
-        <p className="mt-2 text-[12.5px] text-warn" data-testid="card-warmup-first">
-          You only have {first} on LinkedIn and have never talked, so Orbit suggests a short warm-up before
-          the connection request.
-        </p>
-      )}
-
       {s.kind === 'warm_up_engage' && chat?.warmUp && (
         // every step with its day, so "step 2 of 3" and the dates in the toasts add up
         <ol className="mt-2.5 text-[12px] text-ink-3 space-y-0.5" data-testid="warmup-steps">

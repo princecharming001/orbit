@@ -278,7 +278,9 @@ export function Avatar({
   useEffect(() => (id ? photoWanted(id) : undefined), [id]);
   return (
     <span
-      className="relative inline-flex shrink-0"
+      // align-top: in a plain wrapper it would sit on the text baseline, with a gap under it that pushes a ring or a
+      // name out of line (and a different gap for a photo than for initials)
+      className="relative inline-flex shrink-0 align-top"
       style={{ width: size, height: size }}
       data-shape={shape === 'square' ? 'square' : undefined}
     >
@@ -434,10 +436,16 @@ export function ChannelMark({
 }
 
 /** The LinkedIn square as a picture, with no letters in the page's text: it can sit inside a button named by its words. */
-export function LinkedInGlyph({ size = 14 }: { size?: number }) {
+export function LinkedInGlyph({ size = 14, muted }: { size?: number; muted?: boolean }) {
   // LinkedIn's own "in" (the letters sit evenly inside the square, as on their logo)
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden className="shrink-0">
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      aria-hidden
+      className={cx('shrink-0', muted && 'grayscale opacity-40')}
+    >
       <rect width="24" height="24" rx="4.5" fill="#0a66c2" />
       <path
         fill="#fff"

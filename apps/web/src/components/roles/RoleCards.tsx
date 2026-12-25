@@ -149,7 +149,7 @@ function Faces({ people }: { people: { id: string; name: string; photoUrl?: stri
     // on the narrowest phones the words keep the room and the faces step aside
     <span className="hidden shrink-0 -space-x-1.5 @[22rem]:flex">
       {people.slice(0, 3).map((p) => (
-        <span key={p.id} className="rounded-full ring-2 ring-[var(--row,var(--color-canvas))]">
+        <span key={p.id} className="flex rounded-full ring-2 ring-[var(--row,var(--color-canvas))]">
           <Avatar name={p.name} src={p.photoUrl} id={p.id} size={18} />
         </span>
       ))}

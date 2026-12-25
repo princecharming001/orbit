@@ -932,11 +932,13 @@ export function readList(d: unknown): { title?: string; items: ListRow[] } {
 export function readText(d: unknown): {
   quote?: string;
   file?: { name: string; json: string };
-  /** create_draft asks first: warm up a LinkedIn-only stranger, or write now */
+  /** an answer saved before 2026-12-24, when create_draft asked about a warm-up instead of writing the message */
   warmUpFor?: Person;
   /** create_draft asks first: this person has no email and no LinkedIn link, so what is theirs? */
   needsWay?: Person;
-  /** create_draft says a message should wait: who, from when, and why ("too_soon", "away") */
+  /** the student's Warm up first: it started, or it could not */
+  warmUp?: { person: Person; started: boolean };
+  /** an answer saved before 2026-12-25, when create_draft said a message should wait ("too_soon", "away") */
   wait?: { person: Person; until?: string; reason?: string };
 } {
   const o = obj(unpack(d));
@@ -949,6 +951,7 @@ export function readText(d: unknown): {
     quote,
     file,
     warmUpFor: o.choice === 'warmup' ? person : undefined,
+    warmUp: person && typeof o.warmUpStarted === 'boolean' ? { person, started: o.warmUpStarted } : undefined,
     needsWay: o.choice === 'reach' ? person : undefined,
     wait: person && o.wait ? { person, until: str(w.until), reason: str(w.reason) } : undefined,
   };

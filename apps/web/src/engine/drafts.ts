@@ -14,7 +14,6 @@ import {
   type DraftInputs,
   draftForSuggestion,
   draftMessage,
-  needsWarmUp,
   startWarmUpOrOutreach,
   unsentDraftOf,
 } from './brief';
@@ -22,9 +21,7 @@ import { inTouchAt } from './contact';
 import { latestReply, newer } from './conversation';
 import { settledDraft } from './draftLater';
 import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
-import { talkedOnLinkedIn } from './linkedinReach';
 import { canReach } from './reach';
-import { currentResumeFacets, sharesOrgNow } from './resume';
 import { lastTouch } from './search';
 
 // ---------- the student's edits ----------
@@ -238,19 +235,18 @@ export async function thankedOn(personId: string): Promise<string | undefined> {
 export type ComposeOutcome =
   /** a draft to edit and send (a draft already started for this kind is reopened, never written twice) */
   | { kind: 'draft'; draft: OutboundMessage; reopened: boolean }
-  /** a LinkedIn warm-up started instead of a first message; its first step is in Drafts */
+  /** the LinkedIn warm-up the student asked for (`warmUp`) started; its first step is in Drafts */
   | { kind: 'warmup_started'; chat: CoffeeChat }
-  /** a cold LinkedIn-only contact: the student chooses between a warm-up and writing now before anything starts */
-  | { kind: 'warmup_choice' }
   /** no email and no LinkedIn: nothing to send to, so nothing is written (and no draft is saved) until there is */
   | { kind: 'no_way_to_reach' }
   | { kind: 'no_person' };
 
 /**
  * Create (or reopen) a draft of a given kind for a person, the way the person page's "Write to" does it: a draft
- * already started is reopened; a first message to a cold LinkedIn-only stranger asks about the warm-up first
- * (unless `confirmed`); a first message with no chat, or in a warm-up being skipped, goes through
- * startWarmUpOrOutreach; anything else is drafted in the person's chat.
+ * already started is reopened; a first message with no chat, or in a warm-up being skipped, goes through
+ * startWarmUpOrOutreach; anything else is drafted in the person's chat. Asking for a message always gives the
+ * message, a stranger known only from LinkedIn included: a warm-up is an option beside the draft
+ * (components/WarmUpFirst.tsx), and starts here only when the student asked for one (`warmUp`).
  */
 export async function composeDraft(
   user: User,
@@ -258,8 +254,10 @@ export async function composeDraft(
   kind: MessageKind,
   /** `channel`: the way it goes (Send to many picks one per person); by default email when there is an address */
   opts: {
+    /** write now although a warm-up is on: it ends */
     skipWarmUp?: boolean;
-    confirmed?: boolean;
+    /** the student asked for a warm-up instead of the message; someone it does not suit gets the message */
+    warmUp?: boolean;
     chat?: CoffeeChat | null;
     channel?: 'gmail' | 'linkedin';
     /** what the student would otherwise type in (a referral ask's role and posting) */
@@ -270,29 +268,17 @@ export async function composeDraft(
   if (!person) return { kind: 'no_person' };
   const channel = opts.channel ?? (person.primaryEmail ? 'gmail' : 'linkedin');
   const chat = opts.chat === undefined ? await liveChatOf(personId) : (opts.chat ?? undefined);
-  const started = await unsentDraftOf(personId, kind);
-  if (started) return { kind: 'draft', draft: started, reopened: true };
-  if (!canReach(person)) return { kind: 'no_way_to_reach' };
   // a card at To contact (Add a person puts one there) with nothing sent is not a started chat: the first message
-  // still asks about a warm-up, and still opens through startWarmUpOrOutreach
+  // still opens through startWarmUpOrOutreach
   const fresh = !chat || chat.stage === 'identified';
-  if (kind === 'outreach' && fresh && !opts.confirmed) {
-    const settings = await db.settings.get(user.id);
-    if (
-      needsWarmUp(
-        person,
-        channel,
-        settings?.warmUpEnabled ?? true,
-        sharesOrgNow(person, await currentResumeFacets(user.id)),
-      ) &&
-      !(await talkedOnLinkedIn(person))
-    )
-      return { kind: 'warmup_choice' };
-  }
+  const warmUp = kind === 'outreach' && fresh && !!opts.warmUp;
+  const started = await unsentDraftOf(personId, kind);
+  if (started && !warmUp) return { kind: 'draft', draft: started, reopened: true };
+  if (!canReach(person)) return { kind: 'no_way_to_reach' };
   if (kind === 'outreach' && (fresh || (chat!.stage === 'warming' && opts.skipWarmUp))) {
-    const r = await startWarmUpOrOutreach(user, personId, channel, 'manual', { skipWarmUp: opts.skipWarmUp });
+    const r = await startWarmUpOrOutreach(user, personId, channel, 'manual', { skipWarmUp: !warmUp });
     if (!r.draft) return { kind: 'warmup_started', chat: r.chat! };
-    return { kind: 'draft', draft: r.draft, reopened: false };
+    return { kind: 'draft', draft: r.draft, reopened: r.draft.id === started?.id };
   }
   const draft = await draftMessage(user, personId, kind, channel, chat?.id, opts.inputs);
   return { kind: 'draft', draft, reopened: false };

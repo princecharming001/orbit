@@ -297,7 +297,7 @@ export const THREADS: Thread[] = [
     { say: 'snooze Sofia for a week', expect: { tool: 'manage_suggestion' } },
     { say: "what's on today", expect: { tool: 'get_today_brief' } },
   ]),
-  T('demo-noah-warmup', 'demo', 'drafts', 'write to Noah: warm-up choice', [
+  T('demo-noah-warmup', 'demo', 'drafts', 'write to Noah, then a warm-up instead', [
     { say: 'write to Noah', expect: { tool: 'create_draft' } },
     { say: 'warm up Noah first', expect: { tool: 'create_draft' } },
   ]),
