@@ -33464,6 +33464,7 @@ var BOUNTIES_OPEN_MAX = 3;
 var POSTS_PER_DAY = 20;
 var POST_MAX = 1500;
 var ASK_MAX2 = 200;
+var BOUNTY_BIO_MAX = 300;
 var ELO_TRUSTED = 1050;
 var LEVELS = [
   { at: 1250, name: "Pillar" },
@@ -33929,6 +33930,7 @@ async function bountyViews(db2, me2, rows) {
       id: r.id,
       ask: r.ask,
       ...r.company ? { company: r.company } : {},
+      ...r.bio ? { bio: r.bio } : {},
       reward: r.reward,
       status: r.status,
       author: people.get(r.user_id) ?? unknownMember(r.user_id),
@@ -33947,7 +33949,14 @@ async function bountyViews(db2, me2, rows) {
     };
   });
 }
-var BOUNTY_COLUMNS = "id, user_id, ask, company, reward, status, helper_user_id, created_at, expires_at";
+var BOUNTY_COLUMNS = "id, user_id, ask, company, bio, reward, status, helper_user_id, created_at, expires_at";
+function bioOf(b) {
+  if (b.bio === void 0 || b.bio === null) return null;
+  if (typeof b.bio !== "string") throw badRequest("bio must be text");
+  const bio = b.bio.trim();
+  if (bio.length > BOUNTY_BIO_MAX) throw badRequest(`bio is at most ${BOUNTY_BIO_MAX} characters`);
+  return bio || null;
+}
 async function bountyIn(db2, slug, id) {
   const [r] = await db2.query(
     `select ${BOUNTY_COLUMNS}, group_slug from orbit.group_bounties where id = $1`,
@@ -33982,6 +33991,7 @@ async function newBounty(ctx) {
   const { def, b, me: me2 } = await memberOnly(ctx);
   const ask3 = text3(b, "ask", ASK_MAX2);
   const company = typeof b.company === "string" && b.company.trim() ? b.company.trim().slice(0, 80) : null;
+  const bio = bioOf(b);
   const reward = Number(b.reward);
   if (!Number.isInteger(reward) || reward < BOUNTY_MIN || reward > BOUNTY_MAX)
     throw badRequest(`reward is a whole number from ${BOUNTY_MIN} to ${BOUNTY_MAX}`);
@@ -33997,13 +34007,23 @@ async function newBounty(ctx) {
         `You have ${BOUNTIES_OPEN_MAX} bounties open. Finish or cancel one first.`
       );
     const [r] = await tx.sql`
-      insert into orbit.group_bounties (group_slug, user_id, ask, company, reward, expires_at, created_at)
-      values (${def.slug}, ${me2}::uuid, ${ask3}, ${company}, ${reward},
+      insert into orbit.group_bounties (group_slug, user_id, ask, company, bio, reward, expires_at, created_at)
+      values (${def.slug}, ${me2}::uuid, ${ask3}, ${company}, ${bio}, ${reward},
               ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS6)}::timestamptz, ${now}::timestamptz)
       returning id`;
     return r.id;
   });
   return json(200, await oneBounty(ctx, me2, id));
+}
+async function setBio(ctx) {
+  const { def, b, me: me2 } = await memberOnly(ctx);
+  const r = await bountyIn(ctx.db, def.slug, uuid(b, "id"));
+  if (r.user_id !== me2) throw new HttpError(403, "not_yours", "Only the one who asked can change the bio.");
+  const bio = bioOf(b);
+  const [saved] = await ctx.db.sql`
+    update orbit.group_bounties set bio = ${bio} where id = ${r.id}::uuid and status = 'open' returning id`;
+  if (!saved) throw new HttpError(409, "not_open", "This bounty is no longer open.");
+  return json(200, await oneBounty(ctx, me2, r.id));
 }
 async function offer(ctx) {
   const { def, b, me: me2 } = await memberOnly(ctx);
@@ -34090,6 +34110,7 @@ var communityRoutes = {
   "/friends/groups/forum/report": { method: "POST", auth: true, run: report },
   "/friends/groups/bounties": { method: "POST", auth: true, run: bounties },
   "/friends/groups/bounty": { method: "POST", auth: true, run: newBounty },
+  "/friends/groups/bounty/bio": { method: "POST", auth: true, run: setBio },
   "/friends/groups/bounty/offer": { method: "POST", auth: true, run: offer },
   "/friends/groups/bounty/pick": { method: "POST", auth: true, run: pick2 },
   "/friends/groups/bounty/done": { method: "POST", auth: true, run: done2 },

@@ -5,6 +5,7 @@
  * Asking and helping go through the normal friend flow; the friend always forwards.
  */
 import {
+  BOUNTY_BIO_MAX,
   BOUNTY_MAX,
   BOUNTY_MIN,
   type Bounty,
@@ -18,6 +19,7 @@ import { companiesWritten, companyNamed } from '../../data/companies';
 import { type BountyMove, moveBounty, readBounties } from '../../engine/community';
 import { Avatar, Button, cx, Input, relDate, Skeleton, Textarea, useToast } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
+import { useFitHeight } from '../useFitHeight';
 import { CompanyField } from './CompanyField';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -55,6 +57,9 @@ export const Problem = ({ text }: { text: string }) => (
 
 // ---- bounties --------------------------------------------------------------------------------------------------------
 
+/** What to write under a bounty, said the same way when it is posted and after. */
+const BIO_HINT = 'Your bio: who you are and why you want this intro';
+
 export function BountiesTab({ user, group }: { user: User; group: SchoolGroup }) {
   const toast = useToast();
   const [list, setList] = useState<Bounty[]>();
@@ -70,10 +75,14 @@ export function BountiesTab({ user, group }: { user: User; group: SchoolGroup })
   }, [group.slug]);
   const act = async (b: Bounty, m: BountyMove, said?: string) => {
     const r = await moveBounty(user, group.slug, m);
-    if (!r.ok) return void toast.push({ text: r.message, tone: 'bad' });
+    if (!r.ok) {
+      toast.push({ text: r.message, tone: 'bad' });
+      return false;
+    }
     setList((all) => all?.map((x) => (x.id === b.id ? r.value.bounty : x)));
     setOffering(undefined);
     if (said) toast.push({ text: said, tone: 'good' });
+    return true;
   };
   if (failed) return <Problem text={`The bounties could not be read just now. ${failed}`} />;
   return (
@@ -143,10 +152,16 @@ function NewBounty({
   onSubmit,
 }: {
   user: User;
-  onSubmit: (v: { ask: string; company?: string; reward: number }) => Promise<string | undefined>;
+  onSubmit: (v: {
+    ask: string;
+    company?: string;
+    bio?: string;
+    reward: number;
+  }) => Promise<string | undefined>;
 }) {
   const [ask, setAsk] = useState('');
   const [company, setCompany] = useState('');
+  const [bio, setBio] = useState('');
   /** the company chosen from a list, so its logo stands in the field (never one for half a name) */
   const [picked, setPicked] = useState<string>();
   /** companies the ask so far points at */
@@ -170,7 +185,12 @@ function NewBounty({
   const [problem, setProblem] = useState<string>();
   const go = async () => {
     setBusy(true);
-    const p = await onSubmit({ ask: ask.trim(), company: company.trim() || undefined, reward });
+    const p = await onSubmit({
+      ask: ask.trim(),
+      company: company.trim() || undefined,
+      bio: bio.trim() || undefined,
+      reward,
+    });
     setBusy(false);
     setProblem(p);
   };
@@ -220,6 +240,15 @@ function NewBounty({
           </div>
         )}
       </div>
+      <Textarea
+        value={bio}
+        onChange={(e) => setBio(e.target.value)}
+        placeholder={`${BIO_HINT} (optional)`}
+        aria-label="Your bio, optional"
+        rows={2}
+        maxLength={BOUNTY_BIO_MAX}
+        data-testid="bounty-bio-new"
+      />
       <div>
         <div className="flex items-baseline justify-between gap-3">
           <label htmlFor={worth} className="text-[12.5px] text-ink-3">
@@ -281,9 +310,15 @@ function BountyRow({
   b: Bounty;
   offering: boolean;
   onOffering: () => void;
-  act: (b: Bounty, m: BountyMove, said?: string) => Promise<void>;
+  /** true when it went through */
+  act: (b: Bounty, m: BountyMove, said?: string) => Promise<boolean>;
 }) {
   const [note, setNote] = useState('');
+  /** the bio being written; undefined while it is only read */
+  const [bio, setBio] = useState<string>();
+  const bioId = useId();
+  useFitHeight(bioId, [bio]);
+  const [saving, setSaving] = useState(false);
   const open = b.status === 'open';
   const done = b.status === 'done';
   const helper = b.helper?.name.split(' ')[0];
@@ -303,6 +338,14 @@ function BountyRow({
   // the company picked, else the one the ask names: "PM @ Stripe" needs no second field
   const company = b.company || companyNamed(b.ask);
   const who = b.mine ? 'You' : b.author.name;
+  const saveBio = async () => {
+    const words = (bio ?? '').trim();
+    if (words === (b.bio ?? '')) return setBio(undefined);
+    setSaving(true);
+    // one that could not be saved stays open with the words in it
+    if (await act(b, { move: 'bio', id: b.id, bio: words })) setBio(undefined);
+    setSaving(false);
+  };
   return (
     <li
       className="rounded-[14px] border border-line-2 bg-canvas p-4"
@@ -344,6 +387,38 @@ function BountyRow({
           </span>
         </div>
       </div>
+      {bio !== undefined ? (
+        <textarea
+          id={bioId}
+          // biome-ignore lint/a11y/noAutofocus: opened by the student to write in it
+          autoFocus
+          value={bio}
+          onChange={(e) => setBio(e.target.value)}
+          onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              // closes the bio, not the panel it is in
+              e.stopPropagation();
+              setBio(undefined);
+            } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void saveBio();
+          }}
+          placeholder={BIO_HINT}
+          aria-label="Your bio"
+          rows={1}
+          maxLength={BOUNTY_BIO_MAX}
+          className="mt-3 block w-full resize-none overflow-hidden bg-transparent text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-ink-3 pointer-coarse:text-[16px]"
+          data-testid="bounty-bio-edit"
+        />
+      ) : (
+        b.bio && (
+          <p
+            className="mt-3 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]"
+            data-testid="bounty-bio"
+          >
+            {b.bio}
+          </p>
+        )
+      )}
       {b.mine && open && b.offers.length > 0 && (
         <ul className="mt-3 space-y-2.5 border-t border-line-2 pt-3" data-testid="bounty-offers">
           {b.offers.map((o) => (
@@ -371,58 +446,94 @@ function BountyRow({
           ))}
         </ul>
       )}
-      <div className="mt-3 flex min-h-8 items-center gap-2">
-        {status && (
-          <span
-            className={cx(
-              'inline-flex min-w-0 flex-1 items-center gap-1.5 truncate text-[13px]',
-              open ? 'text-ink-3' : 'font-medium text-ink-2',
-            )}
-            data-testid="bounty-status"
-          >
-            {done && <Check size={14} className="shrink-0 text-accent" aria-hidden />}
-            {status}
+      {bio !== undefined ? (
+        <div className="mt-3 flex min-h-8 items-center gap-2" data-testid="bounty-bio-foot">
+          <span className="flex-1 text-[12.5px] tabular text-ink-3">
+            {/* said only when the end is near */}
+            {bio.length >= BOUNTY_BIO_MAX - 60 && `${BOUNTY_BIO_MAX - bio.length} left`}
           </span>
-        )}
-        {b.mine && (open || b.status === 'claimed') && (
-          <Button
-            size="sm"
-            variant="ghost"
-            className={TAP}
-            onClick={() => void act(b, { move: 'cancel', id: b.id }, 'Cancelled.')}
-            data-testid="bounty-cancel"
-          >
-            Cancel
+          <Button size="sm" variant="ghost" className={TAP} onClick={() => setBio(undefined)}>
+            Discard
           </Button>
-        )}
-        {b.mine && b.status === 'claimed' && (
           <Button
             size="sm"
             variant="primary"
             className={TAP}
-            onClick={() => void act(b, { move: 'done', id: b.id }, 'Nice. Remember to thank them.')}
-            data-testid="bounty-done"
+            loading={saving}
+            disabled={bio.trim() === (b.bio ?? '')}
+            onClick={() => void saveBio()}
+            data-testid="bounty-bio-save"
           >
-            Got the intro
+            Save
           </Button>
-        )}
-        {!b.mine && open && !b.offered && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className={TAP}
-            onClick={onOffering}
-            data-testid="bounty-help"
-          >
-            I can help
-          </Button>
-        )}
-        {!b.mine && b.offered && open && (
-          <span className="flex-1 text-[13px] text-ink-3" data-testid="bounty-offered">
-            You offered to help
-          </span>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className="mt-3 flex min-h-8 items-center gap-2">
+          {status && (
+            <span
+              className={cx(
+                'inline-flex min-w-0 flex-1 items-center gap-1.5 truncate text-[13px]',
+                open ? 'text-ink-3' : 'font-medium text-ink-2',
+              )}
+              data-testid="bounty-status"
+            >
+              {done && <Check size={14} className="shrink-0 text-accent" aria-hidden />}
+              {status}
+            </span>
+          )}
+          {b.mine && (open || b.status === 'claimed') && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={TAP}
+              onClick={() => void act(b, { move: 'cancel', id: b.id }, 'Cancelled.')}
+              data-testid="bounty-cancel"
+            >
+              Cancel
+            </Button>
+          )}
+          {/* last, so a second press on Save lands here and never on Cancel */}
+          {b.mine && open && (
+            <Button
+              size="sm"
+              variant="ghost"
+              // the words end where the card's other words do
+              className={cx('-mr-3', TAP)}
+              onClick={() => setBio(b.bio ?? '')}
+              data-testid="bounty-bio-open"
+            >
+              {b.bio ? 'Edit bio' : 'Add a bio'}
+            </Button>
+          )}
+          {b.mine && b.status === 'claimed' && (
+            <Button
+              size="sm"
+              variant="primary"
+              className={TAP}
+              onClick={() => void act(b, { move: 'done', id: b.id }, 'Nice. Remember to thank them.')}
+              data-testid="bounty-done"
+            >
+              Got the intro
+            </Button>
+          )}
+          {!b.mine && open && !b.offered && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className={TAP}
+              onClick={onOffering}
+              data-testid="bounty-help"
+            >
+              I can help
+            </Button>
+          )}
+          {!b.mine && b.offered && open && (
+            <span className="flex-1 text-[13px] text-ink-3" data-testid="bounty-offered">
+              You offered to help
+            </span>
+          )}
+        </div>
+      )}
       {offering && (
         <div className="mt-3 space-y-2 border-t border-line-2 pt-3" data-testid="bounty-offer-box">
           <Input

@@ -157,7 +157,8 @@ export async function readBounties(
 }
 
 export type BountyMove =
-  | { move: 'new'; ask: string; company?: string; reward: number }
+  | { move: 'new'; ask: string; company?: string; bio?: string; reward: number }
+  | { move: 'bio'; id: string; bio: string }
   | { move: 'offer'; id: string; note?: string }
   | { move: 'pick'; id: string; helperUserId: string }
   | { move: 'done'; id: string }
@@ -172,14 +173,22 @@ export async function moveBounty(
   if (!friendsAvailable(user)) return needsAccount();
   const r =
     m.move === 'new'
-      ? await callApi('/friends/groups/bounty', { slug, ask: m.ask, company: m.company, reward: m.reward })
-      : m.move === 'offer'
-        ? await callApi('/friends/groups/bounty/offer', { slug, id: m.id, note: m.note })
-        : m.move === 'pick'
-          ? await callApi('/friends/groups/bounty/pick', { slug, id: m.id, helperUserId: m.helperUserId })
-          : m.move === 'done'
-            ? await callApi('/friends/groups/bounty/done', { slug, id: m.id })
-            : await callApi('/friends/groups/bounty/cancel', { slug, id: m.id });
+      ? await callApi('/friends/groups/bounty', {
+          slug,
+          ask: m.ask,
+          company: m.company,
+          bio: m.bio,
+          reward: m.reward,
+        })
+      : m.move === 'bio'
+        ? await callApi('/friends/groups/bounty/bio', { slug, id: m.id, bio: m.bio })
+        : m.move === 'offer'
+          ? await callApi('/friends/groups/bounty/offer', { slug, id: m.id, note: m.note })
+          : m.move === 'pick'
+            ? await callApi('/friends/groups/bounty/pick', { slug, id: m.id, helperUserId: m.helperUserId })
+            : m.move === 'done'
+              ? await callApi('/friends/groups/bounty/done', { slug, id: m.id })
+              : await callApi('/friends/groups/bounty/cancel', { slug, id: m.id });
   if (!r.ok) return fail(r);
   await keepStanding(user.id, r.value.standing);
   return { ok: true, value: r.value };

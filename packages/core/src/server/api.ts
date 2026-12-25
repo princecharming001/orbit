@@ -1462,6 +1462,8 @@ export interface Bounty {
   /** "an intro to someone at Sequoia" */
   ask: string;
   company?: string;
+  /** who is asking and why, in their words */
+  bio?: string;
   /** play dollars, 1 to 50: how much it matters to the one asking. Nothing is held or paid */
   reward: number;
   status: BountyStatus;
@@ -1483,7 +1485,7 @@ export interface BountiesResponse {
   bounties: Bounty[];
   standing: GroupStanding;
 }
-/** POST /friends/groups/bounty (new), /offer, /pick, /done, /cancel */
+/** POST /friends/groups/bounty (new), /bio, /offer, /pick, /done, /cancel */
 export interface BountyResponse {
   bounty: Bounty;
   standing: GroupStanding;
@@ -1719,6 +1721,7 @@ export const API_ROUTES = [
   '/friends/groups/forum/report',
   '/friends/groups/bounties',
   '/friends/groups/bounty',
+  '/friends/groups/bounty/bio',
   '/friends/groups/bounty/offer',
   '/friends/groups/bounty/pick',
   '/friends/groups/bounty/done',
