@@ -108,12 +108,15 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
   const about = ownWordsOf(a.settings?.about as Partial<RecruitingGoals> | undefined);
   if (Object.keys(about).length && !Object.keys(ownWordsOf(await db.goals.get(user.id))).length)
     await saveGoals(user.id, about);
-  // the style card the server drafts with (plan 29 §B2.4a), taken where this device has none, or only a smaller
-  // learned one the student never set by hand
+  // the style card the server drafts with (plan 29 §B2.4a), taken where this device has none, or only a learned one
+  // the student never set by hand that is smaller, or older than the server's last look (the server learns the card
+  // on its own, from a sample of their sent emails and LinkedIn messages: _shared/voice/voice.ts)
   const serverCard = styleCardFrom(s.style_card);
   if (serverCard) {
     const mine = await db.styles.get(user.id);
-    if (!mine || (!mine.card.custom && mine.card.builtFromCount < serverCard.builtFromCount))
+    const learnedAt = typeof s.voice_relearned_at === 'string' ? Date.parse(s.voice_relearned_at) : NaN;
+    const newer = Number.isFinite(learnedAt) && !!mine && learnedAt > Date.parse(mine.updatedAt);
+    if (!mine || (!mine.card.custom && (mine.card.builtFromCount < serverCard.builtFromCount || newer)))
       await db.styles.put({ ...mine, userId: user.id, card: serverCard, updatedAt: now.toISOString() });
   }
   // what Orbit learned from the student's edits, the forgotten ones too so they never show again here

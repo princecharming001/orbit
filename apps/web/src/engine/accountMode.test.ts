@@ -66,6 +66,54 @@ describe('logging in with Google', () => {
     expect(p.dailySendCapGmail).toBeGreaterThan(0);
   });
 
+  it('takes the writing style the server learned on its own: where this device has none, a smaller one, or an older one', async () => {
+    const card = (n: number, hi: string) => ({
+      greetingPatterns: [hi],
+      signoffs: ['Thanks,\nSam'],
+      formality: 0.4,
+      avgSentenceWords: 12,
+      avgMessageWords: 60,
+      contractions: true,
+      exclamationsPerMessage: 0,
+      emoji: false,
+      characteristicPhrases: [],
+      avoid: [],
+      notes: '',
+      builtFromCount: n,
+      version: 2,
+      sources: { email: Math.min(n, 60), linkedin: Math.max(0, n - 60) },
+    });
+    const learnedAt = new Date(Date.now() - 60_000).toISOString();
+    // a device with no card takes it: nobody pressed a button on any device
+    const u = await adoptAccountUser(
+      account({ settings: { style_card: card(120, 'Hi {first},'), voice_relearned_at: learnedAt } }),
+    );
+    expect((await db.styles.get(u.id))!.card.sources).toEqual({ email: 60, linkedin: 60 });
+    // the same size, learned again on the server since this device took it: the newer one comes down
+    const later = new Date(Date.now() + 60_000).toISOString();
+    await adoptAccountUser(
+      account({ settings: { style_card: card(120, 'Hey {first},'), voice_relearned_at: later } }),
+    );
+    expect((await db.styles.get(u.id))!.card.greetingPatterns).toEqual(['Hey {first},']);
+    // an older look on the server never replaces what this device has
+    await adoptAccountUser(
+      account({ settings: { style_card: card(120, 'Dear {first},'), voice_relearned_at: learnedAt } }),
+    );
+    expect((await db.styles.get(u.id))!.card.greetingPatterns).toEqual(['Hey {first},']);
+    // and what the student set by hand here always stays
+    const mine = (await db.styles.get(u.id))!;
+    await db.styles.put({ ...mine, card: { ...mine.card, custom: true, greetingPatterns: ['Yo {first},'] } });
+    await adoptAccountUser(
+      account({
+        settings: {
+          style_card: card(120, 'Hi {first},'),
+          voice_relearned_at: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      }),
+    );
+    expect((await db.styles.get(u.id))!.card.greetingPatterns).toEqual(['Yo {first},']);
+  });
+
   it('logging in from the demo carries nothing of the sample student over', async () => {
     await createLocalUser({
       id: 'demo-user',

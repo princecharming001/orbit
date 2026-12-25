@@ -45,8 +45,14 @@ import { NO_SOURCES } from '../sources/states.ts';
 export const EXEMPLAR_MIN_WORDS = 25;
 /** `voice.embed_sent` embeds this many of the newest sent messages. */
 export const EMBED_SENT_LIMIT = 200;
-/** The card is rebuilt from at most this many sent messages, newest first. */
-const CARD_SAMPLES = 150;
+/**
+ * The card is learned from a sample, not from everything the student ever sent: the newest of each kind is enough to
+ * hear a voice, and keeps a student with thousands of LinkedIn messages from drowning out their emails.
+ */
+export const CARD_EMAILS = 60;
+export const CARD_LINKEDIN = 60;
+/** A draft written before the card was ever learned looks again this often, while the first mail is still arriving. */
+export const CARD_RECHECK_MS = 60 * 60_000;
 
 // ---- the card as the browser sends it -----------------------------------------------------------------------------
 
@@ -162,8 +168,11 @@ export async function embedSent(
 // ---- the card from sent mail ----------------------------------------------------------------------------------
 
 /**
- * `voice.card`: the card learned again from the sent mail the server holds, laid over the stored one the way the
- * browser does it (what the student set by hand wins). With too few messages the stored card stays.
+ * `voice.card`: the card learned from a sample of what the student sent, the newest emails and the newest LinkedIn
+ * messages, laid over the stored one the way the browser does it (what the student set by hand wins). With too few
+ * messages the stored card stays. It runs on its own (the nightly `orbit.enqueue_voice_cards`, and before a first
+ * draft: `learnedCardFor`), so nobody has to press a button for Orbit to write like them; `voice_checked_at` is when
+ * it last looked, learned or not, so nothing is read twice for no reason.
  */
 export async function relearnCard(
   db: Db,
@@ -179,26 +188,65 @@ export async function relearnCard(
   }>`
     select settings, first_name, full_name from orbit.users where id = ${userId}::uuid`;
   if (!u) return null;
-  const sent = await db.sql<{ body_text: string }>`
+  const excluded = [...excludedProviders];
+  const newest = (linkedin: boolean, limit: number) => db.sql<{ body_text: string }>`
     select body_text from orbit.messages
      where user_id = ${userId}::uuid and direction = 'out' and body_text is not null and not is_automated
-       and provider <> all(${[...excludedProviders]}::text[])
-     order by sent_at desc limit ${CARD_SAMPLES}::int`;
+       and (provider = 'linkedin') = ${linkedin}::boolean
+       and provider <> all(${excluded}::text[])
+     order by sent_at desc limit ${limit}::int`;
+  const [emails, linkedin] = await Promise.all([newest(false, CARD_EMAILS), newest(true, CARD_LINKEDIN)]);
   const first = u.first_name ?? u.full_name?.split(/\s+/)[0] ?? '';
   const preset = u.settings?.tone_preset;
   const learned = buildStyleCard(
-    sent.map((m) => stripQuotedReply(m.body_text)),
+    [
+      ...emails.map((m) => ({ text: stripQuotedReply(m.body_text), source: 'email' as const })),
+      ...linkedin.map((m) => ({ text: m.body_text, source: 'linkedin' as const })),
+    ],
     first,
     preset === 'direct' || preset === 'formal' ? preset : 'warm',
   );
-  if (learned.builtFromCount === 0) return null;
+  const at = now.toISOString();
+  if (learned.builtFromCount === 0) {
+    await db.sql`
+      update orbit.users set settings = settings || jsonb_build_object('voice_checked_at', ${at}::text)
+       where id = ${userId}::uuid`;
+    return null;
+  }
   const stored = StyleCardS.safeParse(u.settings?.style_card);
   const card = mergeStyleCard(learned, stored.success ? (stored.data as StyleCard) : undefined);
   await db.sql`
     update orbit.users set settings = settings || jsonb_build_object('style_card', ${card}::jsonb,
-                                                                     'voice_relearned_at', ${now.toISOString()}::text)
+                                                                     'voice_relearned_at', ${at}::text,
+                                                                     'voice_checked_at', ${at}::text)
      where id = ${userId}::uuid`;
   return card;
+}
+
+/** A card learned from what the student wrote, or set by hand: the one a draft is written in. */
+export function hasLearnedCard(settings: Record<string, unknown>): boolean {
+  const card = settings.style_card as Partial<StyleCard> | undefined;
+  return (
+    !!card && typeof card === 'object' && ((card.builtFromCount ?? 0) >= STYLE_MIN_SAMPLES || !!card.custom)
+  );
+}
+
+/**
+ * Before a draft is written for a student whose voice was never learned: learn it now, from the same sample, so the
+ * first draft already sounds like them. One look an hour at most while there is nothing to learn from yet (their mail
+ * is still arriving); a student with a card costs nothing here.
+ */
+export async function learnedCardFor(
+  db: Db,
+  userId: string,
+  settings: Record<string, unknown>,
+  now: Date,
+  excludedProviders: readonly string[] = NO_SOURCES.excluded.providers,
+): Promise<StyleCard | null> {
+  if (hasLearnedCard(settings)) return null;
+  const checked = typeof settings.voice_checked_at === 'string' ? Date.parse(settings.voice_checked_at) : NaN;
+  if (Number.isFinite(checked) && now.getTime() - checked < CARD_RECHECK_MS) return null;
+  return relearnCard(db, userId, now, excludedProviders);
 }
 
 // ---- edits --------------------------------------------------------------------------------------------------------

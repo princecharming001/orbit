@@ -500,16 +500,20 @@ describe('closing loops', () => {
   });
   it('an intro request blurb names the target once and asks about the reason given', () => {
     const d = generateDraft(
-      base({
-        kind: 'intro_request',
-        target: {
-          name: 'Lucas Fischer',
-          firstName: 'Lucas',
-          title: 'Engineering Manager',
-          org: 'Evercore',
-          why: 'their path from banking into product',
+      base(
+        {
+          kind: 'intro_request',
+          target: {
+            name: 'Lucas Fischer',
+            firstName: 'Lucas',
+            title: 'Engineering Manager',
+            org: 'Evercore',
+            why: 'their path from banking into product',
+          },
         },
-      }),
+        // someone the student knows: the note goes with the ask (a thin tie is asked first, drafts/introAsk.ts)
+        { relationshipType: 'friend', strength: 0.7 },
+      ),
     );
     // the note speaks to Lucas, so it never names him in the third person
     expect(d.body).not.toMatch(/Lucas's/);

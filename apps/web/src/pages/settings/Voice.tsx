@@ -65,6 +65,9 @@ export function learnedFrom(card: Pick<StyleCard, 'sources' | 'builtFromCount'>)
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** "60 sent emails and 12 LinkedIn messages" as the start of a sentence (a count stays as it is). */
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export function VoiceSection() {
   const { user } = useSession();
   if (!user) return null;
@@ -164,12 +167,13 @@ function Voice({ user }: { user: User }) {
         )}
       </div>
       <SettingsRow
-        label="Learn from my sent messages"
+        label="Learned from your sent messages"
         description={
+          // Orbit learns this on its own, from a sample of what they sent; the button only asks for it sooner
           <span data-testid="voice-relearned">
             {learned
-              ? `Learned from ${learnedFrom(card)}${view.relearnedAt ? `, ${relDate(view.relearnedAt).toLowerCase()}` : ''}.`
-              : 'Reads the emails and LinkedIn messages you sent.'}
+              ? `${sentence(learnedFrom(card))}${view.relearnedAt ? `, ${relDate(view.relearnedAt).toLowerCase()}` : ''}. Updates on its own.`
+              : 'Orbit learns this on its own once you have sent a few messages.'}
           </span>
         }
         control={

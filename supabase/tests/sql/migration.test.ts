@@ -142,6 +142,9 @@ describe('orbit core migration', () => {
       'orbit-unipile-reconcile',
       // plan 29 §B2.4b: the nightly voice distillation, scheduled by 20261102_orbit_voice.sql
       'orbit-voice',
+      // the writing style, learned with no button pressed, for the students with something new to learn from:
+      // 20270130_orbit_voice_auto.sql
+      'orbit-voice-card',
       // the automated LinkedIn warm-up: steps whose time has come, every five minutes, 20261212_orbit_warmup_auto.sql
       'orbit-warmup',
       'orbit-worker-tick',

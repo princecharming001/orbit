@@ -75,11 +75,22 @@ async function ask(ctx: Ctx): Promise<Response> {
             ${pathScore}::real, 1, 'asked', ${ctx.now()}::timestamptz,
             ${introHopFeatures(b.path, pathScore)}::jsonb)
     returning id`;
-  const via = { introducerId, pathScore, introRequestId: row!.id };
+  // how well the introducer knows the target, from the route as sent (the band is recomputed, never trusted)
+  const knows = introHopFeatures(b.path, pathScore).hops.find((h) => h.toId === targetId)?.band as
+    | 'close'
+    | 'know'
+    | 'connected'
+    | 'unclear'
+    | undefined;
+  const via = { introducerId, pathScore, introRequestId: row!.id, ...(knows ? { knows } : {}) };
   const common = { userId, personId: introducerId, channel, goalId, targetPersonId: targetId, via } as const;
   // one model call writes both messages (plan 35 C1)
   const { request, blurb } = await composeIntroPair(s, common);
-  const out: IntroAskResponse = { introRequestId: row!.id, draftIds: [request.draft.id, blurb.draft.id] };
+  // an ask that carries its note is one draft; one that only offers a note keeps the note beside it
+  const out: IntroAskResponse = {
+    introRequestId: row!.id,
+    draftIds: [request.draft.id, ...(blurb ? [blurb.draft.id] : [])],
+  };
   return json(200, out);
 }
 

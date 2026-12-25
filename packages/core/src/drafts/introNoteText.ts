@@ -5,26 +5,8 @@
  * it sits inside the ask itself, so the one message the student reads and edits is exactly what goes out.
  */
 
-/**
- * The note inside the ask itself. The ask's pointer to a note "below" becomes the lead-in, with the note quoted under
- * it; an ask without that line gets the note as its own paragraph before the sign-off.
- */
-export function withNoteInline(body: string, note: string): string {
-  const quoted = `"${note.trim().replace(/^"|"$/g, '')}"`;
-  const pointer = /(t)here's a short note below (?:that )?you could forward\./i;
-  const m = body.match(pointer);
-  if (m) {
-    const lead =
-      m[1] === 't' ? "here's a short note you could forward:" : "Here's a short note you could forward:";
-    return body.replace(pointer, `${lead}\n\n${quoted}`);
-  }
-  const parts = body.trimEnd().split(/\n{2,}/);
-  if (parts.length >= 3) {
-    const sign = parts.pop()!;
-    return [...parts, `Here's a short note you could forward:\n\n${quoted}`, sign].join('\n\n');
-  }
-  return `${body.trimEnd()}\n\nHere's a short note you could forward:\n\n${quoted}`;
-}
+/** The note inside the ask itself, once (drafts/introAsk.ts). */
+export { withNote as withNoteInline } from './introAsk';
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

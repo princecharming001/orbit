@@ -32,6 +32,7 @@ import {
   nicheWords,
   normalizeCompany,
   normalizeEmail,
+  noteIn,
   ownWordsOf,
   placeholderIn,
   proposeWindows,
@@ -42,6 +43,7 @@ import {
   schoolShort,
   scoreCandidate,
   selectForBrief,
+  settleIntroAsk,
   shortOrg,
   staleReason,
   stepOf,
@@ -1469,7 +1471,12 @@ export async function draftForSuggestion(
     holdUntil: out.holdUntil,
     createdAt: now.toISOString(),
   };
-  if (shape) msg.bodyDraft = await shape(msg.bodyDraft, msg);
+  // an intro ask never points to a note that is not in it, whoever wrote the words (core drafts/introAsk.ts): the
+  // template's own note is kept through the model's version, and a pointer with no note to follow is taken out
+  const templateNote = kind === 'intro_request' ? noteIn(msg.bodyDraft) : undefined;
+  const settle =
+    shape ?? (kind === 'intro_request' ? async (b: string) => settleIntroAsk(b, templateNote) : undefined);
+  if (settle) msg.bodyDraft = await settle(msg.bodyDraft, msg);
   const withFile = await withKeptResume(user.id, msg);
   await db.outbound.add(withFile);
   await keepFullForAfterAccept(person.id, msg.id, words.full);
@@ -1486,7 +1493,7 @@ export async function draftForSuggestion(
   if (improve)
     improveSaved(user, withFile, improve, connected, async (w) => {
       const better = await wordsOf(w);
-      const bodyDraft = shape ? await shape(better.body, msg) : better.body;
+      const bodyDraft = settle ? await settle(better.body, msg) : better.body;
       return { bodyDraft, full: better.full, ...(ownSubject ? { subject: w.out.subject } : {}) };
     });
   return withFile;
@@ -1594,6 +1601,9 @@ export async function draftMessage(
         person,
         kind,
       );
+  // an intro ask never points to a note that is not in it, whoever wrote the words (core drafts/introAsk.ts)
+  const templateNote = kind === 'intro_request' ? noteIn(words.body) : undefined;
+  const settle = (b: string) => (kind === 'intro_request' ? settleIntroAsk(b, templateNote) : b);
   const msg: OutboundMessage = {
     id: newId('out'),
     userId: user.id,
@@ -1608,7 +1618,7 @@ export async function draftMessage(
     toEmail: mailAddress(person),
     toLinkedinUrl: person.linkedinUrl,
     subject: forGoal ? (written === 'gmail' ? forGoal.subject : undefined) : out.subject,
-    bodyDraft: words.body,
+    bodyDraft: settle(words.body),
     status: 'draft',
     generatedBy: grouped || forGoal ? 'template' : generatedBy,
     claims: forGoal || grouped ? undefined : out.claims,
@@ -1630,7 +1640,7 @@ export async function draftMessage(
         person,
         kind,
       );
-      return { bodyDraft: better.body, full: better.full, subject: w.out.subject };
+      return { bodyDraft: settle(better.body), full: better.full, subject: w.out.subject };
     });
   return withFile;
 }

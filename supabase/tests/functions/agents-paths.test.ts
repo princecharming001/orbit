@@ -1,3 +1,4 @@
+import { carriesNote, promisesNote } from '@orbit/core/drafts/introAsk';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import mutuals from '../../functions/_shared/__fixtures__/unipile-mutuals.json';
 import villageCompany from '../../functions/_shared/__fixtures__/village-company-paths.json';
@@ -214,19 +215,49 @@ describe('warm paths (§4)', () => {
 });
 
 describe('intros/ask (§4.3, §7.3)', () => {
-  it('drafts the intro request and the forwardable blurb, records the request, and sends nothing', async () => {
-    const net = fakeNet();
-    const call = api(t, net, { env: {} });
+  /** A student, the person they ask (how well they know them) and the target (how well the two know each other). */
+  const setUp = async (
+    call: ReturnType<typeof api>,
+    o: { score?: number; pKnow?: number } = {},
+  ): Promise<{
+    token: string;
+    userId: string;
+    intro: string;
+    target: string;
+    path: Found['paths'][number];
+  }> => {
     const { userId, token } = await signedInUser(t);
     const target = await addPerson(t, userId, {
       name: 'Priya Ahmed',
       title: 'Product Manager',
       org: 'Figma',
     });
-    const intro = await addPerson(t, userId, { name: 'Ana Silva', email: 'ana@example.com', score: 60 });
-    await addTie(t, userId, intro, target, 'email_exchange', 0.8, 0.95);
+    const intro = await addPerson(t, userId, {
+      name: 'Ana Silva',
+      email: 'ana@example.com',
+      score: o.score ?? 60,
+    });
+    await addTie(t, userId, intro, target, 'email_exchange', o.pKnow ?? 0.8, 0.95);
     const found = await call<Found>('/paths/find', token, { target: { personId: target } });
-    const path = found.body.paths[0]!;
+    return { token, userId, intro, target, path: found.body.paths[0]! };
+  };
+  type Row = {
+    kind: string;
+    status: string;
+    person_id: string;
+    via: { introRequestId: string };
+    subject: string | null;
+    body: string;
+    generated_by: string;
+  };
+  const draftsOf = (ids: string[]) => t.db.sql<Row>`
+    select kind, status, person_id, via, subject, body, generated_by from orbit.drafts
+     where id = any(${ids}::uuid[]) order by kind`;
+
+  it('someone the student knows, who knows the target: one draft, the ask with the note to forward inside it', async () => {
+    const net = fakeNet();
+    const call = api(t, net, { env: {} });
+    const { token, intro, target, path } = await setUp(call);
     const r = await call<{ introRequestId: string; draftIds: string[] }>('/intros/ask', token, {
       introducerPersonId: intro,
       targetPersonId: target,
@@ -234,75 +265,120 @@ describe('intros/ask (§4.3, §7.3)', () => {
       path,
     });
     expect(r.status).toBe(200);
-    expect(r.body.draftIds).toHaveLength(2);
-    const drafts = await t.db.sql<{
-      kind: string;
-      status: string;
-      person_id: string;
-      via: { introRequestId: string };
-      body: string;
-      generated_by: string;
-    }>`
-      select kind, status, person_id, via, body, generated_by from orbit.drafts where id = any(${r.body.draftIds}::uuid[]) order by kind`;
-    expect(drafts.map((d) => d.kind)).toEqual(['forwardable_blurb', 'intro_request']);
-    for (const d of drafts) {
-      expect(d.status).toBe('draft');
-      expect(d.person_id).toBe(intro);
-      expect(d.via.introRequestId).toBe(r.body.introRequestId);
-      expect(d.generated_by).toBe('template');
-    }
-    expect(drafts[0]!.body).toContain('Sam');
-    expect(drafts[1]!.body).toContain('Priya');
+    // one message: the note is in the ask, so there is no second draft to send or to forget
+    expect(r.body.draftIds).toHaveLength(1);
+    const [d] = await draftsOf(r.body.draftIds);
+    expect(d).toMatchObject({
+      kind: 'intro_request',
+      status: 'draft',
+      person_id: intro,
+      generated_by: 'template',
+    });
+    expect(d!.via.introRequestId).toBe(r.body.introRequestId);
+    expect(d!.body).toContain('Priya');
+    // it says a note is there, and the note is there, said to Priya about Sam
+    expect(promisesNote(d!.body)).toBe(true);
+    expect(carriesNote(d!.body)).toBe(true);
+    expect(d!.body).toMatch(
+      /here's a short note you could forward:\n\n"Hi Priya, [^"\n]*Sam[^"\n]*"\n\nNo worries/,
+    );
+    expect(await t.db.sql`select 1 from orbit.drafts where kind = 'forwardable_blurb'`).toHaveLength(0);
     const [ir] = await t.db.sql<{ status: string; introducer_person_id: string; target_person_id: string }>`
       select status, introducer_person_id, target_person_id from orbit.intro_requests where id = ${r.body.introRequestId}::uuid`;
     expect(ir).toEqual({ status: 'asked', introducer_person_id: intro, target_person_id: target });
     expect(net.calls).toHaveLength(0);
   });
 
-  it('plan 35 C1: with Claude, the request and the blurb come from one model call, each kept as its own draft', async () => {
-    // the template's two messages (they pass the checks) are what the model answers with
-    const ask = async (env: Record<string, string> | undefined, reply?: (r: AnthropicRequest) => unknown) => {
-      const claude = anthropic(reply ?? (() => ({})));
-      const net = fakeNet(claude.answer);
-      const call = api(t, net, env ? { env } : { env: {} });
-      const { userId, token } = await signedInUser(t);
-      const target = await addPerson(t, userId, {
-        name: 'Priya Ahmed',
-        title: 'Product Manager',
-        org: 'Figma',
-      });
-      const intro = await addPerson(t, userId, { name: 'Ana Silva', email: 'ana@example.com', score: 60 });
-      await addTie(t, userId, intro, target, 'email_exchange', 0.8, 0.95);
-      const found = await call<Found>('/paths/find', token, { target: { personId: target } });
-      const r = await call<{ draftIds: string[] }>('/intros/ask', token, {
-        introducerPersonId: intro,
-        targetPersonId: target,
-        pathScore: found.body.paths[0]!.p,
-        path: found.body.paths[0]!,
-      });
-      expect(r.status).toBe(200);
-      const drafts = await t.db.sql<{
-        kind: string;
-        subject: string | null;
-        body: string;
-        generated_by: string;
-      }>`
-        select kind, subject, body, generated_by from orbit.drafts where id = any(${r.body.draftIds}::uuid[]) order by kind`;
-      return { claude, drafts };
-    };
-    const tpl = await ask(undefined);
-    const out = (kind: string) => {
-      const d = tpl.drafts.find((x) => x.kind === kind)!;
-      return { subject: d.subject, body: d.body, ask: { kind: 'intro', text: 'an intro' }, hooks: [] };
-    };
-    const { claude, drafts } = await ask({ anthropicKey: 'sk-ant-placeholder' }, () => ({
-      request: out('intro_request'),
-      blurb: out('forwardable_blurb'),
-    }));
-    expect(claude.requests).toHaveLength(1);
-    expect(systemText(claude.requests[0]!)).toContain('<request_rules>');
-    expect(systemText(claude.requests[0]!)).toContain('<blurb_rules>');
+  it('a thin tie is asked first: the ask offers a note and never says one is there; the note waits beside it', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    // the student barely knows Ana
+    const { token, intro, target, path } = await setUp(call, { score: 12 });
+    const r = await call<{ draftIds: string[] }>('/intros/ask', token, {
+      introducerPersonId: intro,
+      targetPersonId: target,
+      pathScore: path.p,
+      path,
+    });
+    expect(r.status).toBe(200);
+    const drafts = await draftsOf(r.body.draftIds);
     expect(drafts.map((d) => d.kind)).toEqual(['forwardable_blurb', 'intro_request']);
-    expect(drafts.map((d) => d.body)).toEqual(tpl.drafts.map((d) => d.body));
+    const ask = drafts[1]!;
+    expect(ask.body).toMatch(/Do you know them well enough to introduce us\?/);
+    expect(ask.body).toMatch(/I can send a short note you could forward/);
+    expect(promisesNote(ask.body)).toBe(false);
+    expect(carriesNote(ask.body)).toBe(false);
+    expect(drafts[0]!.body).toContain('Sam');
+  });
+
+  it('plan 35 C1: with Claude, one model call writes the request and the note, kept as one message', async () => {
+    const claude = anthropic(() => ({
+      request: {
+        subject: 'an intro to Priya',
+        // the model points to a note and writes none: the note is put under that line
+        body: "Hi Ana,\n\nI'm hoping to meet Priya Ahmed at Figma to hear about her work as a product manager. It looks like you two know each other, so a word from you would mean a lot.\n\nWould you be open to introducing us? If so, there's a short note below you could forward.\n\nNo worries at all if it's not a good time.\n\nSam",
+        ask: { kind: 'intro', text: 'an intro' },
+        hooks: [],
+      },
+      blurb: {
+        subject: null,
+        body: 'Hi Priya,\n\nSam is a student who wants to learn about your work at Figma and would value 15 minutes with you.\n\nSam has a few clear questions and will keep the call short. If now is not a good time, no worries at all.',
+        ask: { kind: 'none', text: '' },
+        hooks: [],
+      },
+    }));
+    const call = api(t, fakeNet(claude.answer), { env: { anthropicKey: 'sk-ant-placeholder' } });
+    const { token, intro, target, path } = await setUp(call);
+    const r = await call<{ draftIds: string[] }>('/intros/ask', token, {
+      introducerPersonId: intro,
+      targetPersonId: target,
+      pathScore: path.p,
+      path,
+    });
+    expect(r.status).toBe(200);
+    expect(claude.requests).toHaveLength(1);
+    const system = systemText(claude.requests[0]!);
+    expect(system).toContain('<request_rules>');
+    expect(system).toContain('<blurb_rules>');
+    // the model is told the note is added under its message, so it never writes or invents one
+    expect(system).toContain('Do not write that note: it is added under your message as written.');
+    const drafts = await draftsOf(r.body.draftIds);
+    expect(drafts.map((d) => d.kind)).toEqual(['intro_request']);
+    expect(drafts[0]!.generated_by).toBe('llm');
+    expect(drafts[0]!.body).toMatch(
+      /If so, here's a short note you could forward:\n\n"Hi Priya, Sam is a student[^"\n]*"\n\nNo worries at all if it's not a good time\.\n\nSam$/,
+    );
+  });
+
+  it('whatever the model says, an ask that carries no note never says one is attached', async () => {
+    const claude = anthropic(() => ({
+      request: {
+        subject: 'an intro to Priya',
+        body: "Hi Ana,\n\nI'm hoping to meet Priya Ahmed at Figma to hear about her work as a product manager. It looks like you two are connected, so I wanted to ask you before writing to her cold. Do you know her well enough to introduce us? There's a short note below you could forward.\n\nNo worries at all if it's not a good time or you'd rather not.\n\nSam",
+        ask: { kind: 'intro', text: 'an intro' },
+        hooks: [],
+      },
+      blurb: {
+        subject: null,
+        body: 'Hi Priya,\n\nSam is a student who wants to learn about your work at Figma and would value 15 minutes with you.\n\nSam has a few clear questions and will keep the call short. If now is not a good time, no worries at all.',
+        ask: { kind: 'none', text: '' },
+        hooks: [],
+      },
+    }));
+    const call = api(t, fakeNet(claude.answer), { env: { anthropicKey: 'sk-ant-placeholder' } });
+    const { token, intro, target, path } = await setUp(call, { score: 12 });
+    const r = await call<{ draftIds: string[] }>('/intros/ask', token, {
+      introducerPersonId: intro,
+      targetPersonId: target,
+      pathScore: path.p,
+      path,
+    });
+    expect(r.status).toBe(200);
+    const system = systemText(claude.requests[0]!);
+    expect(system).toContain('Never say that a note, blurb or anything else is attached, included or below');
+    const ask = (await draftsOf(r.body.draftIds)).find((d) => d.kind === 'intro_request')!;
+    expect(ask.body).toContain('Do you know her well enough to introduce us?');
+    expect(ask.generated_by).toBe('llm');
+    expect(ask.body).not.toMatch(/note below/i);
+    expect(promisesNote(ask.body)).toBe(false);
   });
 });

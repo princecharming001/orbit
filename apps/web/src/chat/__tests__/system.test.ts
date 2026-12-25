@@ -21,8 +21,8 @@ const VOICE_FIXTURE = [
 ];
 
 describe('stable system block', () => {
-  it('is version 35 and byte-identical for every conversation; the tag rule follows in its own small block', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(39);
+  it('is versioned and byte-identical for every conversation; the tag rule follows in its own small block', () => {
+    expect(STABLE_SYSTEM_VERSION).toBe(40);
     // plan 35 A2 kept the fixed block under 24k characters; plan 39's three lines on reading with context, the one on settings and plan 40's on setup take it to 25.6k; the one on asks about who people are (v32) to 25.8k
     // v38's line on saying what was found, never how, to 26k
     expect(text.length).toBeLessThan(26_000);
@@ -109,7 +109,9 @@ describe('stable system block', () => {
     expect(text).toMatch(/You never start research. It starts only when the student presses Deep research/);
     expect(text).toMatch(/show_research/);
     expect(text).toMatch(/find_people/);
-    expect(text).toMatch(/ask_for_intro drafts the request and a note to forward; it never sends/);
+    expect(text).toMatch(
+      /ask_for_intro drafts the ask \(it never sends\); mention a note only if the draft has one\./,
+    );
     expect(text).toMatch(/Never imply a message was sent unless the tool says it was sent/);
     // the sending rules: nothing on Orbit's own, and Needs you for a reply's question
     expect(text).toMatch(/Sending:/);
