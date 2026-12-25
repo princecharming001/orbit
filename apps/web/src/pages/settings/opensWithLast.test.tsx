@@ -1,29 +1,34 @@
 /**
- * The owner's cost digest and feature switches open with what they showed last time and are read again behind. The
- * stop buttons are not kept at all: what they say is always the server's own.
+ * The Voice page, the owner's cost digest and the feature switches open with what they showed last time and are read
+ * again behind. The stop buttons are not kept at all: what they say is always the server's own.
  */
+import type { User } from '@orbit/core';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setCurrentUserId } from '../../db/repo';
 import { db, wipeDatabase } from '../../db/schema';
 import { resetLastAnswersForTests } from '../../lib/lastAnswer';
+import { SessionProvider } from '../../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import type { FakeOrbitApi } from '../../test/fakeOrbitApi';
 import { holdAnswers } from '../../test/held';
 import { ToastProvider } from '../../ui';
 import { CostsSection } from './Costs';
 import { LaunchSection } from './Launch';
+import { VoiceSection } from './Voice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let api: FakeOrbitApi;
+let user: User;
 let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(async () => {
   await wipeDatabase();
-  ({ api } = await signInToFakeApi());
+  ({ api, user } = await signInToFakeApi());
   api.state.isOwner = true;
   host = document.createElement('div');
   document.body.append(host);
@@ -57,6 +62,37 @@ const close = () => act(async () => root.render(null));
 const digest = (day: string, usd: number) => ({
   at: `${day}T07:50:00Z`,
   details: { day, providers: [{ provider: 'anthropic', usd, units: 0, calls: 4 }] },
+});
+
+describe('the Voice page opens with what it showed last time', () => {
+  it('shows the voice at once the second time, and the server’s answer takes its place', async () => {
+    api.state.voice = {
+      cardProse: ['You greet with Hi and sign off with Thanks.'],
+      notes: [],
+      soundsLikeYou: 2.6,
+      relearnedAt: '2026-10-01T03:00:00.000Z',
+      relearnRequests: 0,
+    };
+    await setCurrentUserId(user.id);
+    const page = (
+      <SessionProvider>
+        <VoiceSection />
+      </SessionProvider>
+    );
+    await open(page);
+    await until(() => !!q('voice-summary'));
+    expect(q('voice-summary')!.textContent).toContain('You greet with Hi');
+    await close();
+
+    const held = holdAnswers(api);
+    api.state.voice.cardProse = ['You greet with Hey and sign with your first name.'];
+    await open(page);
+    await until(() => !!q('voice-summary'));
+    expect(q('voice-summary')!.textContent).toContain('You greet with Hi');
+    expect(held.asked()).toContain('/voice');
+    held.release();
+    await until(() => !!q('voice-summary')?.textContent?.includes('You greet with Hey'));
+  });
 });
 
 describe('the owner’s pages open with what they showed last time', () => {

@@ -24,6 +24,7 @@ import { db } from '../../db/schema';
 import { instant } from '../../engine/instant';
 import { addStyleSample, learnStyle, removeStyleSample } from '../../engine/style';
 import { decideNote, readVoice, relearnVoice, type VoiceView } from '../../engine/voice';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { useSession } from '../../state/session';
 import { Button, relDate, Spinner, Textarea, useToast } from '../../ui';
 
@@ -73,7 +74,8 @@ export function VoiceSection() {
 
 function Voice({ user }: { user: User }) {
   const toast = useToast();
-  const [view, setView] = useState<VoiceView>();
+  // the voice as this page last showed it (the student's own), there at once and read again behind
+  const [view, setView] = useLastAnswer<VoiceView>(`voice:${user.id}`);
   const [busy, setBusy] = useState<string>();
   const profile = useLiveQuery(() => db.styles.get(user.id), [user.id]);
   const load = useCallback(async () => setView(await readVoice(user)), [user]);
