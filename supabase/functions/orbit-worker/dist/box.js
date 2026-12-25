@@ -729,7 +729,7 @@ function makeClaude(deps2) {
       const params = {
         model: setting.model,
         max_tokens: max,
-        system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+        system: systemBlocks(req),
         messages: [{ role: "user", content: req.user }],
         output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
       };
@@ -762,7 +762,7 @@ function makeClaude(deps2) {
     const params = {
       model: setting.model,
       max_tokens: maxTokens,
-      system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+      system: systemBlocks(req),
       messages: [{ role: "user", content: req.user }],
       output_config: {
         ...setting.effort ? { effort: setting.effort } : {},
@@ -771,6 +771,7 @@ function makeClaude(deps2) {
     };
     const request = {
       system: req.system,
+      ...req.systemTail ? { systemTail: req.systemTail } : {},
       user: req.user,
       ...req.maxTokens ? { maxTokens: req.maxTokens } : {}
     };
@@ -801,6 +802,7 @@ function makeClaude(deps2) {
     const sync = () => structured({
       task: row.task,
       system: row.request.system,
+      systemTail: row.request.systemTail,
       user: row.request.user,
       schema: schema3,
       userId: row.user_id,
@@ -940,6 +942,12 @@ function makeClaude(deps2) {
     resolveBatch,
     batches
   };
+}
+function systemBlocks(req) {
+  return [
+    { type: "text", text: req.system, cache_control: { type: "ephemeral" } },
+    ...req.systemTail ? [{ type: "text", text: req.systemTail }] : []
+  ];
 }
 function formatOf(schema3, setting) {
   const loose = zodOutputFormat(schema3);
@@ -36680,6 +36688,11 @@ for (const table of [PATTERNS]) Object.setPrototypeOf(table, null);
 
 // supabase/functions/_shared/sourcing/lookup.ts
 var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
+var LINKEDIN_NONE_TTL_MS = {
+  connection: 14 * 24 * 3600 * 1e3,
+  other: 24 * 3600 * 1e3
+};
+var linkedinNoneKey = (accountId, id) => `li_email_none:${accountId}:${id.trim().toLowerCase()}`;
 var CREDIT_USD = { enrow: 0.017, icypeas: 0.019, reoon: 12e-4 };
 var mayShowLinkedInEmail = (c) => c.networkDistance === 1 || c.networkDistance === void 0;
 async function take2(d, provider, operation, units, usdPerUnit = 0) {
@@ -36745,6 +36758,8 @@ async function fromLinkedIn(d, c, slug, t) {
     t.failed = true;
     return void 0;
   };
+  const noneKey = linkedinNoneKey(d.unipileAccountId, id);
+  if (await d.cache.get(noneKey).catch(() => void 0)) return void 0;
   if (d.budget && !(await d.budget.check(d.userId, "unipile_profile", 1)).ok) return fail2();
   const r = await d.unipile.profile(d.unipileAccountId, id, { sections: [] });
   if (!r.ok) return fail2();
@@ -36757,7 +36772,15 @@ async function fromLinkedIn(d, c, slug, t) {
   const email = r.value.contact_info?.emails?.find(
     (e) => typeof e === "string" && e.includes("@") && !isRoleAddress2(e)
   );
-  return email ? { email: email.trim().toLowerCase(), source: "linkedin", status: "verified" } : void 0;
+  if (email) return { email: email.trim().toLowerCase(), source: "linkedin", status: "verified" };
+  const connection = /FIRST_DEGREE|DISTANCE_1/i.test(r.value.network_distance ?? "");
+  await d.cache.put(
+    noneKey,
+    "linkedin_email_none",
+    { none: true },
+    connection ? LINKEDIN_NONE_TTL_MS.connection : LINKEDIN_NONE_TTL_MS.other
+  ).catch(() => void 0);
+  return void 0;
 }
 async function fromFinder(d, c, n, domain, t) {
   if (!n || !domain) return void 0;
@@ -46670,7 +46693,7 @@ var schema = z7.object({
   topic: z7.string(),
   comment: z7.string()
 });
-function warmupCommentSystem(first, rule) {
+function warmupCommentSystem(first) {
   return [
     `You help ${first} warm up to someone on LinkedIn before writing to them. Pick one of that person's recent posts and write the one comment ${first} will leave on it, as themselves. ${first} reads the comment before it is posted.`,
     "Pick the post a thoughtful stranger could add to: one that makes a point or tells of something they did. Not a job advert, a reshared link, or a personal announcement such as a birthday, a wedding or a loss.",
@@ -46682,8 +46705,7 @@ function warmupCommentSystem(first, rule) {
     `- claims nothing about ${first} that is not in <student>; when unsure, ask a question instead of stating an experience;`,
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
     "- matches <voice> for contractions and sentence length.",
-    'Also give the topic of the post you picked in at most eight words, lower case, as it would follow "your post about" (for example "onboarding new analysts in their first week").',
-    rule
+    'Also give the topic of the post you picked in at most eight words, lower case, as it would follow "your post about" (for example "onboarding new analysts in their first week").'
   ].join("\n");
 }
 async function writeWarmupWords(claude, o) {
@@ -46698,7 +46720,8 @@ async function writeWarmupWords(claude, o) {
   const posts = o.candidates.map((c, i) => fence.wrap(`post ${i + 1}`, c.text.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))).join("\n");
   const r = await claude.structured({
     task: "warmup_comment",
-    system: warmupCommentSystem(o.studentFirstName, fence.rule),
+    system: warmupCommentSystem(o.studentFirstName),
+    systemTail: fence.rule,
     user: [
       `<student>
 ${o.student.slice(0, STUDENT_CHARS)}
@@ -49481,7 +49504,7 @@ function commentSystem(first, ask, rule, kind = "hiring", company) {
     comment: `The post asks readers to comment. The comment answers it with substance, not just a word of interest.`,
     none: "The post asks for nothing in particular."
   };
-  return [
+  const stable = [
     `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
     "The comment:",
     ...SOUND,
@@ -49493,16 +49516,14 @@ function commentSystem(first, ask, rule, kind = "hiring", company) {
     `- never says ${first} applied, was referred, or already messaged anyone;`,
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
     "- matches <voice> for contractions; the opener and the shape must differ from <recent>.",
-    askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
-    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
-    rule
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`
   ].join("\n");
+  return { stable, tail: [askLine[ask], rule].join("\n") };
 }
 function insiderSystem(first, ask, rule, company) {
-  const at2 = company ? ` at ${company}` : "";
-  return [
-    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at2}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+  const stable = [
+    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works at a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
     "The comment:",
     ...SOUND,
     "- engages with the substance: picks one specific thing the post says (a decision, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one short question the author would enjoy answering, never one the post already answers;",
@@ -49512,19 +49533,27 @@ function insiderSystem(first, ask, rule, company) {
     '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
     "- matches <voice> for contractions; the opener and the shape must differ from <recent>.",
-    ask === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
     "If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.",
-    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`
+  ].join("\n");
+  const tail = [
+    company ? `The author works at ${company}.` : "",
+    ask === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
     rule
   ].filter(Boolean).join("\n");
+  return { stable, tail };
 }
 async function writeComment(claude, o) {
   if (!claude.configured) return { note: "no_writer" };
   const fence = makeFence();
-  const system = [
-    commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
-    o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""
-  ].filter(Boolean).join("\n");
+  const system = commentSystem(
+    o.studentFirstName,
+    o.ask,
+    fence.rule,
+    o.kind ?? "hiring",
+    o.company ?? void 0
+  );
+  const tail = [system.tail, o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""].filter(Boolean).join("\n");
   const user = [
     `<student>
 ${o.student.slice(0, STUDENT_CHARS2)}
@@ -49544,8 +49573,9 @@ ${o.redraft.current.slice(0, 1200) || "(empty)"}
   ].join("\n");
   const ask = (extra) => claude.structured({
     task: "comment_write",
-    system: extra ? `${system}
-${extra}` : system,
+    system: system.stable,
+    systemTail: extra ? `${tail}
+${extra}` : tail,
     user,
     schema: schema2,
     userId: o.userId
@@ -52614,7 +52644,6 @@ function friendHandlers(deps2 = {}) {
   return {
     friend_shares_refresh: async (job, ctx) => {
       if (!job.userId) throw new JobSkipped("no_user");
-      await ctx.db.sql`select orbit.expire_friend_asks()`;
       const src = await sourcesFor(ctx.db, job.userId, deps2.offered ?? []);
       await refreshFriendShares(ctx.db, job.userId, ctx.now(), src);
     }
@@ -53756,6 +53785,7 @@ async function lookupCompany(u2, o) {
   }
   return { looked: true, answer: await keepCompany(cache4, key2, c, doFetch, now) };
 }
+var STORED_IMAGE_CACHE = "max-age=2592000";
 var logosPublicBase = (url) => `${url.replace(/\/+$/, "")}/storage/v1/object/public/company-logos`;
 function storageLogoWriter(url, serviceKey, doFetch = fetch) {
   return async (companyId, bytes, contentType) => {
@@ -53768,7 +53798,7 @@ function storageLogoWriter(url, serviceKey, doFetch = fetch) {
         Authorization: `Bearer ${serviceKey}`,
         "content-type": contentType,
         "x-upsert": "true",
-        "cache-control": "31536000"
+        "cache-control": STORED_IMAGE_CACHE
       },
       body: bytes
     });
@@ -53863,7 +53893,7 @@ function storagePhotoWriter(url, serviceKey, doFetch = fetch) {
         Authorization: `Bearer ${serviceKey}`,
         "content-type": contentType,
         "x-upsert": "true",
-        "cache-control": "31536000"
+        "cache-control": STORED_IMAGE_CACHE
       },
       body: bytes
     });

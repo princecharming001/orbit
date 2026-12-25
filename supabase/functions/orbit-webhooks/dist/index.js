@@ -10365,6 +10365,10 @@ var reoonSchema = z2.looseObject({
 
 // supabase/functions/_shared/sourcing/lookup.ts
 var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
+var LINKEDIN_NONE_TTL_MS = {
+  connection: 14 * 24 * 3600 * 1e3,
+  other: 24 * 3600 * 1e3
+};
 
 // supabase/functions/_shared/switches.ts
 var SWITCH_TTL_MS = 5 * 6e4;
