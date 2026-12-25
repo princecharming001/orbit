@@ -21,8 +21,12 @@
  *                                                → several people's networks searched as one, friends or not
  *   POST /friends/routes {target}                → the routes through friends to a person or a company, and nothing
  *                                                  else (paths/friendRoutes.ts)
- *   POST /friends/asks {friendUserId, targetPersonId, note}
- *                                                → an intro asked of the friend; the friend's next list shows it
+ *   POST /friends/asks {friendUserId, targetPersonId, note, linkedin?}
+ *                                                → an intro asked of the friend; the friend's next list shows it, and
+ *                                                  with `linkedin` it goes to them as the asker's own LinkedIn
+ *                                                  message when the two are connected there
+ *   POST /friends/asks/:id/send (also POST /friends/asks/send {id})
+ *                                                → an ask that waits in Orbit alone, sent to the friend on LinkedIn
  *   GET|POST /friends/asks                       → asked and received
  *   POST /friends/asks/:id/respond {action, body?} (also POST /friends/asks/respond {id, ...})
  *                                                → forward makes the forward_intro draft on the friend's side, cc the
@@ -35,6 +39,7 @@
  */
 import type {
   Friend,
+  FriendAskNotSent,
   FriendAskRespondResponse,
   FriendAskResponse,
   FriendAsksResponse,
@@ -57,7 +62,7 @@ import { toServerDraft } from '../../_shared/compose/drafts.ts';
 import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
-import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
+import { askMessage, forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
 import { GROUP_MAX, groupNetwork } from '../../_shared/friends/groupNetwork.ts';
 import { type AccountSync, importStage, networkState } from '../../_shared/friends/network.ts';
 import {
@@ -74,6 +79,8 @@ import {
   sharingFriends,
 } from '../../_shared/friends/shares.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
+import { recordLinkedinSend } from '../../_shared/ingest/linkedin.ts';
+import { loadSelf } from '../../_shared/ingest/util.ts';
 import { findFriendRoutes } from '../../_shared/paths/friendRoutes.ts';
 import { settleCard } from '../../_shared/replies/cards.ts';
 import { iso } from '../../_shared/rows.ts';
@@ -950,10 +957,13 @@ async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown>
   const least = Number(ctx.url.searchParams.get('minCloseness') ?? b.minCloseness);
   const cursor = param('cursor') || null;
   const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const [friend, targets, self] = await Promise.all([
+  // the first page of everyone they share is what the ask card opens on: it says where an ask would go
+  const opening = !company && !q && !personId && !offset;
+  const [friend, targets, self, reach] = await Promise.all([
     friendFor(db, me, friendUserId),
     targetNames(db, me),
     selfKeys(db, me),
+    opening ? askReach(db, me, friendUserId) : undefined,
   ]);
   const page = await sharesPage(db, friend, {
     ...(company ? { company } : {}),
@@ -972,6 +982,7 @@ async function shares(ctx: Ctx, friendUserId: string, b: Record<string, unknown>
     shares: page.rows.map(publicShare),
     total: page.total,
     nextCursor: offset + SHARES_PAGE < page.total ? `c${offset + SHARES_PAGE}` : null,
+    ...(reach ? (reach.ok ? { linkedin: true } : { linkedin: false, notOnLinkedin: reach.why }) : {}),
   };
   return json(200, out);
 }
@@ -1082,6 +1093,8 @@ type AskRow = {
   created_at: Date | string;
   answered_at: Date | string | null;
   forwarded_message_id: string | null;
+  sent_channel: 'linkedin' | null;
+  sent_at: Date | string | null;
 };
 
 /**
@@ -1091,7 +1104,8 @@ type AskRow = {
  */
 async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk[]> {
   if (!rows.length) return [];
-  const [users, targets] = await Promise.all([
+  const forwards = rows.flatMap((r) => (r.forwarded_message_id ? [r.forwarded_message_id] : []));
+  const [users, targets, drafts] = await Promise.all([
     usersById(db, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
     db.sql<{
       id: string;
@@ -1103,8 +1117,14 @@ async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk
       select p.id, p.display_name, p.photo_url, p.org_raw, o.name as org_name from orbit.people p
         left join orbit.organizations o on o.id = p.org_id
        where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`,
+    // a forward is a draft the friend still has to send: "forwarded" is said only of one that went
+    forwards.length
+      ? db.sql<{ id: string }>`
+          select id from orbit.drafts where id = any(${forwards}::uuid[]) and status = 'sent'`
+      : Promise.resolve([]),
   ]);
   const target = new Map(targets.map((t) => [t.id, t]));
+  const went = new Set(drafts.map((d) => d.id));
   const name = (id: string) => {
     const u = users.get(id);
     return u ? nameOf(u) : 'Someone';
@@ -1129,6 +1149,10 @@ async function askViews(db: Db, rows: readonly AskRow[]): Promise<FriendIntroAsk
       createdAt: iso(r.created_at)!,
       answeredAt: iso(r.answered_at),
       forwardedDraftId: r.forwarded_message_id,
+      ...(r.sent_channel && r.sent_at ? { sent: { channel: r.sent_channel, at: iso(r.sent_at)! } } : {}),
+      ...(r.status === 'forwarded'
+        ? { forwardSent: !r.forwarded_message_id || went.has(r.forwarded_message_id) }
+        : {}),
     };
   });
 }
@@ -1138,7 +1162,7 @@ async function askView(db: Db, r: AskRow): Promise<FriendIntroAsk> {
 }
 
 const ASK_COLUMNS =
-  'id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id';
+  'id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at';
 
 async function listAsks(ctx: Ctx): Promise<Response> {
   const db = ctx.db;
@@ -1155,6 +1179,156 @@ async function listAsks(ctx: Ctx): Promise<Response> {
     received: views.filter((a) => a.askerUserId !== me),
   };
   return json(200, out);
+}
+
+/** The way an ask goes to the friend on LinkedIn, or why it stays in Orbit alone. */
+type AskReach =
+  | { ok: true; personId: string; member: string | null; slug: string | null; accountId: string }
+  | { ok: false; why: FriendAskNotSent };
+
+/**
+ * Whether the student can write to this friend on LinkedIn: their own LinkedIn is connected to Orbit, and the friend
+ * is one of their people and a connection there (found by the friend's own LinkedIn, else by their address). Only a
+ * connection is written to: an ask never sends a connection request.
+ */
+async function askReach(db: Db, me: string, friendUserId: string): Promise<AskReach> {
+  const [r] = await db.sql<{
+    account: string | null;
+    person_id: string | null;
+    linkedin_member_id: string | null;
+    linkedin_slug: string | null;
+    connected: boolean | null;
+    do_not_contact: boolean | null;
+  }>`
+    select acct.account, p.id as person_id, p.linkedin_member_id, p.linkedin_slug, p.connected, p.do_not_contact
+      from orbit.users u
+      left join lateral (
+        select external_account_id as account from orbit.integration_accounts
+         where user_id = ${me}::uuid and provider = 'linkedin' and status = 'active'
+           and external_account_id is not null
+         limit 1) acct on true
+      left join lateral (
+        select a.sync_state->'linkedin'->>'selfMemberId' as member from orbit.integration_accounts a
+         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+         limit 1) their_account on true
+      left join lateral (
+        select s.linkedin_member_id as member, lower(s.linkedin_slug) as slug from orbit.people s
+         where s.user_id = u.id and s.is_self and s.deleted_at is null
+         limit 1) their_self on true
+      left join lateral (
+        select q.id::text as id, q.linkedin_member_id, q.linkedin_slug, q.do_not_contact,
+               q.linkedin_connected_on is not null as connected
+          from orbit.people q
+         where q.user_id = ${me}::uuid and q.deleted_at is null and q.merged_into is null and not q.is_self
+           and (q.linkedin_member_id = their_account.member
+                or q.linkedin_member_id = their_self.member
+                or lower(q.linkedin_slug) = their_self.slug
+                or exists (select 1 from orbit.person_identities pi
+                            where pi.person_id = q.id and pi.user_id = ${me}::uuid and pi.kind = 'email'
+                              and pi.value_norm = lower(u.email)))
+         order by (q.linkedin_connected_on is not null) desc, q.updated_at desc
+         limit 1) p on true
+     where u.id = ${friendUserId}::uuid`;
+  if (!r?.account) return { ok: false, why: 'linkedin_not_connected' };
+  if (!r.person_id || !r.connected || (!r.linkedin_member_id && !r.linkedin_slug))
+    return { ok: false, why: 'not_a_connection' };
+  if (r.do_not_contact) return { ok: false, why: 'do_not_contact' };
+  return {
+    ok: true,
+    personId: r.person_id,
+    member: r.linkedin_member_id,
+    slug: r.linkedin_slug,
+    accountId: r.account,
+  };
+}
+
+/**
+ * An ask of the student's own that still waits, sent to the friend as the student's LinkedIn message: on the press
+ * that asked, or on Send on LinkedIn beside one that went to Orbit alone. Claimed before it goes, so two presses send
+ * one message; a send LinkedIn refused gives the claim back and says so, and is never tried again on Orbit's own.
+ */
+async function sendAsk(ctx: Ctx, row: AskRow): Promise<{ row: AskRow; notSent?: FriendAskNotSent }> {
+  const db = ctx.db;
+  const me = ctx.userId!;
+  const now = ctx.now();
+  if (row.sent_at) return { row };
+  const reach = await askReach(db, me, row.friend_user_id);
+  if (!reach.ok) return { row, notSent: reach.why };
+  const [mine] = await db.sql<{ id: string }>`
+    update orbit.friend_intro_asks set sent_channel = 'linkedin', sent_at = ${now}::timestamptz
+     where id = ${row.id}::uuid and asker_user_id = ${me}::uuid and status = 'asked' and sent_at is null
+     returning id`;
+  if (!mine) {
+    // another press took it, or the friend answered meanwhile: as it stands now
+    const [as] = await db.query<AskRow>(
+      `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
+      [row.id, me],
+    );
+    return { row: as ?? row };
+  }
+  const [friend, [target]] = await Promise.all([
+    userLite(db, row.friend_user_id),
+    db.sql<{ display_name: string }>`
+      select display_name from orbit.people where id = ${row.target_person_id}::uuid`,
+  ]);
+  const text = askMessage({
+    friendFirst: firstOf(friend),
+    targetName: target?.display_name ?? 'someone you know',
+    note: row.note,
+    link: `${ctx.env.appUrl}/friends`,
+  });
+  const out = await linkedinSend(ctx.services(), {
+    accountId: reach.accountId,
+    attendeeId: reach.member,
+    slug: reach.slug,
+    connected: true,
+    text,
+  });
+  if (!out.ok) {
+    await db.sql`
+      update orbit.friend_intro_asks set sent_channel = null, sent_at = null where id = ${row.id}::uuid`;
+    return { row, notSent: out.ambiguous ? 'linkedin_unconfirmed' : 'linkedin_failed' };
+  }
+  await Promise.all([
+    logAudit(ctx, 'friends.ask.send', 'friend_intro_asks', row.id, { channel: 'linkedin' }),
+    // kept with the friend's own history, so their answer on LinkedIn has a thread to land on. It went out whatever
+    // happens here
+    out.chatId
+      ? db
+          .begin(async (tx) =>
+            recordLinkedinSend(tx, me, await loadSelf(tx, me), {
+              chatExternalId: out.chatId!,
+              messageId: out.providerMessageId,
+              personId: reach.personId,
+              text,
+              at: now.toISOString(),
+            }),
+          )
+          .catch((e) => console.warn('[orbit friends] ask record', e instanceof Error ? e.message : e))
+      : undefined,
+  ]);
+  return { row: { ...row, sent_channel: 'linkedin', sent_at: now } };
+}
+
+/** POST /friends/asks/send: one of the student's own asks that waits in Orbit alone goes to the friend on LinkedIn. */
+async function sendAskRoute(ctx: Ctx, askId: string): Promise<Response> {
+  const [r] = await ctx.db.query<AskRow>(
+    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
+    [askId, ctx.userId!],
+  );
+  if (!r) throw new HttpError(404, 'not_found', 'no such ask');
+  if (r.status !== 'asked') throw new HttpError(409, 'already_answered', 'that ask was answered');
+  const went = await sendAsk(ctx, r);
+  const out: FriendAskResponse = {
+    ask: await askView(ctx.db, went.row),
+    ...(went.notSent ? { notSent: went.notSent } : {}),
+  };
+  return json(200, out);
+}
+
+async function sendAskFlat(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  return sendAskRoute(ctx, uuid(b, 'id'));
 }
 
 async function ask(ctx: Ctx): Promise<Response> {
@@ -1219,13 +1393,15 @@ async function ask(ctx: Ctx): Promise<Response> {
       now,
     ],
   );
+  // the press that asks also sends it to the friend on LinkedIn, when the app said it would
+  const went = b.linkedin === true ? await sendAsk(ctx, row!) : { row: row! };
   const [view] = await Promise.all([
-    askView(db, row!),
+    askView(db, went.row),
     logAudit(ctx, 'friends.ask', 'friend_intro_asks', row!.id, { friendUserId }),
     // a card that suggested this ask, if one is still open, is done
     settleCard(db, me, `friend_ask:${friendUserId}:${targetPersonId}`, 'done', now),
   ]);
-  const out: FriendAskResponse = { ask: view };
+  const out: FriendAskResponse = { ask: view, ...(went.notSent ? { notSent: went.notSent } : {}) };
   return json(200, out);
 }
 
@@ -1333,6 +1509,8 @@ export function friendPatternRoute(path: string): Route | undefined {
       auth: true,
       run: async (ctx) => respond(ctx, respondM[1]!.toLowerCase(), await body(ctx)),
     };
+  const sendM = /^\/friends\/asks\/([0-9a-f-]{36})\/send$/i.exec(path);
+  if (sendM) return { method: 'POST', auth: true, run: (ctx) => sendAskRoute(ctx, sendM[1]!.toLowerCase()) };
   return undefined;
 }
 
@@ -1353,4 +1531,5 @@ export const friendRoutes: Record<string, Route> = {
     run: (ctx) => (ctx.req.method === 'GET' ? listAsks(ctx) : ask(ctx)),
   },
   '/friends/asks/respond': { method: 'POST', auth: true, run: respondFlat },
+  '/friends/asks/send': { method: 'POST', auth: true, run: sendAskFlat },
 };

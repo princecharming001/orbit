@@ -560,6 +560,7 @@ export interface ApiRoutes {
   '/friends/routes': [FriendRoutesRequest, FriendRoutesResponse];
   '/friends/asks': [FriendAskRequest | Record<string, never>, FriendAskResponse | FriendAsksResponse];
   '/friends/asks/respond': [FriendAskRespondByIdRequest, FriendAskRespondResponse];
+  '/friends/asks/send': [{ id: string }, FriendAskResponse];
   // finding friends (plan 37 follow-up)
   '/friends/suggest': [{ onOrbitShown?: number; toInviteShown?: number }, FriendsSuggestResponse];
   '/friends/search': [{ q: string }, FriendsSearchResponse];

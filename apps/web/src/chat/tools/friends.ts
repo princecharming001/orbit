@@ -9,6 +9,8 @@ import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import {
   askFriendForIntro,
+  askNotSentWhy,
+  askSaid,
   closenessPhrase,
   FRIENDS_EMPTY,
   FRIENDS_WHAT_CROSSES,
@@ -396,7 +398,7 @@ export const askFriendForIntroTool = defineTool({
   name: 'ask_friend_for_intro',
   kind: 'risky',
   description:
-    "Call this when the student wants a friend on Orbit to introduce them to someone the friend knows (a person listed through a friend by find_routes or list_friends, or any name the friend shares). Give the friend's name, the person's name and the two or three line note the friend can forward as it is: who the student is, why this person, the ask, an out. The ask goes to the friend, never to the person: Orbit never drafts to the person, never shows their address, and nothing is sent until the friend forwards. Needs the student's approval and an Orbit account.",
+    "Call this when the student wants a friend on Orbit to introduce them to someone the friend knows (a person listed through a friend by find_routes or list_friends, or any name the friend shares). Give the friend's name, the person's name and the two or three line note the friend can forward as it is: who the student is, why this person, the ask, an out. The ask goes to the friend, never to the person: Orbit never drafts to the person, never shows their address, and nothing is sent to the person until the friend forwards. The ask itself goes to the friend as the student's own LinkedIn message when the two are connected there, and waits in Orbit either way; the result says which, so say where it went and never just that it was asked. Needs the student's approval and an Orbit account.",
   input: z.object({
     friendName: z.string().describe('The friend on Orbit who knows the person.'),
     targetName: z.string().describe('The person to be introduced to, as the friend shares them.'),
@@ -418,7 +420,7 @@ export const askFriendForIntroTool = defineTool({
     const tName = target?.hit?.displayName ?? input.targetName;
     const at = target?.hit?.company ? ` at ${target.hit.company}` : '';
     return {
-      text: `Ask ${fName} to introduce you to ${tName}${at}, with your note for ${fName} to forward: "${input.note.trim()}". It goes to ${fName}, never to ${first(tName)}; nothing is sent until ${fName} forwards it.`,
+      text: `Ask ${fName} to introduce you to ${tName}${at}, with your note for ${fName} to forward: "${input.note.trim()}". It goes to ${fName} in Orbit, and as your LinkedIn message if you two are connected there; never to ${first(tName)}, who gets nothing until ${fName} forwards it.`,
       blockedReason:
         blocked ??
         (!friend
@@ -441,7 +443,10 @@ export const askFriendForIntroTool = defineTool({
           ? `${first(friend.name)} shares more than one person like that: ${target.candidates.map((c) => c.displayName).join(', ')}. Say which.`
           : `${first(friend.name)} does not share anyone named ${input.targetName}.`,
       );
-    const r = await askFriendForIntro(ctx.user, friend.userId, target.hit.personId, input.note);
+    // the approval said it goes to the friend on LinkedIn when the two are connected there
+    const r = await askFriendForIntro(ctx.user, friend.userId, target.hit.personId, input.note, {
+      linkedin: true,
+    });
     if (!r.ok) throw new Error(r.message);
     const a = r.value;
     return ok(
@@ -453,11 +458,13 @@ export const askFriendForIntroTool = defineTool({
         target: a.targetName,
         company: a.targetCompany,
         status: a.status,
+        sentToFriend: a.sent ? 'linkedin' : 'orbit_only',
+        ...(r.notSent ? { notOnLinkedIn: askNotSentWhy(r.notSent, first(a.friendName)) } : {}),
         sentToTarget: false,
         note: wrapped(ctx, 'ask', a.note, 600),
         next: `When ${first(a.friendName)} forwards, thank them and report back after the chat.`,
       },
-      `Asked ${first(a.friendName)} to introduce you to ${a.targetName}${a.targetCompany ? ` at ${a.targetCompany}` : ''}. It waits on ${first(a.friendName)}; nothing was sent to ${first(a.targetName)}. It sits under Asks in Friends.`,
+      `${askSaid(a, r.notSent)} It sits under Asks in Friends.`,
       '/friends',
     );
   },

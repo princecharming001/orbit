@@ -137,15 +137,18 @@ export function Tabs<T extends string>({
   onPick,
   aside,
   testId = 'outreach-tab',
+  flush,
 }: {
   items: { id: T; label: ReactNode; done?: boolean }[];
   at: T;
   onPick: (id: T) => void;
   aside?: ReactNode;
   testId?: string;
+  /** on the page itself, not in a card: the first tab starts at the page's edge */
+  flush?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-4 border-b border-line-2 px-4">
+    <div className={cx('flex items-center gap-4 border-b border-line-2', !flush && 'px-4')}>
       <div
         role="tablist"
         className="-mb-px [scrollbar-width:none] flex min-w-0 gap-6 overflow-x-auto text-[13.5px]"

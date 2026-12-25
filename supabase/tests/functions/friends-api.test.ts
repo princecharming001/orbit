@@ -542,6 +542,157 @@ describe('friends over orbit-api', () => {
     void dan;
   });
 
+  it('an ask goes to the friend on LinkedIn too when the two are connected there, once, and says where it went', async () => {
+    const { call, maya, ana, dan, priya } = await twoFriends();
+    await refreshFriendShares(t.db, ana.userId, new Date());
+    type Asked = {
+      ask: { id: string; status: string; sent?: { channel: string; at: string } };
+      notSent?: string;
+    };
+    const note = 'Junior at Stanford on payments infra; 15 minutes on how the team decides what to automate.';
+    // Maya's LinkedIn is not connected to Orbit: the ask stands in Orbit alone, and the answer says why
+    const alone = await call<Asked>('/friends/asks', maya.token, {
+      friendUserId: ana.userId,
+      targetPersonId: priya,
+      note,
+      linkedin: true,
+    });
+    expect(alone.status).toBe(200);
+    expect(alone.body.ask.status).toBe('asked');
+    expect(alone.body.ask.sent).toBeUndefined();
+    expect(alone.body.notSent).toBe('linkedin_not_connected');
+    // connected, but Ana is not among Maya's connections: still Orbit alone, and never a connection request
+    await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+      values (${maya.userId}::uuid, 'linkedin', 'acc-maya-ask', 'active')`;
+    await t.db
+      .sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status, sync_state)
+      values (${ana.userId}::uuid, 'linkedin', 'acc-ana-ask', 'active', ${{ linkedin: { selfMemberId: 'ACoAna' } }}::jsonb)`;
+    const net = fakeNet((c) =>
+      c.url.endsWith('/api/v1/chats') && c.method === 'POST'
+        ? jsonRes(201, { chat_id: 'chat-ana', message_id: 'msg-ask-1' })
+        : undefined,
+    );
+    const live = api(t, net, {
+      env: { unipileKey: 'unipile-placeholder', unipileBase: 'https://unipile.test' },
+    });
+    const stranger = await live<Asked>(`/friends/asks/${alone.body.ask.id}/send`, maya.token, {});
+    expect(stranger.status).toBe(200);
+    expect(stranger.body.notSent).toBe('not_a_connection');
+    expect(net.calls).toHaveLength(0);
+    const shares = await live<{ linkedin?: boolean }>('/friends/shares', maya.token, {
+      friendUserId: ana.userId,
+    });
+    expect(shares.body.linkedin).toBe(false);
+    // Ana is Maya's connection, found by Ana's own LinkedIn: the press that asks sends it
+    const myAna = await addPerson(t, maya.userId, { name: 'Ana Rivera', memberId: 'ACoAna' });
+    await t.db.sql`update orbit.people set linkedin_connected_on = now() where id = ${myAna}::uuid`;
+    expect(
+      (await live<{ linkedin?: boolean }>('/friends/shares', maya.token, { friendUserId: ana.userId })).body
+        .linkedin,
+    ).toBe(true);
+    // a search inside the card does not ask again
+    expect(
+      (
+        await live<{ linkedin?: boolean }>('/friends/shares', maya.token, {
+          friendUserId: ana.userId,
+          q: 'dan',
+        })
+      ).body.linkedin,
+    ).toBeUndefined();
+    const asked = await live<Asked>('/friends/asks', maya.token, {
+      friendUserId: ana.userId,
+      targetPersonId: dan,
+      note,
+      linkedin: true,
+    });
+    expect(asked.status).toBe(200);
+    expect(asked.body.notSent).toBeUndefined();
+    expect(asked.body.ask.sent?.channel).toBe('linkedin');
+    const sent = net.calls.filter((c) => c.url.endsWith('/api/v1/chats'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toMatchObject({ account_id: 'acc-maya-ask', attendees_ids: 'ACoAna' });
+    const text = String((sent[0]!.body as { text: string }).text);
+    expect(text).toMatch(/^Hi Ana, could you introduce me to Dan Lee\?/);
+    expect(text).toContain(note);
+    expect(text).toContain('/friends');
+    expect(text).not.toMatch(/[!—–]/);
+    // Dan's address is Ana's alone: it is not in what Maya sends
+    expect(text).not.toContain('dan@stripe.com');
+    // kept with Ana's history on Maya's side, so her answer has a thread
+    const threads = await t.db.sql<{ external_id: string }>`
+      select external_id from orbit.threads where user_id = ${maya.userId}::uuid and provider = 'linkedin'`;
+    expect(threads.map((x) => x.external_id)).toEqual(['chat-ana']);
+    // a second press sends nothing more
+    const again = await live<Asked>(`/friends/asks/${asked.body.ask.id}/send`, maya.token, {});
+    expect(again.status).toBe(200);
+    expect(again.body.ask.sent?.channel).toBe('linkedin');
+    expect(net.calls.filter((c) => c.url.endsWith('/api/v1/chats'))).toHaveLength(1);
+    // the one that waited in Orbit alone goes on its own press, and both lists say where each went
+    const later = await live<Asked>('/friends/asks/send', maya.token, { id: alone.body.ask.id });
+    expect(later.body.ask.sent?.channel).toBe('linkedin');
+    expect(net.calls.filter((c) => c.url.endsWith('/api/v1/chats'))).toHaveLength(2);
+    const lists = await live<{ asked: { id: string; sent?: { channel: string } }[] }>(
+      '/friends/asks',
+      maya.token,
+      {},
+    );
+    expect(lists.body.asked.map((a) => a.sent?.channel)).toEqual(['linkedin', 'linkedin']);
+    // somebody else's ask is not there to send
+    expect((await live<Err>(`/friends/asks/${asked.body.ask.id}/send`, ana.token, {})).status).toBe(404);
+    // the same person asked for twice still waits on the first
+    const quiet = await live<Asked>('/friends/asks', maya.token, {
+      friendUserId: ana.userId,
+      targetPersonId: (
+        await t.db.sql<{ id: string }>`
+          select id from orbit.people where user_id = ${ana.userId}::uuid and display_name = 'Dan Lee'`
+      )[0]!.id,
+      note,
+    });
+    expect(quiet.status).toBe(409);
+  });
+
+  it('LinkedIn refusing the ask leaves it in Orbit, says so, and a later press can still send it', async () => {
+    const { maya, ana, dan } = await twoFriends();
+    await refreshFriendShares(t.db, ana.userId, new Date());
+    await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+      values (${maya.userId}::uuid, 'linkedin', 'acc-maya-ask2', 'active')`;
+    await t.db
+      .sql`update orbit.people set linkedin_member_id = 'ACoAna2' where user_id = ${ana.userId}::uuid and is_self`;
+    const myAna = await addPerson(t, maya.userId, { name: 'Ana Rivera', memberId: 'ACoAna2' });
+    await t.db.sql`update orbit.people set linkedin_connected_on = now() where id = ${myAna}::uuid`;
+    let refuse: number | false = 422;
+    const net = fakeNet((c) =>
+      c.url.endsWith('/api/v1/chats')
+        ? refuse
+          ? jsonRes(refuse, {})
+          : jsonRes(201, { chat_id: 'chat-ana2', message_id: 'msg-ask-2' })
+        : undefined,
+    );
+    const live = api(t, net, {
+      env: { unipileKey: 'unipile-placeholder', unipileBase: 'https://unipile.test' },
+    });
+    type Asked = { ask: { id: string; status: string; sent?: { channel: string } }; notSent?: string };
+    const asked = await live<Asked>('/friends/asks', maya.token, {
+      friendUserId: ana.userId,
+      targetPersonId: dan,
+      note: 'Fifteen minutes on payments infra.',
+      linkedin: true,
+    });
+    expect(asked.status).toBe(200);
+    expect(asked.body.ask.status).toBe('asked');
+    expect(asked.body.ask.sent).toBeUndefined();
+    expect(asked.body.notSent).toBe('linkedin_failed');
+    // LinkedIn breaking off may have taken it: said as unconfirmed, never as a refusal
+    refuse = 502;
+    const unsure = await live<Asked>(`/friends/asks/${asked.body.ask.id}/send`, maya.token, {});
+    expect(unsure.body.notSent).toBe('linkedin_unconfirmed');
+    expect(unsure.body.ask.sent).toBeUndefined();
+    refuse = false;
+    const again = await live<Asked>(`/friends/asks/${asked.body.ask.id}/send`, maya.token, {});
+    expect(again.body.ask.sent?.channel).toBe('linkedin');
+    expect(again.body.notSent).toBeUndefined();
+  });
+
   it("the ask goes to the friend, the forward is a draft to the friend's contact with the asker in cc, never auto", async () => {
     const { call, maya, ana, dan, friendshipId } = await twoFriends();
     await t.db
@@ -615,9 +766,18 @@ describe('friends over orbit-api', () => {
     expect(row!.person_id).toBe(dan);
     expect(row!.via.cc).toBe(maya.email);
     expect(row!.via.friendAskId).toBe(asked.body.ask.id);
-    // the asker's list says forwarded; Dan's address is nowhere in it
+    // the asker's list says Ana said yes, and that her forward has not gone yet; Dan's address is nowhere in it
     const mine = await call<{ asked: Record<string, unknown>[] }>('/friends/asks', maya.token, {});
     expect(mine.body.asked[0]!.status).toBe('forwarded');
+    expect(mine.body.asked[0]!.forwardSent).toBe(false);
+    expect(fwd.body.ask).toMatchObject({ forwardSent: false });
+    // once the draft is sent, it reads as forwarded
+    await t.db
+      .sql`update orbit.drafts set status = 'sent', sent_at = now() where id = ${fwd.body.draft.id}::uuid`;
+    const after = await call<{ asked: Record<string, unknown>[] }>('/friends/asks', maya.token, {});
+    expect(after.body.asked[0]!.forwardSent).toBe(true);
+    await t.db
+      .sql`update orbit.drafts set status = 'draft', sent_at = null where id = ${fwd.body.draft.id}::uuid`;
     expect(JSON.stringify(mine.body)).not.toContain('dan@stripe.com');
     // answered once: a second answer is refused
     const twice = await call<Err>(`/friends/asks/${asked.body.ask.id}/respond`, ana.token, {

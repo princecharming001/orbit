@@ -14,10 +14,11 @@ import {
   type User,
 } from '@orbit/core';
 import { Check, Plus } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Act, Grow } from '../../chat/ui/cards/outreach/parts';
 import { companiesWritten, companyNamed } from '../../data/companies';
 import { type BountyMove, moveBounty, readBounties } from '../../engine/community';
-import { Avatar, Button, cx, Input, relDate, Skeleton, Textarea, useToast } from '../../ui';
+import { Avatar, Button, cx, relDate, Skeleton, useToast } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
 import { useFitHeight } from '../useFitHeight';
 import { CompanyField } from './CompanyField';
@@ -94,19 +95,22 @@ export function BountiesTab({ user, group }: { user: User; group: SchoolGroup })
             Put a price on how much an intro matters. Play money only.
           </p>
         </div>
-        <Button
-          size="sm"
-          variant={composing ? 'subtle' : 'secondary'}
-          className={cx('shrink-0', TAP)}
-          onClick={() => setComposing((c) => !c)}
-          data-testid="bounty-new"
-        >
-          <Plus size={14} aria-hidden /> Ask for an intro
-        </Button>
+        {!composing && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className={cx('shrink-0', TAP)}
+            onClick={() => setComposing(true)}
+            data-testid="bounty-new"
+          >
+            <Plus size={14} aria-hidden /> Ask for an intro
+          </Button>
+        )}
       </div>
       {composing && (
         <NewBounty
           user={user}
+          onClose={() => setComposing(false)}
           onSubmit={async (v) => {
             const r = await moveBounty(user, group.slug, { move: 'new', ...v });
             if (!r.ok) return r.message;
@@ -147,11 +151,16 @@ export function BountiesTab({ user, group }: { user: User; group: SchoolGroup })
   );
 }
 
+/** What a row of the form is for, in one column. */
+const ROW_LABEL = 'w-[68px] shrink-0 text-[13px] text-ink-3';
+
 function NewBounty({
   user,
   onSubmit,
+  onClose,
 }: {
   user: User;
+  onClose: () => void;
   onSubmit: (v: {
     ask: string;
     company?: string;
@@ -178,6 +187,9 @@ function NewBounty({
       clearTimeout(t);
     };
   }, [ask]);
+  // opened to be written in
+  const first = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => first.current?.focus({ preventScroll: true }), []);
   const worth = useId();
   const [reward, setReward] = useState(20);
   const filled = ((reward - BOUNTY_MIN) / (BOUNTY_MAX - BOUNTY_MIN)) * 100;
@@ -194,18 +206,52 @@ function NewBounty({
     setBusy(false);
     setProblem(p);
   };
+  const known = !!picked && picked === company;
+  const ready = !busy && !!ask.trim();
   return (
-    <div className="mb-3 space-y-2.5 rounded-[10px] border border-line-2 p-3" data-testid="bounty-composer">
-      <Textarea
-        value={ask}
-        onChange={(e) => setAsk(e.target.value)}
-        placeholder="Who do you want to meet? Like: someone on the Stripe payments team"
-        aria-label="The intro you want"
-        rows={2}
-        maxLength={200}
-        data-testid="bounty-ask"
-      />
-      <div>
+    <div
+      className="fade-up mb-3 rounded-[14px] border border-line bg-canvas"
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) {
+          e.preventDefault();
+          void go();
+        }
+      }}
+      data-testid="bounty-composer"
+    >
+      {/* laid out as the bounty it becomes: who it is about, the ask, and the bio under it */}
+      <div className="flex items-start gap-3 p-4">
+        {known ? (
+          <CompanyLogo name={company} size={40} className="pop-in shrink-0" />
+        ) : (
+          <Avatar name={user.fullName || 'You'} src={user.avatarUrl} id={user.id} size={40} />
+        )}
+        <div className="min-w-0 flex-1">
+          <Grow
+            inputRef={first}
+            value={ask}
+            onChange={(e) => setAsk(e.target.value)}
+            placeholder="Who do you want to meet?"
+            aria-label="The intro you want"
+            maxLength={200}
+            className="text-[15px] font-semibold leading-snug placeholder:font-medium pointer-coarse:text-[16px]"
+            data-testid="bounty-ask"
+          />
+          <Grow
+            value={bio}
+            onChange={(e) => setBio(e.target.value)}
+            placeholder="Who you are and why you want this intro"
+            aria-label="Your bio, optional"
+            maxLength={BOUNTY_BIO_MAX}
+            className="mt-1.5 text-[13.5px] leading-relaxed text-ink-2 pointer-coarse:text-[16px]"
+            data-testid="bounty-bio-new"
+          />
+        </div>
+      </div>
+      <div className="mx-4 flex items-center gap-x-4 border-t border-line-2">
+        <span className={ROW_LABEL} aria-hidden>
+          Company
+        </span>
         <CompanyField
           user={user}
           value={company}
@@ -214,11 +260,13 @@ function NewBounty({
             setCompany(v);
             setPicked(p);
           }}
+          bare
+          className="min-w-0 flex-1"
           testId="bounty-company"
         />
         {!company.trim() && offers.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5" data-testid="bounty-company-offers">
-            {offers.map((name) => (
+          <span className="flex min-w-0 shrink-0 items-center gap-4" data-testid="bounty-company-offers">
+            {offers.slice(0, 2).map((name) => (
               <button
                 key={name}
                 type="button"
@@ -228,36 +276,22 @@ function NewBounty({
                 }}
                 aria-label={`Company: ${name}`}
                 className={cx(
-                  'pop-in inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-line bg-canvas pl-1.5 pr-3 text-[13px] font-medium transition-colors hover:border-ink-3 hover:bg-canvas-2',
+                  'pop-in inline-flex max-w-[120px] items-center gap-1.5 rounded-[4px] text-[13px] font-medium text-accent outline-none hover:text-accent-2 focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-2',
                   TAP,
                 )}
                 data-testid="bounty-company-offer"
               >
-                <CompanyLogo name={name} size={20} decorative />
+                <CompanyLogo name={name} size={18} decorative />
                 <span className="min-w-0 truncate">{name}</span>
               </button>
             ))}
-          </div>
+          </span>
         )}
       </div>
-      <Textarea
-        value={bio}
-        onChange={(e) => setBio(e.target.value)}
-        placeholder={`${BIO_HINT} (optional)`}
-        aria-label="Your bio, optional"
-        rows={2}
-        maxLength={BOUNTY_BIO_MAX}
-        data-testid="bounty-bio-new"
-      />
-      <div>
-        <div className="flex items-baseline justify-between gap-3">
-          <label htmlFor={worth} className="text-[12.5px] text-ink-3">
-            How much it matters · play money
-          </label>
-          <span className="text-[17px] font-semibold tabular" data-testid="bounty-worth">
-            ${reward}
-          </span>
-        </div>
+      <div className="mx-4 flex h-12 items-center gap-4 border-t border-line-2">
+        <label htmlFor={worth} className={ROW_LABEL}>
+          Worth
+        </label>
         <input
           id={worth}
           type="range"
@@ -267,11 +301,11 @@ function NewBounty({
           onChange={(e) => setReward(Number(e.target.value))}
           aria-valuetext={`$${reward}`}
           className={cx(
-            'my-2.5 block h-1.5 w-full cursor-pointer appearance-none rounded-full',
-            'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-accent/20',
-            '[&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-white [&::-webkit-slider-thumb]:bg-accent [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_var(--color-accent)]',
-            '[&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-white [&::-moz-range-thumb]:bg-accent',
-            'pointer-coarse:[&::-webkit-slider-thumb]:h-7 pointer-coarse:[&::-webkit-slider-thumb]:w-7',
+            'block h-[3px] min-w-0 flex-1 cursor-pointer appearance-none rounded-full outline-none',
+            '[&::-webkit-slider-thumb]:h-4 [&::-webkit-slider-thumb]:w-4 [&::-webkit-slider-thumb]:cursor-grab [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-accent [&::-webkit-slider-thumb]:shadow-[0_0_0_3px_var(--color-canvas)] [&:active::-webkit-slider-thumb]:cursor-grabbing',
+            '[&:focus-visible::-webkit-slider-thumb]:ring-[4px] [&:focus-visible::-webkit-slider-thumb]:ring-accent/20',
+            '[&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:border-0 [&::-moz-range-thumb]:bg-accent',
+            'pointer-coarse:[&::-webkit-slider-thumb]:h-6 pointer-coarse:[&::-webkit-slider-thumb]:w-6',
           )}
           // the filled part of the track, up to the handle
           style={{
@@ -279,22 +313,33 @@ function NewBounty({
           }}
           data-testid="bounty-slider"
         />
-        <div className="flex justify-between text-[11.5px] tabular text-ink-3" aria-hidden>
-          <span>${BOUNTY_MIN}</span>
-          <span>${BOUNTY_MAX}</span>
-        </div>
+        <span
+          className="w-9 shrink-0 text-right text-[15px] font-semibold tabular"
+          data-testid="bounty-worth"
+        >
+          ${reward}
+        </span>
       </div>
-      {problem && <Problem text={problem} />}
-      <div className="flex justify-end">
+      <div className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-2 px-4 py-3">
+        <span
+          className="min-w-0 flex-1 basis-[120px] text-[13px] text-warn"
+          role="status"
+          data-testid="bounty-problem"
+        >
+          {problem}
+        </span>
+        <Act quiet onClick={onClose} testId="bounty-new-cancel">
+          Cancel
+        </Act>
         <Button
           size="sm"
           variant="primary"
           className={TAP}
-          disabled={busy || !ask.trim()}
+          disabled={!ready}
           onClick={() => void go()}
           data-testid="bounty-post"
         >
-          Post ${reward} bounty
+          Post bounty
         </Button>
       </div>
     </div>
@@ -535,17 +580,18 @@ function BountyRow({
         </div>
       )}
       {offering && (
-        <div className="mt-3 space-y-2 border-t border-line-2 pt-3" data-testid="bounty-offer-box">
-          <Input
+        <div className="mt-3 border-t border-line-2 pt-3.5" data-testid="bounty-offer-box">
+          <Grow
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="How you can help, like: my roommate leads a team there"
             aria-label="How you can help"
             maxLength={200}
+            className="text-[13.5px] leading-relaxed pointer-coarse:text-[16px]"
             data-testid="bounty-offer-note"
           />
-          <div className="flex items-center justify-between gap-3">
-            <span className="text-[12px] text-ink-3">
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <span className="text-[12.5px] text-ink-3">
               If they choose you, forward the intro the normal way.
             </span>
             <Button

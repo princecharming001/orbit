@@ -1,7 +1,9 @@
 /**
  * Ask a friend for an intro (plan 29 §A1, §A4), in two steps drawn like the outreach card in the chat: who, then the
- * note the friend can forward as it is. It goes to the friend, never to the person; nothing is sent until the friend
- * forwards.
+ * note the friend can forward as it is. It goes to the friend, never to the person; nothing is sent to the person
+ * until the friend forwards. The ask itself goes to the friend on LinkedIn when the two are connected there, as the
+ * student's own message, and the card says so before the press: the button names LinkedIn, or the foot says why it
+ * waits in Orbit alone.
  *
  * Before a word is typed the first step lists who the friend is closest to: the people they can really introduce.
  * Typing searches everyone the friend shares, on the server (a name, a company or a title), so someone past the first
@@ -12,13 +14,13 @@
  * stands. What they typed is kept for each person: going back to pick someone else never loses it, and never leaves
  * one person's name in another's note.
  */
-import type { Friend, FriendShare, User } from '@orbit/core';
+import type { Friend, FriendAskNotSent, FriendShare, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronRight, Search, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Act, Grow } from '../../chat/ui/cards/outreach/parts';
 import { db } from '../../db/schema';
-import { closenessPhrase, friendShares } from '../../engine/friends';
+import { askNotSentWhy, closenessPhrase, friendShares } from '../../engine/friends';
 import { checkIntroNote, introNoteBase, noteForAsk } from '../../engine/introNote';
 import { Avatar, Button, cx, LinkedInMark, relDate, Skeleton, SkeletonText } from '../../ui';
 import { Bars } from '../../ui/table';
@@ -73,7 +75,8 @@ export function AskIntroBox({
   friend: Pick<Friend, 'userId' | 'name'>;
   /** the friend's shared person to start with (from a "Ask Ana" button on a route) */
   initialTarget?: string;
-  onSend: (target: FriendShare, note: string) => Promise<boolean>;
+  /** `linkedin`: the card said the ask goes to the friend on LinkedIn too */
+  onSend: (target: FriendShare, note: string, linkedin: boolean) => Promise<boolean>;
   onClose: () => void;
   busy?: boolean;
   /** inside a panel that has its own edge, title and close button: the card draws none */
@@ -81,6 +84,8 @@ export function AskIntroBox({
 }) {
   const first = firstOf(friend.name);
   const [closest, setClosest] = useState<Loaded<FriendShare[]>>({ state: 'loading' });
+  // where an ask of this friend goes, once the server has said: their LinkedIn too, or Orbit alone and why
+  const [goes, setGoes] = useState<{ linkedin: boolean; why?: FriendAskNotSent }>();
   // what the words in the box found, and for which words: the rows before stay, faded, while the next are fetched
   const [found, setFound] = useState<{ q: string; shares: FriendShare[]; failed?: boolean }>();
   const [query, setQuery] = useState('');
@@ -117,10 +122,15 @@ export function AskIntroBox({
     let live = true;
     setClosest({ state: 'loading' });
     void friendShares(user, friend.userId).then((r) => {
-      if (live)
-        setClosest(
-          r.ok ? { state: 'ready', value: r.value.shares.slice(0, ASK_MATCHES) } : { state: 'failed' },
-        );
+      if (!live) return;
+      setClosest(
+        r.ok ? { state: 'ready', value: r.value.shares.slice(0, ASK_MATCHES) } : { state: 'failed' },
+      );
+      setGoes(
+        r.ok && typeof r.value.linkedin === 'boolean'
+          ? { linkedin: r.value.linkedin, ...(r.value.notOnLinkedin ? { why: r.value.notOnLinkedin } : {}) }
+          : undefined,
+      );
     });
     return () => {
       live = false;
@@ -227,7 +237,7 @@ export function AskIntroBox({
     if (!picked || !note.trim() || sending) return;
     setSending(true);
     try {
-      if (await onSend(picked, note.trim())) onClose();
+      if (await onSend(picked, note.trim(), goes?.linkedin === true)) onClose();
     } finally {
       setSending(false);
     }
@@ -431,7 +441,7 @@ export function AskIntroBox({
                             className="shrink-0 text-[12.5px] text-ink-3"
                             data-testid="friend-ask-match-asked"
                           >
-                            Asked {askedAgo(open.createdAt)}
+                            {open.sent ? 'Sent on LinkedIn' : 'In Orbit only'}, {askedAgo(open.createdAt)}
                           </span>
                         ) : (
                           <Bars
@@ -549,8 +559,16 @@ export function AskIntroBox({
               data-testid="friend-ask-foot"
             >
               {asked
-                ? `Asked ${askedAgo(asked.createdAt)}. Waiting on ${first}.`
-                : (problem ?? (picked && `${first} can forward this to ${them}.`))}
+                ? asked.sent
+                  ? `Sent on LinkedIn ${askedAgo(asked.sent.at)}. Waiting on ${first}.`
+                  : `In Orbit only, asked ${askedAgo(asked.createdAt)}. Waiting on ${first}.`
+                : (problem ??
+                  (picked &&
+                    (goes?.linkedin
+                      ? `Goes to ${first} on LinkedIn and in Orbit. ${first} can forward it to ${them}.`
+                      : goes
+                        ? `Goes to ${first} in Orbit only: ${askNotSentWhy(goes.why ?? 'not_a_connection', first)}.`
+                        : `${first} can forward this to ${them}.`)))}
             </span>
             {!asked && (
               <Button
@@ -562,6 +580,7 @@ export function AskIntroBox({
                 data-testid="friend-ask-send"
               >
                 Ask {first}
+                {goes?.linkedin ? ' on LinkedIn' : ''}
               </Button>
             )}
           </div>
