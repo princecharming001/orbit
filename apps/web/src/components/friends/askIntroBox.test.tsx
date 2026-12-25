@@ -15,7 +15,7 @@ import { flushQueue } from '../../engine/serverSync';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import { ANA_USER_ID, type FakeOrbitApi, withFriend } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox, shareTagline } from './AskIntroBox';
+import { ASK_MATCHES, ASK_SEARCH_WAIT_MS, AskIntroBox, sayableTitle, shareTagline } from './AskIntroBox';
 import { FriendRow, friendLine, shareModeChoices } from './FriendRow';
 import { FriendSharePreview, previewPlaceholder, previewSummary } from './SharePreview';
 
@@ -62,6 +62,18 @@ async function type(value: string) {
   });
 }
 
+async function write(value: string) {
+  const note = q('friend-ask-note') as HTMLTextAreaElement;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, value);
+    note.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+const press = (el: HTMLElement, key: string) =>
+  act(async () => {
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+
 const ana = (): Pick<Friend, 'userId' | 'name'> => ({ userId: ANA_USER_ID, name: 'Ana Okafor' });
 
 async function show(props: {
@@ -107,7 +119,9 @@ describe('the ask box', () => {
     const want = ordered().slice(0, ASK_MATCHES);
     for (const [i, s] of want.entries()) expect(rows[i]!.textContent).toContain(s.displayName);
     // each says how well Ana knows them, the closest at the top, and among them the one at a target company first
-    expect(rows[0]!.textContent).toMatch(/close$/);
+    expect(rows[0]!.querySelector('[data-testid="friend-ask-closeness"]')?.getAttribute('aria-label')).toBe(
+      'Ana is close to Dan',
+    );
     expect(rows[0]!.textContent).toContain('Dan Lee');
     expect(rows[0]!.textContent).toContain('Stripe');
     // every row is a face, a name and a one line tagline
@@ -133,12 +147,16 @@ describe('the ask box', () => {
     await show({});
     await until(() => !!q('friend-ask-matches'));
     await type(late.displayName);
-    await until(() => !!q('friend-ask-picked'), 80);
+    const only = () => [...document.body.querySelectorAll('[data-testid="friend-ask-match"]')];
+    await until(() => only().length === 1 && only()[0]!.textContent!.includes(late.displayName), 80);
+    // Enter takes the one at the top, and the card goes on to their note
+    await press(q('friend-ask-target')!, 'Enter');
     expect(q('friend-ask-picked')!.textContent).toContain(late.displayName);
     // the search went to the server with the words, not to a page held in the browser
     const searches = api.calls.filter((c) => c.route === '/friends/shares' && (c.body as { q?: string }).q);
     expect(searches.at(-1)!.body).toMatchObject({ friendUserId: ANA_USER_ID, q: late.displayName });
-    // a name nobody has says so
+    // back to who it is for, and a name nobody has says so
+    await act(async () => q('friend-ask-change')!.click());
     await type('zzzz nobody');
     await until(() => !!q('friend-ask-none'), 80);
     expect(q('friend-ask-none')!.textContent).toBe('Ana does not share anyone by that name.');
@@ -167,18 +185,97 @@ describe('the ask box', () => {
     await until(() => !!q('friend-ask-picked'));
     expect(q('friend-ask-picked')!.textContent).toContain(late.displayName);
     // and says how well Ana knows them, as a sentence ("Ana close to them" was what it said of her closest people)
-    expect(q('friend-ask-picked')!.textContent).toMatch(/\. Ana (is close to \S+|knows \S+( well)?)\.$/);
-    expect((q('friend-ask-target') as HTMLInputElement).value).toBe(late.displayName);
-    const note = q('friend-ask-note') as HTMLTextAreaElement;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
-        note,
-        'Could you introduce us?',
-      );
-      note.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    expect(q('friend-ask-through')!.textContent).toMatch(/^Ana (is close to \S+|knows \S+( well)?)$/);
+    expect(q('friend-ask-box')!.dataset.step).toBe('note');
+    await until(() => !!q('friend-ask-note'));
+    await write('Could you introduce us?');
     await act(async () => q('friend-ask-send')!.click());
     expect(sent).toEqual([{ id: late.personId, note: 'Could you introduce us?' }]);
+  });
+
+  const rows = () => [
+    ...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="friend-ask-match"]'),
+  ];
+  const noteText = () => (q('friend-ask-note') as HTMLTextAreaElement).value;
+
+  it('the note is already written, and what the student types is kept for each person', async () => {
+    await show({});
+    await until(() => rows().length === ASK_MATCHES);
+    await act(async () => rows()[0]!.click());
+    await until(() => !!q('friend-ask-note'));
+    const orbits = noteText();
+    expect(orbits).toMatch(/^Hi Dan, .* would love 15 minutes to hear about your path to staff engineer/);
+    expect(q('friend-ask-restore')).toBeNull();
+    await write('Hi Dan, Maya here.');
+    // someone else gets a note of their own, never one that greets Dan
+    await act(async () => q('friend-ask-change')!.click());
+    await until(() => rows().length === ASK_MATCHES);
+    await act(async () => rows()[1]!.click());
+    await until(() => !!q('friend-ask-note'));
+    expect(noteText()).not.toMatch(/Dan/);
+    // and Dan's words are there on the way back, with Orbit's one press away
+    await act(async () => q('friend-ask-step-person')!.click());
+    await until(() => rows().length === ASK_MATCHES);
+    await act(async () => rows()[0]!.click());
+    expect(noteText()).toBe('Hi Dan, Maya here.');
+    await act(async () => q('friend-ask-restore')!.click());
+    expect(noteText()).toBe(orbits);
+  });
+
+  it('says what is wrong with a note once the typing stops, and an empty one cannot go', async () => {
+    await show({});
+    await until(() => rows().length === ASK_MATCHES);
+    await act(async () => rows()[0]!.click());
+    await until(() => !!q('friend-ask-note'));
+    expect(q('friend-ask-foot')!.textContent).toBe('Ana can forward this to Dan.');
+    await write('I am looking for a job, says Maya');
+    expect(q('friend-ask-foot')!.textContent).toBe('Ana can forward this to Dan.');
+    await settle(1000);
+    expect(q('friend-ask-foot')!.textContent).toMatch(/third person/);
+    expect((q('friend-ask-send') as HTMLButtonElement).disabled).toBe(false);
+    await write('  ');
+    expect((q('friend-ask-send') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('someone already asked for cannot be asked for again: the list says so, and their note is shown', async () => {
+    const dan = ordered()[0]!;
+    await db.friendAsks.put({
+      id: 'ask_dan',
+      ownerId: user.id,
+      pulledAt: new Date().toISOString(),
+      friendshipId: 'fr_ana',
+      askerUserId: user.id,
+      askerName: 'Maya',
+      friendUserId: ANA_USER_ID,
+      friendName: 'Ana Okafor',
+      targetPersonId: dan.personId,
+      targetName: dan.displayName,
+      targetCompany: dan.company,
+      askerPersonId: null,
+      note: 'The note that went',
+      status: 'asked',
+      createdAt: new Date().toISOString(),
+      answeredAt: null,
+      forwardedDraftId: null,
+    });
+    await show({});
+    await until(() => !!q('friend-ask-match-asked'));
+    expect(rows()[0]!.disabled).toBe(true);
+    expect(rows()[1]!.disabled).toBe(false);
+    act(() => root.unmount());
+    root = createRoot(host);
+    await show({ initialTarget: dan.personId });
+    await until(() => !!q('friend-ask-sent-note'));
+    expect(q('friend-ask-sent-note')!.textContent).toBe('The note that went');
+    expect(q('friend-ask-foot')!.textContent).toBe('Asked just now. Waiting on Ana.');
+    expect(q('friend-ask-send')).toBeNull();
+  });
+
+  it('says back only a title someone would say', () => {
+    expect(sayableTitle('Staff Engineer, Payments')).toBe('Staff Engineer, Payments');
+    expect(sayableTitle('Cell & Gene Therapy: Supply Chain Management')).toBeUndefined();
+    expect(sayableTitle('Founder | Investor | Speaker')).toBeUndefined();
+    expect(sayableTitle(null)).toBeUndefined();
   });
 });
 

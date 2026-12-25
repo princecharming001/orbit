@@ -42,8 +42,8 @@ test.describe('Stay where you are', () => {
     const sheet = page.getByTestId('friend-ask-sheet');
     await expect(sheet).toBeVisible();
     // on screen, with the person already filled in, and the Map still underneath
-    await expect(sheet.getByTestId('friend-ask-target')).toBeInViewport();
     await expect(sheet.getByTestId('friend-ask-picked')).toContainText('Dan Lee');
+    await expect(sheet.getByTestId('friend-ask-send')).toBeInViewport();
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
     // it opens ready to send: the note is already written, and the student can change it
     await expect(sheet.getByTestId('friend-ask-note')).toHaveValue(

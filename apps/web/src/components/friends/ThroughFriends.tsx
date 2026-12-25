@@ -15,7 +15,6 @@ import {
   throughFriendsLine,
 } from '../../engine/friends';
 import { tieScoreOf } from '../../engine/graph';
-import { introNoteBase, noteForAsk } from '../../engine/introNote';
 import { useViewState } from '../../state/viewState';
 import { Avatar, Button, cx, Drawer, useToast } from '../../ui';
 import { ScoreRing } from '../map/StrengthRing';
@@ -112,27 +111,9 @@ export function ThroughFriends({
   const [all, setAll] = useState(false);
   // the ask is written here, over the map or the company page: the student never leaves the route they found
   const [asking, setAsking] = useState<FriendRoute>();
-  // the note opens already written (the student's lines and one for this person), so the ask is ready to send
-  const [note, setNote] = useState<{ pathId: string; text: string }>();
   // who was asked in this visit, by friend and person, so the row says so
   const [asked, setAsked] = useViewState<string[]>(`friends:asked:${user?.id ?? ''}`, []);
   const askKey = (r: FriendRoute) => `${r.friend.userId}:${r.target.nodeId}`;
-  const startAsk = (r: FriendRoute) => {
-    setAsking(r);
-    if (!user) return;
-    void introNoteBase(user)
-      .then((b) =>
-        setNote({
-          pathId: r.pathId,
-          text: noteForAsk(b.text, user, {
-            firstName: r.target.first,
-            title: target.person?.currentTitle,
-            org: target.company ?? target.person?.currentOrganizationRaw,
-          }),
-        }),
-      )
-      .catch(() => undefined);
-  };
   if (!routes?.length) return null;
   // one row per person reached, the best friend route for each
   const seen = new Set<string>();
@@ -179,7 +160,7 @@ export function ThroughFriends({
               size="sm"
               variant="secondary"
               className={cx('shrink-0', TAP)}
-              onClick={() => startAsk(r)}
+              onClick={() => setAsking(r)}
               data-testid="reach-friend-ask"
             >
               {asked.includes(askKey(r)) ? `Asked ${r.friend.first}` : `Ask ${r.friend.first}`}
@@ -201,8 +182,9 @@ export function ThroughFriends({
         <Drawer
           open
           onClose={() => setAsking(undefined)}
-          title={asking.friend.group ? 'Intro through a classmate' : 'Intro through a friend'}
+          title={`Ask ${asking.friend.first} for an intro`}
           testId="friend-ask-panel"
+          flush
         >
           <div data-testid="friend-ask-sheet">
             <AskIntroBox
@@ -210,7 +192,7 @@ export function ThroughFriends({
               user={user}
               friend={asking.friend}
               initialTarget={asking.target.sharedPersonId}
-              initialNote={note?.pathId === asking.pathId ? note.text : undefined}
+              inPanel
               onClose={() => setAsking(undefined)}
               // the ask reads as sent the moment it is pressed (the panel closes, the row says Asked); the call goes
               // on behind, and a refusal is told when it comes, with the row back to Ask

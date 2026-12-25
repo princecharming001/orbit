@@ -16,7 +16,8 @@ import { CLOSENESS_WORDS, friendShares } from '../../engine/friends';
 import { Avatar, Button, Chip, cx, Input, LinkedInMark, SkeletonRows } from '../../ui';
 import { SegmentedControl } from '../../ui/SegmentedControl';
 import { Bars } from '../../ui/table';
-import { AskIntroBox, shareTagline } from './AskIntroBox';
+import { shareTagline } from './AskIntroBox';
+import { AskNote } from './AskNote';
 import { NameLink } from './Discover';
 
 const TAP = 'pointer-coarse:min-h-11';
@@ -269,13 +270,7 @@ export function FriendNetwork({
                   )}
                 </div>
                 {open && (
-                  <AskIntroBox
-                    user={user}
-                    friend={friend}
-                    target={s}
-                    onSend={send}
-                    onClose={() => setAsking(undefined)}
-                  />
+                  <AskNote friend={friend} target={s} onSend={send} onClose={() => setAsking(undefined)} />
                 )}
               </li>
             );

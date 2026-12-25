@@ -19,7 +19,7 @@ import type {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { SearchX, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AskIntroBox } from '../components/friends/AskIntroBox';
 import { MyAskRow, ReceivedAskRow } from '../components/friends/AskRow';
@@ -315,12 +315,12 @@ export function FriendsPage() {
       },
       { replace: true },
     );
-    // the box sits in the friend's row, further down the page: bring it into view, ready to type in
+    // the box sits in the friend's row, further down the page: bring it into view
     if (f)
       window.setTimeout(() => {
-        const box = document.querySelector<HTMLElement>('[data-testid="friend-ask-target"]');
-        box?.scrollIntoView({ block: 'center' });
-        box?.focus({ preventScroll: true });
+        document
+          .querySelector<HTMLElement>('[data-testid="friend-ask-box"]')
+          ?.scrollIntoView({ block: 'center' });
       }, 60);
   }, [params, friends]);
 
@@ -816,29 +816,34 @@ export function FriendsPage() {
           </TileSection>
           {friends.length > 0 && (
             <Section title="Your friends" testId="friends-section-friends" id="friends-manage">
-              <ul className="divide-y divide-line-2 border-y border-line-2">
+              <ul className="divide-y divide-line-2 border-y border-line-2 [&>li:has(+li[data-ask])]:border-b-0">
                 {friends.map((f) => (
-                  <FriendRow
-                    key={f.friendshipId}
-                    friend={f}
-                    onSearch={setNetworkOf}
-                    onAsk={(friend) => setAsking({ friend })}
-                    onShareMode={(friend, m) => share(friend, m, friend.myCompanyDomains)}
-                    onPreview={setSeeing}
-                    onEnd={end}
-                  />
+                  <Fragment key={f.friendshipId}>
+                    <FriendRow
+                      friend={f}
+                      onSearch={setNetworkOf}
+                      onAsk={(friend) => setAsking({ friend })}
+                      onShareMode={(friend, m) => share(friend, m, friend.myCompanyDomains)}
+                      onPreview={setSeeing}
+                      onEnd={end}
+                    />
+                    {/* the ask opens under the friend it goes to, however long the list */}
+                    {asking?.friend.userId === f.userId && (
+                      <li className="pb-4" data-ask>
+                        <AskIntroBox
+                          key={asking.target}
+                          user={user}
+                          friend={f}
+                          initialTarget={asking.target}
+                          onSend={(t, n) => sendAsk(f, t, n)}
+                          onClose={() => setAsking(undefined)}
+                          busy={!!working.busy}
+                        />
+                      </li>
+                    )}
+                  </Fragment>
                 ))}
               </ul>
-              {asking && (
-                <AskIntroBox
-                  user={user}
-                  friend={asking.friend}
-                  initialTarget={asking.target}
-                  onSend={(t, n) => sendAsk(asking.friend, t, n)}
-                  onClose={() => setAsking(undefined)}
-                  busy={!!working.busy}
-                />
-              )}
             </Section>
           )}
           {(received.length > 0 || mine.length > 0) && (
