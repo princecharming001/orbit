@@ -7,6 +7,7 @@ import { resetOnlineForTests } from '../state/useOnline';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { markContact } from './contact';
+import { starDrafts } from './draftPicks';
 import {
   autoRetryStuck,
   describeChange,
@@ -614,6 +615,32 @@ describe('push', () => {
     await db.resumes.delete(resumeId);
     await pushOutbox();
     expect(api.state.pushed.at(-1)).toEqual({ table: 'uploads', op: 'delete', id: serverIdOf(resumeId) });
+  });
+
+  it('a star goes up when it is set or taken off here, and comes down from another device', async () => {
+    const D = 'd0000000-0000-4000-8000-000000000002';
+    const row = {
+      id: D,
+      userId: user.id,
+      personId: P1,
+      channel: 'gmail',
+      kind: 'reply',
+      body: 'Hi',
+      status: 'draft',
+      createdAt: at,
+    };
+    await writeFromServer('drafts', [row], user.id);
+    await starDrafts([D], true, new Date(at));
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)?.row).toMatchObject({ body: 'Hi', starredAt: at });
+    await starDrafts([D], false);
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)?.row).toMatchObject({ starredAt: null });
+    // starred on the phone, then taken off there
+    await writeFromServer('drafts', [{ ...row, starredAt: at }], user.id);
+    expect((await db.outbound.get(D))?.starredAt).toBe(at);
+    await writeFromServer('drafts', [{ ...row, starredAt: null }], user.id);
+    expect((await db.outbound.get(D))?.starredAt).toBeUndefined();
   });
 
   it('pushes a draft body edit and a discard, never a local-only draft', async () => {

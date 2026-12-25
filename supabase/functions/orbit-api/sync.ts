@@ -1164,6 +1164,8 @@ const DraftPatchS = z.object({
   // plan 43 §6: a draft moved to Messages ("Open in Messages"), or back to where it was. A Messages draft is a
   // handoff the student completes: the server keeps it and never sends it (sending/send.ts)
   channel: z.enum(['gmail', 'linkedin', 'instagram', 'x', 'imessage']).optional(),
+  // the student's star on a draft; null takes it off
+  starredAt: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
 /**
@@ -1176,11 +1178,13 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
     subject: row.subject,
     body: row.body,
     channel: row.channel,
+    starredAt: row.starredAt,
   });
   if (!p.success) throw new ChangeError('invalid', p.error.issues[0]?.message ?? 'invalid draft change');
-  const { status, subject, body, channel } = p.data;
+  const { status, subject, body, channel, starredAt } = p.data;
   const hasSubject = 'subject' in row;
-  if (!status && !hasSubject && body === undefined && !channel)
+  const hasStar = starredAt !== undefined;
+  if (!status && !hasSubject && body === undefined && !channel && !hasStar)
     throw new ChangeError('invalid', 'nothing to change');
   // dismissing a draft: allowed from a draft and from one whose send failed, never from one on its way or sent
   const dismissing = status === 'discarded' || status === 'cancelled';
@@ -1189,6 +1193,7 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       subject = case when ${hasSubject}::boolean then ${subject ?? null}::text else t.subject end,
       body = coalesce(${body ?? null}::text, t.body),
       channel = coalesce(${channel ?? null}::text, t.channel),
+      starred_at = case when ${hasStar}::boolean then ${starredAt ?? null}::timestamptz else t.starred_at end,
       status = coalesce(${status ?? null}::text, t.status),
       cancel_reason = case when ${status ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
      where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
@@ -1203,7 +1208,7 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       return shape('drafts', cur.row);
     throw new ChangeError('conflict', `the draft is already ${cur.status}`);
   }
-  const changed = ['status', 'subject', 'body', 'channel'].filter((k) => k in row);
+  const changed = ['status', 'subject', 'body', 'channel', 'starredAt'].filter((k) => k in row);
   await audit(db, userId, 'sync.update', 'drafts', id, changed);
   // an edit to Orbit's words is the student's voice (plan 29 §B2.4): one draft_edits row per draft
   if (body !== undefined)

@@ -1747,7 +1747,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       .click();
     // the Sent tab shows once something is in it
     await page.getByRole('tab', { name: /^sent/i }).click();
-    await expect(page.getByText(/thank-you/i).first()).toBeVisible();
+    // opened, the message says what it was
+    await page.getByTestId('sent-toggle').first().click();
+    await expect(page.getByTestId('sent-message').getByText(/^thank-you/i)).toBeVisible();
   });
 
   test('confirming a time and pressing "I sent it" books the chat under Coming up', async ({ page }) => {

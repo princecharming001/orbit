@@ -15,19 +15,11 @@ import { Link } from 'react-router-dom';
 import { db } from '../../../db/schema';
 import { createBatch, type PlannedSend, planForBatch, scheduleBatch } from '../../../engine/batch';
 import { clockTime, planDays, studentDay } from '../../../engine/batchTime';
+import { needsALine } from '../../../engine/draftPicks';
 import { saveFunnel } from '../../../engine/funnels';
 import { Button, ButtonLink, cx } from '../../../ui';
 
-/** A draft that should not go without the student's eye: a line only they can give, or a field left in braces. */
-export function needsALine(
-  d: Pick<OutboundMessage, 'bodyDraft' | 'bodyFinal' | 'subject' | 'needsInput' | 'attachments'>,
-): boolean {
-  const text = `${d.subject ?? ''}\n${d.bodyFinal ?? d.bodyDraft}`;
-  const needs = (d.needsInput ?? []).filter((n) => !(n === 'resume' && d.attachments?.length));
-  return (
-    needs.length > 0 || /\[ASK USER/i.test(text) || /\{(first|last|name|company|title|school)\}/i.test(text)
-  );
-}
+export { needsALine };
 
 /** What one press takes: the emails that can be planned, and what stays on its own Send and why. */
 export function splitForSendAll(drafts: OutboundMessage[]): {

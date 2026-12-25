@@ -408,7 +408,13 @@ export async function upsertSuggestions(
         expiresAt: new Date(now.getTime() + 2 * DAY).toISOString(),
       };
       if (revived) changes.createdAt = now.toISOString();
-      await db.suggestions.update(existing.id, changes);
+      // only if it is still as it was read: a card the student dismissed or sent in this moment stays that way
+      const kept = await db.suggestions
+        .where('id')
+        .equals(existing.id)
+        .filter((s) => s.status === existing.status)
+        .modify(changes);
+      if (!kept) continue;
       const row = { ...existing, ...changes } as Suggestion;
       // proposed times moved on (windows rolled forward, a different slot): an untouched draft must follow
       if (

@@ -15,7 +15,7 @@ const CHANNEL: Record<ConversationItem['channel'], string> = {
 const SHOWN = 8;
 
 /** The body of a message for a three-line preview: no greeting line, no blank lines, the words that matter first. */
-function preview(text: string): string {
+export function preview(text: string): string {
   const lines = text
     .trim()
     .split('\n')

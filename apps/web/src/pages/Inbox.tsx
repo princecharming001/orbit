@@ -4,23 +4,25 @@ import {
   draftKindLabel,
   isColdPitch,
   keptOutOfSuggestions,
-  MESSAGE_KIND_LABELS,
   warmUpProgress,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { AlarmClock, CalendarDays, Check, ChevronDown, PenLine, Send } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { AlarmClock, CalendarDays, PenLine, Send } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
-import { DraftsSplit } from '../components/DraftsSplit';
+import { DraftPickBar } from '../components/DraftPicks';
+import { type DraftGroup, DraftsSplit, rowsOf, SelectLink } from '../components/DraftsSplit';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { NextActionStrip } from '../components/NextActionStrip';
 import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { LinePill } from '../components/RepliesChecked';
+import { SentChats } from '../components/SentChats';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
+import { type RowPick, useDraftPicks } from '../components/useDraftPicks';
 import { useStopWarmUp } from '../components/WarmUpCard';
 import { warmUpStatusLine } from '../components/WarmUpTimeline';
 import { openWeekReview } from '../components/weekReviewAsk';
@@ -30,6 +32,7 @@ import { db } from '../db/schema';
 import { batchLine, cleanStaleBatches, discardBatch, undoDiscard } from '../engine/batch';
 import { ensureDrafts, isMessageSuggestion, revalidatePending } from '../engine/brief';
 import { inTouchAt } from '../engine/contact';
+import { type DraftPick, draftIdOf, starDrafts, starredFirst } from '../engine/draftPicks';
 import { unsnoozeSuggestion } from '../engine/drafts';
 import { mailAddress } from '../engine/mailAddress';
 import { moveChat } from '../engine/move';
@@ -38,7 +41,8 @@ import { wentQuiet } from '../engine/pipeline';
 import { isScheduled } from '../engine/queue';
 import { lastTouch } from '../engine/search';
 import { dismissFailedSend, fixDraftAddress, outboxTabLabel } from '../engine/send';
-import { draftLists, SUGGESTION_KIND_LABELS, todayCards } from '../engine/today';
+import { answersByPerson, sentChats } from '../engine/sentChats';
+import { draftLists, todayCards } from '../engine/today';
 import { newestCardsBrief, type WaitingBatch, waitingFrom } from '../engine/waiting';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
@@ -62,7 +66,6 @@ import {
   useWorking,
   Working,
 } from '../ui';
-import { Growing } from '../ui/Growing';
 
 const NOBODY: ReadonlyMap<string, Person> = new Map();
 
@@ -225,18 +228,18 @@ export function InboxPage() {
     () => (userId ? db.integrations.where('userId').equals(userId).toArray() : []),
     [userId],
   );
-  // when each person last answered, for the Sent list's quiet "Replied" mark
+  // what each person wrote back, for the Sent list's newest line and its quiet "Replied"
   const answers = useLiveQuery(async () => {
-    if (!userId) return new Map<string, string[]>();
-    const ids = [...new Set(outbound.filter((o) => o.status === 'sent').map((o) => o.personId))];
+    if (!userId) return undefined;
+    const wrote = await db.outbound
+      .where('userId')
+      .equals(userId)
+      .filter((o) => o.status === 'sent')
+      .toArray();
+    const ids = [...new Set(wrote.map((o) => o.personId))];
     const rows = ids.length ? await db.messages.where('fromPersonId').anyOf(ids).toArray() : [];
-    const m = new Map<string, string[]>();
-    for (const r of rows) {
-      if (r.userId !== userId || r.direction !== 'inbound' || r.isAutomated || !r.fromPersonId) continue;
-      m.set(r.fromPersonId, [...(m.get(r.fromPersonId) ?? []), r.sentAt]);
-    }
-    return m;
-  }, [userId, outbound.length]);
+    return answersByPerson(rows, userId);
+  }, [userId]);
   // A draft already opened in the mail app or LinkedIn is under "Opened, not marked sent", not under To send as well.
   const latest = newestCardsBrief(briefs ?? []);
   const { forToday, later } = draftLists(suggestions, outbound, latest, now, byId);
@@ -306,10 +309,12 @@ export function InboxPage() {
   const snoozed = suggestions
     .filter((s) => s.status === 'snoozed')
     .sort((a, b) => (a.snoozedUntil ?? '').localeCompare(b.snoozedUntil ?? ''));
-  const kindOfCard = new Map(suggestions.map((s) => [s.id, s.kind]));
-  const sent = outbound
-    .filter((o) => o.status === 'sent')
-    .sort((a, b) => (b.sentAt ?? '').localeCompare(a.sentAt ?? ''));
+  const kindOfCard = useMemo(
+    () => new Map((suggestionsQ?.rows ?? []).map((s) => [s.id, s.kind])),
+    [suggestionsQ],
+  );
+  // one row per person written to, whatever was said (engine/sentChats)
+  const sent = useMemo(() => sentChats(outboundQ ?? [], answers), [outboundQ, answers]);
   // the sends the student scheduled wait under Scheduled with their times, not with the ones opened in the mail app
   const scheduled = outbound.filter((o) => isScheduled(o)).sort((a, b) => a.sendAt!.localeCompare(b.sendAt!));
   const outbox = outbound
@@ -322,6 +327,47 @@ export function InboxPage() {
   // Each is in exactly one of the two (a draft is not handed off), and neither has a card listed with it.
   const messages = [...handedOff, ...started];
   const { isOpen: isRowOpen, setOpen: setRowOpen } = useOpenRows(messages);
+  // picking drafts to star, delete or send together: the messages to send, never the cards that ask for something else
+  const starred = new Set(outbound.filter((o) => o.starredAt).map((o) => o.id));
+  const isStarred = (r: DraftPick) => starred.has(draftIdOf(r) ?? '');
+  const cardRows = (cards: Suggestion[]) =>
+    starredFirst<DraftPick & { s: Suggestion }>(
+      cards.map((s) => ({ id: s.id, s })),
+      isStarred,
+    );
+  const messageRows = starredFirst<DraftPick & { o: OutboundMessage }>(
+    messages.map((o) => ({ id: o.id, o })),
+    isStarred,
+  );
+  const groups: DraftGroup[] = [
+    { label: 'To send', items: forToday, messages, pickable: true },
+    { label: 'Can wait', items: later, pickable: true },
+    { label: 'Also worth doing', items: [...otherCards, ...otherMore] },
+  ];
+  const pickRows: DraftPick[] = split
+    ? groups.filter((g) => g.pickable).flatMap((g) => rowsOf(g, starred))
+    : [...messageRows, ...cardRows(forToday), ...(showLater ? cardRows(later) : [])];
+  const picks = useDraftPicks(pickRows.map((r) => r.id));
+  const rowPick = (r: DraftPick): RowPick => {
+    const id = draftIdOf(r);
+    return {
+      picked: picks.has(r.id),
+      picking: picks.picking,
+      toggle: (e) => picks.toggle(r.id, e),
+      starred: isStarred(r),
+      star: id ? () => void starDrafts([id], !starred.has(id)) : undefined,
+    };
+  };
+  const pickBar =
+    user && picks.picking && pickRows.length > 0 ? (
+      <DraftPickBar
+        user={user}
+        picks={pickRows.filter((r) => picks.has(r.id))}
+        starred={starred}
+        byId={byId}
+        onClear={picks.clear}
+      />
+    ) : null;
   // chats waiting on the other person for a week or more; a card here already covers its own chat
   const covered = new Set([...cards, ...more].map((x) => x.chatId).filter(Boolean));
   const quiet = chats
@@ -463,7 +509,22 @@ export function InboxPage() {
         <div className="min-w-0">
           {/* side by side, the list heads its first group "To send" with the same count: a lone To send tab over it
               says it twice, so it shows once there is a second tab to choose */}
-          {(!split || tabItems.length > 1) && <Tabs value={shown} onChange={setTab} items={tabItems} />}
+          {(!split || tabItems.length > 1) && (
+            <Tabs
+              value={shown}
+              onChange={(t) => {
+                // the picks are of this list: another tab starts with none
+                picks.clear();
+                setTab(t);
+              }}
+              items={tabItems}
+              trailing={
+                shown === 'pending' && !split && pickRows.length > 0 ? (
+                  <SelectLink picks={picks} ids={pickRows.map((r) => r.id)} className="ml-auto" />
+                ) : undefined
+              }
+            />
+          )}
           {shown === 'pending' && linkNote && (
             <p className="mb-3 text-[13px] text-ink-3" role="status" data-testid="drafts-link-gone">
               {linkNote}
@@ -475,14 +536,14 @@ export function InboxPage() {
             split &&
             (pending.length > 0 || messages.length > 0 || otherCards.length + otherMore.length > 0) && (
               <DraftsSplit
-                groups={[
-                  { label: 'To send', items: forToday, messages },
-                  { label: 'Can wait', items: later },
-                  { label: 'Also worth doing', items: [...otherCards, ...otherMore] },
-                ]}
+                groups={groups}
                 selectedId={picked ?? focused?.id}
                 onSelect={setPicked}
                 byId={byId}
+                picks={picks}
+                rowPick={rowPick}
+                starred={starred}
+                bar={pickBar}
               />
             )}
           {shown === 'pending' && !split && (pending.length > 0 || messages.length > 0) && (
@@ -494,13 +555,14 @@ export function InboxPage() {
                   className="rounded-[var(--radius-card)] border border-line bg-canvas divide-y divide-line-2 overflow-hidden"
                   data-testid="drafts-messages"
                 >
-                  {messages.map((o) => (
+                  {messageRows.map(({ o }) => (
                     <MessageRow
                       key={o.id}
                       o={o}
                       person={byId.get(o.personId)}
                       open={isRowOpen(o)}
                       onOpenChange={(open) => setRowOpen(o, open)}
+                      pick={rowPick({ id: o.id, o })}
                     />
                   ))}
                 </ul>
@@ -515,8 +577,14 @@ export function InboxPage() {
                   testId="drafts-today-empty"
                 />
               )}
-              {forToday.map((s) => (
-                <SuggestionCard key={s.id} s={s} compact highlight={s.id === focused?.id} />
+              {cardRows(forToday).map(({ s }) => (
+                <SuggestionCard
+                  key={s.id}
+                  s={s}
+                  compact
+                  highlight={s.id === focused?.id}
+                  pick={rowPick({ id: s.id, s })}
+                />
               ))}
               {later.length > 0 &&
                 (showLater ? (
@@ -530,8 +598,14 @@ export function InboxPage() {
                         Hide them
                       </button>
                     </div>
-                    {later.map((s) => (
-                      <SuggestionCard key={s.id} s={s} compact highlight={s.id === focused?.id} />
+                    {cardRows(later).map(({ s }) => (
+                      <SuggestionCard
+                        key={s.id}
+                        s={s}
+                        compact
+                        highlight={s.id === focused?.id}
+                        pick={rowPick({ id: s.id, s })}
+                      />
                     ))}
                   </>
                 ) : (
@@ -539,6 +613,7 @@ export function InboxPage() {
                     Show {later.length} that can wait
                   </Button>
                 ))}
+              {pickBar}
             </div>
           )}
           {shown === 'pending' && !split && (otherCards.length > 0 || otherMore.length > 0) && (
@@ -622,20 +697,11 @@ export function InboxPage() {
             ))}
           {shown === 'scheduled' && user && <Queue user={user} rows={scheduled} byId={byId} />}
           {shown === 'sent' &&
-            (sent.length ? (
-              <ul className="divide-y divide-line border border-line rounded-[var(--radius-card)]">
-                <Growing items={sent}>
-                  {(o) => (
-                    <SentRow
-                      key={o.id}
-                      o={o}
-                      person={byId.get(o.personId)}
-                      cardKind={o.suggestionId ? kindOfCard.get(o.suggestionId) : undefined}
-                      repliedAt={firstAnswerAfter(answers?.get(o.personId), o.sentAt)}
-                    />
-                  )}
-                </Growing>
-              </ul>
+            // (an answer moves its row up: the list waits for them, so no row moves under a press)
+            (sent.length && !answers ? (
+              <SkeletonRows rows={4} avatar={36} />
+            ) : sent.length ? (
+              <SentChats userId={userId ?? ''} chats={sent} byId={byId} cardKinds={kindOfCard} />
             ) : (
               <EmptyState icon={Send} title="Nothing sent yet" />
             ))}
@@ -1035,127 +1101,3 @@ export function OutboxItem({
     </div>
   );
 }
-
-/** One message scheduled to go: who, when, the first line, and Cancel (it goes back to a draft). */
-
-/** How a sent message went, in the words the row says it: "by email", "on LinkedIn". */
-export function sentVia(o: Pick<OutboundMessage, 'channel'>): string {
-  switch (o.channel) {
-    case 'gmail':
-      return 'by email';
-    case 'linkedin':
-      return 'on LinkedIn';
-    default:
-      return '';
-  }
-}
-
-/**
- * One message the student sent, in Drafts' Sent list: who, what kind, when, and the words. Folded it reads as one or
- * two lines with the line breaks run together (so "Hi John," and a blank line never hide the rest); a click anywhere on
- * the row opens the whole message as written, with its subject, and closes it again. A quiet word beside the date says
- * whether they have answered since.
- */
-/** The first time the person wrote after this message went, when they did. */
-export function firstAnswerAfter(
-  times: string[] | undefined,
-  sentAt: string | undefined,
-): string | undefined {
-  if (!times?.length || !sentAt) return undefined;
-  return times.filter((t) => t > sentAt).sort()[0];
-}
-
-export const SentRow = memo(function SentRow({
-  o,
-  person: p,
-  cardKind,
-  repliedAt,
-}: {
-  o: OutboundMessage;
-  person?: Person;
-  /** the card this message was written for: the row says what the card said (Find a time, Confirm time) */
-  cardKind?: Suggestion['kind'];
-  /** when they first answered after this went, if they did */
-  repliedAt?: string;
-}) {
-  const [open, setOpen] = useState(false);
-  const body = (o.bodyFinal ?? o.bodyDraft ?? '').trim();
-  const flat = body.replace(/\s+/g, ' ');
-  // longer than two lines would hold, or written in paragraphs: there is more to read
-  const more = flat.length > 160 || /\n/.test(body) || !!o.subject;
-  return (
-    <li
-      className={cx('flex items-start gap-3 p-3', more && 'cursor-pointer hover:bg-canvas-2/50')}
-      data-testid="sent-row"
-      onClick={(e) => {
-        // the name is a link and text can be selected: neither opens or closes the row
-        if (!more || (e.target as HTMLElement).closest('a,button') || window.getSelection()?.toString())
-          return;
-        setOpen((v) => !v);
-      }}
-    >
-      {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />}
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13.5px]">
-          <Link to={p ? `/people/${p.id}` : '#'} className="font-medium hover:underline underline-offset-4">
-            {p?.displayName ?? 'Unknown'}
-          </Link>
-          <Chip>{cardKind ? SUGGESTION_KIND_LABELS[cardKind].label : MESSAGE_KIND_LABELS[o.kind]}</Chip>
-          {/* which channel it went by, so a row never leaves the student guessing whether it was email or LinkedIn */}
-          <span className="text-[12px] text-ink-3" data-testid="sent-via">
-            {sentVia(o)}
-          </span>
-          <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-3">
-            <span
-              className={repliedAt ? 'inline-flex items-center gap-1 text-good' : 'text-ink-3/70'}
-              title={repliedAt ? `They answered ${relDate(repliedAt)}` : 'No answer yet'}
-              data-testid="sent-reply"
-            >
-              {repliedAt ? (
-                <>
-                  <Check size={12} aria-hidden />
-                  Replied
-                </>
-              ) : (
-                'No reply'
-              )}
-            </span>
-            <span aria-hidden>·</span>
-            <span>{relDate(o.sentAt)}</span>
-            {more && (
-              <button
-                type="button"
-                onClick={() => setOpen((v) => !v)}
-                aria-expanded={open}
-                aria-label={open ? 'Show less' : 'Show the whole message'}
-                className="-mr-1 inline-flex h-6 w-6 items-center justify-center rounded text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                data-testid="sent-toggle"
-              >
-                <ChevronDown
-                  size={14}
-                  aria-hidden
-                  className={cx('transition-transform', open && 'rotate-180')}
-                />
-              </button>
-            )}
-          </span>
-        </div>
-        {open ? (
-          <div className="mt-1.5 text-[13px] text-ink-2" data-testid="sent-full">
-            {o.subject && (
-              <p className="mb-1.5">
-                <span className="text-ink-3">Subject </span>
-                {o.subject}
-              </p>
-            )}
-            <p className="whitespace-pre-line leading-[1.55]">{body}</p>
-          </div>
-        ) : (
-          <p className="mt-1 line-clamp-2 text-[13px] text-ink-2" data-testid="sent-preview">
-            {flat}
-          </p>
-        )}
-      </div>
-    </li>
-  );
-});

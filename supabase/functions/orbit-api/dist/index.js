@@ -59516,19 +59516,23 @@ var DraftPatchS = z14.object({
   body: z14.string().trim().min(1).max(2e4).optional(),
   // plan 43 §6: a draft moved to Messages ("Open in Messages"), or back to where it was. A Messages draft is a
   // handoff the student completes: the server keeps it and never sends it (sending/send.ts)
-  channel: z14.enum(["gmail", "linkedin", "instagram", "x", "imessage"]).optional()
+  channel: z14.enum(["gmail", "linkedin", "instagram", "x", "imessage"]).optional(),
+  // the student's star on a draft; null takes it off
+  starredAt: z14.string().datetime({ offset: true }).nullable().optional()
 });
 async function pushDraft(db2, userId, id, row) {
   const p2 = DraftPatchS.safeParse({
     status: row.status,
     subject: row.subject,
     body: row.body,
-    channel: row.channel
+    channel: row.channel,
+    starredAt: row.starredAt
   });
   if (!p2.success) throw new ChangeError("invalid", p2.error.issues[0]?.message ?? "invalid draft change");
-  const { status: status4, subject, body: body3, channel } = p2.data;
+  const { status: status4, subject, body: body3, channel, starredAt } = p2.data;
   const hasSubject = "subject" in row;
-  if (!status4 && !hasSubject && body3 === void 0 && !channel)
+  const hasStar = starredAt !== void 0;
+  if (!status4 && !hasSubject && body3 === void 0 && !channel && !hasStar)
     throw new ChangeError("invalid", "nothing to change");
   const dismissing = status4 === "discarded" || status4 === "cancelled";
   const [r] = await db2.sql`
@@ -59536,6 +59540,7 @@ async function pushDraft(db2, userId, id, row) {
       subject = case when ${hasSubject}::boolean then ${subject ?? null}::text else t.subject end,
       body = coalesce(${body3 ?? null}::text, t.body),
       channel = coalesce(${channel ?? null}::text, t.channel),
+      starred_at = case when ${hasStar}::boolean then ${starredAt ?? null}::timestamptz else t.starred_at end,
       status = coalesce(${status4 ?? null}::text, t.status),
       cancel_reason = case when ${status4 ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
      where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
@@ -59549,7 +59554,7 @@ async function pushDraft(db2, userId, id, row) {
       return shape("drafts", cur.row);
     throw new ChangeError("conflict", `the draft is already ${cur.status}`);
   }
-  const changed = ["status", "subject", "body", "channel"].filter((k) => k in row);
+  const changed = ["status", "subject", "body", "channel", "starredAt"].filter((k) => k in row);
   await audit5(db2, userId, "sync.update", "drafts", id, changed);
   if (body3 !== void 0)
     await recordDraftEdit(db2, r.row);

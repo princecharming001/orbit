@@ -1588,6 +1588,8 @@ export function createFakeOrbitApi(
             if (d && c.row) {
               if (typeof c.row.body === 'string') d.body = c.row.body;
               if ('subject' in c.row) d.subject = (c.row.subject as string | null) ?? null;
+              if ('starredAt' in c.row)
+                (d as { starredAt?: string | null }).starredAt = (c.row.starredAt as string | null) ?? null;
               d.needsInput = /\[ASK USER:/.test(d.body) ? d.needsInput : [];
             }
           }
