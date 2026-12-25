@@ -322,11 +322,11 @@ export function routeNetwork(text: string, lower: string, h: NetworkHelpers): Ro
         );
       if (target.candidates.length) return h.ambiguous(m[2]!, target.candidates);
       // neither is one of the student's people: the introducer may be a friend on Orbit (plan 29), whose ask needs
-      // the note they can forward; a question back, never a guess
+      // the message to send them; a question back, never a guess
       if (!introducer.person && !introducer.candidates.length)
         return {
           kind: 'text',
-          text: `${m[1]} is not in your people. If ${m[1]} is a friend on Orbit, write the two or three line note ${m[1]} can forward (who you are, why ${m[2]}, the ask, an out) and I will ask them; nothing goes to ${m[2]}.`,
+          text: `${m[1]} is not in your people. If ${m[1]} is a friend on Orbit, tell me what to say to ${m[1]} and I will send it exactly as you write it; nothing goes to ${m[2]}.`,
           href: '/friends',
         };
       return h.nobody(m[2]!);

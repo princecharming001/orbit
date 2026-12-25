@@ -16,11 +16,12 @@ import { GOAL_KINDS, newId, REPLY_CLASSES } from '@orbit/core';
 import { notesAbout } from '../../db/reads';
 import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
+import { askText } from '../../engine/askText';
 import { calendarInvitesAvailable, callLinkName, sendCalendarInvite } from '../../engine/calendarInvite';
 import { CLOSENESS_LABELS, type Closeness, explainScore, rateCloseness } from '../../engine/closeness';
 import { resolveCompanyRef } from '../../engine/companyRef';
 import { allowanceLine, readAllowance, researchMode } from '../../engine/deepResearch';
-import { askFriendForIntro, askSaid, friendRouteOf } from '../../engine/friends';
+import { askFriendForIntro, askSaid, type FriendRoute, friendRouteOf } from '../../engine/friends';
 import {
   archiveGoal,
   GOAL_KIND_LABELS,
@@ -1222,11 +1223,19 @@ async function andThen(
 
 // ---------- introductions ----------
 
+/** The message an ask through a friend's route sends, shown whole in the approval and sent word for word. */
+const routeAsk = (r: FriendRoute) =>
+  askText(r.friend.first, {
+    personId: r.target.sharedPersonId ?? r.target.nodeId,
+    displayName: r.target.name,
+    company: null,
+  });
+
 export const askForIntroTool = defineTool({
   name: 'ask_for_intro',
   kind: 'risky',
   description:
-    "Call this when the student wants to ask someone on a route for an introduction (pathId from find_routes, which lists each route's id). Orbit drafts the request to the first person on the route and a short note about the student they can forward unchanged. A route through a friend on Orbit (viaFriend) is asked of the friend instead, with the student's saved intro note; without one, ask_friend_for_intro takes the note. It only drafts or asks: nothing is sent. Needs the student's approval and an Orbit account.",
+    "Call this when the student wants to ask someone on a route for an introduction (pathId from find_routes, which lists each route's id). Orbit drafts the request to the first person on the route and a short note about the student they can forward unchanged. A route through a friend on Orbit (viaFriend) is asked of the friend instead, with a short message shown in full before it goes; to send the student's own words use ask_friend_for_intro. A route through anyone else only drafts: nothing is sent. Needs the student's approval and an Orbit account.",
   input: z.object({
     pathId: z.string().describe('The route to use (an id from find_routes).'),
     targetPersonId: z
@@ -1244,14 +1253,9 @@ export const askForIntroTool = defineTool({
     // plan 29 §A5: a route through a friend on Orbit is asked of the friend, with the student's own note
     const friend = c ? friendRouteOf(c.path) : undefined;
     if (friend) {
-      const note = (await db.settings.get(ctx.user.id))?.introNote?.text;
       return {
-        text: `Ask ${friend.friend.first}, your friend on Orbit, to introduce you to ${friend.target.name}, with your note for ${friend.friend.first} to forward. It goes to ${friend.friend.first} in Orbit, and as your LinkedIn message if you two are connected there; never to ${friend.target.first}, who gets nothing until ${friend.friend.first} forwards it.`,
-        blockedReason:
-          blocked ??
-          (note
-            ? undefined
-            : `This route runs through your friend ${friend.friend.first}: use ask_friend_for_intro with the two or three line note ${friend.friend.first} can forward.`),
+        text: `Ask ${friend.friend.first}, your friend on Orbit, to introduce you to ${friend.target.name}, with this message, sent exactly as written: "${routeAsk(friend)}". It goes to ${friend.friend.first} in Orbit, and as your LinkedIn message if you two are connected there; never to ${friend.target.first}, who gets nothing until ${friend.friend.first} introduces you.`,
+        blockedReason: blocked,
       };
     }
     return {
@@ -1264,16 +1268,11 @@ export const askForIntroTool = defineTool({
     const cached = cachedPath(input.pathId);
     const friend = cached ? friendRouteOf(cached.path) : undefined;
     if (friend) {
-      const note = (await db.settings.get(ctx.user.id))?.introNote?.text;
-      if (!note)
-        throw new Error(
-          `That route runs through your friend ${friend.friend.first}: ask_friend_for_intro, with the note ${friend.friend.first} can forward, files the ask with them.`,
-        );
       const a = await askFriendForIntro(
         ctx.user,
         friend.friend.userId,
         friend.target.sharedPersonId ?? '',
-        note,
+        routeAsk(friend),
         // the approval said it goes to the friend on LinkedIn when the two are connected there
         { linkedin: true },
       );

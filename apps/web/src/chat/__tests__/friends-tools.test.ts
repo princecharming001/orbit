@@ -231,7 +231,7 @@ describe('friends tools against the fake orbit-api', () => {
     expect(nobody.summary).toMatch(/No friend on Orbit named Zed/);
   });
 
-  it('ask_friend_for_intro goes to Ana with the blurb, never a draft to Dan; a vague name is blocked', async () => {
+  it('ask_friend_for_intro goes to Ana with the message as written, never a draft to Dan; a vague name is blocked', async () => {
     const note =
       'Junior at Cornell on payments infra, would love 15 minutes on how the team decides what to automate.';
     const card = await execute(
@@ -302,15 +302,13 @@ describe('friends tools against the fake orbit-api', () => {
   it("respond_to_friend_ask: Ana's ask of me forwards as a draft I approve, with Ana in cc; decline owes no reason", async () => {
     const card = await execute('respond_to_friend_ask', { action: 'forward' }, ctx());
     expect(card.kind).toBe('needs_confirmation');
-    expect(card.summary).toMatch(
-      /Forward Ana's note to Lena Novak at Ramp: a draft to Lena from you, Ana's words quoted, Ana in cc/,
-    );
+    expect(card.summary).toMatch(/Introduce Ana to Lena Novak at Ramp: a draft to Lena from you, Ana in cc/);
     expect(card.summary).toMatch(/never on LinkedIn/);
     const env = await run('respond_to_friend_ask', { action: 'forward', askerName: 'Ana' }, ctx());
     expect(env.kind).toBe('text');
     plainSummary(env);
     expect(env.summary).toMatch(
-      /Drafted the forward to Lena Novak: Ana's note quoted, Ana in cc\. Nothing is sent until you approve it/,
+      /Drafted the intro to Lena Novak, Ana in cc\. Nothing is sent until you approve it/,
     );
     expect(api.state.friendAsks.find((a) => a.id === 'ask_ana_lena')?.status).toBe('forwarded');
     const m = modelResult('respond_to_friend_ask', env) as {

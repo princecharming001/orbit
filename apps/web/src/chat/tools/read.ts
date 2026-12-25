@@ -1593,7 +1593,7 @@ function serverRoutes(ctx: ToolContext, target: Person, res: PathsFindResponse) 
           ...(f
             ? {
                 viaFriend: { name: f.friend.name, userId: f.friend.userId, knows: f.phrase },
-                next: 'ask_friend_for_intro with the friend and a note they can forward; never a draft to the person',
+                next: 'ask_friend_for_intro with the friend and the message to send them, word for word; never a draft to the person',
               }
             : {}),
         };

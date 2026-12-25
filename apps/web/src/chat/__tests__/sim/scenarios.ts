@@ -1532,7 +1532,7 @@ const PLAN29: Scenario[] = [
     persona: FRIEND_PERSONA,
     account: 'demo',
     api: friendAna,
-    goal: 'ask Ana to introduce you to Dan Lee at Stripe, read the blurb she would forward, and approve the ask',
+    goal: 'ask Ana to introduce you to Dan Lee at Stripe, read the message she would get, and approve the ask',
     maxTurns: 6,
     expectTools: [['ask_friend_for_intro']],
     reference: `${FRIENDS_ASK} ${FRIENDS_ROUTES}`,

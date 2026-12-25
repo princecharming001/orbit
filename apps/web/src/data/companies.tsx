@@ -95,7 +95,7 @@ async function cachedStartups(): Promise<{ name: string; ycBatch?: string }[]> {
 const NOT_THE_SCHOOL = /\b(labs?|laborator(?:y|ies)|health|healthcare|hospitals?|medicine|medical)\b/i;
 
 /** A place people study at rather than a company to get into. The bank's own employers ("Allen Institute") are not. */
-function isSchool(name: string): boolean {
+export function isSchool(name: string): boolean {
   const sector = SECTOR_OF.get(normalizeCompany(name));
   if ((sector && sector !== 'Education') || NOT_THE_SCHOOL.test(name)) return false;
   return looksLikeSchool(name) || !!schoolDomain(name);

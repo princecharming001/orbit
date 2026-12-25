@@ -82,7 +82,7 @@ export function BountiesTab({ user, group }: { user: User; group: SchoolGroup })
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-semibold leading-tight">Intro bounties</h3>
           <p className="mt-0.5 text-balance text-[13px] leading-snug text-ink-2">
-            Put a price on how much an intro matters. Play money only.
+            Put a price on how much an intro matters.
           </p>
         </div>
         <Button
@@ -223,7 +223,7 @@ function NewBounty({
       <div>
         <div className="flex items-baseline justify-between gap-3">
           <label htmlFor={worth} className="text-[12.5px] text-ink-3">
-            How much it matters · play money
+            How much it matters
           </label>
           <span className="text-[17px] font-semibold tabular" data-testid="bounty-worth">
             ${reward}
@@ -337,7 +337,7 @@ function BountyRow({
         </div>
         <div
           className={cx('shrink-0 text-right leading-none', done && 'text-ink-3')}
-          title={`Worth $${b.reward} to them. Play money, nobody pays`}
+          title={`Worth $${b.reward} to them`}
         >
           <span className="block text-[17px] font-semibold tabular" data-testid="bounty-reward">
             ${b.reward}
