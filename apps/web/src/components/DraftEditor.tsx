@@ -4,6 +4,7 @@ import {
   afterAcceptEdited,
   afterAcceptState,
   CHANNEL_LABELS,
+  carriesNote,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   fitConnectionNote,
@@ -12,6 +13,7 @@ import {
   MESSAGE_KIND_LABELS,
   placeholderIn,
   plainWhyThem,
+  promisesNote,
   researchLine,
   suggestedWhyThem,
   WHY_THEM,
@@ -2183,16 +2185,15 @@ export function OutboxStatus({
           {actions}
         </div>
       )}
-      {draft.kind === 'intro_request' && draft.channel === 'linkedin' && (
-        <NoteToSend ask={draft} name={name} />
-      )}
+      {draft.kind === 'intro_request' && <NoteToSend ask={draft} name={name} />}
     </div>
   );
 }
 
 /**
- * A LinkedIn intro ask went alone: the note to forward waits as a second message, sent with its own tap (every
- * LinkedIn send is a tap, plan 16 §8.3).
+ * An intro ask went alone: the note to forward waits as a second message, sent with its own tap (every LinkedIn send
+ * is a tap, plan 16 §8.3). An ask that first checks whether the introducer knows the person only offers the note, so
+ * there it waits for their yes, and says so.
  */
 function NoteToSend({ ask, name }: { ask: OutboundMessage; name: string }) {
   const { user } = useSession();
@@ -2200,12 +2201,19 @@ function NoteToSend({ ask, name }: { ask: OutboundMessage; name: string }) {
   const note = useLiveQuery(() => pendingNoteFor(ask), [ask.id, ask.status]);
   const [working, setWorking] = useState(false);
   if (!user || !note || ask.status === 'queued') return null;
+  // the ask only offered the note ("If so, I can send a short note"): it is for after they say yes
+  const offered =
+    !carriesNote(ask.bodyFinal ?? ask.bodyDraft) && !promisesNote(ask.bodyFinal ?? ask.bodyDraft);
   return (
     <div
       className="mt-2 pt-2 border-t border-line flex items-center gap-2 flex-wrap text-[13px]"
       data-testid="note-to-send"
     >
-      <span className="mr-auto text-ink-2">The note {name} can forward is ready as a second message.</span>
+      <span className="mr-auto text-ink-2">
+        {offered
+          ? `Once ${name} says yes, the note to forward is ready.`
+          : `The note ${name} can forward is ready as a second message.`}
+      </span>
       <Button
         size="sm"
         variant="primary"

@@ -111,11 +111,15 @@ test.describe('the company page', () => {
 });
 
 /**
- * Plan 23 §4.3, as plan 42 changed it: the note the introducer can forward is inside the ask itself, so the one text the
- * student reads and edits is exactly what goes out. No second box beside it.
+ * Plan 23 §4.3, as plan 42 changed it: the ask is one text, and what the student reads and edits is exactly what goes
+ * out. No second box beside it. The ask is sized to the tie (docs/research/intro-asks.md): here the introducer is only
+ * connected to the person, so she is asked first whether she knows them well enough, and the note is offered, not sent.
+ * A text that says a note is in it always carries that note (packages/core introAsk tests, src/engine/introAsk.test.ts).
  */
-test.describe('the intro ask with its note', () => {
-  test('one card, one text with the note inside it; approving sends exactly that text', async ({ page }) => {
+test.describe('the intro ask', () => {
+  test('one card, one text that never points at a note it does not carry; approving sends exactly that text', async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     await loadDemo(page);
     await openStripe(page);
@@ -132,13 +136,15 @@ test.describe('the intro ask with its note', () => {
     // no separate note under the ask
     await expect(card.getByTestId('draft-preview-note')).toHaveCount(0);
     await expect(card.getByTestId('forward-note')).toHaveCount(0);
-    // the note is in the ask: a lead-in, then the note in quotes, about the student in the third person
     const askText = await card.getByLabel('Message body').inputValue();
-    expect(askText).toMatch(/here's a short note you could forward:\n\n"/i);
-    expect(askText).not.toMatch(/note below/i);
-    const quoted = askText.match(/"([^"]+)"/)?.[1] ?? '';
-    expect(quoted).toMatch(/15 minutes/);
-    expect(quoted).not.toMatch(/\b(I|my|me)\b/);
+    // asked first, with the note offered for after she says yes
+    expect(askText).toMatch(/do you know [^?]+ well enough to introduce us\?/i);
+    expect(askText).toMatch(/I can send a short note you could forward/);
+    // and nothing says a note is here: no pointer, no lead-in, no quoted note
+    expect(askText).not.toMatch(/note below|note you could forward:|here's a (short )?(note|blurb)/i);
+    expect(askText).not.toContain('"');
+    const quoted = askText.match(/do you know [^?]+\?/i)?.[0] ?? '';
+    expect(quoted).not.toBe('');
     // approving sends that text as it is: nothing is added under it
     await page
       .getByRole('button', { name: /^(Open email to|Send to|Copy & open LinkedIn)/ })
@@ -173,5 +179,9 @@ test.describe('the intro ask with its note', () => {
         ?.bodyFinal;
     });
     expect(sent).not.toContain('\n\n----\n\n');
+    // the note she was offered is kept ready for her yes
+    await expect(page.getByTestId('note-to-send').first()).toHaveText(
+      /Once .+ says yes, the note to forward is ready/,
+    );
   });
 });
