@@ -14,10 +14,11 @@ import {
   TriangleAlert,
   WifiOff,
 } from 'lucide-react';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
 import { WaitGame } from '../../components/waitGame/WaitGame';
+import { useEveryWhileVisible } from '../../lib/visibleClock';
 import { useSession } from '../../state/session';
 import { useShowReasoning } from '../../state/showReasoning';
 import { useOnline } from '../../state/useOnline';
@@ -811,10 +812,8 @@ export function currentStep(blocks: Block[]): string {
  */
 function TurnStatus({ step, quiet }: { step: string; quiet?: boolean }) {
   const [n, setN] = useState(() => Math.floor(Math.random() * WORKING_WORDS.length));
-  useEffect(() => {
-    const t = window.setInterval(() => setN((x) => (x + 1) % WORKING_WORDS.length), 2600);
-    return () => window.clearInterval(t);
-  }, []);
+  // the word turns for someone watching: not in a background tab
+  useEveryWhileVisible(() => setN((x) => (x + 1) % WORKING_WORDS.length), 2600);
   const short = step.length > 90 ? `${step.slice(0, 89).trimEnd()}…` : step;
   return (
     <div

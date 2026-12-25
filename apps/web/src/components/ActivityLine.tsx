@@ -22,6 +22,7 @@ import {
 } from '../engine/activity';
 import { type ReplyCheckState, replyCheckKey } from '../engine/checkReplies';
 import { useFlag } from '../engine/flags';
+import { useNow } from '../lib/visibleClock';
 import { useSession } from '../state/session';
 import { cx } from '../ui';
 
@@ -36,11 +37,7 @@ function useActivity() {
     [userId],
   );
   // "2 min ago" keeps up with the clock, and stuck items are dropped as time passes
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNow(30_000);
   const items = liveActivities(Date.now());
   const line = activityLine(items, problems, lastCheck?.checkedAt, Math.max(now, Date.now()));
   const [shown, setShown] = useState(line);

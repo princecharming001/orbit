@@ -13,6 +13,7 @@ import {
   watchReplyCheck,
 } from '../engine/checkReplies';
 import { subscribeSyncStatus, syncStatusNow } from '../engine/serverSync';
+import { useNowDate } from '../lib/visibleClock';
 import { useSession } from '../state/session';
 import { cx } from '../ui';
 import { IconButton } from '../ui/IconButton';
@@ -94,11 +95,7 @@ function useReplyCheck(onChecked?: () => Promise<void> | void) {
     }
   };
   // the tooltip's "2 min ago" keeps up with the clock
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNowDate(30_000);
   const update = async () => {
     setAfter(true);
     try {

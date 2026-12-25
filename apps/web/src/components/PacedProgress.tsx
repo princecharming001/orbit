@@ -5,9 +5,10 @@
  */
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { pacedProgress, progressWords, studentZone } from '../engine/linkedinPace';
 import { isServerUser } from '../integrations/orbitApi';
+import { useNowDate } from '../lib/visibleClock';
 
 /** How often an account's progress is brought down from the server while some still wait. */
 const PULL_EVERY_MS = 20_000;
@@ -17,11 +18,7 @@ const TICK_MS = 15_000;
 export function PacedProgress({ user, ids }: { user: User; ids: string[] }) {
   const key = ids.join(',');
   const progress = useLiveQuery(() => pacedProgress(ids), [key]);
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), TICK_MS);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNowDate(TICK_MS);
   const waiting = progress?.waiting ?? 0;
   // an account's messages go from the server: what it did comes down with a pull, while any still wait
   useEffect(() => {

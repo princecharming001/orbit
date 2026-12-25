@@ -22,6 +22,7 @@ import { whyFailed } from '../engine/instant';
 import { onLateNotice } from '../engine/lateNotice';
 import { photoBroken, photoWanted } from '../engine/photoSignals';
 import { linkedInImageExpired } from '../engine/photos';
+import { useNow } from '../lib/visibleClock';
 import { StateCard } from './StateCard';
 
 export function cx(...parts: (string | false | null | undefined)[]): string {
@@ -1083,13 +1084,7 @@ interface ToastItem {
 
 /** A toast's words; a countdown toast redraws each second so it agrees with the page's own line. */
 function ToastText({ t }: { t: ToastItem }) {
-  const [now, setNow] = useState(() => Date.now());
-  const live = !!t.live;
-  useEffect(() => {
-    if (!live) return;
-    const i = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(i);
-  }, [live]);
+  const now = useNow(1000, !!t.live);
   // announced once, when it appears (audit PL-25): the seconds are drawn for the eye and hidden from a screen reader,
   // which hears the sentence as it was when the toast came up; the "Sent" that follows is its own toast
   if (!t.live) return <>{t.text}</>;

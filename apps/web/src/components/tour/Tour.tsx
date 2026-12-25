@@ -45,6 +45,7 @@ import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { useFeature } from '../../engine/features';
 import { isServerUser } from '../../integrations/orbitApi';
+import { everyWhileVisible } from '../../lib/visibleClock';
 import { useSession } from '../../state/session';
 import { Button, cx, useToast } from '../../ui';
 import { heldBack } from './automated';
@@ -164,11 +165,12 @@ export function TourHost({ shortcut }: { shortcut: string }) {
   useLayoutEffect(() => {
     measure();
     if (!open) return;
-    const t = setInterval(measure, 250);
+    // nothing moves that anyone can see in a background tab: measured again the moment it is shown
+    const stop = everyWhileVisible(measure, 250);
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => {
-      clearInterval(t);
+      stop();
       window.removeEventListener('resize', measure);
       window.removeEventListener('scroll', measure, true);
     };
