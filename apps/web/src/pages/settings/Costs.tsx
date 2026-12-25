@@ -6,7 +6,8 @@
  */
 import { useEffect, useState } from 'react';
 import { SettingsCard, SettingsHeader, SettingsStack } from '../../components/settings/kit';
-import { type CostDigestResponse, callApi } from '../../integrations/orbitApi';
+import { accountUser, type CostDigestResponse, callApi } from '../../integrations/orbitApi';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Spinner } from '../../ui';
 
 export interface ProviderDay {
@@ -101,23 +102,23 @@ export function costDays(rows: CostDigestResponse['rows']): CostDay[] {
 const usd = (n: number) => (n >= 1 ? `$${n.toFixed(2)}` : `$${n.toFixed(3)}`);
 
 export function CostsSection() {
-  const [days, setDays] = useState<CostDay[]>();
+  // the digest as it was last shown here (it is written once a morning), there at once and read again behind
+  const [kept, setDays] = useLastAnswer<CostDay[]>(`costs:${accountUser()?.id ?? ''}`);
   const [note, setNote] = useState<string>();
   useEffect(() => {
     let live = true;
     void callApi('/admin/costs', {}).then((r) => {
       if (!live) return;
       if (r.ok) setDays(costDays(r.value.rows));
-      else {
-        setDays([]);
-        setNote(r.status === 404 ? 'Only the owner of this Orbit can see its costs.' : r.message);
-      }
+      else setNote(r.status === 404 ? 'Only the owner of this Orbit can see its costs.' : r.message);
     });
     return () => {
       live = false;
     };
   }, []);
 
+  // costs that could not be read are not shown from last time: the line says why
+  const days = note ? [] : kept;
   const latest = days?.[0];
   return (
     <>

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach } from 'vitest';
+import { resetLastAnswersForTests } from '../lib/lastAnswer';
 import { forgetScrolls, forgetViews } from '../state/viewState';
 
 // the demo student keeps Roles in tests (visitors to the demo do not see it while it waits on the owner's account)
@@ -17,8 +18,10 @@ if (realFetch)
     return realFetch(input, init);
   }) as typeof fetch;
 
-// what a page keeps while it is off the screen belongs to one visit: a test starts with none of it
+// what a page keeps while it is off the screen belongs to one visit: a test starts with none of it, and with no
+// answer from the test before (what a test wrote to the browser's database is the test's own to wipe)
 afterEach(() => {
   forgetViews();
   forgetScrolls();
+  resetLastAnswersForTests();
 });

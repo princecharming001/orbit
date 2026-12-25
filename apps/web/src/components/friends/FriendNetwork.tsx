@@ -18,6 +18,8 @@ import { allPeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { requestIntro } from '../../engine/drafts';
 import { CLOSENESS_WORDS, groupNetwork } from '../../engine/friends';
+import { forgetForVisit } from '../../lib/lastAnswer';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Avatar, Button, Chip, cx, Input, LinkedInMark, SkeletonRows, useToast, Working } from '../../ui';
 import { SegmentedControl } from '../../ui/SegmentedControl';
 import { Bars } from '../../ui/table';
@@ -109,12 +111,6 @@ export function FriendNetwork({
 }) {
   const toast = useToast();
   const nav = useNavigate();
-  const [page, setPage] = useState<{
-    people: NetworkPerson[];
-    total: number;
-    next: string | null;
-    of: string;
-  }>();
   const [failed, setFailed] = useState<string>();
   const [more, setMore] = useState(false);
   const [typed, setTyped] = useState('');
@@ -156,6 +152,17 @@ export function FriendNetwork({
     ...leastOf(least),
   };
 
+  // The first page of these networks as it was the last time they were open in this visit: there at once, read again
+  // behind. Only the whole list is kept (no words typed, any closeness), and in memory only: who a friend knows is
+  // theirs, and gone from here with the tab. Rows on screen stay until the next answer lands, whatever was asked.
+  const wholeKey = !q && least === 'all' ? `friends:network:${user.id}:${of}:${known}` : undefined;
+  const [page, setPage, fresh] = useLastAnswer<{
+    people: NetworkPerson[];
+    total: number;
+    next: string | null;
+    of: string;
+  }>(wholeKey, { visitOnly: true, within: user.id });
+
   useEffect(() => {
     const t = setTimeout(() => setQ(typed.trim()), NETWORK_SEARCH_WAIT_MS);
     return () => clearTimeout(t);
@@ -166,7 +173,11 @@ export function FriendNetwork({
     void groupNetwork(user, query).then((r) => {
       // only the answer to the latest question lands; the rows on screen stay until it does
       if (n !== turn.current) return;
-      if (!r.ok) return setFailed(r.message);
+      if (!r.ok) {
+        // networks that could not be read are not shown from memory the next time; the rows on screen stay
+        if (wholeKey) forgetForVisit(wholeKey);
+        return setFailed(r.message);
+      }
       setPage({ people: r.value.people, total: r.value.total, next: r.value.nextCursor, of });
     });
     return () => {
@@ -176,7 +187,8 @@ export function FriendNetwork({
   }, [user.id, of, known, q, least]);
 
   const loadMore = async () => {
-    if (!page?.next || more) return;
+    // the next page is asked for from the server's own answer, never from the one kept from last time
+    if (!page?.next || more || !fresh) return;
     setMore(true);
     const n = turn.current;
     const r = await groupNetwork(user, { ...query, cursor: page.next });

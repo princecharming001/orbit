@@ -15,6 +15,7 @@ import stanfordSeal from '../../assets/groups/stanford.webp';
 import stanfordMark from '../../assets/groups/stanford-mark.webp';
 import { usePersonRow } from '../../db/rows';
 import { groupMembers } from '../../engine/friends';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { useSession } from '../../state/session';
 import {
   Avatar,
@@ -602,8 +603,14 @@ export function GroupMembersPanel({
   onCopied: (ok: boolean, link: string) => void;
 }) {
   const slug = group?.slug;
-  const [members, setMembers] = useState<SchoolGroupMember[]>();
-  const [self, setSelf] = useState<SchoolGroupMember>();
+  // the members as they were when this group was last open in this visit, here at once and read again behind. Kept
+  // in memory only: who is in a group is theirs to change
+  const [kept, setKept, , forget] = useLastAnswer<{ members: SchoolGroupMember[]; self?: SchoolGroupMember }>(
+    slug ? `group:members:${user.id}:${slug}` : undefined,
+    { visitOnly: true },
+  );
+  const members = kept?.members;
+  const self = kept?.self;
   const [failed, setFailed] = useState<string>();
   const [filter, setFilter] = useState('');
   const [asking, setAsking] = useState<string>();
@@ -613,8 +620,6 @@ export function GroupMembersPanel({
   const [tab, setTab] = useState<GroupTab>('members');
   useEffect(() => {
     setTab('members');
-    setMembers(undefined);
-    setSelf(undefined);
     setFailed(undefined);
     setFilter('');
     setAsking(undefined);
@@ -627,11 +632,10 @@ export function GroupMembersPanel({
       .then(read, read)
       .then((r) => {
         if (!live || !r) return;
-        if (r.ok) {
-          setMembers(r.value.members);
-          setSelf(r.value.self);
-        } else {
-          setMembers([]);
+        if (r.ok) setKept({ members: r.value.members, self: r.value.self });
+        else {
+          // members that could not be read are not shown from memory, now or the next time: the line says so
+          forget();
           setFailed(r.message);
         }
       });
@@ -700,6 +704,10 @@ export function GroupMembersPanel({
             <ForumTab user={user} group={group} />
           ) : tab === 'bounties' ? (
             <BountiesTab user={user} group={group} />
+          ) : failed ? (
+            <p className="text-[13px] text-ink-2" role="alert" data-testid="group-members-failed">
+              The members could not be read just now. {failed}
+            </p>
           ) : !members ? (
             <div className="space-y-4" data-testid="group-members-loading">
               {[0, 1, 2].map((i) => (
@@ -712,10 +720,6 @@ export function GroupMembersPanel({
                 </div>
               ))}
             </div>
-          ) : failed ? (
-            <p className="text-[13px] text-ink-2" role="alert" data-testid="group-members-failed">
-              The members could not be read just now. {failed}
-            </p>
           ) : !members.length ? (
             <div>
               {self && (
