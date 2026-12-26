@@ -36,8 +36,8 @@ test.describe('Stay where you are', () => {
     await page.getByTestId('landing-login').click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
     await page.goto('map?reach=1&company=Stripe');
-    const ask = page.getByTestId('reach-friend-ask').first();
-    await expect(ask).toHaveText('Ask Ana', { timeout: 25_000 });
+    const ask = page.getByTestId('way-in').filter({ hasText: 'Dan Lee' }).getByTestId('way-in-action');
+    await expect(ask).toHaveText('Ask Ana for an intro', { timeout: 25_000 });
     await ask.click();
     const sheet = page.getByTestId('friend-ask-sheet');
     await expect(sheet).toBeVisible();
