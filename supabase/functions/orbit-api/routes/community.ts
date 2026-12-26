@@ -669,6 +669,19 @@ export async function zoneOf(db: Db, me: string): Promise<string | undefined> {
   return validZone(u?.timezone);
 }
 
+/** Whether a bounty still stored as open has run out. */
+const ranOut = (r: Pick<BountyRow, 'status' | 'expires_at'>, now: Date) =>
+  (r.status === 'open' || r.status === 'claimed') && new Date(r.expires_at).getTime() < now.getTime();
+
+/**
+ * A bounty as it stands now. One that ran out reads as expired from that moment, whether or not its row is closed yet:
+ * reading writes nothing. The row closes with the nightly sweep (orbit.expire_group_bounties) or with the next move in
+ * its group (tidyBounties), whichever comes first.
+ */
+export function bountyNow<T extends Pick<BountyRow, 'status' | 'expires_at'>>(r: T, now: Date): T {
+  return ranOut(r, now) ? { ...r, status: 'expired' } : r;
+}
+
 type ClaimRow = {
   id: string;
   bounty_id: string;
@@ -712,10 +725,16 @@ export async function bountyViews(db: Db, me: string, rows: BountyRow[], now: Da
   ]);
   const member = (id: string) => people.get(id) ?? unknownMember(id);
   const at = (d: Date | string | null) => (d ? new Date(d).getTime() : 0);
-  return rows.map((r): Bounty => {
+  return rows.map((stored): Bounty => {
+    const r = bountyNow(stored, now);
     const mine = r.user_id === me;
     const open = r.status === 'open' || r.status === 'claimed';
-    const own = claims.filter((c) => c.bounty_id === r.id);
+    // on a bounty that ran out nobody is still helping, closed yet or not
+    const own = claims
+      .filter((c) => c.bounty_id === r.id)
+      .map((c) =>
+        r.status === 'expired' && c.status === 'active' ? { ...c, status: 'closed' as const } : c,
+      );
     const active = own.filter((c) => c.status === 'active');
     const helped = own.filter((c) => c.status === 'helped').sort((a, b) => at(a.helped_at) - at(b.helped_at));
     // one who forwarded and was not chosen still stands in an older browser's list, or it could not finish with them
@@ -815,8 +834,9 @@ async function tellTheRest(tx: Db, bountyId: string, now: Date): Promise<void> {
 }
 
 /**
- * Brings the bounties of these groups (or the one named) up to date before they are read or moved: the ones that ran
- * out expire, and rows the server before claims wrote while both ran are carried over. It kept a helper on the
+ * Brings the bounties of these groups (or the one named) up to date before one is moved: the ones that ran out expire,
+ * and rows the server before claims wrote while both ran are carried over. Only a move calls it. A read writes nothing
+ * (bountyNow says what ran out), and the nightly sweep closes what no move reached. It kept a helper on the
  * bounty (`claimed`, helper_user_id) and offers in their own table: each becomes a claim, and `claimed` reads as open
  * with that claim chosen. A claim that exists is never made again, so one withdrawn stays withdrawn.
  * The carrying over (syncLegacy) goes one release after claims.
@@ -990,15 +1010,16 @@ function move(run: (tx: Db, m: Move, ctx: Ctx) => Promise<void>): Route['run'] {
 async function bounties(ctx: Ctx): Promise<Response> {
   const { def, me } = await memberOnly(ctx);
   const now = ctx.now();
-  await tidyBounties(ctx.db, [def.slug], now);
   const since = new Date(now.getTime() - 30 * DAY_MS);
   const [rows, tz] = await Promise.all([
+    // one that ran out is not listed, closed yet or not
     ctx.db.query<BountyRow>(
       `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
-        where b.group_slug = $2 and (b.status = 'open' or (b.status = 'done' and b.done_at > $3))
+        where b.group_slug = $2
+          and ((b.status in ('open', 'claimed') and b.expires_at >= $4) or (b.status = 'done' and b.done_at > $3))
           and (b.hidden_at is null or b.user_id = $1::uuid) and ${NOT_BLOCKED}
-        order by (b.status = 'open') desc, b.created_at desc limit 100`,
-      [me, def.slug, since],
+        order by (b.status in ('open', 'claimed')) desc, b.created_at desc limit 100`,
+      [me, def.slug, since, now],
     ),
     zoneOf(ctx.db, me),
   ]);
@@ -1019,17 +1040,17 @@ export async function myBounties(ctx: Ctx): Promise<Response> {
     await ctx.db.sql<{ group_slug: string }>`
       select group_slug from orbit.group_members where user_id = ${me}::uuid and status = 'member'`
   ).map((g) => g.group_slug);
-  await tidyBounties(ctx.db, slugs, now);
   const [rows, tz] = await Promise.all([
     // one they stepped back from is not one they are helping with; one the asker passed on stays, with its last word
     ctx.db.query<BountyRow>(
       `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
         where b.group_slug = any($2::text[])
-          and (b.status = 'open' or coalesce(b.closed_at, b.done_at, b.updated_at) > $3)
+          and ((b.status in ('open', 'claimed') and b.expires_at > $3)
+               or coalesce(b.closed_at, b.done_at, b.updated_at) > $3)
           and (b.user_id = $1::uuid or (${NOT_BLOCKED} and exists (
                 select 1 from orbit.group_bounty_claims c
                  where c.bounty_id = b.id and c.user_id = $1::uuid and c.status <> 'withdrawn')))
-        order by (b.status = 'open') desc, b.created_at desc limit 200`,
+        order by (b.status in ('open', 'claimed')) desc, b.created_at desc limit 200`,
       [me, slugs, new Date(now.getTime() - 30 * DAY_MS)],
     ),
     zoneOf(ctx.db, me),
@@ -1160,7 +1181,7 @@ const claim = move(async (tx, { r, b, me, now, mail }) => {
   if (had?.status === 'passed') throw new HttpError(409, 'passed', 'They went another way on this one.');
   const live = had?.status === 'active' || had?.status === 'helped';
   // a chat closed by a report or a block stays closed, and a bounty hidden by reports takes nobody new
-  const why = had && (await chatWhy(tx, had.id));
+  const why = had && (await chatWhy(tx, had.id, now));
   if ((r.hidden_at && !live) || why === 'reported' || why === 'blocked') throw notOpen();
   if (live && (!note || note === had.note)) return;
   let id = had?.id;
@@ -1286,7 +1307,7 @@ async function settle(
   thanks = '',
 ): Promise<BountyNotice[]> {
   const open = new Set<string>();
-  for (const id of helped) if (!(await chatWhy(tx, id))) open.add(id);
+  for (const id of helped) if (!(await chatWhy(tx, id, now))) open.add(id);
   if (thanks && open.size) await underMessageLimit(tx, r.user_id, now, open.size);
   await tx.sql`
     update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz, closed_at = ${now}::timestamptz
@@ -1478,6 +1499,7 @@ export async function noteIntroAsk(db: Db, ask: AskParties, target: string, now:
     const [c] = await tx.sql<{ id: string; asker_user_id: string }>`
       select c.id, c.asker_user_id from orbit.group_bounty_claims c
         join orbit.group_bounties b on b.id = c.bounty_id and b.status = 'open'
+                                   and b.expires_at >= ${now}::timestamptz
        where c.status in ('active', 'helped')
          and (${ask.group_slug}::text is null or c.group_slug = ${ask.group_slug}::text)
          and ((c.asker_user_id = ${ask.asker_user_id}::uuid and c.user_id = ${ask.friend_user_id}::uuid)
@@ -1485,7 +1507,7 @@ export async function noteIntroAsk(db: Db, ask: AskParties, target: string, now:
        order by (c.asker_user_id = ${ask.asker_user_id}::uuid) desc, (c.picked_at is not null) desc,
                 coalesce(c.last_message_at, c.created_at) desc
        limit 1 for update of c`;
-    if (!c || (await chatWhy(tx, c.id))) return;
+    if (!c || (await chatWhy(tx, c.id, now))) return;
     const from: BountySide = c.asker_user_id === ask.asker_user_id ? 'asker' : 'helper';
     const names = await sideNames(tx, c.id);
     const said = `${names[from]} asked for an intro to ${target}`;

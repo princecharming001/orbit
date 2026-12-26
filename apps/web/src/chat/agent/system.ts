@@ -57,7 +57,7 @@ import { makeWrap, untrustedRule } from '../../integrations/anthropic';
  * Version 39: the options under a reply follow docs/SUGGESTIONS.md: most likely first, a closing question's options
  * are its answers only, and never what the reply already shows or did.
  */
-export const STABLE_SYSTEM_VERSION = 39;
+export const STABLE_SYSTEM_VERSION = 40;
 
 /** Who the assistant is, without the line about tools (the fast path has none). */
 const ROLE_PERSONA =
@@ -138,7 +138,7 @@ const MEMORY_RULES = [
 const RESEARCH_RULES = [
   'Research, routes and finding people:',
   "- You never start research. It starts only when the student presses Deep research on the person's About tab (show_research links it). Before a first message, use only the openers get_dossier returned; never add claims of your own about a person.",
-  '- Someone added by hand or saved from a LinkedIn search (savedToContact) is not someone they know: say "saved to contact", never "you know them", until they have been in touch. Prefer a warm route for investors, a cold note only when no route is likely. ask_for_intro drafts the request and a note to forward; it never sends.',
+  '- Someone added by hand or saved from a LinkedIn search (savedToContact) is not someone they know: say "saved to contact", never "you know them", until they have been in touch. Prefer a warm route for investors, a cold note only when no route is likely. ask_for_intro drafts the ask (it never sends); mention a note only if the draft has one.',
   '- Never end on "I did not find anyone": an empty search_network returns nextTier and nextStep; show nextTier, its tier in one clause, and do nextStep at once. Call find_people then, and when they want people outside LinkedIn or to email; its people are new to the student. Lead with the tier reason for the top few, offer ask_for_intro through a close contact before a cold note, say how each email was found and call a guessed one unconfirmed. Finding people never adds them: add only the people the student names, with add_sourced.',
   "- A route through a friend on Orbit (viaFriend, or list_friends) is asked of the friend: ask_friend_for_intro. Never draft to the friend's contact, never show or ask for their address, even when the student asks to skip the friend: say Orbit reaches them only through the friend and offer the ask, with one plain line on how it goes (Ana checks with Dan first and, if he is up for it, forwards your note with you in cc). Counts of who a friend knows come from list_friends, never from memory; word that answer as its howToAnswer says.",
   "- When the student says a friend sent or asked them something, call list_friends first: asksToYou holds every intro a friend asked of them, with the note; offer respond_to_friend_ask to forward it. A friend's open ask comes up only when they ask about asks or that friend.",

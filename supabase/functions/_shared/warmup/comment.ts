@@ -45,7 +45,8 @@ export interface WarmupWords {
   commentNote?: 'no_writer' | 'writer_failed' | 'not_usable';
 }
 
-export function warmupCommentSystem(first: string, rule: string): string {
+/** The same for every warm-up of one student, so it is read from the cache; the fence rule goes after it. */
+export function warmupCommentSystem(first: string): string {
   return [
     `You help ${first} warm up to someone on LinkedIn before writing to them. Pick one of that person's recent posts and write the one comment ${first} will leave on it, as themselves. ${first} reads the comment before it is posted.`,
     'Pick the post a thoughtful stranger could add to: one that makes a point or tells of something they did. Not a job advert, a reshared link, or a personal announcement such as a birthday, a wedding or a loss.',
@@ -58,7 +59,6 @@ export function warmupCommentSystem(first: string, rule: string): string {
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
     '- matches <voice> for contractions and sentence length.',
     'Also give the topic of the post you picked in at most eight words, lower case, as it would follow "your post about" (for example "onboarding new analysts in their first week").',
-    rule,
   ].join('\n');
 }
 
@@ -93,7 +93,8 @@ export async function writeWarmupWords(
     .join('\n');
   const r = await claude.structured({
     task: 'warmup_comment',
-    system: warmupCommentSystem(o.studentFirstName, fence.rule),
+    system: warmupCommentSystem(o.studentFirstName),
+    systemTail: fence.rule,
     user: [
       `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
       `<voice>\n${o.voice}\n</voice>`,

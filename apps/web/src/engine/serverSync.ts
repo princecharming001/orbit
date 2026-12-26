@@ -63,6 +63,15 @@ import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { type LiveChannel, openLiveChannel } from './liveChannel';
 import { linkedInImageExpired } from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';
+import {
+  isLeader,
+  leaderKnown,
+  oneTabAtATime,
+  onLeaderChange,
+  onTabMessage,
+  someTabLeads,
+  tellTabs,
+} from './tabLeader';
 import { mirrorWarmUpRuns } from './warmupMirror';
 
 // ---- tables -------------------------------------------------------------------------------------------------------
@@ -798,7 +807,7 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
  */
 export async function resetSyncState(): Promise<void> {
   madeHereCache.clear();
-  await db.kv.bulkDelete([CURSOR_KEY, CURSOR_OWNER_KEY, REPAIRS_KEY]);
+  await db.kv.bulkDelete([CURSOR_KEY, CURSOR_OWNER_KEY, REPAIRS_KEY, PULLED_KEY]);
   await db.outbox.clear();
 }
 
@@ -1421,7 +1430,8 @@ function due(e: OutboxRow, now: number): boolean {
  */
 export function pushOutbox(opts: { stuck?: boolean; only?: string[] } = {}): Promise<PushOutcome> {
   if (opts.stuck && pushing) return pushing.catch(() => undefined).then(() => pushOutbox(opts));
-  pushing ??= (async (): Promise<PushOutcome> => {
+  // one tab at a time: two tabs' timers reading the same queue would each send the same change
+  pushing ??= oneTabAtATime('orbit-sync-push', async (): Promise<PushOutcome> => {
     await flushQueue();
     const clock = Date.now();
     // `only`: the stuck changes to send now are these (autoRetryStuck); without it, every stuck change
@@ -1552,7 +1562,7 @@ export function pushOutbox(opts: { stuck?: boolean; only?: string[] } = {}): Pro
       }
     }
     return { ok: failed === 0 && rejected === 0, sent, failed, dropped, rejected };
-  })().finally(() => {
+  }).finally(() => {
     pushing = undefined;
   });
   return pushing;
@@ -1702,7 +1712,9 @@ export async function reconcileGoogleRow(userId: string, s: SyncStatus | undefin
   return true;
 }
 
-function setStatus(s: SyncStatus | undefined): void {
+function setStatus(s: SyncStatus | undefined, from: 'server' | 'tab' = 'server'): void {
+  // an answer this tab got from the server is every tab's: the others take it without asking (engine/tabLeader.ts)
+  if (from === 'server' && s) tellTabs({ t: 'status', status: s });
   if (syncUserId) void reconcileGoogleRow(syncUserId, s).catch(() => undefined);
   // the same answer as last time changes nothing on screen
   const json = JSON.stringify(s ?? null);
@@ -1713,6 +1725,28 @@ function setStatus(s: SyncStatus | undefined): void {
   // says it per step; the activity line keeps to what this browser is doing
   endActivity('server-jobs');
   for (const l of statusListeners) l(s);
+}
+
+/**
+ * What this browser last pulled to its end: the status's pull key at that moment, with the cursor the pull left. While
+ * the server still says that key and the cursor here is still that one, there is nothing to pull: opening Orbit again,
+ * or another tab coming to the front, reads the status and stops there. Any pull that moves the cursor, a cursor
+ * dropped to start over or another account's makes the pair stale, and the next look pulls as before.
+ */
+const PULLED_KEY = 'serverSync.pulled';
+
+async function pulledFor(userId: string, key: string): Promise<boolean> {
+  // only the server's own mark says "nothing changed": the counts an older server sends can stay the same through
+  // an edit, so by them every opening pulls, as before
+  if (!key.startsWith('m:')) return false;
+  const [kept, cursor, owner] = await db.kv.bulkGet([PULLED_KEY, CURSOR_KEY, CURSOR_OWNER_KEY]);
+  const v = kept?.value as { key?: string; cursor?: string } | undefined;
+  return !!cursor?.value && owner?.value === userId && v?.cursor === cursor.value && v?.key === key;
+}
+
+async function keepPulled(key: string): Promise<void> {
+  const cursor = (await db.kv.get(CURSOR_KEY))?.value;
+  if (typeof cursor === 'string' && cursor) await db.kv.put({ key: PULLED_KEY, value: { key, cursor } });
 }
 
 /** Whether this account's rows have been pulled into this browser at least once. */
@@ -1816,6 +1850,14 @@ export const NEWS_EVERY_MS = 2_500;
 export const NEWS_FOR_MS = 60_000;
 /** Long enough that whatever the last pull might have missed is in (the server's pull lag is 2 s). */
 export const PULL_AGAIN_MS = 2_500;
+/**
+ * Nobody has touched the page for this long: the status poll rests. The live channel still says when something
+ * changed; without it the poll runs every IDLE_LOOK_EVERY ticks. The first move or key after that looks at once.
+ */
+export const IDLE_AFTER_MS = 15 * 60_000;
+export const IDLE_LOOK_EVERY = 6;
+/** A tab that asked the leading tab to look does it itself when no answer came in this long. */
+export const LEADER_ANSWER_MS = 10_000;
 
 let wantNews: (() => void) | undefined;
 /**
@@ -1913,8 +1955,14 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     await o.onPulled(out);
   };
   let againTimer: ReturnType<typeof setTimeout> | undefined;
-  const pull = async () => {
+  // the status key a pull was made for and has not yet reached the end of (the server asked to be pulled from again)
+  let owedKey: string | undefined;
+  const pull = async (forKey?: string) => {
     if (stopped) return;
+    const key = forKey ?? owedKey;
+    // a pull already on its way may have read the server before the status that asked for this one: it is waited
+    // for, and this one starts after, so "pulled to the end for this key" is true when it is written down
+    if (forKey !== undefined && pulling) await pulling.catch(() => undefined);
     let out = await pullNow(o.user.id).catch(() => undefined);
     // a first pull of a big network runs past the page cap: carry on until the server has nothing more
     for (let changed = out?.changed ?? 0; out?.ok && out.more && !stopped; ) {
@@ -1927,6 +1975,9 @@ export function startServerSync(o: SyncLoopOptions): () => void {
       clearTimeout(againTimer);
       againTimer = setTimeout(() => void pull(), PULL_AGAIN_MS);
     }
+    // read to its end with nothing more to come: the next look that finds this key again has nothing to pull
+    owedKey = out?.ok && !out.more && !out.again ? undefined : key;
+    if (key !== undefined && owedKey === undefined) await keepPulled(key).catch(() => undefined);
     if (out?.ok) await derived(out).catch(() => undefined);
     // the first pull that worked: what is stuck from before is tried once more by this build (autoRetryStuck)
     if (out?.ok && !retriedStuck && !stopped) {
@@ -1935,23 +1986,45 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     }
   };
   const hidden = () => typeof document !== 'undefined' && document.hidden;
+  // the poll, the live channel and the news timer are one tab's: a hidden tab, and a visible one beside the tab that
+  // leads, rest (engine/tabLeader.ts)
+  const resting = () => hidden() || !isLeader();
+  // when the page was last touched: a page nobody is at is polled less (IDLE_AFTER_MS)
+  let touchedAt = Date.now();
+  let restedTicks = 0;
   let every = o.onboarding ? STATUS_EVERY_ONBOARDING_MS : STATUS_EVERY_MS;
   let statusTimer: ReturnType<typeof setInterval> | undefined;
   const stopTimer = () => {
     if (statusTimer) clearInterval(statusTimer);
     statusTimer = undefined;
   };
-  // the poll's timer runs only while the tab is visible
+  // the poll's timer runs only while the tab is visible and leads
   const startTimer = () => {
     stopTimer();
-    if (!stopped && !hidden()) statusTimer = setInterval(() => void poll(), every);
+    if (stopped || resting()) return;
+    statusTimer = setInterval(() => {
+      // setup's progress is watched without a touch; after it, a page left alone is looked at rarely
+      const idle = every === STATUS_EVERY_MS && Date.now() - touchedAt >= IDLE_AFTER_MS;
+      if (idle && (live?.on() || ++restedTicks % IDLE_LOOK_EVERY !== 0)) {
+        restedTicks ||= 1;
+        return;
+      }
+      void poll();
+    }, every);
+  };
+  const onTouch = () => {
+    touchedAt = Date.now();
+    if (!restedTicks) return;
+    // back at the page after a rest: what the skipped polls would have found is asked for now
+    restedTicks = 0;
+    void poll();
   };
   // the live channel, held while the tab is visible; each change it tells of is a poll
   let live: LiveChannel | undefined;
   let liveTo = '';
   const listen = (s: SyncStatus | undefined = lastStatus) => {
     const to = s?.live;
-    const next = to && !stopped && !hidden() && typeof WebSocket !== 'undefined' ? JSON.stringify(to) : '';
+    const next = to && !stopped && !resting() && typeof WebSocket !== 'undefined' ? JSON.stringify(to) : '';
     if (next === liveTo) return;
     liveTo = next;
     live?.close();
@@ -1972,6 +2045,11 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   let newsTimer: ReturnType<typeof setInterval> | undefined;
   let newsUntil = 0;
   wantNews = () => {
+    // another tab leads: it is the one that looks
+    if (!isLeader()) {
+      if (!hidden()) tellTabs({ t: 'news' });
+      return;
+    }
     newsUntil = Date.now() + NEWS_FOR_MS;
     if (newsTimer || stopped) return;
     let tick = 0;
@@ -1984,8 +2062,24 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   };
   const myNews = wantNews;
   let polling: Promise<SyncStatus | undefined> | undefined;
+  // a tab that does not lead: it asked the leader to look, and no status has come from another tab since
+  let unanswered: ReturnType<typeof setTimeout> | undefined;
+  let asked = false;
   const poll = (): Promise<SyncStatus | undefined> => {
     if (stopped || hidden()) return Promise.resolve(undefined);
+    // another tab leads: it looks, and its answer comes to every tab. One that does not answer is not waited for long.
+    if (!isLeader()) {
+      asked = true;
+      tellTabs({ t: 'poll' });
+      clearTimeout(unanswered);
+      unanswered = setTimeout(() => {
+        if (!stopped && !hidden() && !isLeader() && asked) void look();
+      }, LEADER_ANSWER_MS);
+      return Promise.resolve(lastStatus);
+    }
+    return look();
+  };
+  const look = (): Promise<SyncStatus | undefined> => {
     polling ??= (async () => {
       const s = await refreshSyncStatus().catch(() => undefined);
       // the import is in (or the server says setup is over): no need to watch it every 3 seconds
@@ -1998,7 +2092,13 @@ export function startServerSync(o: SyncLoopOptions): () => void {
         const key = pullKey(s);
         if (key !== lastKey) {
           lastKey = key;
-          await pull();
+          // already pulled to its end for this key (before a reload, or by another tab): nothing to ask for
+          if (!(await pulledFor(o.user.id, key).catch(() => false))) await pull(key);
+          else if (!retriedStuck && !stopped) {
+            // what the first pull of a visit does besides pulling: this build's one try at what is stuck
+            retriedStuck = true;
+            await autoRetryStuck().catch(() => undefined);
+          }
         }
       }
       return s;
@@ -2012,25 +2112,64 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     if (!stopped) void pushOutbox().catch(() => undefined);
   };
   void (async () => {
-    // the status says whether there is anything to pull; a server that cannot answer it is pulled from anyway
-    const s = await poll();
-    if (!s && !stopped) await pull();
+    const leads = await leaderKnown();
+    if (stopped) return;
+    if (leads) {
+      // the status says whether there is anything to pull; a server that cannot answer it is pulled from anyway
+      const s = await poll();
+      if (!s && !stopped) await pull();
+      return;
+    }
+    // beside the tab that leads: that tab looks (asked only by a tab someone is at), and what it pulls shows here too
+    if (await someTabLeads()) {
+      if (!hidden()) void poll();
+      return;
+    }
+    // opened in the background with no tab leading: no status is read while hidden, so it pulls, as it always did
+    if (!stopped) await pull();
   })();
   startTimer();
   const pushTimer = setInterval(push, PUSH_EVERY_MS);
-  // hiding sends what is queued and stops the poll; coming back checks the server at once, then on the timer
-  const onVisibility = () => {
-    if (hidden()) {
+  // resting stops the poll and the live channel; leading again checks the server at once, then on the timer
+  const wake = () => {
+    if (resting()) {
       stopTimer();
       listen();
-      push();
     } else {
       listen();
       void poll();
       startTimer();
     }
   };
+  // hiding sends what is queued; coming back beside a tab that leads asks that tab to look
+  const onVisibility = () => {
+    if (hidden()) {
+      push();
+      wake();
+      return;
+    }
+    touchedAt = Date.now();
+    restedTicks = 0;
+    if (isLeader()) wake();
+    else
+      void leaderKnown().then((leads) => {
+        // leading by now: the change of lead already looked
+        if (!leads && !stopped) void poll();
+      });
+  };
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+  const offLeader = onLeaderChange(wake);
+  const offTabs = onTabMessage((m) => {
+    if (stopped) return;
+    if (m.t === 'status') {
+      asked = false;
+      setStatus(m.status as SyncStatus, 'tab');
+    } else if (m.t === 'poll' && isLeader()) news();
+    else if (m.t === 'news' && isLeader()) myNews();
+  });
+  const touches = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
+  if (typeof window !== 'undefined')
+    for (const t of touches) window.addEventListener(t, onTouch, { passive: true, capture: true });
   // the connection came back: what waited goes up and the server is checked at once, not at the next timer tick
   let wasOnline = isOnline();
   const offOnline = subscribeOnline(() => {
@@ -2047,10 +2186,15 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     stopTimer();
     listen(undefined);
     clearTimeout(againTimer);
+    clearTimeout(unanswered);
     clearInterval(newsTimer);
     if (wantNews === myNews) wantNews = undefined;
     clearInterval(pushTimer);
     offOnline();
+    offLeader();
+    offTabs();
+    if (typeof window !== 'undefined')
+      for (const t of touches) window.removeEventListener(t, onTouch, { capture: true });
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
   };
 }

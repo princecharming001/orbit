@@ -3874,7 +3874,7 @@ function makeClaude(deps) {
       const params = {
         model: setting.model,
         max_tokens: max,
-        system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+        system: systemBlocks(req),
         messages: [{ role: "user", content: req.user }],
         output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
       };
@@ -3907,7 +3907,7 @@ function makeClaude(deps) {
     const params = {
       model: setting.model,
       max_tokens: maxTokens,
-      system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+      system: systemBlocks(req),
       messages: [{ role: "user", content: req.user }],
       output_config: {
         ...setting.effort ? { effort: setting.effort } : {},
@@ -3916,6 +3916,7 @@ function makeClaude(deps) {
     };
     const request = {
       system: req.system,
+      ...req.systemTail ? { systemTail: req.systemTail } : {},
       user: req.user,
       ...req.maxTokens ? { maxTokens: req.maxTokens } : {}
     };
@@ -3946,6 +3947,7 @@ function makeClaude(deps) {
     const sync = () => structured({
       task: row.task,
       system: row.request.system,
+      systemTail: row.request.systemTail,
       user: row.request.user,
       schema,
       userId: row.user_id,
@@ -4085,6 +4087,12 @@ function makeClaude(deps) {
     resolveBatch,
     batches
   };
+}
+function systemBlocks(req) {
+  return [
+    { type: "text", text: req.system, cache_control: { type: "ephemeral" } },
+    ...req.systemTail ? [{ type: "text", text: req.systemTail }] : []
+  ];
 }
 function formatOf(schema, setting) {
   const loose = zodOutputFormat(schema);

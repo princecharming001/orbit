@@ -55,6 +55,9 @@ const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** How many people the list draws at once; "Show more" adds as many again. */
 const PAGE = 100;
 
+/** The filter's numbers as each student's page last showed them, for the moment the next visit is still reading. */
+const lastCounts = new Map<string, Record<PeopleFilter, number>>();
+
 const NOBODY: Person[] = [];
 const NOBODY_BY_ID: ReadonlyMap<string, Person> = new Map();
 const NO_CHATS: CoffeeChat[] = [];
@@ -77,13 +80,6 @@ export function People() {
   const { userId, user } = useSession();
   const toast = useToast();
   const nav = useNavigate();
-  // the school list, so "UC Berkeley" in a headline and the student's "University of California, Berkeley" match
-  const [schoolsReady, setSchoolsReady] = useState(false);
-  useEffect(() => {
-    void loadSchoolIndex()
-      .catch(() => undefined)
-      .then(() => setSchoolsReady(true));
-  }, []);
   const [params, setParams] = useSearchParams();
   // The router hands a functional update the params of the last render, so a filter picked right after a tab click
   // would write the old view back. Changes build on the newest params: the ones last written, until the address moves.
@@ -91,6 +87,21 @@ export function People() {
   const latestParams = useRef(params);
   if (seenParams.current !== params) seenParams.current = latestParams.current = params;
   const filter = peopleFilterOf(params);
+  // the school list, so "UC Berkeley" in a headline and the student's "University of California, Berkeley" match. Only
+  // "Your school" reads it: asked for on every visit, it was a large download on the first one and the whole page
+  // drawn a second time on each
+  const bySchool = filter === 'alumni';
+  const [schoolsReady, setSchoolsReady] = useState(false);
+  useEffect(() => {
+    if (!bySchool) return;
+    let live = true;
+    void loadSchoolIndex()
+      .catch(() => undefined)
+      .then(() => live && setSchoolsReady(true));
+    return () => {
+      live = false;
+    };
+  }, [bySchool]);
   // what the student typed and chose here is kept while they are away (state/viewState): opening someone and coming
   // back shows the same search, the same order and the same length of list
   const [q, setQ] = useViewState(`people:q:${userId ?? ''}`, '');
@@ -106,7 +117,6 @@ export function People() {
   const [stagesOpen, setStagesOpen] = useState(false);
   // from memory (db/rows.ts): coming back to the page reads nothing, and a photo arriving draws no list again
   const everyone = usePeople(userId ?? undefined);
-  const people = everyone?.list ?? NOBODY;
   const byId = everyone?.byId ?? NOBODY_BY_ID;
   const chatRows = useLiveQuery(
     () => (userId ? db.chats.where('userId').equals(userId).toArray() : []),
@@ -115,6 +125,9 @@ export function People() {
   const chats = chatRows ?? NO_CHATS;
   // still reading: the page shows its shape (rows or the board), never "No one here yet"
   const loading = everyone === undefined || chatRows === undefined;
+  // nobody is counted or put in order until the chats are read too: the people come from memory at once and the chats
+  // a moment later, and everything worked out from both was worked out twice on every visit
+  const people = (loading ? undefined : everyone?.list) ?? NOBODY;
   // the board opens by default, but with no chat yet it would be empty: a plain /people then shows the list of
   // everyone, so a student who just imported their connections sees them. Derived, never written to the address, so
   // adding a first person (which moves on to their page) is never pulled back here.
@@ -233,8 +246,11 @@ export function People() {
   const total = known.length;
   // nobody yet (and nobody hidden): the page is the empty state alone, with no views, filters or sort to pick from
   const nobody = !loading && total === 0 && hiddenCount === 0;
-  // the list: everyone, with or without a chat; "With a chat" leaves out closed chats unless they are shown
+  // the list: everyone, with or without a chat; "With a chat" leaves out closed chats unless they are shown. Only the
+  // list view reads it: the board and the companies do not put everyone in order to show none of them
+  const listed = view === 'list';
   const list = useMemo(() => {
+    if (!listed) return NOBODY;
     const withChat = new Set(
       chats.filter((c) => (showClosed ? true : !CLOSED_STAGES.includes(c.stage))).map((c) => c.personId),
     );
@@ -255,6 +271,7 @@ export function People() {
       stageRank,
     });
   }, [
+    listed,
     people,
     known,
     chats,
@@ -268,7 +285,7 @@ export function People() {
     notTalked,
   ]);
   // every choice of the filter says how many people it holds (audit PL-37)
-  const counts = useMemo(
+  const counted = useMemo(
     () =>
       filterCounts(known, people, {
         activeChat: new Set(
@@ -281,6 +298,10 @@ export function People() {
       }),
     [people, known, chats, showClosed, targetNames, talked, notTalked],
   );
+  // while the page is still reading, the numbers it showed last (none on the first visit), never a row of zeros
+  if (!loading && userId) lastCounts.set(userId, counted);
+  const counts = loading ? lastCounts.get(userId ?? '') : counted;
+  const howMany = (f: PeopleFilter) => (counts ? ` (${counts[f]})` : '');
   // plan 38: pick many people and write to them all from Send to many
   // kept while the student is away (state/viewState): a profile opened part way through costs no picks
   const [selecting, setSelecting] = useViewState(`people:selecting:${userId ?? ''}`, false);
@@ -426,7 +447,8 @@ export function People() {
         actions={
           !nobody && (
             <>
-              {view === 'list' && total > 0 && (
+              {/* while the chats are still read nobody is counted yet: the button is there if anyone is */}
+              {view === 'list' && (loading ? !!everyone?.list.length : total > 0) && (
                 <Button
                   variant={selecting ? 'subtle' : 'secondary'}
                   onClick={() => {
@@ -506,24 +528,24 @@ export function People() {
             aria-label="Filter people"
             data-testid="people-filter"
           >
-            <option value="all">Everyone ({counts.all})</option>
-            <option value="alumni">Your school ({counts.alumni})</option>
-            <option value="strong">Close ties ({counts.strong})</option>
-            <option value="chats">With a chat ({counts.chats})</option>
-            <option value="targets">At target companies ({counts.targets})</option>
-            <option value="recruiters">Recruiters ({counts.recruiters})</option>
+            <option value="all">Everyone{howMany('all')}</option>
+            <option value="alumni">Your school{howMany('alumni')}</option>
+            <option value="strong">Close ties{howMany('strong')}</option>
+            <option value="chats">With a chat{howMany('chats')}</option>
+            <option value="targets">At target companies{howMany('targets')}</option>
+            <option value="recruiters">Recruiters{howMany('recruiters')}</option>
             <option
               value="quiet"
               data-testid="filter-quiet"
               title={`You wrote last, ${QUIET_DAYS} or more days ago, and they have not answered`}
             >
-              Went quiet ({counts.quiet})
+              Went quiet{howMany('quiet')}
             </option>
-            <option value="talked">Talked to ({counts.talked})</option>
+            <option value="talked">Talked to{howMany('talked')}</option>
             <option value="not_talked" title="No message between you, either way">
-              Haven’t talked to ({counts.not_talked})
+              Haven’t talked to{howMany('not_talked')}
             </option>
-            <option value="hidden">Hidden ({counts.hidden})</option>
+            <option value="hidden">Hidden{howMany('hidden')}</option>
           </Select>
           {view === 'list' && (
             <Select

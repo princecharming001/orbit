@@ -6,6 +6,7 @@
  * The list is large and loaded on demand: `loadSchoolIndex()` once (the alumni repair does), after which
  * `sameSchool` and `schoolKey` answer synchronously. Before it is loaded they compare folded text only.
  */
+import { pacer } from '../engine/breathe';
 import { loadSchools } from './schools';
 
 let index: Map<string, string> | undefined;
@@ -30,16 +31,24 @@ export function foldSchool(name: string | undefined): string {
 
 /** Build the lookup from every school's name and the names students use for it. Safe to call many times. */
 export function loadSchoolIndex(): Promise<void> {
-  loading ??= loadSchools().then((schools) => {
+  loading ??= loadSchools().then(async (schools) => {
+    // thousands of names, each folded: done in short stretches (engine/breathe.ts), or the page stood still for it
+    // (0.2 s on a slow laptop) on every opening, when the repairs ask for the list
+    const pace = pacer();
     const map = new Map<string, string>();
     // four-year US schools first, so a shared nickname goes to the school students mean
     const ordered = [...schools].sort((a, b) => a.kind - b.kind);
-    for (const s of ordered) map.set(foldSchool(s.name), s.name);
-    for (const s of ordered)
+    for (const s of ordered) {
+      map.set(foldSchool(s.name), s.name);
+      if (pace.due()) await pace.rest();
+    }
+    for (const s of ordered) {
       for (const a of s.aliases) {
         const k = foldSchool(a);
         if (k.length >= 2 && !map.has(k)) map.set(k, s.name);
       }
+      if (pace.due()) await pace.rest();
+    }
     // "University of Michigan" for "University of Michigan - Ann Arbor": the campus with the most names students use
     const campuses = new Map<string, { name: string; names: number }>();
     for (const s of ordered) {

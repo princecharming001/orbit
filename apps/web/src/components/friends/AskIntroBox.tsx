@@ -23,6 +23,7 @@ import { Act, Grow } from '../../chat/ui/cards/outreach/parts';
 import { db } from '../../db/schema';
 import { askText } from '../../engine/askText';
 import { askNotSentWhy, closenessPhrase, friendShares } from '../../engine/friends';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Avatar, Button, cx, LinkedInMark, relDate, Skeleton, SkeletonText } from '../../ui';
 import { Bars } from '../../ui/table';
 
@@ -76,8 +77,20 @@ export function AskIntroBox({
   bare?: boolean;
 }) {
   const first = firstOf(friend.name);
-  const [closest, setClosest] = useState<Loaded<FriendShare[]>>({ state: 'loading' });
-  // where an ask of this friend goes, once the server has said: their LinkedIn too, or Orbit alone and why
+  // who the friend knows best, as the box showed them the last time it was open in this visit: there at once, read
+  // again behind. In memory only, and dropped when the friend's people cannot be read: what a friend shares is theirs
+  const [knows, setKnows, , forgetKnows] = useLastAnswer<FriendShare[]>(
+    `friends:closest:${user.id}:${friend.userId}`,
+    { visitOnly: true },
+  );
+  const [closestFailed, setClosestFailed] = useState(false);
+  const closest: Loaded<FriendShare[]> = closestFailed
+    ? { state: 'failed' }
+    : knows
+      ? { state: 'ready', value: knows }
+      : { state: 'loading' };
+  // where an ask of this friend goes, once the server has said: their LinkedIn too, or Orbit alone and why. Never
+  // kept: it is read fresh each time the box opens
   const [goes, setGoes] = useState<{ linkedin: boolean; why?: FriendAskNotSent }>();
   // what the words in the box found, and for which words: the rows before stay, faded, while the next are fetched
   const [found, setFound] = useState<{ q: string; shares: FriendShare[]; failed?: boolean }>();
@@ -110,17 +123,17 @@ export function AskIntroBox({
 
   useEffect(() => {
     let live = true;
-    setClosest({ state: 'loading' });
+    setClosestFailed(false);
     void friendShares(user, friend.userId).then((r) => {
       if (!live) return;
-      setClosest(
-        r.ok ? { state: 'ready', value: r.value.shares.slice(0, ASK_MATCHES) } : { state: 'failed' },
-      );
       setGoes(
         r.ok && typeof r.value.linkedin === 'boolean'
           ? { linkedin: r.value.linkedin, ...(r.value.notOnLinkedin ? { why: r.value.notOnLinkedin } : {}) }
           : undefined,
       );
+      if (r.ok) return setKnows(r.value.shares.slice(0, ASK_MATCHES));
+      forgetKnows();
+      setClosestFailed(true);
     });
     return () => {
       live = false;

@@ -6,6 +6,7 @@ import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
 import { addPerson, addTie, api, fakeNet, jsonRes, signedInUser } from '../helpers/agents.ts';
 import { parseMime } from '../helpers/mime.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
+import { recording } from '../helpers/statements.ts';
 
 /**
  * Friends over the API (plan 29 §A4, §A7): invite, accept, what each side sees, the friend layer in /paths/find, the
@@ -540,6 +541,65 @@ describe('friends over orbit-api', () => {
     // Priya's 50 was built from mail, which never crosses: to a friend she is someone Ana knows
     expect(priyaPath!.reasonText).toBe('Ana (friend) knows Priya at Figma.');
     void dan;
+  });
+
+  it('reading the friends and the asks writes nothing, and what ran out reads as ended before the nightly sweep', async () => {
+    const { call, maya, ana, dan } = await twoFriends();
+    await refreshFriendShares(t.db, ana.userId, new Date());
+    const asked = await call<{ ask: { id: string } }>('/friends/asks', maya.token, {
+      friendUserId: ana.userId,
+      targetPersonId: dan,
+      note: 'Fifteen minutes on how the payments team decides what to automate.',
+    });
+    expect(asked.status).toBe(200);
+    const askId = asked.body.ask.id;
+    // the ask has waited 15 days, and an invite Maya sent ran out yesterday: nothing has swept either
+    await t.db
+      .sql`update orbit.friend_intro_asks set created_at = now() - interval '15 days' where id = ${askId}::uuid`;
+    await t.db.sql`
+      insert into orbit.friend_invites (from_user_id, to_email, code, status, created_at, expires_at)
+      values (${maya.userId}::uuid, 'ran.out@example.org', 'coderanout0000000000001', 'pending',
+              now() - interval '15 days', now() - interval '1 day')`;
+    const seen = recording(t);
+    const read = api(seen.t, fakeNet(), { env: {} });
+    seen.texts.length = 0;
+    const friends = await read<{ pending: { email: string | null }[] }>('/friends', maya.token, {});
+    expect(friends.status).toBe(200);
+    expect(friends.body.pending.map((p) => p.email)).not.toContain('ran.out@example.org');
+    const mine = await read<{ asked: { id: string; status: string; answeredAt: string | null }[] }>(
+      '/friends/asks',
+      maya.token,
+      {},
+    );
+    const theirs = await read<{ received: { id: string; status: string }[] }>('/friends/asks', ana.token, {});
+    expect(mine.body.asked.find((a) => a.id === askId)).toMatchObject({ status: 'expired' });
+    expect(mine.body.asked.find((a) => a.id === askId)!.answeredAt).not.toBeNull();
+    expect(theirs.body.received.find((a) => a.id === askId)).toMatchObject({ status: 'expired' });
+    // three reads, and not one statement that writes or sweeps
+    expect(seen.texts.length).toBeGreaterThan(0);
+    expect(seen.written()).toEqual([]);
+    const stored = async () =>
+      (
+        await t.db.sql<{
+          status: string;
+        }>`select status from orbit.friend_intro_asks where id = ${askId}::uuid`
+      )[0]!.status;
+    expect(await stored()).toBe('asked');
+    // it can no longer be answered, and it no longer blocks asking again
+    const late = await call<Err>(`/friends/asks/${askId}/respond`, ana.token, { action: 'forward' });
+    expect(late.status).toBe(409);
+    expect(late.body.error.code).toBe('already_answered');
+    const again = await call<{ ask: { id: string; status: string } }>('/friends/asks', maya.token, {
+      friendUserId: ana.userId,
+      targetPersonId: dan,
+      note: 'Asking again, two weeks on.',
+    });
+    expect(again.status).toBe(200);
+    expect(again.body.ask.status).toBe('asked');
+    // the nightly sweep closes the rows themselves
+    const [n] = await t.db.sql<{ n: number }>`select orbit.expire_friend_asks() as n`;
+    expect(n!.n).toBe(2);
+    expect(await stored()).toBe('expired');
   });
 
   it('an ask goes to the friend on LinkedIn too when the two are connected there, once, and says where it went', async () => {

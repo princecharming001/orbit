@@ -1298,7 +1298,9 @@ export const askForIntroTool = defineTool({
       'text',
       r,
       { introRequestId: r.introRequestId, draftIds: r.draftIds, sent: false },
-      `Drafted the intro request to ${r.introducer} about ${r.target}, plus a note they can forward. Nothing was sent; read it in Drafts.`,
+      r.draftIds.length > 1
+        ? `Drafted the intro request to ${r.introducer} about ${r.target}, and a note they can forward once they say yes. Nothing was sent; read them in Drafts.`
+        : `Drafted the intro request to ${r.introducer} about ${r.target}, with the note they can forward in it. Nothing was sent; read it in Drafts.`,
       r.draftIds[0] ? `/inbox?draft=${r.draftIds[0]}` : '/inbox',
     );
   },

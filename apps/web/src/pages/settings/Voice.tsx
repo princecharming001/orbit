@@ -24,6 +24,7 @@ import { db } from '../../db/schema';
 import { instant } from '../../engine/instant';
 import { addStyleSample, learnStyle, removeStyleSample } from '../../engine/style';
 import { decideNote, readVoice, relearnVoice, type VoiceView } from '../../engine/voice';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { useSession } from '../../state/session';
 import { Button, relDate, Spinner, Textarea, useToast } from '../../ui';
 
@@ -65,6 +66,9 @@ export function learnedFrom(card: Pick<StyleCard, 'sources' | 'builtFromCount'>)
   return parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 }
 
+/** "60 sent emails and 12 LinkedIn messages" as the start of a sentence (a count stays as it is). */
+const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
 export function VoiceSection() {
   const { user } = useSession();
   if (!user) return null;
@@ -73,7 +77,8 @@ export function VoiceSection() {
 
 function Voice({ user }: { user: User }) {
   const toast = useToast();
-  const [view, setView] = useState<VoiceView>();
+  // the voice as this page last showed it (the student's own), there at once and read again behind
+  const [view, setView] = useLastAnswer<VoiceView>(`voice:${user.id}`);
   const [busy, setBusy] = useState<string>();
   const profile = useLiveQuery(() => db.styles.get(user.id), [user.id]);
   const load = useCallback(async () => setView(await readVoice(user)), [user]);
@@ -164,12 +169,13 @@ function Voice({ user }: { user: User }) {
         )}
       </div>
       <SettingsRow
-        label="Learn from my sent messages"
+        label="Learned from your sent messages"
         description={
+          // Orbit learns this on its own, from a sample of what they sent; the button only asks for it sooner
           <span data-testid="voice-relearned">
             {learned
-              ? `Learned from ${learnedFrom(card)}${view.relearnedAt ? `, ${relDate(view.relearnedAt).toLowerCase()}` : ''}.`
-              : 'Reads the emails and LinkedIn messages you sent.'}
+              ? `${sentence(learnedFrom(card))}${view.relearnedAt ? `, ${relDate(view.relearnedAt).toLowerCase()}` : ''}. Updates on its own.`
+              : 'Orbit learns this on its own once you have sent a few messages.'}
           </span>
         }
         control={

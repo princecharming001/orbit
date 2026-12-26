@@ -18,7 +18,8 @@
  * (1 credit per domain, cached) is used then too, and a search itself reads only the cached patterns (free).
  * The verifier (Reoon with REOON_API_KEY, else Hunter's) checks a built or guessed address before a send, never before.
  * Each paid answer, found or not, is kept 30 days in the shared research cache so a person is looked up once for
- * everyone (a LinkedIn contact email never is: only the student's connections may see it). Only an answer is kept:
+ * everyone (a LinkedIn contact email never is: only the student's connections may see it; that LinkedIn showed one
+ * account none is kept for that account, LINKEDIN_NONE_TTL_MS, so the profile is not read again). Only an answer is kept:
  * a source that timed out, was over a cap, had no credits left or was switched off has not said "no address", so
  * nothing is cached and the caller is told the person could not be checked (`LookupNote.unchecked`);
  * every call goes through the per-user daily caps (budget.ts: 10 Hunter, Enrow or Icypeas credits, 10 Apollo matches,
@@ -49,6 +50,20 @@ import type { Candidate } from './search';
 import { orgsOf, siteDomain } from './warmth';
 
 export const LOOKUP_TTL_MS = 30 * 24 * 3600 * 1000;
+/**
+ * How long "LinkedIn showed this account no address for them" is believed, so the same profile is not read again on
+ * every ask: two weeks for a connection who lists none (as long as the other things one account sees of a person are
+ * kept), one day for someone who is not a connection (LinkedIn never shows theirs; kept short, because they may
+ * connect, and an address shows from then on). Only
+ * the miss is kept, under the account that looked: an address LinkedIn showed is never stored here.
+ */
+export const LINKEDIN_NONE_TTL_MS = {
+  connection: 14 * 24 * 3600 * 1000,
+  other: 24 * 3600 * 1000,
+} as const;
+/** The key of that miss: the account that looked and who it looked at. */
+export const linkedinNoneKey = (accountId: string, id: string) =>
+  `li_email_none:${accountId}:${id.trim().toLowerCase()}`;
 
 /**
  * Dollars a credit, for the ledger: Enrow $17 and Icypeas $19 per 1,000 finds, Reoon $0.0012 a check (plan 35 E6).
@@ -200,6 +215,9 @@ async function fromLinkedIn(
     t.failed = true;
     return undefined;
   };
+  // LinkedIn already told this account it shows no address for them: an answer, not a failure, and no second read
+  const noneKey = linkedinNoneKey(d.unipileAccountId, id);
+  if (await d.cache.get(noneKey).catch(() => undefined)) return undefined;
   if (d.budget && !(await d.budget.check(d.userId, 'unipile_profile', 1)).ok) return fail();
   const r = await d.unipile.profile(d.unipileAccountId, id, { sections: [] });
   if (!r.ok) return fail();
@@ -213,7 +231,17 @@ async function fromLinkedIn(
   const email = r.value.contact_info?.emails?.find(
     (e) => typeof e === 'string' && e.includes('@') && !isRoleAddress(e),
   );
-  return email ? { email: email.trim().toLowerCase(), source: 'linkedin', status: 'verified' } : undefined;
+  if (email) return { email: email.trim().toLowerCase(), source: 'linkedin', status: 'verified' };
+  const connection = /FIRST_DEGREE|DISTANCE_1/i.test(r.value.network_distance ?? '');
+  await d.cache
+    .put(
+      noneKey,
+      'linkedin_email_none',
+      { none: true },
+      connection ? LINKEDIN_NONE_TTL_MS.connection : LINKEDIN_NONE_TTL_MS.other,
+    )
+    .catch(() => undefined);
+  return undefined;
 }
 
 /**

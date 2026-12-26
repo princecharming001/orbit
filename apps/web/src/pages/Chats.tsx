@@ -32,6 +32,7 @@ import {
 } from '../engine/chatsView';
 import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
+import { useNowDate } from '../lib/visibleClock';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import { Button, ButtonLink, buttonLook, cx, PageHeader, SkeletonRows, StateCard, useWorking } from '../ui';
@@ -41,11 +42,7 @@ export function useChatsView() {
   const { user, userId } = useSession();
   const tz = user?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   // the minute ticks: "Waiting for Fathom's notes" turns into "no recording" two hours after the end
-  const [now, setNow] = useState(() => new Date());
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNowDate(60_000);
   const everyone = usePeople(userId ?? undefined);
   return useLiveQuery(async () => {
     if (!userId || !everyone) return undefined;

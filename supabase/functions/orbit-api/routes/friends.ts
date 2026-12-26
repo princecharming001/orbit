@@ -102,6 +102,8 @@ export const ASKS_PER_DAY_PER_CLASSMATE = 3;
 /** And the asker has this many such asks a day in all. */
 export const ASKS_PER_DAY_TO_CLASSMATES = 10;
 export const INVITE_DAYS = 14;
+/** An ask nobody answered ends on its own after this many days (orbit.expire_friend_asks closes the row nightly). */
+export const ASK_DAYS = 14;
 export const SHARES_PAGE = 50;
 /** The most rows one page of the student's own preview holds. */
 export const PREVIEW_PAGE_MAX = 200;
@@ -372,7 +374,6 @@ async function list(ctx: Ctx): Promise<Response> {
       select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
        where (a = ${me}::uuid or b = ${me}::uuid) and status in ('active', 'pending') order by created_at`,
     targetNames(db, me),
-    db.sql`select orbit.expire_friend_asks()`,
   ]);
   const others = rows.map((f) => (f.a === me ? f.b : f.a));
   const [users, links] = await Promise.all([usersById(db, others), friendLinks(db, me, others)]);
@@ -1222,16 +1223,29 @@ async function askView(db: Db, r: AskRow): Promise<FriendIntroAsk> {
 const ASK_COLUMNS =
   'id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at';
 
+/**
+ * An ask as it stands now. One that waited past its time reads as expired from that moment, whether or not the
+ * nightly sweep has closed its row yet: reading the lists writes nothing.
+ */
+function askNow(r: AskRow, now: Date): AskRow {
+  if (r.status !== 'asked') return r;
+  const ends = new Date(r.created_at).getTime() + ASK_DAYS * DAY_MS;
+  return ends < now.getTime() ? { ...r, status: 'expired', answered_at: new Date(ends) } : r;
+}
+
 async function listAsks(ctx: Ctx): Promise<Response> {
   const db = ctx.db;
   const me = ctx.userId!;
-  await db.sql`select orbit.expire_friend_asks()`;
+  const now = ctx.now();
   const rows = await db.query<AskRow>(
     `select ${ASK_COLUMNS} from orbit.friend_intro_asks where asker_user_id = $1 or friend_user_id = $1
       order by created_at desc limit 200`,
     [me],
   );
-  const views = await askViews(db, rows);
+  const views = await askViews(
+    db,
+    rows.map((r) => askNow(r, now)),
+  );
   const out: FriendAsksResponse = {
     asked: views.filter((a) => a.askerUserId === me),
     received: views.filter((a) => a.askerUserId !== me),
@@ -1393,12 +1407,14 @@ async function ask(ctx: Ctx): Promise<Response> {
   // asks of this one person in the last day, however the two are tied, all of the day's asks to classmates, and one
   // for this same person that still waits: one read, beside who the friend is
   const since = new Date(now.getTime() - DAY_MS);
+  // an ask past its time no longer waits, swept or not
+  const waitingSince = new Date(now.getTime() - ASK_DAYS * DAY_MS);
   const asked = started(
     db.sql<{ n: number; classmates: number; open: boolean }>`
       select count(*) filter (where friend_user_id = ${friendUserId}::uuid and created_at > ${since}::timestamptz)::int as n,
              count(*) filter (where friendship_id is null and created_at > ${since}::timestamptz)::int as classmates,
              coalesce(bool_or(friend_user_id = ${friendUserId}::uuid and target_person_id = ${targetPersonId}::uuid
-                              and status = 'asked'), false) as open
+                              and status = 'asked' and created_at >= ${waitingSince}::timestamptz), false) as open
         from orbit.friend_intro_asks where asker_user_id = ${me}::uuid`,
   );
   const friend = await friendFor(db, me, friendUserId);
@@ -1462,11 +1478,12 @@ async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Pro
   const now = ctx.now();
   const action = b.action;
   if (action !== 'forward' && action !== 'decline') throw badRequest('action is forward or decline');
-  const [r] = await db.query<AskRow>(
+  const [found] = await db.query<AskRow>(
     `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and friend_user_id = $2`,
     [askId, me],
   );
-  if (!r) throw new HttpError(404, 'not_found', 'no such ask');
+  if (!found) throw new HttpError(404, 'not_found', 'no such ask');
+  const r = askNow(found, now);
   if (r.status !== 'asked') throw new HttpError(409, 'already_answered', 'that ask was answered');
   if (action === 'decline') {
     await db.sql`

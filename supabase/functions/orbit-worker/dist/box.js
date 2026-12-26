@@ -305,7 +305,7 @@ var KEPT = ["enum", "const"];
 function liftKeywords(description) {
   const lifted = {};
   const open = description.lastIndexOf("{");
-  const noteAt = (() => {
+  const noteAt2 = (() => {
     for (let i = description.length - 1; i >= 0; i--) {
       if (description[i] !== "{") continue;
       if ((i === 0 || description.slice(0, i).endsWith("\n\n")) && /^\{[A-Za-z$_][\w$]*: /.test(description.slice(i)))
@@ -313,8 +313,8 @@ function liftKeywords(description) {
     }
     return -1;
   })();
-  if (open < 0 || noteAt < 0 || !description.trimEnd().endsWith("}")) return { description, lifted };
-  let note2 = description.slice(noteAt + 1, description.trimEnd().length - 1);
+  if (open < 0 || noteAt2 < 0 || !description.trimEnd().endsWith("}")) return { description, lifted };
+  let note2 = description.slice(noteAt2 + 1, description.trimEnd().length - 1);
   for (const key2 of KEPT) {
     const m = new RegExp(`(^|, )${key2}: `).exec(note2);
     if (!m) continue;
@@ -329,7 +329,7 @@ function liftKeywords(description) {
     note2 = `${note2.slice(0, m.index)}${m[1] && m.index === 0 ? "" : ""}${note2.slice(start + raw.length)}`;
     note2 = note2.replace(/^, /, "");
   }
-  const before = description.slice(0, noteAt).replace(/\n\n$/, "");
+  const before = description.slice(0, noteAt2).replace(/\n\n$/, "");
   const rest = note2.trim() ? `{${note2}}` : "";
   const text6 = [before, rest].filter(Boolean).join("\n\n");
   return { ...text6 ? { description: text6 } : {}, lifted };
@@ -729,7 +729,7 @@ function makeClaude(deps2) {
       const params = {
         model: setting.model,
         max_tokens: max,
-        system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+        system: systemBlocks(req),
         messages: [{ role: "user", content: req.user }],
         output_config: { ...setting.effort ? { effort: setting.effort } : {}, format }
       };
@@ -762,7 +762,7 @@ function makeClaude(deps2) {
     const params = {
       model: setting.model,
       max_tokens: maxTokens,
-      system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
+      system: systemBlocks(req),
       messages: [{ role: "user", content: req.user }],
       output_config: {
         ...setting.effort ? { effort: setting.effort } : {},
@@ -771,6 +771,7 @@ function makeClaude(deps2) {
     };
     const request = {
       system: req.system,
+      ...req.systemTail ? { systemTail: req.systemTail } : {},
       user: req.user,
       ...req.maxTokens ? { maxTokens: req.maxTokens } : {}
     };
@@ -801,6 +802,7 @@ function makeClaude(deps2) {
     const sync = () => structured({
       task: row.task,
       system: row.request.system,
+      systemTail: row.request.systemTail,
       user: row.request.user,
       schema: schema3,
       userId: row.user_id,
@@ -940,6 +942,12 @@ function makeClaude(deps2) {
     resolveBatch,
     batches
   };
+}
+function systemBlocks(req) {
+  return [
+    { type: "text", text: req.system, cache_control: { type: "ephemeral" } },
+    ...req.systemTail ? [{ type: "text", text: req.systemTail }] : []
+  ];
 }
 function formatOf(schema3, setting) {
   const loose = zodOutputFormat(schema3);
@@ -22601,6 +22609,81 @@ var MONTH_EDGE = new RegExp(
   `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
 );
 
+// packages/core/src/drafts/introAsk.ts
+var NOTE = /\b(note|blurb|paragraph|write-?up|few lines|couple of lines|intro|introduction|message|email|draft)\b/i;
+var FORWARD = /\b(forward(?:able|ed|ing)?|pass(?:ing)? (?:it |this |that )?(?:along|on)|send(?:ing)? (?:it |this |that )?(?:along|on))\b/i;
+var HERE = /\b(below|attached|enclosed|included|underneath|follows|following|here(?:'|’)?s|here is|here are|there(?:'|’)?s|there is|i(?:'|’)?ve (?:written|drafted|added|included|attached|put|pasted)|i (?:wrote|drafted|added|included|attached|put|pasted))\b/i;
+var BLURB = /\b(blurb|forwardable)\b/i;
+var OUT = /\b(no worries|no pressure|totally fine|completely fine|not a good (?:fit|time)|if not|either way)\b/i;
+var paragraphsOf = (body2) => body2.trim().split(/\n{2,}/);
+var sentencesOf2 = (para) => para.split(/(?<=[.!?:])\s+/);
+var wordsIn = (s) => s.match(/[A-Za-z0-9][A-Za-z0-9'’-]*/g)?.length ?? 0;
+function pointsToNote(sentence2) {
+  if (!HERE.test(sentence2)) return false;
+  return NOTE.test(sentence2) && FORWARD.test(sentence2) || BLURB.test(sentence2);
+}
+function promisesNote(body2) {
+  return paragraphsOf(body2).some((p2) => sentencesOf2(p2).some(pointsToNote));
+}
+function noteAt(parts) {
+  for (let i = 1; i < parts.length; i++) {
+    const p2 = parts[i].trim();
+    if (/^["“]/.test(p2) && wordsIn(p2) >= 6) return i;
+    if (/^(hi|hello|hey|dear)\s+[^\s,]+,/i.test(p2) && wordsIn(p2) >= 8) return i;
+    const before = parts[i - 1].trim();
+    if (before.endsWith(":") && pointsToNote(sentencesOf2(before).at(-1) ?? "") && wordsIn(p2) >= 8 && !OUT.test(p2))
+      return i;
+  }
+  return -1;
+}
+function carriesNote(body2) {
+  if (/\n-{4,}\n/.test(body2) && wordsIn(body2.split(/\n-{4,}\n/).at(-1) ?? "") >= 6) return true;
+  return noteAt(paragraphsOf(body2)) >= 0;
+}
+function withoutNotePromise(body2) {
+  if (carriesNote(body2)) return body2;
+  return paragraphsOf(body2).map(
+    (p2) => sentencesOf2(p2).filter((s) => !pointsToNote(s)).join(" ").trim()
+  ).filter(Boolean).join("\n\n");
+}
+function withNote(body2, note2) {
+  if (carriesNote(body2)) return body2;
+  const quoted = `"${note2.trim().replace(/^["“]|["”]$/g, "").replace(/\s*\n+\s*/g, " ")}"`;
+  const pointer = /(t)here's a short note below (?:that )?you could forward\./i;
+  const m = body2.match(pointer);
+  if (m) {
+    const lead2 = m[1] === "t" ? "here's a short note you could forward:" : "Here's a short note you could forward:";
+    return body2.replace(pointer, `${lead2}
+
+${quoted}`);
+  }
+  const parts = paragraphsOf(body2);
+  const at2 = parts.findIndex((p2) => sentencesOf2(p2).some(pointsToNote));
+  if (at2 >= 0) return [...parts.slice(0, at2 + 1), quoted, ...parts.slice(at2 + 1)].join("\n\n");
+  const lead = `Here's a short note you could forward:
+
+${quoted}`;
+  if (parts.length < 3) return `${body2.trimEnd()}
+
+${lead}`;
+  const sign = parts.pop();
+  const out2 = parts.length >= 2 && OUT.test(parts.at(-1)) ? parts.pop() : void 0;
+  return [...parts, lead, ...out2 ? [out2] : [], sign].join("\n\n");
+}
+function settleIntroAsk(body2, note2) {
+  if (carriesNote(body2)) return body2;
+  if (note2?.trim()) return withNote(body2, note2);
+  return promisesNote(body2) ? withoutNotePromise(body2) : body2;
+}
+var THIN_TIE = 0.4;
+function introAskShape(i) {
+  if (!i.hasTarget) return "suggest";
+  if (i.offered) return "offered";
+  if (i.knows === "connected" || i.knows === "unclear") return "check";
+  if (!i.talked && typeof i.tie === "number" && i.tie < THIN_TIE) return "check";
+  return "note";
+}
+
 // packages/core/src/drafts/sector.ts
 var FINANCE_TITLE = /\b(investment bank|banking analyst|ib analyst|analyst, (m&a|tmt|healthcare|fig|leveraged)|associate, (m&a|tmt|healthcare|fig)|vice president|managing director|\bvp\b|\bmd\b|private equity|hedge fund|equity research|capital markets|sales and trading|trading|asset management|wealth management|portfolio manager|\bm&a\b|leveraged finance|\bfig\b|\btmt\b|corporate finance|venture capital|investor)\b/i;
 var FINANCE_ORG = /\b(goldman|morgan stanley|jpmorgan|j\.p\. morgan|bank of america|bofa|citi|barclays|ubs|credit suisse|deutsche bank|evercore|lazard|moelis|pjt|centerview|jefferies|rbc|wells fargo|houlihan|guggenheim|perella|rothschild|blackstone|kkr|apollo|carlyle|tpg|bain capital|jane street|citadel|two sigma|de shaw|point72|millennium|bridgewater|sequoia|a16z|andreessen|accel|benchmark|jump trading|hudson river trading|optiver|susquehanna|drw|imc trading|tower research|akuna|lightspeed venture|founders fund|greylock|kleiner|index ventures|general catalyst|insight partners|tiger global|coatue)\b/i;
@@ -22873,7 +22956,7 @@ var SCHOOL_DEMONYM = {
   Princeton: "Princetonian",
   Harvard: "Harvard alum"
 };
-function wordsIn(body2) {
+function wordsIn2(body2) {
   const lines = body2.split("\n").map((l) => l.trim()).filter(Boolean);
   if (lines.length) {
     const g = lines[0].match(/^(hi|hey|hello|dear)\b[^,.!?\n]{0,40}[,.!]?\s*/i);
@@ -23105,12 +23188,19 @@ ${i.user.firstName}`;
     case "intro_request": {
       subject = `an intro to ${target}`;
       outAsk = { kind: "intro", text: `Would you be open to introducing us?` };
-      body2 = paragraphs(
+      body2 = i.introNote ? paragraphs(
         hi,
         `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? "their work"}. It looks like you two know each other, so a word from you would mean a lot.`,
-        `${outAsk.text} There's a short note below you could forward. It should only take a minute. No worries at all if it's not a good time or you'd rather not.`,
+        `${outAsk.text} If so, there's a short note below you could forward.`,
+        `No worries at all if it's not a good time or you'd rather not.`,
+        sign
+      ) : paragraphs(
+        hi,
+        `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? "their work"}. It looks like you two are connected, so I wanted to ask you before writing to them cold. Do you know them well enough to introduce us?`,
+        `If so, I can send a short note you could forward, so it takes you a minute. No worries at all if it's not a good time or you'd rather not.`,
         sign
       );
+      if (!i.introNote) outAsk = { kind: "intro", text: "Do you know them well enough to introduce us?" };
       break;
     }
     case "forwardable_blurb": {
@@ -23298,7 +23388,7 @@ function validateDraft(d, opts) {
   const issues = [];
   const body2 = d.body;
   const lower = body2.toLowerCase();
-  const wc = wordsIn(body2);
+  const wc = wordsIn2(body2);
   const limitKind = opts.kind === "schedule" && opts.asks?.length ? "reply" : opts.kind;
   const max = Math.max(MAX_WORDS[limitKind], opts.maxWords ?? 0);
   if (wc > max + 25) issues.push({ code: "too_long", detail: `${wc} words, aim for ${max}`, blocking: true });
@@ -23507,7 +23597,7 @@ function extractProposedTimes(text6, reference, timeZone) {
   return extractTimes(text6, reference, { timeZone });
 }
 var CONTRAST = /,?\s+(?=\b(?:but|though|however|although)\b)|;\s*/i;
-function sentencesOf2(body2) {
+function sentencesOf3(body2) {
   return body2.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean).map((text6) => ({
     text: text6,
     question: /\?["')\]]*$/.test(text6),
@@ -23819,7 +23909,7 @@ function heuristicSignal(text6, direction, reference, opts = {}) {
     factsAboutSender: [],
     sentiment: "neutral"
   };
-  const sentences4 = sentencesOf2(body2);
+  const sentences4 = sentencesOf3(body2);
   const lines = sentences4.map((s) => s.text);
   const isOffer = (s) => (OFFER_REFER.test(s.text.replace(PASS_GREETING, " ")) || OFFER_INTRO.test(s.text) || anyOf(ADDED, s.text)) && !isSchedulerLine(s.text) && !(s.question && ASKS_ABOUT.test(s.text));
   for (const s of sentences4) {
@@ -24853,7 +24943,7 @@ function plainPhrases(text6) {
   return out2;
 }
 function sampleLimits(sample) {
-  const n = wordsIn(sample);
+  const n = wordsIn2(sample);
   return {
     words: [Math.floor(n * 0.7), Math.ceil(n * 1.3)],
     chars: Math.ceil(sample.length * 1.2),
@@ -24926,7 +25016,7 @@ function validateComposed(msg, ctx) {
   const block3 = (code, detail) => issues.push({ code, detail, blocking: true });
   const body2 = msg.body;
   const lower = body2.toLowerCase();
-  const words9 = wordsIn(body2);
+  const words9 = wordsIn2(body2);
   const grade = Math.round(fleschKincaidGrade(body2) * 10) / 10;
   const like = ctx.like?.trim() && !ctx.connectionNote ? sampleLimits(ctx.like) : void 0;
   const changed = !!ctx.changed && !ctx.connectionNote;
@@ -26131,90 +26221,6 @@ async function moveChat(db, userId, chatId, to, reason2, now, actor = "system") 
     insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
     select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason2}, ${now}::timestamptz
       from moved`;
-}
-
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_MAX = 600;
-var CURRENT_JOB_MAX = 500;
-function cleanAnswer(v, max = OWN_WORDS_MAX) {
-  if (typeof v !== "string") return void 0;
-  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
-  return t ? t.slice(0, max).trim() : void 0;
-}
-function cleanJobUrl(v) {
-  if (typeof v !== "string") return void 0;
-  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
-  if (!u2) return void 0;
-  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
-  try {
-    const parsed2 = new URL(u2);
-    if (parsed2.protocol !== "https:" && parsed2.protocol !== "http:") return void 0;
-    if (!parsed2.hostname.includes(".")) return void 0;
-    return u2.slice(0, CURRENT_JOB_MAX);
-  } catch {
-    return void 0;
-  }
-}
-function cleanCurrentJob(v) {
-  if (!v || typeof v !== "object") return void 0;
-  const o = v;
-  const url = cleanJobUrl(o.url);
-  const text6 = cleanAnswer(o.text, CURRENT_JOB_MAX);
-  if (!url && !text6) return void 0;
-  return { ...url ? { url } : {}, ...text6 ? { text: text6 } : {} };
-}
-function ownWordsOf(g) {
-  const out2 = {};
-  if (!g) return out2;
-  for (const k of OWN_WORDS_KEYS) {
-    const v = cleanAnswer(g[k]);
-    if (v) out2[k] = v;
-  }
-  const job = cleanCurrentJob(g.currentJob);
-  if (job) out2.currentJob = job;
-  return out2;
-}
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-var LINE_ORDER = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard"
-];
-var LINE_LABELS = {
-  aim: "Going for",
-  success: "A good cycle looks like",
-  story: "Their story",
-  proudOf: "Good at or proud of",
-  wantToMeet: "Wants to meet",
-  networkingHard: "Finds hard about networking (set your tone by it)",
-  neverDo: "Never (their own rule, always follow it)"
-};
-function clip(s, max) {
-  const one = s.replace(/\s+/g, " ").trim();
-  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
-}
-function ownWordsLines(g, max = 240, order = LINE_ORDER) {
-  const w = ownWordsOf(g);
-  const lines = [];
-  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
-    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
-  if (w.currentJob) {
-    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
-    lines.push(`Going for this job now: ${clip(job, max)}`);
-  }
-  return lines;
 }
 
 // packages/core/src/style/voice.ts
@@ -28524,7 +28530,9 @@ var memorySchema = z2.object({
 // supabase/functions/_shared/voice/voice.ts
 var EXEMPLAR_MIN_WORDS = 25;
 var EMBED_SENT_LIMIT = 200;
-var CARD_SAMPLES = 150;
+var CARD_EMAILS = 60;
+var CARD_LINKEDIN = 60;
+var CARD_RECHECK_MS = 60 * 6e4;
 var text2 = (max) => z3.string().max(max);
 var list = (n, max) => z3.array(text2(max)).max(n);
 var StyleCardS = z3.object({
@@ -28598,26 +28606,49 @@ async function relearnCard(db, userId, now, excludedProviders = NO_SOURCES.exclu
   const [u2] = await db.sql`
     select settings, first_name, full_name from orbit.users where id = ${userId}::uuid`;
   if (!u2) return null;
-  const sent = await db.sql`
+  const excluded = [...excludedProviders];
+  const newest2 = (linkedin2, limit) => db.sql`
     select body_text from orbit.messages
      where user_id = ${userId}::uuid and direction = 'out' and body_text is not null and not is_automated
-       and provider <> all(${[...excludedProviders]}::text[])
-     order by sent_at desc limit ${CARD_SAMPLES}::int`;
+       and (provider = 'linkedin') = ${linkedin2}::boolean
+       and provider <> all(${excluded}::text[])
+     order by sent_at desc limit ${limit}::int`;
+  const [emails, linkedin] = await Promise.all([newest2(false, CARD_EMAILS), newest2(true, CARD_LINKEDIN)]);
   const first = u2.first_name ?? u2.full_name?.split(/\s+/)[0] ?? "";
   const preset = u2.settings?.tone_preset;
   const learned = buildStyleCard(
-    sent.map((m) => stripQuotedReply(m.body_text)),
+    [
+      ...emails.map((m) => ({ text: stripQuotedReply(m.body_text), source: "email" })),
+      ...linkedin.map((m) => ({ text: m.body_text, source: "linkedin" }))
+    ],
     first,
     preset === "direct" || preset === "formal" ? preset : "warm"
   );
-  if (learned.builtFromCount === 0) return null;
+  const at2 = now.toISOString();
+  if (learned.builtFromCount === 0) {
+    await db.sql`
+      update orbit.users set settings = settings || jsonb_build_object('voice_checked_at', ${at2}::text)
+       where id = ${userId}::uuid`;
+    return null;
+  }
   const stored = StyleCardS.safeParse(u2.settings?.style_card);
   const card = mergeStyleCard(learned, stored.success ? stored.data : void 0);
   await db.sql`
     update orbit.users set settings = settings || jsonb_build_object('style_card', ${card}::jsonb,
-                                                                     'voice_relearned_at', ${now.toISOString()}::text)
+                                                                     'voice_relearned_at', ${at2}::text,
+                                                                     'voice_checked_at', ${at2}::text)
      where id = ${userId}::uuid`;
   return card;
+}
+function hasLearnedCard(settings) {
+  const card = settings.style_card;
+  return !!card && typeof card === "object" && ((card.builtFromCount ?? 0) >= STYLE_MIN_SAMPLES || !!card.custom);
+}
+async function learnedCardFor(db, userId, settings, now, excludedProviders = NO_SOURCES.excluded.providers) {
+  if (hasLearnedCard(settings)) return null;
+  const checked = typeof settings.voice_checked_at === "string" ? Date.parse(settings.voice_checked_at) : NaN;
+  if (Number.isFinite(checked) && now.getTime() - checked < CARD_RECHECK_MS) return null;
+  return relearnCard(db, userId, now, excludedProviders);
 }
 function notesOf(settings) {
   const v = settings?.voice_notes;
@@ -28724,6 +28755,90 @@ async function applyDistill(s, userId, rows, r) {
     return merged;
   });
   return { by, added: out2.added, notes: out2.notes };
+}
+
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_MAX = 600;
+var CURRENT_JOB_MAX = 500;
+function cleanAnswer(v, max = OWN_WORDS_MAX) {
+  if (typeof v !== "string") return void 0;
+  const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return t ? t.slice(0, max).trim() : void 0;
+}
+function cleanJobUrl(v) {
+  if (typeof v !== "string") return void 0;
+  let u2 = v.trim().replace(/[.,;:!?]+$/, "");
+  if (!u2) return void 0;
+  if (/^www\./i.test(u2)) u2 = `https://${u2}`;
+  try {
+    const parsed2 = new URL(u2);
+    if (parsed2.protocol !== "https:" && parsed2.protocol !== "http:") return void 0;
+    if (!parsed2.hostname.includes(".")) return void 0;
+    return u2.slice(0, CURRENT_JOB_MAX);
+  } catch {
+    return void 0;
+  }
+}
+function cleanCurrentJob(v) {
+  if (!v || typeof v !== "object") return void 0;
+  const o = v;
+  const url = cleanJobUrl(o.url);
+  const text6 = cleanAnswer(o.text, CURRENT_JOB_MAX);
+  if (!url && !text6) return void 0;
+  return { ...url ? { url } : {}, ...text6 ? { text: text6 } : {} };
+}
+function ownWordsOf(g) {
+  const out2 = {};
+  if (!g) return out2;
+  for (const k of OWN_WORDS_KEYS) {
+    const v = cleanAnswer(g[k]);
+    if (v) out2[k] = v;
+  }
+  const job = cleanCurrentJob(g.currentJob);
+  if (job) out2.currentJob = job;
+  return out2;
+}
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
+var LINE_ORDER = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard"
+];
+var LINE_LABELS = {
+  aim: "Going for",
+  success: "A good cycle looks like",
+  story: "Their story",
+  proudOf: "Good at or proud of",
+  wantToMeet: "Wants to meet",
+  networkingHard: "Finds hard about networking (set your tone by it)",
+  neverDo: "Never (their own rule, always follow it)"
+};
+function clip(s, max) {
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+}
+function ownWordsLines(g, max = 240, order = LINE_ORDER) {
+  const w = ownWordsOf(g);
+  const lines = [];
+  for (const k of ["neverDo", ...order.filter((x) => x !== "neverDo")])
+    if (w[k]) lines.push(`${LINE_LABELS[k]}: ${clip(w[k], max)}`);
+  if (w.currentJob) {
+    const job = [w.currentJob.text, w.currentJob.url].filter(Boolean).join(", ");
+    lines.push(`Going for this job now: ${clip(job, max)}`);
+  }
+  return lines;
 }
 
 // supabase/functions/_shared/compose/context.ts
@@ -28974,7 +29089,7 @@ function recipientText(p2) {
 
 // supabase/functions/_shared/compose/prompts.ts
 import { z as z4 } from "npm:zod@3.25.76/v4";
-var PROMPT_VERSION = "compose-v3.1";
+var PROMPT_VERSION = "compose-v3.2";
 var composeSchema = z4.object({
   subject: z4.string().nullable(),
   body: z4.string(),
@@ -29036,7 +29151,7 @@ var ROBOTIC_PHRASES = [
   "leverage",
   "delve"
 ];
-function kindShape(kind, channel, asNote) {
+function kindShape(kind, channel, asNote, introNote) {
   const linkedin = channel === "linkedin";
   if (asNote)
     return "Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.";
@@ -29049,7 +29164,7 @@ function kindShape(kind, channel, asNote) {
     case "bump":
       return "Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.";
     case "intro_request":
-      return "Shape: ask someone the user knows for an introduction. Who the target is and the one reason the user wants to meet them, why this contact is the bridge (only a true tie), an easy way to say no, and that a short note they can forward follows.";
+      return introNote ? "Shape: ask someone the user knows for one named introduction. Who the target is and the one reason the user wants to meet them in particular, why this contact is the bridge (only a true tie), and an easy way to say no. End the ask with one sentence saying a short note they can forward is right below. Do not write that note: it is added under your message as written." : "Shape: ask someone the user knows whether they know the target well enough to introduce the two. Who the target is and the one reason the user wants to meet them in particular, an offer to send a short note they could forward if so, and an easy way to say no. Never say that a note, blurb or anything else is attached, included or below: nothing is.";
     case "referral_ask":
       return "Shape: only after a real conversation. Name the exact role, one line on fit, offer to send the resume, and an easy way to say no.";
     case "thank_you":
@@ -29081,7 +29196,7 @@ function composeSystem(p2) {
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit.",
     `- <user_context> may carry the user's own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, so draw on it rather than a generic line.`
   ];
-  const shape = kindShape(p2.kind, p2.channel, p2.asNote);
+  const shape = kindShape(p2.kind, p2.channel, p2.asNote, p2.introNote);
   if (shape) lines.push(shape);
   if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
@@ -29375,11 +29490,19 @@ async function prepareCompose(s, req, frozen) {
     aboutThem.length ? `What ${meFirst} told Orbit about them: ${aboutThem.map((m) => m.text).join(" | ")}` : "",
     req.note ? `${meFirst}'s own note about them, true, for this message only: ${req.note}` : ""
   ].filter(Boolean).join("\n");
+  const learnedNow = await learnedCardFor(db, userId, user.settings, now, src.excluded.providers);
+  if (learnedNow) user.settings = { ...user.settings, style_card: learnedNow };
   const card = styleCardOf(user);
   const tz = validZone(person.timezone) ?? validZone(user.timezone) ?? "America/New_York";
   const window = frozen?.window ?? nextSendWindow(now, tz, req.channel, s.random);
   const thread = await threadSoon;
   const asNote = await soon.asNote ?? false;
+  const noteInline = req.kind === "intro_request" && !!req.notePair && !asNote && introAskShape({
+    hasTarget: !!target,
+    tie: typeof person.score === "number" ? person.score / 100 : void 0,
+    talked: person.contact_state === "talked",
+    knows: req.via?.knows
+  }) === "note";
   const replyClass = replyTo?.reply_class ?? void 0;
   const schedulingLink = typeof user.settings.scheduling_link === "string" ? user.settings.scheduling_link : void 0;
   let slots = frozen ? [...frozen.slots] : [];
@@ -29391,7 +29514,7 @@ async function prepareCompose(s, req, frozen) {
   const freeSoon = req.kind === "reply" && wantsTimes && !frozen ? started(slotsFor(s, req.userId, { personId: person.id, count: 3 })) : void 0;
   const askKind = askKindFor(req.kind, goalKind, wantsTimes, playbook.form.ask);
   const sample = req.example?.body.trim() ? req.example : void 0;
-  const sampleWords = sample ? `about ${wordsIn(sample.body)}` : "";
+  const sampleWords = sample ? `about ${wordsIn2(sample.body)}` : "";
   const changed = !!req.changes?.length;
   const orAsked = (length) => changed ? `as many as the changes asked for below need, else ${length}` : length;
   const limits = { ...sample ? { like: sample.body } : {}, ...changed ? { changed } : {} };
@@ -29462,7 +29585,8 @@ ${e}`).join("\n\n"),
     blurb: req.kind === "forwardable_blurb" ? { intermediary: person.display_name, target: target?.display_name ?? "them" } : void 0,
     gradeMax: playbook.form.gradeMax,
     channel: req.channel,
-    asNote
+    asNote,
+    introNote: noteInline
   })}${[
     ...playbook.lines,
     ...groupRules({
@@ -29523,9 +29647,14 @@ ${13 + i}. ${l}`).join("")}`;
     frozen: { slots, windows, ...slotTz ? { slotTz } : {}, window },
     blocks: blocks2,
     check,
-    finish: (run) => finishCompose(run)
+    finish: async (run, opts) => {
+      const r = await finishCompose(run, opts);
+      return { ...r, draft: r.draft };
+    },
+    words: async (run) => (await finishCompose(run, { dry: true })).composed,
+    noteInline
   };
-  async function finishCompose({ output, attempts, lastIssues }) {
+  async function finishCompose({ output, attempts, lastIssues }, opts = {}) {
     const generatedBy = output ? "llm" : "template";
     let composed;
     let promptVersion = PROMPT_VERSION;
@@ -29562,7 +29691,8 @@ ${13 + i}. ${l}`).join("")}`;
         slots,
         answer,
         confirms,
-        links: userContext.match(/^Links: (.+)$/m)?.[1]?.split(/\s+/) ?? []
+        links: userContext.match(/^Links: (.+)$/m)?.[1]?.split(/\s+/) ?? [],
+        introNote: noteInline
       });
       composed = t;
       promptVersion = t.promptVersion;
@@ -29593,9 +29723,15 @@ ${13 + i}. ${l}`).join("")}`;
     const needs = markers.length ? ["answer"] : [];
     const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`).concat(markers.map((m) => `needs_input: ${m}`));
     const validator = { ok: v.ok && markers.length === 0, issues, words: v.words, grade: v.grade };
+    if (req.kind === "intro_request")
+      composed = {
+        ...composed,
+        body: noteInline && opts.note ? settleIntroAsk(composed.body, opts.note) : withoutNotePromise(composed.body)
+      };
     const body2 = footer ? `${composed.body}
 
 ${footer}` : composed.body;
+    if (opts.dry) return { composed: { ...composed, id: "", body: body2, validator }, attempts };
     if (generatedBy === "llm" && windows.length && !confirms) {
       const named = extractProposedTimes(composed.body, now, slotTz).map((t) => new Date(t.startIso)).filter((d) => d.getTime() > now.getTime()).map((d) => ({
         start: d.toISOString(),
@@ -29870,6 +30006,7 @@ function templateMessage(p2) {
       pathScore: p2.req.via.pathScore
     } : void 0,
     target: p2.target ? { firstName: firstNameOf(p2.target), org: personOrg(p2.target) } : void 0,
+    introNote: p2.introNote,
     sendWindow: p2.window
   };
   const out2 = composeFallback(input);
@@ -30400,7 +30537,7 @@ var THRESHOLD = 2;
 var fold4 = (s) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/[‘’]/g, "'");
 var escapeRe4 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var wordRe = (alt, flags) => new RegExp(`(?<![\\p{L}\\p{N}'])(?:${alt})(?![\\p{L}\\p{N}])`, `${flags}u`);
-var sentencesOf3 = (text6) => text6.split(/(?<!\b(?:Co|Inc|Ltd|Corp|Dr|Prof|Mr|Ms|Mrs|Jr|Sr|St|vs|etc|e\.g|i\.e))(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
+var sentencesOf4 = (text6) => text6.split(/(?<!\b(?:Co|Inc|Ltd|Corp|Dr|Prof|Mr|Ms|Mrs|Jr|Sr|St|vs|etc|e\.g|i\.e))(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
 var CLAUSE_SPLIT = /\s*(?:[,;:()]|\s-{1,2}\s|[–—]+)\s*/;
 var clausesOf = (sentence2) => sentence2.split(CLAUSE_SPLIT).filter((c) => c.trim());
 var DESC = "(?:(?:my|our|his|her|their)\\s+)?(?:(?:old|former|good|dear|great|close|wonderful)\\s+)?(?:(?:friend|colleague|teammate|coworker|co-worker|advisor|adviser|mentor|manager|boss|partner|classmate|roommate|cofounder|co-founder|student)\\s+)?(?:(?:professor|prof\\.?|dr\\.?|mr\\.?|ms\\.?|mrs\\.?)\\s+)?";
@@ -30776,7 +30913,7 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
   const tellsAbout = /* @__PURE__ */ new Set();
   const described = /* @__PURE__ */ new Set();
   let namedBefore = [];
-  for (const sentence2 of sentencesOf3(body2)) {
+  for (const sentence2 of sentencesOf4(body2)) {
     const clauses2 = clausesOf(sentence2);
     const starts = [];
     clauses2.reduce((from2, cl) => {
@@ -30965,7 +31102,7 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
     for (const c of candidates) {
       if (c.thanked || c.looseThanked || c.scheduler || !mentioned.has(c.person.id)) continue;
       const counter = notPresenting(escapeRe4(c.name.toLowerCase()));
-      const where = sentencesOf3(body2).filter((x) => mentions2(x, c, caseless).length);
+      const where = sentencesOf4(body2).filter((x) => mentions2(x, c, caseless).length);
       const role = roleDescribed(escapeRe4(c.name));
       if (where.length && !where.some((x) => counter.test(x.toLowerCase())) && where.some((x) => role.test(caseless ? x.replace(/^./, (ch) => ch.toUpperCase()) : x)))
         mark(c, GENERIC2);
@@ -30989,7 +31126,7 @@ function readIntroduction(msg, people, userEmails, ctx = {}) {
   const lowerBody = body2.toLowerCase();
   const possible = [];
   if (inbound && !ctx.prior && others <= 3) {
-    const bodySentences = sentencesOf3(body2);
+    const bodySentences = sentencesOf4(body2);
     const presentingWords = POSSIBLE_PRESENTING.test(lowerBody) || POSSIBLE_PRESENTING.test(subjectLower);
     for (const c of candidates) {
       if (c.scheduler || c.admin || c.thanked || c.looseThanked) continue;
@@ -36551,6 +36688,11 @@ for (const table of [PATTERNS]) Object.setPrototypeOf(table, null);
 
 // supabase/functions/_shared/sourcing/lookup.ts
 var LOOKUP_TTL_MS = 30 * 24 * 3600 * 1e3;
+var LINKEDIN_NONE_TTL_MS = {
+  connection: 14 * 24 * 3600 * 1e3,
+  other: 24 * 3600 * 1e3
+};
+var linkedinNoneKey = (accountId, id) => `li_email_none:${accountId}:${id.trim().toLowerCase()}`;
 var CREDIT_USD = { enrow: 0.017, icypeas: 0.019, reoon: 12e-4 };
 var mayShowLinkedInEmail = (c) => c.networkDistance === 1 || c.networkDistance === void 0;
 async function take2(d, provider, operation, units, usdPerUnit = 0) {
@@ -36616,6 +36758,8 @@ async function fromLinkedIn(d, c, slug, t) {
     t.failed = true;
     return void 0;
   };
+  const noneKey = linkedinNoneKey(d.unipileAccountId, id);
+  if (await d.cache.get(noneKey).catch(() => void 0)) return void 0;
   if (d.budget && !(await d.budget.check(d.userId, "unipile_profile", 1)).ok) return fail2();
   const r = await d.unipile.profile(d.unipileAccountId, id, { sections: [] });
   if (!r.ok) return fail2();
@@ -36628,7 +36772,15 @@ async function fromLinkedIn(d, c, slug, t) {
   const email = r.value.contact_info?.emails?.find(
     (e) => typeof e === "string" && e.includes("@") && !isRoleAddress2(e)
   );
-  return email ? { email: email.trim().toLowerCase(), source: "linkedin", status: "verified" } : void 0;
+  if (email) return { email: email.trim().toLowerCase(), source: "linkedin", status: "verified" };
+  const connection = /FIRST_DEGREE|DISTANCE_1/i.test(r.value.network_distance ?? "");
+  await d.cache.put(
+    noneKey,
+    "linkedin_email_none",
+    { none: true },
+    connection ? LINKEDIN_NONE_TTL_MS.connection : LINKEDIN_NONE_TTL_MS.other
+  ).catch(() => void 0);
+  return void 0;
 }
 async function fromFinder(d, c, n, domain, t) {
   if (!n || !domain) return void 0;
@@ -46541,7 +46693,7 @@ var schema = z7.object({
   topic: z7.string(),
   comment: z7.string()
 });
-function warmupCommentSystem(first, rule) {
+function warmupCommentSystem(first) {
   return [
     `You help ${first} warm up to someone on LinkedIn before writing to them. Pick one of that person's recent posts and write the one comment ${first} will leave on it, as themselves. ${first} reads the comment before it is posted.`,
     "Pick the post a thoughtful stranger could add to: one that makes a point or tells of something they did. Not a job advert, a reshared link, or a personal announcement such as a birthday, a wedding or a loss.",
@@ -46553,8 +46705,7 @@ function warmupCommentSystem(first, rule) {
     `- claims nothing about ${first} that is not in <student>; when unsure, ask a question instead of stating an experience;`,
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
     "- matches <voice> for contractions and sentence length.",
-    'Also give the topic of the post you picked in at most eight words, lower case, as it would follow "your post about" (for example "onboarding new analysts in their first week").',
-    rule
+    'Also give the topic of the post you picked in at most eight words, lower case, as it would follow "your post about" (for example "onboarding new analysts in their first week").'
   ].join("\n");
 }
 async function writeWarmupWords(claude, o) {
@@ -46569,7 +46720,8 @@ async function writeWarmupWords(claude, o) {
   const posts = o.candidates.map((c, i) => fence.wrap(`post ${i + 1}`, c.text.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))).join("\n");
   const r = await claude.structured({
     task: "warmup_comment",
-    system: warmupCommentSystem(o.studentFirstName, fence.rule),
+    system: warmupCommentSystem(o.studentFirstName),
+    systemTail: fence.rule,
     user: [
       `<student>
 ${o.student.slice(0, STUDENT_CHARS)}
@@ -46645,11 +46797,11 @@ async function sendWarmupRequest(s, userId, r, now) {
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'system', ${action}, 'people', ${r.personId},
               ${{ via: "warmup", warmupId: r.warmupId, ...chat ? { chatId: chat.id } : {}, ...details }}::jsonb)`;
-  const invite = (withNote) => linkedinInvite(s, {
+  const invite = (withNote2) => linkedinInvite(s, {
     accountId: r.accountId,
     memberId: r.memberId,
     slug: r.slug,
-    ...withNote ? { note: withNote } : {},
+    ...withNote2 ? { note: withNote2 } : {},
     // asked again just before the request goes, as for a request sent by hand
     beforeInvite: () => inviteCapReached(db, userId, now)
   });
@@ -49352,7 +49504,7 @@ function commentSystem(first, ask, rule, kind = "hiring", company) {
     comment: `The post asks readers to comment. The comment answers it with substance, not just a word of interest.`,
     none: "The post asks for nothing in particular."
   };
-  return [
+  const stable = [
     `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
     "The comment:",
     ...SOUND,
@@ -49364,16 +49516,14 @@ function commentSystem(first, ask, rule, kind = "hiring", company) {
     `- never says ${first} applied, was referred, or already messaged anyone;`,
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
     "- matches <voice> for contractions; the opener and the shape must differ from <recent>.",
-    askLine[ask],
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
-    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
-    rule
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`
   ].join("\n");
+  return { stable, tail: [askLine[ask], rule].join("\n") };
 }
 function insiderSystem(first, ask, rule, company) {
-  const at2 = company ? ` at ${company}` : "";
-  return [
-    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works${at2}, a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+  const stable = [
+    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works at a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
     "The comment:",
     ...SOUND,
     "- engages with the substance: picks one specific thing the post says (a decision, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one short question the author would enjoy answering, never one the post already answers;",
@@ -49383,19 +49533,27 @@ function insiderSystem(first, ask, rule, company) {
     '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
     "- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;",
     "- matches <voice> for contractions; the opener and the shape must differ from <recent>.",
-    ask === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
     "If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.",
-    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`
+  ].join("\n");
+  const tail = [
+    company ? `The author works at ${company}.` : "",
+    ask === "comment" ? "The post asks readers to comment: answer its question with substance." : "",
     rule
   ].filter(Boolean).join("\n");
+  return { stable, tail };
 }
 async function writeComment(claude, o) {
   if (!claude.configured) return { note: "no_writer" };
   const fence = makeFence();
-  const system = [
-    commentSystem(o.studentFirstName, o.ask, fence.rule, o.kind ?? "hiring", o.company ?? void 0),
-    o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""
-  ].filter(Boolean).join("\n");
+  const system = commentSystem(
+    o.studentFirstName,
+    o.ask,
+    fence.rule,
+    o.kind ?? "hiring",
+    o.company ?? void 0
+  );
+  const tail = [system.tail, o.redraft ? REDRAFT_ASKS[o.redraft.style] : ""].filter(Boolean).join("\n");
   const user = [
     `<student>
 ${o.student.slice(0, STUDENT_CHARS2)}
@@ -49415,8 +49573,9 @@ ${o.redraft.current.slice(0, 1200) || "(empty)"}
   ].join("\n");
   const ask = (extra) => claude.structured({
     task: "comment_write",
-    system: extra ? `${system}
-${extra}` : system,
+    system: system.stable,
+    systemTail: extra ? `${tail}
+${extra}` : tail,
     user,
     schema: schema2,
     userId: o.userId
@@ -52485,7 +52644,6 @@ function friendHandlers(deps2 = {}) {
   return {
     friend_shares_refresh: async (job, ctx) => {
       if (!job.userId) throw new JobSkipped("no_user");
-      await ctx.db.sql`select orbit.expire_friend_asks()`;
       const src = await sourcesFor(ctx.db, job.userId, deps2.offered ?? []);
       await refreshFriendShares(ctx.db, job.userId, ctx.now(), src);
     }
@@ -53627,6 +53785,7 @@ async function lookupCompany(u2, o) {
   }
   return { looked: true, answer: await keepCompany(cache4, key2, c, doFetch, now) };
 }
+var STORED_IMAGE_CACHE = "max-age=2592000";
 var logosPublicBase = (url) => `${url.replace(/\/+$/, "")}/storage/v1/object/public/company-logos`;
 function storageLogoWriter(url, serviceKey, doFetch = fetch) {
   return async (companyId, bytes, contentType) => {
@@ -53639,7 +53798,7 @@ function storageLogoWriter(url, serviceKey, doFetch = fetch) {
         Authorization: `Bearer ${serviceKey}`,
         "content-type": contentType,
         "x-upsert": "true",
-        "cache-control": "31536000"
+        "cache-control": STORED_IMAGE_CACHE
       },
       body: bytes
     });
@@ -53734,7 +53893,7 @@ function storagePhotoWriter(url, serviceKey, doFetch = fetch) {
         Authorization: `Bearer ${serviceKey}`,
         "content-type": contentType,
         "x-upsert": "true",
-        "cache-control": "31536000"
+        "cache-control": STORED_IMAGE_CACHE
       },
       body: bytes
     });

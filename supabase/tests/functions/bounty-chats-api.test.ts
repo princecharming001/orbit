@@ -9,6 +9,7 @@ import { refreshFriendShares } from '../../functions/_shared/friends/shares.ts';
 import { exportUser } from '../../functions/orbit-api/account.ts';
 import { ALL_KEYS, addPerson, api, DAY, fakeNet, jsonRes, signedInUser } from '../helpers/agents.ts';
 import { freshDb, makeUser, migrationFiles, migrationSql, type TestDb } from '../helpers/pglite.ts';
+import { recording } from '../helpers/statements.ts';
 
 let t: TestDb;
 beforeAll(async () => {
@@ -393,13 +394,109 @@ describe('claims', () => {
       (await s.call<{ asked: Bounty[]; helping: Bounty[] }>('/friends/bounties/mine', who.token)).body;
     expect((await mine(s.asker)).asked.map((b) => b.id)).toEqual([s.id]);
     expect((await mine(maya)).helping.map((b) => b.id)).toEqual([s.id]);
+    // one that ran out reads as over at once, before any row is closed
     await t.db
       .sql`update orbit.group_bounties set expires_at = now() - interval '2 days' where id = ${s.id}::uuid`;
     expect((await mine(s.asker)).asked[0]).toMatchObject({ id: s.id, status: 'expired', canReopen: true });
     expect((await mine(maya)).helping[0]!.myClaim!.status).toBe('closed');
+    await t.db.sql`select orbit.expire_group_bounties()`;
+    expect((await mine(s.asker)).asked[0]).toMatchObject({ id: s.id, status: 'expired', canReopen: true });
     await t.db
       .sql`update orbit.group_bounties set closed_at = now() - interval '31 days' where id = ${s.id}::uuid`;
     expect((await mine(s.asker)).asked).toEqual([]);
+  });
+
+  it('reading writes nothing: a bounty that ran out is over for everyone at once, and the nightly sweep closes its rows', async () => {
+    const s = await scene(['Maya', 'Leo']);
+    const [maya, leo] = s.others as [Who, Who];
+    const c = await s.claim(maya, 'I know someone');
+    await s.read(s.asker, c);
+    await t.db
+      .sql`update orbit.group_bounties set expires_at = now() - interval '1 hour' where id = ${s.id}::uuid`;
+    const seen = recording(t);
+    const read = api(seen.t, fakeNet(), { env: {} });
+    const reads: [string, Who, unknown][] = [
+      ['/friends/groups/bounties', leo, { slug }],
+      ['/friends/bounties/mine', s.asker, {}],
+      ['/friends/bounties/mine', maya, {}],
+      ['/friends/bounties/chat', s.asker, { claimId: c }],
+      ['/friends/bounties/chat', maya, { claimId: c }],
+    ];
+    const answers: unknown[] = [];
+    for (const [path, who, body] of reads) {
+      seen.texts.length = 0;
+      const r = await read<unknown>(path, who.token, body);
+      expect([path, r.status]).toEqual([path, 200]);
+      expect(seen.texts.length).toBeGreaterThan(0);
+      expect([path, seen.written()]).toEqual([path, []]);
+      answers.push(r.body);
+    }
+    const [group, asked, helping, askerChat, helperChat] = answers as [
+      { bounties: Bounty[] },
+      { asked: Bounty[] },
+      { helping: Bounty[] },
+      Chat,
+      Chat,
+    ];
+    expect(group.bounties.find((b) => b.id === s.id)).toBeUndefined();
+    expect(asked.asked[0]).toMatchObject({ id: s.id, status: 'expired', claimCount: 0, canReopen: true });
+    expect(asked.asked[0]!.claims).toMatchObject([{ id: c, status: 'closed' }]);
+    expect(helping.helping[0]).toMatchObject({
+      id: s.id,
+      status: 'expired',
+      myClaim: { id: c, status: 'closed' },
+    });
+    for (const chat of [askerChat, helperChat]) {
+      expect(chat).toMatchObject({ canWrite: false, why: 'expired', bounty: { status: 'expired' } });
+      expect(chat.chat).toMatchObject({ bountyState: 'expired', state: 'closed' });
+    }
+    // nothing was closed by looking
+    const rows = async () => {
+      const [b] = await t.db.sql<{ status: string; closed: boolean }>`
+        select status, closed_at = expires_at as closed from orbit.group_bounties where id = ${s.id}::uuid`;
+      const [k] = await t.db.sql<{ status: string; closed_reason: string | null }>`
+        select status, closed_reason from orbit.group_bounty_claims where id = ${c}::uuid`;
+      return { bounty: b!.status, closedAt: b!.closed, claim: k!.status, reason: k!.closed_reason };
+    };
+    expect(await rows()).toEqual({ bounty: 'open', closedAt: null, claim: 'active', reason: null });
+    expect(await line(maya, c)).toMatchObject({ state: 'active', bounty_state: 'open', unread: 0 });
+    // the sweep closes the bounty, the claim and both lines, with nothing new to read
+    await t.db.sql`select orbit.expire_group_bounties()`;
+    expect(await rows()).toEqual({ bounty: 'expired', closedAt: true, claim: 'closed', reason: 'expired' });
+    for (const who of [s.asker, maya])
+      expect(await line(who, c)).toMatchObject({
+        state: 'closed',
+        bounty_state: 'expired',
+        last_text: 'This bounty ran out',
+        last_mine: false,
+        unread: 0,
+      });
+    // run again, it changes nothing
+    const before = await t.db.sql<{ at: Date }>`
+      select updated_at as at from orbit.bounty_chats where claim_id = ${c}::uuid order by user_id`;
+    await t.db.sql`select orbit.expire_group_bounties()`;
+    const after = await t.db.sql<{ at: Date }>`
+      select updated_at as at from orbit.bounty_chats where claim_id = ${c}::uuid order by user_id`;
+    expect(after.map((r) => new Date(r.at).getTime())).toEqual(before.map((r) => new Date(r.at).getTime()));
+    expect((await s.open(maya, c)).body).toMatchObject({ canWrite: false, why: 'expired' });
+    // and the asker can still open it again, with the one who was helping
+    expect((await s.on('reopen', s.asker)).body.bounty).toMatchObject({ status: 'open', claimCount: 1 });
+    expect((await s.send(maya, c, 'Still here')).status).toBe(200);
+  });
+
+  it('a move on a bounty that ran out closes it on the way: a message is refused, and opening it again brings the helper back', async () => {
+    const s = await scene(['Maya']);
+    const maya = s.others[0]!;
+    const c = await s.claim(maya, 'I know someone');
+    await t.db
+      .sql`update orbit.group_bounties set expires_at = now() - interval '1 hour' where id = ${s.id}::uuid`;
+    const shut = await s.send(maya, c, 'Are you there?');
+    expect([shut.status, shut.body.error.code]).toEqual([409, 'closed']);
+    expect(await line(maya, c)).toMatchObject({ state: 'closed', bounty_state: 'expired' });
+    const again = await s.on('claim', maya);
+    expect([again.status, again.body.error.code]).toEqual([409, 'not_open']);
+    expect((await s.on('reopen', s.asker)).body.bounty).toMatchObject({ status: 'open', claimCount: 1 });
+    expect((await s.open(maya, c)).body.canWrite).toBe(true);
   });
 });
 
@@ -946,13 +1043,21 @@ describe('an intro ask between the two', () => {
 });
 
 describe('what stood before claims', () => {
-  it('a row the older server wrote while both ran is carried over as it is read', async () => {
+  it('a row the older server wrote while both ran is carried over with the next move in its group', async () => {
     const s = await scene(['Maya', 'Leo']);
     const [maya, leo] = s.others as [Who, Who];
     await t.db.sql`insert into orbit.group_bounty_offers (bounty_id, user_id, note) values
       (${s.id}::uuid, ${maya.userId}::uuid, 'old words'), (${s.id}::uuid, ${leo.userId}::uuid, '')`;
     await t.db.sql`update orbit.group_bounties set status = 'claimed', helper_user_id = ${maya.userId}::uuid,
                     claimed_at = now() where id = ${s.id}::uuid`;
+    // reading carries nothing over: a read writes nothing
+    await s.list(s.asker);
+    const [untouched] = await t.db.sql<{ status: string; claims: number }>`
+      select status, (select count(*) from orbit.group_bounty_claims c where c.bounty_id = b.id)::int as claims
+        from orbit.group_bounties b where b.id = ${s.id}::uuid`;
+    expect(untouched).toEqual({ status: 'claimed', claims: 0 });
+    // any move in the group does
+    expect((await s.on('edit', s.asker, { reward: 25 })).status).toBe(200);
     const mine = (await s.list(s.asker))!;
     expect(mine).toMatchObject({ status: 'claimed', claimCount: 2, helper: { userId: maya.userId } });
     expect(mine.claims!.every((c) => c.unread === 0)).toBe(true);

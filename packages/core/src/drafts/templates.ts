@@ -14,6 +14,7 @@ import type {
   Sector,
   StyleCard,
 } from '../types';
+import { introAskShape } from './introAsk';
 import { shapeLength } from './length';
 import { forbidsSchool, forbidsStudent } from './neverDo';
 import type { Niche } from './niche';
@@ -267,6 +268,8 @@ export interface DraftContext {
     noteBelow?: boolean;
     /** why this person, said once: "Priya recruits for the Payments team I'm applying to" */
     whyLine?: string;
+    /** how well the person asked knows them, when the route says (plan 21 §3.7): a thin tie is asked about first */
+    knows?: 'close' | 'know' | 'connected' | 'unclear';
   };
   chat?: {
     completedAt?: string;
@@ -3318,7 +3321,26 @@ export function generateDraft(input: DraftContext): DraftOutput {
         ? `Thanks again for talking with me${since ? ` ${since}` : ''}. One small ask: would you be comfortable introducing me to ${t.name}${desc}?`
         : `Small ask. Would you be comfortable introducing me to ${t.name}${desc}?`;
       body = `${G}\n\n${lead}${link} If so, here's a short note you could forward:\n\n${blurb}\n\nAnd if it's not a good fit to ask, no worries at all.\n\n${S}`;
-      if (t.noteBelow) {
+      // the ask is sized to the tie (drafts/introAsk.ts): a thin one, the student's to this person or this person's
+      // to the target, is asked first whether they know them well enough, with the note offered and not sent
+      const shape = introAskShape({
+        hasTarget: true,
+        offered: t.offered,
+        tie: ctx.person.strength,
+        talked: !!meetingAt || !!ctx.history?.repliedEver,
+        knows: t.knows,
+      });
+      if (shape === 'check') {
+        const reason = t.whyLine
+          ? ` ${t.whyLine.replace(/\.?$/, '.')}`
+          : ` I'd love 15 minutes with ${tFirst} to hear about ${t.why ? strip(t.why) : tRole ? `their path to ${tRole}` : 'their work'}.`;
+        // "Lucas Fischer, an engineering manager at Evercore," closes the aside it opens
+        const who = `${t.name}${desc}${desc.startsWith(',') ? ',' : ''}`;
+        const ask = meetingAt
+          ? `Thanks again for talking with me${since ? ` ${since}` : ''}. One small ask: do you know ${who} well enough to introduce us?`
+          : `Small ask. Do you know ${who} well enough to introduce us?`;
+        body = `${G}\n\n${ask}${reason}${link} If so, I can send a short note you could forward.\n\nAnd if not, no worries at all.\n\n${S}`;
+      } else if (t.noteBelow) {
         // four lines at most: the ask, why this person, what the two share, and the out; the note follows on its own
         const why = t.whyLine ? ` ${t.whyLine.replace(/\.?$/, '.')}` : '';
         body = `${G}\n\n${lead}${why}${link} If you think ${tFirst} would be open to it, there's a short note below you could forward.\n\nNo worries at all if not.\n\n${S}`;
@@ -3967,6 +3989,8 @@ export interface ComposeTemplateInput {
   via?: { introducerId: string; introducerFirstName: string; pathScore?: number };
   /** the person an intro request or a blurb is about meeting */
   target?: { firstName: string; org?: string };
+  /** an intro request that carries the note to forward (the note is added under the ask) */
+  introNote?: boolean;
   sendWindow?: { notBefore: string; tz: string };
   id?: string;
 }
@@ -4299,12 +4323,23 @@ export function composeFallback(i: ComposeTemplateInput): Omit<ComposedMessage, 
       // the intro ask makes it a two-minute job (Iskold's forwardable intro): who, why them, and a note to pass on
       subject = `an intro to ${target}`;
       outAsk = { kind: 'intro', text: `Would you be open to introducing us?` };
-      body = paragraphs(
-        hi,
-        `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? 'their work'}. It looks like you two know each other, so a word from you would mean a lot.`,
-        `${outAsk.text} There's a short note below you could forward. It should only take a minute. No worries at all if it's not a good time or you'd rather not.`,
-        sign,
-      );
+      // sized to the tie (drafts/introAsk.ts): with the note to forward right under the ask, or asking first whether
+      // they know the person well enough, with the note offered and not sent
+      body = i.introNote
+        ? paragraphs(
+            hi,
+            `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? 'their work'}. It looks like you two know each other, so a word from you would mean a lot.`,
+            `${outAsk.text} If so, there's a short note below you could forward.`,
+            `No worries at all if it's not a good time or you'd rather not.`,
+            sign,
+          )
+        : paragraphs(
+            hi,
+            `I'm hoping to meet ${target}${targetAt} to hear about ${i.topic ?? 'their work'}. It looks like you two are connected, so I wanted to ask you before writing to them cold. Do you know them well enough to introduce us?`,
+            `If so, I can send a short note you could forward, so it takes you a minute. No worries at all if it's not a good time or you'd rather not.`,
+            sign,
+          );
+      if (!i.introNote) outAsk = { kind: 'intro', text: 'Do you know them well enough to introduce us?' };
       break;
     }
     case 'forwardable_blurb': {

@@ -16,6 +16,7 @@ import {
   throughFriendsLine,
 } from '../../engine/friends';
 import { tieScoreOf } from '../../engine/graph';
+import { useLastAnswer } from '../../lib/useLastAnswer';
 import { useViewState } from '../../state/viewState';
 import { Avatar, Button, cx, Drawer, useToast } from '../../ui';
 import { ScoreRing } from '../map/StrengthRing';
@@ -41,8 +42,13 @@ export function useFriendRoutes(
   user: User | undefined,
   target: { person?: Person; company?: string; domain?: string },
 ): FriendRoute[] | undefined {
-  const [routes, setRoutes] = useState<FriendRoute[]>();
   const key = target.person ? `p:${target.person.id}` : target.company ? `c:${target.company}` : '';
+  // the routes as they were the last time this person or company was open in this visit: there at once, asked for
+  // again behind. In memory only: who a friend knows is theirs, and gone from here when they stop sharing
+  const [routes, setRoutes] = useLastAnswer<FriendRoute[]>(
+    user && key ? `friends:routes:${user.id}:${key}` : undefined,
+    { visitOnly: true },
+  );
   useEffect(() => {
     if (!user || !key) return;
     if (!friendsAvailable(user)) {
@@ -50,7 +56,6 @@ export function useFriendRoutes(
       return;
     }
     let live = true;
-    setRoutes(undefined);
     const t = target.person
       ? { personId: target.person.id }
       : { company: target.company!, ...(target.domain ? { domain: target.domain } : {}) };

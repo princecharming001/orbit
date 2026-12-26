@@ -699,10 +699,15 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
       cur.count === count && cur.first === withNeeds[0] ? cur : { count, first: withNeeds[0] },
     );
   };
+  // read with the next frame, when the browser lays the board out anyway: read straight after the cards were drawn, it
+  // made the browser lay the whole page out inside the same stretch of work, and the page stood still for both
   useEffect(() => {
-    measure();
+    const frame = requestAnimationFrame(measure);
     window.addEventListener('resize', measure);
-    return () => window.removeEventListener('resize', measure);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', measure);
+    };
   });
   // how far along the stages the student was, kept while they are away (a card opened and closed, another page)
   const placed = useRef(false);

@@ -163,16 +163,23 @@ export async function blockedBetween(db: Db, a: string, b: string): Promise<bool
   return !!r?.v;
 }
 
-/** Why a chat can only be read, or undefined while it can be written in. */
-export async function chatWhy(db: Db, claimId: string): Promise<BountyChatWhy | undefined> {
+/**
+ * Why a chat can only be read, or undefined while it can be written in. A chat of a bounty that ran out is closed from
+ * that moment, whether or not its rows are closed yet (the nightly sweep, or the next move, does that).
+ */
+export async function chatWhy(db: Db, claimId: string, now = new Date()): Promise<BountyChatWhy | undefined> {
   const [r] = await db.sql<{
     status: string;
     closed_reason: BountyChatWhy | null;
     blocked: boolean;
     reported: boolean;
     members: number;
+    ran_out: boolean;
   }>`
     select c.status, c.closed_reason,
+           exists (select 1 from orbit.group_bounties b
+                    where b.id = c.bounty_id and b.status in ('open', 'claimed')
+                      and b.expires_at < ${now}::timestamptz) as ran_out,
            exists (select 1 from orbit.friendships x where x.status = 'blocked'
                       and ((x.a = c.user_id and x.b = c.asker_user_id)
                         or (x.b = c.user_id and x.a = c.asker_user_id))) as blocked,
@@ -187,6 +194,7 @@ export async function chatWhy(db: Db, claimId: string): Promise<BountyChatWhy | 
   if (r.status === 'withdrawn' || r.status === 'passed') return r.status;
   // help that was thanked keeps its status when the chat closes, with the reason beside it
   if (r.status === 'closed' || r.closed_reason) return r.closed_reason ?? 'expired';
+  if (r.status === 'active' && r.ran_out) return 'expired';
   return r.members < 2 ? 'former_member' : undefined;
 }
 

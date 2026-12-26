@@ -4,7 +4,8 @@
  * import statements of the built files (an `import(...)` made later, on demand, is not followed):
  *
  * - the front door: what index.html itself asks for (everyone downloads this);
- * - the first open: that, and the signed-in app's shell with the chat at "/" (what a student waits for);
+ * - the landing page: that, and the page a visitor who is not signed in sees at "/" (it must never hold the app);
+ * - the first open: the front door, and the signed-in app's shell with the chat at "/" (what a student waits for);
  * - the largest single files, wherever they are asked for.
  *
  * Sizes are gzip, as GitHub Pages sends them. Exits with 1 when one is over its limit, so a change that puts a big
@@ -20,6 +21,7 @@ import { gzipSync } from 'node:zlib';
 /** In kB (1000 bytes) after gzip. A little above today's numbers: raise one only on purpose, and say why. */
 const LIMITS = {
   frontDoor: 215,
+  landing: 240,
   firstOpen: 560,
   largestChunk: 290,
 };
@@ -70,6 +72,14 @@ if (!app.some((n) => n.endsWith('.js'))) {
   process.exit(1);
 }
 const first = new Set([...front, ...closure(app)]);
+const landingPage = [...files.keys()].filter((n) => /^Landing-.*\.js$/.test(n));
+if (!landingPage.length) {
+  console.error(
+    'bundle-size: no Landing file in the build; tell this script what the landing page is called now',
+  );
+  process.exit(1);
+}
+const landing = new Set([...front, ...closure(landingPage)]);
 
 const over = [];
 function check(label, gzip, limit) {
@@ -81,6 +91,13 @@ function check(label, gzip, limit) {
 console.log(
   `front door:  ${front.size} files, ${kb(sum(front, 'raw'))}, ${kb(sum(front, 'gzip'))} gzip (limit ${LIMITS.frontDoor}) ${check('the front door', sum(front, 'gzip'), LIMITS.frontDoor)}`,
 );
+console.log(
+  `landing:     ${landing.size} files, ${kb(sum(landing, 'raw'))}, ${kb(sum(landing, 'gzip'))} gzip (limit ${LIMITS.landing}) ${check('the landing page', sum(landing, 'gzip'), LIMITS.landing)}`,
+);
+// a visitor who only reads the landing page never downloads the signed-in app
+const appInLanding = app.filter((n) => landing.has(n));
+if (appInLanding.length)
+  over.push(`the landing page downloads the signed-in app (${appInLanding.join(', ')})`);
 console.log(
   `first open:  ${first.size} files, ${kb(sum(first, 'raw'))}, ${kb(sum(first, 'gzip'))} gzip (limit ${LIMITS.firstOpen}) ${check('the first open', sum(first, 'gzip'), LIMITS.firstOpen)}`,
 );

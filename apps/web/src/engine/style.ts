@@ -25,8 +25,11 @@ import { liveLinkedInAccount } from './linkedinLive';
 const LINKEDIN_LOOKBACK_DAYS = 180;
 /** How long the LinkedIn messages read for the voice are reused before an automatic relearn reads them again. */
 const LINKEDIN_REREAD_MS = 7 * 86_400_000;
-/** At most this many examples are kept from any one place, newest first. */
-const PER_SOURCE = 150;
+/**
+ * At most this many examples are kept from any one place, newest first: a sample is enough to hear a voice (the
+ * server learns from the same number, _shared/voice/voice.ts).
+ */
+const PER_SOURCE = 60;
 /** Pasted examples kept at once. */
 export const MAX_PASTED = 20;
 

@@ -19,6 +19,7 @@ import { liveAccountFor } from './enrichment/sources';
 import { allProfileMarks, allRecords, linkedInPaused, pauseLinkedIn, readBudget } from './enrichment/store';
 import { brokenPhoto, onScreenRank, seenPeople, subscribePhotoSignals } from './photoSignals';
 import { freshPhoto, isGravatarPhoto, isLinkedInPhoto, linkedInImageExpired } from './photos';
+import { isLeader, onLeaderChange } from './tabLeader';
 
 /** Calls a minute at most: each gap is this share of a minute plus up to as much again, at random. */
 export const PHOTOS_PER_MINUTE = 4;
@@ -260,8 +261,10 @@ export function resetPhotoQueueForTests(): void {
 
 /**
  * Run the queue while the app is open: a tick every few seconds while people are waiting, a look every minute when
- * nobody is, sooner when someone appears on screen or a photo fails, and nothing while the tab is hidden. Returns
- * the call that stops it.
+ * nobody is, sooner when someone appears on screen or a photo fails, and nothing while the tab is hidden. With Orbit
+ * open in several tabs one of them fetches (engine/tabLeader.ts): the pace, the day's allowance and "asked this week"
+ * are read and written around each call, so two tabs fetching would both ask about the same person. The others only
+ * note who their screens showed, so those photos are fetched too. Returns the call that stops it.
  */
 export function startPhotoQueue(user: Pick<User, 'id'>): () => void {
   if (!autoRun) return () => undefined;
@@ -281,7 +284,11 @@ export function startPhotoQueue(user: Pick<User, 'id'>): () => void {
     dueAt = Number.POSITIVE_INFINITY;
     if (stopped) return;
     let wait = 60_000;
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (visible && !isLeader()) {
+      await shownPeople(user.id, new Date()).catch(() => undefined);
+      endActivity('photos');
+    } else if (visible) {
       busy = true;
       const r = await refreshOnePhoto(user).catch(() => ({ step: 'off' as const }));
       busy = false;
@@ -302,11 +309,16 @@ export function startPhotoQueue(user: Pick<User, 'id'>): () => void {
     if (stopped || busy) return;
     schedule(Math.max(500, (nextCall.get(user.id) ?? 0) - Date.now()));
   });
+  // this tab fetches from now on: it starts soon, not at its next look a minute away
+  const offLeader = onLeaderChange(() => {
+    if (!stopped && !busy && isLeader()) schedule(3000);
+  });
   schedule(3000);
   return () => {
     stopped = true;
     endActivity('photos');
     unsubscribe();
+    offLeader();
     if (timer) clearTimeout(timer);
   };
 }

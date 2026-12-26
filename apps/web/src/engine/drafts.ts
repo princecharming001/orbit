@@ -7,7 +7,14 @@ import type {
   Suggestion,
   User,
 } from '@orbit/core';
-import { composeKindFor, fitConnectionNote, newId } from '@orbit/core';
+import {
+  composeKindFor,
+  fitConnectionNote,
+  newId,
+  promisesNote,
+  settleIntroAsk,
+  withoutNotePromise,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import { followUpFor, saveFollowUp } from './afterAccept';
 import {
@@ -20,7 +27,7 @@ import {
 import { inTouchAt } from './contact';
 import { latestReply, newer } from './conversation';
 import { settledDraft } from './draftLater';
-import { type AskPosting, introNoteBase, noteForAsk, withNoteInline, withoutNotePointer } from './introNote';
+import { type AskPosting, introNoteBase, noteForAsk, withoutNotePointer } from './introNote';
 import { canReach } from './reach';
 import { lastTouch } from './search';
 
@@ -365,6 +372,7 @@ export async function requestIntro(
     const draft = existing.outboundMessageId ? await db.outbound.get(existing.outboundMessageId) : undefined;
     return { suggestion: existing, draft, existed: true };
   }
+  const knows = opts.path?.hops?.find((h) => h.toId === target.id)?.band;
   const s: Suggestion = {
     id: newId('s'),
     userId: user.id,
@@ -382,6 +390,8 @@ export async function requestIntro(
         // plan 23 §4.3: the note to forward is its own text under the ask
         noteBelow: true,
         ...(opts.why ? { whyLine: opts.why } : {}),
+        // how well the person asked knows them, as the route weighed it: a thin tie is asked about first
+        ...(knows ? { knows } : {}),
       },
       ...(opts.targetCompanyId ? { targetCompanyId: opts.targetCompanyId } : {}),
       channel: connector.primaryEmail ? 'gmail' : 'linkedin',
@@ -423,12 +433,21 @@ export async function requestIntro(
     opts.posting,
   );
   const { connectionNoteFor } = await import('./send');
-  const draft = await draftForSuggestion(user, s, now, async (body, d) =>
+  // the template's words come first and say which kind of ask this is (core drafts/introAsk.ts): one that points to
+  // the note carries it, and one that asks first never says a note is there. The model's version is held to the same
+  let withNoteIn: boolean | undefined;
+  const draft = await draftForSuggestion(user, s, now, async (body, d) => {
     // a LinkedIn connection note is 200 characters at most: the ask goes alone there, with no pointer to a note
-    (await connectionNoteFor(d, connector))
-      ? fitConnectionNote(withoutNotePointer(body))
-      : withNoteInline(body, note),
-  );
+    if (await connectionNoteFor(d, connector))
+      return fitConnectionNote(withoutNotePromise(withoutNotePointer(body)));
+    withNoteIn ??= promisesNote(body);
+    return settleIntroAsk(body, withNoteIn ? note : undefined);
+  });
+  // an ask that checks first says "I can send a short note": that note is kept ready as its own draft, for the yes
+  if (draft && withNoteIn === false) {
+    const { queueNoteMessage } = await import('./send');
+    await queueNoteMessage(user, draft, note, now);
+  }
   return { suggestion: s, draft, existed: false };
 }
 

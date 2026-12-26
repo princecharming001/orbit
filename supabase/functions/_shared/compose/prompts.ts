@@ -7,7 +7,7 @@
 import type { ComposedMessage, GoalKind, MessageKind } from '@orbit/core/types';
 import { z } from 'zod/v4';
 
-export const PROMPT_VERSION = 'compose-v3.1';
+export const PROMPT_VERSION = 'compose-v3.2';
 
 export const composeSchema = z.object({
   subject: z.string().nullable(),
@@ -74,6 +74,8 @@ export interface SystemParams {
   channel?: string;
   /** a LinkedIn note that goes with a connection request (at most 200 characters) */
   asNote?: boolean;
+  /** an intro request that carries the note to forward (the note is added under it) */
+  introNote?: boolean;
 }
 
 /**
@@ -108,7 +110,13 @@ export const ROBOTIC_PHRASES = [
  * The shape of each kind of message, from what gets answered (docs/research/linkedin-messages.md): one line, so the
  * model knows what goes first and what is left out.
  */
-export function kindShape(kind: MessageKind, channel?: string, asNote?: boolean): string {
+export function kindShape(
+  kind: MessageKind,
+  channel?: string,
+  asNote?: boolean,
+  /** an intro request that carries the note to forward: it is added under the message once written */
+  introNote?: boolean,
+): string {
   const linkedin = channel === 'linkedin';
   if (asNote)
     return 'Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.';
@@ -123,7 +131,10 @@ export function kindShape(kind: MessageKind, channel?: string, asNote?: boolean)
     case 'bump':
       return 'Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.';
     case 'intro_request':
-      return 'Shape: ask someone the user knows for an introduction. Who the target is and the one reason the user wants to meet them, why this contact is the bridge (only a true tie), an easy way to say no, and that a short note they can forward follows.';
+      // sized to the tie (core drafts/introAsk.ts, docs/research/intro-asks.md): with the note, or asking first
+      return introNote
+        ? 'Shape: ask someone the user knows for one named introduction. Who the target is and the one reason the user wants to meet them in particular, why this contact is the bridge (only a true tie), and an easy way to say no. End the ask with one sentence saying a short note they can forward is right below. Do not write that note: it is added under your message as written.'
+        : 'Shape: ask someone the user knows whether they know the target well enough to introduce the two. Who the target is and the one reason the user wants to meet them in particular, an offer to send a short note they could forward if so, and an easy way to say no. Never say that a note, blurb or anything else is attached, included or below: nothing is.';
     case 'referral_ask':
       return 'Shape: only after a real conversation. Name the exact role, one line on fit, offer to send the resume, and an easy way to say no.';
     case 'thank_you':
@@ -157,7 +168,7 @@ export function composeSystem(p: SystemParams): string {
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit.",
     '- <user_context> may carry the user\'s own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, so draw on it rather than a generic line.',
   ];
-  const shape = kindShape(p.kind, p.channel, p.asNote);
+  const shape = kindShape(p.kind, p.channel, p.asNote, p.introNote);
   if (shape) lines.push(shape);
   if (p.kind === 'forwardable_blurb' && p.blurb)
     lines.push(

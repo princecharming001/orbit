@@ -1349,6 +1349,7 @@ async function lookupCompany(u, o) {
   }
   return { looked: true, answer: await keepCompany(cache, key, c, doFetch, now) };
 }
+var STORED_IMAGE_CACHE = "max-age=2592000";
 function storageLogoWriter(url2, serviceKey2, doFetch = fetch) {
   return async (companyId, bytes, contentType) => {
     const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
@@ -1360,7 +1361,7 @@ function storageLogoWriter(url2, serviceKey2, doFetch = fetch) {
         Authorization: `Bearer ${serviceKey2}`,
         "content-type": contentType,
         "x-upsert": "true",
-        "cache-control": "31536000"
+        "cache-control": STORED_IMAGE_CACHE
       },
       body: bytes
     });
@@ -1704,7 +1705,7 @@ function storagePhotoWriter(url2, serviceKey2, doFetch = fetch) {
         Authorization: `Bearer ${serviceKey2}`,
         "content-type": contentType,
         "x-upsert": "true",
-        "cache-control": "31536000"
+        "cache-control": STORED_IMAGE_CACHE
       },
       body: bytes
     });

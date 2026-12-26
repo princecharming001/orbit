@@ -23,6 +23,10 @@ const fresh = () =>
   }) as unknown as CoffeeChat;
 let chat: CoffeeChat;
 const tick = () => new Promise((r) => setTimeout(r, 20));
+/** Waits until the card work has started: a fixed 20 ms was not always enough on a busy machine. */
+const started = async () => {
+  for (let i = 0; i < 200 && !cards.ends.length; i++) await tick();
+};
 
 beforeEach(async () => {
   await wipeDatabase();
@@ -50,6 +54,7 @@ describe('moving a chat', () => {
     void moveSettled('c1').then(() => {
       settled = true;
     });
+    await started();
     await tick();
     expect(settled).toBe(false);
     cards.ends.shift()!();
@@ -62,6 +67,7 @@ describe('moving a chat', () => {
     const p = moveChat(user, chat, 'completed', 'user:move').then(() => {
       done = true;
     });
+    await started();
     await tick();
     expect(done).toBe(false);
     cards.ends.shift()!();

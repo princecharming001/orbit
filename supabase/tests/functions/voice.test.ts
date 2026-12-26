@@ -7,7 +7,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { exemplars, loadUserRow, styleCardOf } from '../../functions/_shared/compose/context.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
-import { distillVoice } from '../../functions/_shared/voice/voice.ts';
+import { distillVoice, relearnCard } from '../../functions/_shared/voice/voice.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
 import {
   addPerson,
@@ -468,5 +468,136 @@ describe('the /voice routes', () => {
       select message->>'kind' as kind from pgmq.q_orbit_enrich where message->>'userId' = ${userId}
       union all select message->>'kind' from pgmq.q_orbit_cadence where message->>'userId' = ${userId}`;
     expect(kinds.map((k) => k.kind).sort()).toEqual(['voice.card', 'voice.distill', 'voice.embed_sent']);
+  });
+});
+
+describe('the voice is learned on its own, from a sample', () => {
+  const EMAIL = (i: number) =>
+    `Hi Leo,\n\nI'm a junior at State and I read your post about the payments team, number ${i}. Would you have twenty minutes next week to tell me how you got there? Happy to work around your day.\n\nThanks,\nSam`;
+  const DM = (i: number) =>
+    `hey, thanks for the note about the team, number ${i}. would love to hear more when you have a minute`;
+  /** Sent messages of one kind, the newest first in time. */
+  const sent = async (
+    userId: string,
+    provider: 'gmail' | 'linkedin',
+    n: number,
+    text: (i: number) => string,
+  ) => {
+    const [th] = await t.db.sql<{ id: string }>`
+      insert into orbit.threads (user_id, provider, external_id, subject)
+      values (${userId}::uuid, ${provider}, ${`T-${provider}-${Math.random()}`}, 's') returning id`;
+    for (let i = 0; i < n; i++)
+      await t.db.sql`
+        insert into orbit.messages (user_id, thread_id, provider, external_id, direction, sent_at, body_text)
+        values (${userId}::uuid, ${th!.id}::uuid, ${provider}, ${`${provider}-${i}-${Math.random()}`}, 'out',
+                now() - ${`${i} hours`}::interval, ${text(i)})`;
+  };
+  const queued = async (userId: string) =>
+    (
+      await t.db.sql<{ kind: string }>`
+        select message->>'kind' as kind from pgmq.q_orbit_cadence
+         where message->>'userId' = ${userId} and message->>'kind' = 'voice.card'`
+    ).length;
+
+  it('reads the newest 60 emails and the newest 60 LinkedIn messages, not everything, and says where it learned', async () => {
+    const { userId } = await signedInUser(t);
+    await sent(userId, 'gmail', 70, EMAIL);
+    await sent(userId, 'linkedin', 90, DM);
+    const card = (await relearnCard(t.db, userId, new Date(NOW)))!;
+    // a sample of each kind: 90 LinkedIn messages do not drown out the emails, and 160 are not all read
+    expect(card.sources).toEqual({ email: 60, linkedin: 60 });
+    expect(card.builtFromCount).toBe(120);
+    expect(card.greetingPatterns[0]).toMatch(/^Hi/);
+    const s = await settingsOf(userId);
+    expect((s.style_card as { builtFromCount: number }).builtFromCount).toBe(120);
+    expect(s.voice_relearned_at).toBe(new Date(NOW).toISOString());
+    expect(s.voice_checked_at).toBe(new Date(NOW).toISOString());
+  });
+
+  it('what the student set by hand still wins over what is learned', async () => {
+    const { userId } = await signedInUser(t, {
+      settings: { style_card: { ...CARD, greetingPatterns: ['Yo {first},'], custom: true } },
+    });
+    await sent(userId, 'gmail', 5, EMAIL);
+    const card = (await relearnCard(t.db, userId, new Date(NOW)))!;
+    expect(card.greetingPatterns).toEqual(['Yo {first},']);
+    expect(card.sources).toEqual({ email: 5 });
+  });
+
+  it('nobody presses a button: the nightly job queues a look only for the students with something to learn from', async () => {
+    const a = (await signedInUser(t)).userId; // five sent emails, never looked at
+    const b = (await signedInUser(t)).userId; // two: too few to hear a voice
+    const c = (await signedInUser(t)).userId; // nothing sent
+    await sent(a, 'gmail', 5, EMAIL);
+    await sent(b, 'gmail', 2, EMAIL);
+    await t.db.sql`select orbit.enqueue_voice_cards()`;
+    expect([await queued(a), await queued(b), await queued(c)]).toEqual([1, 0, 0]);
+    // the job learns the card with no button pressed
+    await drain(t, defaultHandlers(agentConfig(fakeNet())), () => new Date());
+    const learned = await settingsOf(a);
+    expect((learned.style_card as { builtFromCount: number; sources: unknown }).sources).toEqual({
+      email: 5,
+    });
+    expect(styleCardOf(await loadUserRow(t.db, a)).builtFromCount).toBe(5);
+
+    // looked at, nothing new since: the next night queues nothing (no job with nothing to do)
+    await clearQueues(t);
+    await t.db.sql`select orbit.enqueue_voice_cards()`;
+    expect(await queued(a)).toBe(0);
+
+    // new messages inside the week: the card they have is still good
+    await sent(a, 'gmail', 3, EMAIL);
+    await t.db.sql`select orbit.enqueue_voice_cards()`;
+    expect(await queued(a)).toBe(0);
+
+    // a week on, with new writing since the last look: learned again
+    await t.db.sql`
+      update orbit.users set settings = settings || jsonb_build_object('voice_checked_at', (now() - interval '8 days')::text)
+       where id = ${a}::uuid`;
+    await t.db.sql`select orbit.enqueue_voice_cards()`;
+    expect(await queued(a)).toBe(1);
+  });
+
+  it('the first draft already sounds like them: with no card yet, drafting learns it first', async () => {
+    const claude = anthropic(() => ({}));
+    const call = api(t, fakeNet(claude.answer), { env: { anthropicKey: 'sk-ant-placeholder' } });
+    const { userId, token } = await signedInUser(t);
+    await sent(userId, 'gmail', 6, (i) =>
+      EMAIL(i).replace('Hi Leo,', 'Hey Leo,').replace('Thanks,\nSam', 'Cheers,\nSam'),
+    );
+    const p = await addPerson(t, userId, {
+      name: 'Dana Ruiz',
+      email: 'dana@example.com',
+      title: 'Engineer',
+      org: 'Figma',
+    });
+    expect((await settingsOf(userId)).style_card).toBeUndefined();
+    const r = await call('/drafts/compose', token, { personId: p, kind: 'outreach', channel: 'gmail' });
+    expect(r.status).toBe(200);
+    const after = await settingsOf(userId);
+    expect((after.style_card as { sources: unknown }).sources).toEqual({ email: 6 });
+    // the model is asked to write in their greeting and sign-off, not the preset's
+    const voice = userText(claude.requests[0]!);
+    expect(voice).toContain('greetings: Hey {first},');
+    expect(voice).toContain('sign-offs: Cheers, Sam');
+  });
+
+  it('with nothing to learn from yet, drafting looks once and not again for an hour', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const { userId, token } = await signedInUser(t);
+    const p = await addPerson(t, userId, {
+      name: 'Dana Ruiz',
+      email: 'dana@example.com',
+      title: 'Engineer',
+      org: 'Figma',
+    });
+    const compose = () => call('/drafts/compose', token, { personId: p, kind: 'outreach', channel: 'gmail' });
+    expect((await compose()).status).toBe(200);
+    const first = (await settingsOf(userId)).voice_checked_at as string;
+    expect(first).toBeTruthy();
+    expect((await settingsOf(userId)).style_card).toBeUndefined();
+    await t.db.sql`delete from orbit.drafts where user_id = ${userId}::uuid`;
+    await compose();
+    expect((await settingsOf(userId)).voice_checked_at).toBe(first);
   });
 });

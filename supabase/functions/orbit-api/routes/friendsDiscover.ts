@@ -259,6 +259,7 @@ async function toInvite(
                          and lower(u.email) = lower(p.primary_email) and u.deleted_at is null)
        and not exists (select 1 from orbit.friend_invites fi
                         where fi.from_user_id = ${me}::uuid and fi.status = 'pending'
+                          and fi.expires_at > ${now}::timestamptz
                           and (fi.to_person_id = p.id or fi.to_email = lower(p.primary_email)))
      order by closeness desc nulls last, (p.photo_url is not null) desc, p.last_interaction_at desc nulls last
      limit ${(skip + SUGGEST_TO_INVITE) * 3 + 1}`;

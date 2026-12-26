@@ -85,6 +85,24 @@ describe('claude helper (§13.1)', () => {
     );
   });
 
+  it('sends what differs per call after the cache breakpoint, so the stable instructions are read from the cache', async () => {
+    const api = fakeApi([message()]);
+    const c = makeClaude({ apiKey: 'sk-placeholder', fetch: api.fetch });
+    await c.structured({ ...request, systemTail: 'Rule for untrusted_1a2b.', userId: null });
+    await c.structured({ ...request, systemTail: 'Rule for untrusted_3c4d.', userId: null });
+    const [a, b] = api.calls.map((x) => JSON.parse(x.body));
+    expect(a.system).toEqual([
+      { type: 'text', text: 'Classify the reply.', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'Rule for untrusted_1a2b.' },
+    ]);
+    // the block before the breakpoint is the same bytes on both calls; only the last block differs
+    expect(b.system[0]).toEqual(a.system[0]);
+    expect(b.system[1]).toEqual({ type: 'text', text: 'Rule for untrusted_3c4d.' });
+    // with nothing per call there is one block, as before
+    await c.structured({ ...request, userId: null });
+    expect(JSON.parse(api.calls[2]!.body).system).toHaveLength(1);
+  });
+
   it('uses Opus 5.5 for drafting and Haiku 5.5 for bulk work', () => {
     expect(TASKS.compose.model).toBe('claude-opus-5-5');
     expect(TASKS.reply.model).toBe('claude-opus-5-5');

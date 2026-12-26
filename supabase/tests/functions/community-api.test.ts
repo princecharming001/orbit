@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { refreshFriendShares } from '../../functions/_shared/friends/shares.ts';
 import { addPerson, api, fakeNet, signedInUser } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
+import { recording } from '../helpers/statements.ts';
 
 /**
  * The community inside a school group: forums by recruiting track with a thread per company, intro bounties paid in
@@ -42,6 +43,7 @@ type V2Post = Post & {
 type V2Thread = Thread & { score: number; snippet: string; faces: { name: string }[] };
 type Bounty = {
   id: string;
+  ask: string;
   status: string;
   reward: number;
   mine: boolean;
@@ -738,6 +740,52 @@ describe('intro bounties', () => {
     });
     expect(list.body.bounties.find((x) => x.id === b.body.bounty.id)).toBeUndefined();
     expect(await elo(asker.userId)).toBe(1000);
+  });
+
+  it('reading the bounties writes nothing, and one that ran out is closed to everyone before the nightly sweep', async () => {
+    const { call, asker, helper } = await trio();
+    const made = await call<{ bounty: Bounty }>('/friends/groups/bounty', asker.token, {
+      slug: 'stanford',
+      ask: 'An intro that ran out',
+      reward: 20,
+    });
+    const id = made.body.bounty.id;
+    await call('/friends/groups/bounty', asker.token, { slug: 'stanford', ask: 'Still open', reward: 5 });
+    await t.db
+      .sql`update orbit.group_bounties set expires_at = now() - interval '1 hour' where id = ${id}::uuid`;
+    const seen = recording(t);
+    const read = api(seen.t, fakeNet(), { env: {} });
+    seen.texts.length = 0;
+    const list = await read<{ bounties: Bounty[] }>('/friends/groups/bounties', helper.token, {
+      slug: 'stanford',
+    });
+    expect(list.status).toBe(200);
+    expect(list.body.bounties.map((x) => x.ask)).toContain('Still open');
+    expect(list.body.bounties.find((x) => x.id === id)).toBeUndefined();
+    expect(seen.texts.length).toBeGreaterThan(0);
+    expect(seen.written()).toEqual([]);
+    const stored = async () =>
+      (await t.db.sql<{ status: string }>`select status from orbit.group_bounties where id = ${id}::uuid`)[0]!
+        .status;
+    expect(await stored()).toBe('open');
+    // nobody can offer on it, pick for it or cancel it, and it does not count against the asker's open bounties
+    const offer = await call<Err>('/friends/groups/bounty/offer', helper.token, { slug: 'stanford', id });
+    expect(offer.status).toBe(409);
+    expect(offer.body.error.code).toBe('not_open');
+    const cancel = await call<Err>('/friends/groups/bounty/cancel', asker.token, { slug: 'stanford', id });
+    expect(cancel.status).toBe(409);
+    expect(cancel.body.error.code).toBe('closed');
+    // a move, unlike a read, closes the row it found run out on its way to refusing
+    expect(await stored()).toBe('expired');
+    // the nightly sweep closes the rows no move reached
+    const [other] = await t.db.sql<{ id: string }>`
+      update orbit.group_bounties set expires_at = now() - interval '1 hour'
+       where user_id = ${asker.userId}::uuid and ask = 'Still open' returning id`;
+    const [n] = await t.db.sql<{ n: number }>`select orbit.expire_group_bounties() as n`;
+    expect(n!.n).toBeGreaterThanOrEqual(1);
+    const [swept] = await t.db.sql<{ status: string }>`
+      select status from orbit.group_bounties where id = ${other!.id}::uuid`;
+    expect(swept!.status).toBe('expired');
   });
 
   it('leaving the group cancels what the student asked and opens what they were helping with', async () => {

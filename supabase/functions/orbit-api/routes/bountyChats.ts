@@ -130,19 +130,19 @@ async function chat(ctx: Ctx): Promise<Response> {
   const at = { before: optUuid(b, 'before'), after: optUuid(b, 'after') };
   if (at.before && at.after) throw badRequest('before or after, not both');
   const c = await partyOf(db, claimId, me);
-  await tidyBounties(db, [c.group_slug], now, c.bounty_id);
   const lineOf = () =>
     db.sql<Record<string, unknown>>`
       select * from orbit.bounty_chats where user_id = ${me}::uuid and claim_id = ${claimId}::uuid`;
   let [line] = await lineOf();
   if (!line) {
-    // a chat that ended before claims came has no line until someone opens it
+    // a chat that ended before claims came has no line until someone opens it: made once, the only thing this read
+    // ever writes
     await db.begin((tx) => touchInbox(tx, claimId, { now }));
     [line] = await lineOf();
   }
   const [messages, why, people, [tie], rows] = await Promise.all([
     page(db, claimId, at),
-    chatWhy(db, claimId),
+    chatWhy(db, claimId, now),
     cards(db, [c.other]),
     db.sql<{ friend: boolean; requested: boolean; shares: number }>`
       select exists (select 1 from orbit.friendships f where f.status = 'active'
@@ -159,6 +159,11 @@ async function chat(ctx: Ctx): Promise<Response> {
   const [bounty] = await bountyViews(db, me, rows, now);
   if (!line || !bounty) throw new HttpError(404, 'not_found', 'no such chat');
   const shaped = shapeRow(PULL_BY_NAME.get('bounty_chats')!, line);
+  // the line of a bounty that ran out says so before its rows are closed
+  if (bounty.status === 'expired') {
+    shaped.bountyState = 'expired';
+    if (shaped.state === 'active') shaped.state = 'closed';
+  }
   const out: BountyChatResponse = {
     chat: Object.fromEntries(Object.entries(shaped).filter(([, v]) => v !== null)) as unknown as BountyChat,
     bounty,
@@ -202,7 +207,7 @@ async function send(ctx: Ctx): Promise<Response> {
       if (stored.user_id !== me) throw badRequest('clientId is taken');
       return { row: stored, fresh: false, to };
     }
-    const why = await chatWhy(tx, claimId);
+    const why = await chatWhy(tx, claimId, now);
     if (why) throw new HttpError(409, 'closed', CLOSED_WORDS[why]);
     await underMessageLimit(tx, me, now);
     const row = await addMessage(tx, claimId, { userId: me, kind: 'text', body: words, now, clientId });

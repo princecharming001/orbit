@@ -4,8 +4,10 @@
  * it too. What is kept is only ever shown, never acted on: the fresh answer always follows.
  */
 import { db } from '../db/schema';
+import { memory } from './lastAnswerMemory';
 
-const memory = new Map<string, unknown>();
+export { resetLastAnswersForTests } from './lastAnswerMemory';
+
 const rowKey = (key: string) => `last:${key}`;
 
 /** What the page showed last, if it was open earlier in this visit. */
@@ -28,7 +30,15 @@ export function keepAnswer<T>(key: string, value: T): void {
   void db.kv.put({ key: rowKey(key), value }).catch(() => undefined);
 }
 
-/** Test hook. */
-export function resetLastAnswersForTests(): void {
-  memory.clear();
+/**
+ * Keep an answer for this visit only: never written to the browser's database. For what belongs to someone else and
+ * can be taken back (the people a friend shares, the members of a group), so it is gone with the tab.
+ */
+export function keepForVisit<T>(key: string, value: T): void {
+  memory.set(key, value);
+}
+
+/** Drop an answer kept for this visit: the server said it is no longer there to see. */
+export function forgetForVisit(key: string): void {
+  memory.delete(key);
 }

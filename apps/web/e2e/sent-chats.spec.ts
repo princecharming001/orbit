@@ -175,6 +175,9 @@ for (const [name, viewport] of [
       await openSent(page);
       const first = rows(page).first();
       await first.getByTestId('sent-toggle').click();
+      // the row opens over 300 ms and the link under the messages slides down with it: pressed while it moved, the
+      // press landed beside it now and then (1 run in 90). It is pressed once the row has finished opening.
+      await first.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
       await first.getByTestId('sent-open-all').click();
       await expect(page).toHaveURL(/\/people\/.+tab=conversation/);
       await page.goBack();

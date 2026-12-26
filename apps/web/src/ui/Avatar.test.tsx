@@ -49,6 +49,25 @@ describe('Avatar', () => {
     expect(img()?.getAttribute('src')).toBe(licdn('two'));
   });
 
+  it('a link that failed twice is not asked for again by the next place that shows it', () => {
+    render(licdn('gone'));
+    fail();
+    fail();
+    expect(img()).toBeNull();
+    // the same person on another row or page: a new Avatar with the same link goes straight to the initials
+    act(() => root.unmount());
+    root = createRoot(host);
+    render(licdn('gone'));
+    expect(img()).toBeNull();
+    expect(host.textContent).toBe('ML');
+    // one shown without a person id too
+    act(() => root.render(<Avatar name="Morgan Lee" src={licdn('gone')} size={28} />));
+    expect(img()).toBeNull();
+    // a different link is tried as usual
+    render(licdn('fresh'));
+    expect(img()?.getAttribute('src')).toBe(licdn('fresh'));
+  });
+
   it('never tries a LinkedIn link past its expiry, and leaves the screen when unmounted', () => {
     render(licdn('old', 1_700_000_000));
     expect(img()).toBeNull();

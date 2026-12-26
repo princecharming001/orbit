@@ -7,13 +7,18 @@
 --
 -- What stands already is carried over: every offer becomes a claim, the helper chosen under the old rules keeps their
 -- place, and nobody starts with anything unread. orbit.group_bounties.status and orbit.group_bounty_offers are left as
--- they are, since the server before this one still runs while this applies; the new one brings its rows over as it
--- reads them (community.ts tidyBounties).
+-- they are, since the server before this one still runs while this applies; the new one brings its rows over with the
+-- next move in their group (community.ts tidyBounties).
+--
+-- Reading a bounty writes nothing (20270127_orbit_read_sweeps.sql): one that ran out reads as expired from that moment,
+-- and the nightly sweep closes its row. That sweep now closes what hangs on the bounty too: the claims still open on
+-- it, and both people's lines for each of its chats.
 --
 -- A block is each person's own: orbit.friendships.status 'blocked' says there is one between two people, as every read
 -- of it already asks, and a_blocked and b_blocked say whose, so one undone leaves the other standing.
 --
--- Additive only: six columns, four tables with their indexes, RLS and triggers, and one trigger function.
+-- Additive only: six columns, four tables with their indexes, RLS and triggers, one trigger function, and the nightly
+-- sweep's function with more in it. Safe to run twice.
 
 alter table orbit.group_bounties add column if not exists needed_by date;
 alter table orbit.group_bounties add column if not exists hidden_at timestamptz;
@@ -187,5 +192,42 @@ cross join lateral (values (c.asker_user_id, 'asker', c.user_id), (c.user_id, 'h
 join orbit.users u on u.id = x.other
 where c.status = 'active'
 on conflict (user_id, claim_id) do nothing;
+
+-- Bounties end on their own when their time is up (BOUNTY_DAYS in packages/core). Returns how many closed. Called
+-- nightly by orbit.expire_friend_asks(); no read calls it. With claims, a bounty that runs out takes its open chats
+-- with it: each claim still active closes as 'expired', and both people's lines say so, with nothing new to read
+-- (what orbit-api's endClaims does when a move finds the bounty first).
+create or replace function orbit.expire_group_bounties()
+returns int
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  n int := 0;
+begin
+  update orbit.group_bounties set status = 'expired', closed_at = expires_at
+   where status in ('open', 'claimed') and expires_at < now();
+  get diagnostics n = row_count;
+  -- the claims still open on a bounty that is over; a line still saying 'active' is how the next statement knows them
+  update orbit.group_bounty_claims c
+     set status = 'closed', closed_reason = 'expired', ended_at = now()
+    from orbit.group_bounties b
+   where b.id = c.bounty_id and b.status = 'expired' and c.status = 'active';
+  update orbit.bounty_chats i
+     set bounty_state = 'expired', state = c.status,
+         last_text = case when i.state = 'active' and c.status = 'closed' then 'This bounty ran out' else i.last_text end,
+         last_at = case when i.state = 'active' and c.status = 'closed' then now() else i.last_at end,
+         last_mine = case when i.state = 'active' and c.status = 'closed' then false else i.last_mine end
+    from orbit.group_bounty_claims c
+    join orbit.group_bounties b on b.id = c.bounty_id
+   where i.claim_id = c.id and i.deleted_at is null and b.status = 'expired'
+     and (i.bounty_state <> 'expired' or i.state <> c.status);
+  return n;
+end
+$$;
+
+revoke all on function orbit.expire_group_bounties() from public, anon, authenticated;
+grant execute on function orbit.expire_group_bounties() to service_role;
 
 select orbit.rebuild_change_triggers();

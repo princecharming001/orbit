@@ -16,6 +16,7 @@ import {
   validateComposed,
   wordRange,
 } from '@orbit/core/drafts/compose';
+import { introAskShape, settleIntroAsk, withoutNotePromise } from '@orbit/core/drafts/introAsk';
 import { forbidsSchool } from '@orbit/core/drafts/neverDo';
 import { draftPlaybook, type Niche } from '@orbit/core/drafts/niche';
 import { fitConnectionNote, LINKEDIN_NOTE_TARGET } from '@orbit/core/drafts/note';
@@ -45,6 +46,7 @@ import { linkedinReachOf } from '../sending/reach.ts';
 import type { Services } from '../services.ts';
 import { slotsFor } from '../slots/slots.ts';
 import { NO_SOURCES, offeredOf, sourcesFor } from '../sources/states.ts';
+import { learnedCardFor } from '../voice/voice.ts';
 import { validZone } from '../zones.ts';
 import {
   buildUserContext,
@@ -98,7 +100,15 @@ export interface ComposeRequest {
   replyToMessageId?: string;
   /** an intro request or blurb is about meeting this person */
   targetPersonId?: string;
-  via?: { introducerId: string; pathScore: number; introRequestId?: string };
+  via?: {
+    introducerId: string;
+    pathScore: number;
+    introRequestId?: string;
+    /** how well the introducer knows the target, as the route weighed it (an intro request asks first when thin) */
+    knows?: 'close' | 'know' | 'connected' | 'unclear';
+  };
+  /** an intro request written together with its note to forward (composeIntroPair): only then can it carry one */
+  notePair?: boolean;
   /** the role, question, event, paper or news the message is about */
   topic?: string;
   /** why cadence drafted it */
@@ -153,7 +163,12 @@ export interface PreparedCompose {
   /** the user turn's blocks, for a call that writes two messages from the same inputs (composeIntroPair) */
   blocks: UserBlocks;
   check(out: ComposeOutput): string[];
-  finish(r: ModelRun): Promise<ComposeResult>;
+  /** `note`: the note to forward, which an intro request that points to one carries inside it */
+  finish(r: ModelRun, opts?: { note?: string }): Promise<ComposeResult>;
+  /** the message as it would be stored, without storing it (the note an intro request carries) */
+  words(r: ModelRun): Promise<ComposedMessage>;
+  /** an intro request that carries the note to forward in the same message (core drafts/introAsk.ts) */
+  noteInline: boolean;
 }
 
 /** What the model did for one compose: its answer that passed the check (none: the template), attempts, issues. */
@@ -271,15 +286,15 @@ export const INTRO_PAIR_MAX_TOKENS = 6000;
 export async function composeIntroPair(
   s: Services,
   base: Omit<ComposeRequest, 'kind'>,
-): Promise<{ request: ComposeResult; blurb: ComposeResult }> {
+): Promise<{ request: ComposeResult; blurb?: ComposeResult }> {
   const blurbSoon = started(prepareCompose(s, { ...base, kind: 'forwardable_blurb' }));
-  const a = await prepareCompose(s, { ...base, kind: 'intro_request' });
+  const a = await prepareCompose(s, { ...base, kind: 'intro_request', notePair: true });
   const b = await blurbSoon;
   if (!a.useModel || !b.useModel)
-    return {
-      request: await a.finish(await runComposeModel(s, a)),
-      blurb: await b.finish(await runComposeModel(s, b)),
-    };
+    return introPair(a, b, {
+      request: await runComposeModel(s, a),
+      blurb: await runComposeModel(s, b),
+    });
   const system = [
     'You write two messages in one answer, from the same inputs: "request" and "blurb". Each follows its own rules below. <task> says what each one is for.',
     `<request_rules>\n${a.system}\n</request_rules>`,
@@ -319,6 +334,22 @@ export async function composeIntroPair(
     }
     if (!notes.length) break;
     turn = `${user}\n<issues>\n${notes.join('\n')}\n</issues>\nRewrite the messages so each passes every rule. Keep what was true and fix only these issues; a message with no issues listed stays as it was.`;
+  }
+  return introPair(a, b, runs);
+}
+
+/**
+ * The pair as it is kept. An ask that carries its note is one message: the note goes inside the request and no second
+ * draft is made. An ask that only offers a note (a thin tie, a LinkedIn connection note) keeps the note beside it.
+ */
+async function introPair(
+  a: PreparedCompose,
+  b: PreparedCompose,
+  runs: Record<'request' | 'blurb', ModelRun>,
+): Promise<{ request: ComposeResult; blurb?: ComposeResult }> {
+  if (a.noteInline) {
+    const note = await b.words(runs.blurb);
+    return { request: await a.finish(runs.request, { note: note.body }) };
   }
   return { request: await a.finish(runs.request), blurb: await b.finish(runs.blurb) };
 }
@@ -473,6 +504,10 @@ export async function prepareCompose(
   ]
     .filter(Boolean)
     .join('\n');
+  // the voice is learned on its own (voice/voice.ts): a student whose card was never learned is learned from a sample
+  // of what they sent before this draft is written, so the first one already sounds like them
+  const learnedNow = await learnedCardFor(db, userId, user.settings, now, src.excluded.providers);
+  if (learnedNow) user.settings = { ...user.settings, style_card: learnedNow };
   const card = styleCardOf(user);
   const tz = validZone(person.timezone) ?? validZone(user.timezone) ?? 'America/New_York';
   const window = frozen?.window ?? nextSendWindow(now, tz, req.channel, s.random);
@@ -480,6 +515,19 @@ export async function prepareCompose(
   // thread
   const thread = await threadSoon;
   const asNote = (await soon.asNote) ?? false;
+  // an intro request is sized to the tie (core drafts/introAsk.ts): someone the student knows, who knows the target,
+  // gets the note to forward inside the ask; a thin tie on either side is asked first, and a LinkedIn connection note
+  // has no room for one
+  const noteInline =
+    req.kind === 'intro_request' &&
+    !!req.notePair &&
+    !asNote &&
+    introAskShape({
+      hasTarget: !!target,
+      tie: typeof person.score === 'number' ? person.score / 100 : undefined,
+      talked: person.contact_state === 'talked',
+      knows: req.via?.knows,
+    }) === 'note';
   const replyClass = (replyTo?.reply_class ?? undefined) as ReplyClass | undefined;
   const schedulingLink =
     typeof user.settings.scheduling_link === 'string' ? user.settings.scheduling_link : undefined;
@@ -605,6 +653,7 @@ export async function prepareCompose(
     gradeMax: playbook.form.gradeMax,
     channel: req.channel,
     asNote,
+    introNote: noteInline,
   })}${[
     ...playbook.lines,
     ...groupRules({
@@ -671,10 +720,18 @@ export async function prepareCompose(
     frozen: { slots, windows, ...(slotTz ? { slotTz } : {}), window },
     blocks,
     check,
-    finish: (run) => finishCompose(run),
+    finish: async (run, opts) => {
+      const r = await finishCompose(run, opts);
+      return { ...r, draft: r.draft! };
+    },
+    words: async (run) => (await finishCompose(run, { dry: true })).composed,
+    noteInline,
   };
 
-  async function finishCompose({ output, attempts, lastIssues }: ModelRun): Promise<ComposeResult> {
+  async function finishCompose(
+    { output, attempts, lastIssues }: ModelRun,
+    opts: { note?: string; dry?: boolean } = {},
+  ): Promise<Omit<ComposeResult, 'draft'> & { draft?: DraftRow }> {
     const generatedBy: 'llm' | 'template' = output ? 'llm' : 'template';
     let composed: Omit<ComposedMessage, 'validator'>;
     let promptVersion = PROMPT_VERSION;
@@ -713,6 +770,7 @@ export async function prepareCompose(
         answer,
         confirms,
         links: userContext.match(/^Links: (.+)$/m)?.[1]?.split(/\s+/) ?? [],
+        introNote: noteInline,
       });
       composed = t;
       promptVersion = t.promptVersion;
@@ -756,7 +814,19 @@ export async function prepareCompose(
       .map((i) => `${i.code}: ${i.detail}`)
       .concat(markers.map((m) => `needs_input: ${m}`));
     const validator = { ok: v.ok && markers.length === 0, issues, words: v.words, grade: v.grade };
+    // an intro request never says a note is in it without carrying one, whoever wrote it (core drafts/introAsk.ts):
+    // the note goes in where the ask points to it, outside what the validator counts, and a pointer with no note to
+    // follow is taken out
+    if (req.kind === 'intro_request')
+      composed = {
+        ...composed,
+        body:
+          noteInline && opts.note
+            ? settleIntroAsk(composed.body, opts.note)
+            : withoutNotePromise(composed.body),
+      };
     const body = footer ? `${composed.body}\n\n${footer}` : composed.body;
+    if (opts.dry) return { composed: { ...composed, id: '', body, validator }, attempts };
     // times the model offered from the free hours count as offered too, so a "Tuesday at 2 works" books the call
     if (generatedBy === 'llm' && windows.length && !confirms) {
       const named = extractProposedTimes(composed.body, now, slotTz)
@@ -1149,6 +1219,8 @@ function templateMessage(p: {
   confirms?: { start: string; label: string };
   /** the student's own links from their resume (GitHub first) */
   links?: string[];
+  /** an intro request that carries the note to forward */
+  introNote?: boolean;
 }): Omit<ComposedMessage, 'validator'> {
   const { req, user, person } = p;
   const me = userFirstName(user);
@@ -1211,6 +1283,7 @@ function templateMessage(p: {
           }
         : undefined,
     target: p.target ? { firstName: firstNameOf(p.target), org: personOrg(p.target) } : undefined,
+    introNote: p.introNote,
     sendWindow: p.window,
   };
   const out = composeFallback(input);
