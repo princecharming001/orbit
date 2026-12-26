@@ -133,6 +133,54 @@ async function seed(firstName: string) {
   return { userId, token, li, mail, dan, chatId: chat!.id, draftId: draft!.id, thread: th };
 }
 
+describe('the student says two people are one', () => {
+  it('folds them, keeps the next invite with the person kept, and can be taken back and said again', async () => {
+    const c = await seed('Noor');
+    const before = await everything(c.userId);
+    const body = { keep: c.li, merge: c.mail };
+    const call = api(t, fakeNet());
+    const r = await call<{ mergeId: string }>('/people/merge', c.token, body);
+    expect(r.status).toBe(200);
+    const { mergeId } = r.body;
+    expect(await live(c.userId)).toEqual([c.li, c.dan].sort());
+    const [ev] = await t.db.sql<{ ids: string[] }>`
+      select attendee_person_ids as ids from orbit.calendar_events where user_id = ${c.userId}::uuid`;
+    expect([...ev!.ids].sort()).toEqual([c.li, c.dan].sort());
+    expect(await mergedForYou(t.db, c.userId, new Date())).toEqual([
+      expect.objectContaining({ id: mergeId, personId: c.li, mergedId: c.mail, by: 'student' }),
+    ]);
+
+    expect((await call('/people/unmerge', c.token, { mergeId })).status).toBe(200);
+    expect(await everything(c.userId)).toEqual(before);
+    // an undo marks them different people, and the student may still change their mind
+    expect((await call('/people/merge', c.token, body)).status).toBe(200);
+    expect(await live(c.userId)).toEqual([c.li, c.dan].sort());
+    // the calendar read again: that address is the person kept, not somebody new
+    const again = await resolvePeople(
+      t.db,
+      c.userId,
+      [{ key: 'm', email: 'guptavni245@gmail.com', source: 'calendar' }],
+      { now: new Date() },
+    );
+    expect(again.byKey.get('m')).toBe(c.li);
+    expect(again.created.size).toBe(0);
+  });
+
+  it('only for two people of their own', async () => {
+    const [c, other] = [await seed('Ines'), await seed('Omar')];
+    const call = api(t, fakeNet());
+    const say = (keep: string, merge: string) => call('/people/merge', c.token, { keep, merge });
+    expect((await say(c.li, other.mail)).status).toBe(404);
+    expect((await say(other.li, c.mail)).status).toBe(404);
+    expect((await say(c.li, c.li)).status).toBe(400);
+    expect((await say(c.li, 'x')).status).toBe(400);
+    expect(await live(other.userId)).toEqual([other.li, other.mail, other.dan].sort());
+    expect((await say(c.li, c.mail)).status).toBe(200);
+    // folded already
+    expect((await say(c.li, c.mail)).status).toBe(404);
+  });
+});
+
 describe('taking back a merge Orbit made', () => {
   it('puts both people and every row back as they were, and never joins the two again', async () => {
     const c = await seed('Ria');

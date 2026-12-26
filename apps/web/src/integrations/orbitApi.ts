@@ -384,7 +384,7 @@ export interface SourcesResponse {
   >;
 }
 
-/** A merge Orbit made on its own on the server that can still be undone (POST /people/merged). */
+/** A merge kept on the server that can still be undone (POST /people/merged). */
 export interface ServerMerged {
   id: string;
   /** the person kept, and the one folded into them */
@@ -392,7 +392,7 @@ export interface ServerMerged {
   mergedId: string;
   name: string;
   at: string;
-  by: 'orbit';
+  by: 'orbit' | 'student';
 }
 
 /** Every route the client calls: [request body, response body]. */
@@ -411,6 +411,8 @@ export interface ApiRoutes {
   '/meet/notes': [CallNotesRequest, CallNotesResponse];
   // the merges Orbit made on its own on the server (the last 30 days, at most 20), and taking one back
   '/people/merged': [Record<string, never>, { merged: ServerMerged[] }];
+  // the student says two people are one: `merge` is folded into `keep`
+  '/people/merge': [{ keep: string; merge: string }, { mergeId: string }];
   '/people/unmerge': [{ mergeId: string }, { undone: true; personId: string; restoredId: string }];
   '/auth/logout': [{ refreshToken?: string }, { ok: boolean }];
   '/auth/me': [Record<string, never>, { user: AccountUser; isOwner?: boolean; features?: string[] }];

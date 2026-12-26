@@ -128,7 +128,7 @@ describe('route words match the number (MP-01, MP-22)', () => {
   });
 });
 
-describe('the hover card gives a recency word with the tie (MP-24)', () => {
+describe('the hover card: closeness is a bar, with no words or dates beside it', () => {
   const NOW = new Date('2026-10-06T10:00:00').getTime();
   const iso = (daysAgo: number) => new Date(NOW - daysAgo * 86_400_000).toISOString();
   const zara = (lastInteractionAt: string) =>
@@ -151,7 +151,7 @@ describe('the hover card gives a recency word with the tie (MP-24)', () => {
     expect(quietWord(undefined, NOW)).toBeUndefined();
   });
 
-  it('"Close" for someone last talked to seven months ago reads "Close · quiet 7 months" (no number), with no "Staying in touch"', () => {
+  it('someone close who has gone quiet shows a full bar and nothing else, with no "Staying in touch"', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -168,13 +168,15 @@ describe('the hover card gives a recency word with the tie (MP-24)', () => {
         </MemoryRouter>,
       ),
     );
-    const line = host.querySelector('[data-testid="map-card-closeness"]')!.textContent!;
-    expect(line).toContain('Close');
-    // the 0 to 100 number is gone from the card on purpose: the word says it
-    expect(line).not.toContain('/100');
-    expect(line).toContain('quiet 7 months');
+    const bar = host.querySelector('[data-testid="map-card-closeness"]')!;
+    expect(bar.getAttribute('data-steps')).toBe('4');
+    expect(bar.textContent).toBe('');
+    // the word is still there for a screen reader
+    expect(bar.getAttribute('aria-label')).toContain('Close');
     expect(host.textContent).not.toContain('Staying in touch');
-    // recent: the stage stays, nothing is said quiet
+    // dates stay on the person's own page: the card is a glance
+    expect(host.textContent).not.toMatch(/LinkedIn since|last talked|quiet|alum/);
+    // recent: the stage stays
     act(() =>
       root.render(
         <MemoryRouter>
@@ -189,7 +191,6 @@ describe('the hover card gives a recency word with the tie (MP-24)', () => {
       ),
     );
     expect(host.textContent).toContain('Staying in touch');
-    expect(host.querySelector('[data-testid="map-card-quiet"]')).toBeNull();
     act(() => root.unmount());
     host.remove();
   });
