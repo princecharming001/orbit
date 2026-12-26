@@ -1,19 +1,19 @@
 import { ArrowRight, ChevronDown, Search } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { demoFace } from '../../engine/demoFaces';
+import { idle } from '../../lib/afterOpen';
 import { cx } from '../../ui';
-import { FadeImg } from './FadeImg';
+import type { Circles } from './Circles';
 import { prefersReducedMotion } from './motion';
 import type { PeekPanel } from './PeekPanel';
 import { usePeek, warmPeek } from './peek';
 
-/** What the headline turns through: the word, how the search box says it, and two made-up faces beside it. */
-const NEXT: { word: string; many: string; faces: [string, string] }[] = [
-  { word: 'investor', many: 'investors', faces: ['Alina', 'Tomas'] },
-  { word: 'cofounder', many: 'cofounders', faces: ['Isabel', 'Kenji'] },
-  { word: 'mentor', many: 'mentors', faces: ['Sofia', 'Lena'] },
-  { word: 'recruiter', many: 'recruiters', faces: ['Clara', 'Priya'] },
-  { word: 'hiring manager', many: 'hiring managers', faces: ['Ruth', 'Amara'] },
+/** What the headline turns through: the word, and how the search box says it. */
+const NEXT: { word: string; many: string }[] = [
+  { word: 'investor', many: 'investors' },
+  { word: 'cofounder', many: 'cofounders' },
+  { word: 'mentor', many: 'mentors' },
+  { word: 'recruiter', many: 'recruiters' },
+  { word: 'hiring manager', many: 'hiring managers' },
 ];
 const HOLD = 4000;
 /** the bar at the top, and a little air under it */
@@ -21,8 +21,8 @@ const BAR = 92;
 
 /**
  * The top of the landing page: one line whose last word turns over every few seconds, a search box that says the same
- * word, and one button, on an empty ground. Who is within reach shows under the box as the visitor types (peek.ts);
- * Enter shows them again.
+ * word, and one button, with circles of string and people going round them (Circles.tsx). Who is within reach shows
+ * under the box as the visitor types (peek.ts); Enter shows them again.
  */
 export function Hero({
   cta,
@@ -80,26 +80,47 @@ export function Hero({
   const form = useRef<HTMLFormElement>(null);
   const rows = open && found && Sheet ? found.people.length : -1;
   const lift = useLift(form, rows, !!ask && text === ask.text);
+  const section = useRef<HTMLElement>(null);
+  // the circles are only there to look at: fetched once the page is up, and never where they could not be drawn
+  const [Around, setAround] = useState<typeof Circles>();
+  useEffect(() => {
+    if (typeof WebGL2RenderingContext === 'undefined') return;
+    let here = true;
+    idle(() => {
+      if (here)
+        void import('./Circles').then(
+          (m) => here && setAround(() => m.Circles),
+          () => undefined,
+        );
+    });
+    return () => {
+      here = false;
+    };
+  }, []);
   const lifted = { transform: lift ? `translateY(-${lift}px)` : undefined };
   return (
     <section
+      ref={section}
       className="relative flex min-h-[calc(100svh-68px)] flex-col items-center justify-center bg-canvas-2 px-4 pt-10 pb-20 lg:min-h-[calc(100svh-92px)]"
       data-testid="lp-hero"
     >
+      {Around && <Around section={section} lift={lift} behind={rows >= 0} />}
       <h1
         style={lifted}
-        className="lp-enter w-full transition-transform duration-300 ease-out motion-reduce:transition-none text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[72px]"
+        className="lp-enter relative w-full transition-transform duration-300 ease-out motion-reduce:transition-none text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[72px]"
       >
         {/* read out once, whole, instead of a word that keeps changing */}
         <span className="sr-only">
           Find your next investor, cofounder, mentor, recruiter or hiring manager
         </span>
-        <span aria-hidden className="block">
+        <span aria-hidden className="mx-auto block w-fit" data-around>
           Find your next
         </span>
         <span
           aria-hidden
-          className="grid h-[2.25em] place-items-center sm:h-[1.222em]"
+          // as wide as the longest word, so the circles leave room for all of them
+          className="mx-auto grid h-[1.222em] w-[7em] place-items-center"
+          data-around
           data-testid="lp-next-word"
         >
           {NEXT.map((n, i) =>
@@ -107,24 +128,11 @@ export function Hero({
               <span
                 key={n.word}
                 className={cx(
-                  'col-start-1 row-start-1 flex items-center gap-[0.278em] whitespace-nowrap',
+                  'col-start-1 row-start-1 whitespace-nowrap',
                   i !== turn.at ? 'lp-word-out' : turn.was >= 0 && 'lp-word-in',
                 )}
               >
                 {n.word}
-                <span className="flex">
-                  {n.faces.map((f, k) => (
-                    <span
-                      key={f}
-                      className={cx(
-                        'h-[1.125em] w-[1.125em] overflow-hidden rounded-[0.222em] border border-white bg-[#eceae7] sm:h-[0.889em] sm:w-[0.889em]',
-                        k ? '-ml-[0.5em] rotate-6 sm:-ml-[0.333em]' : '-rotate-6',
-                      )}
-                    >
-                      <FadeImg src={demoFace(f)} wait={k * 80} className="h-full w-full object-cover" />
-                    </span>
-                  ))}
-                </span>
               </span>
             ) : null,
           )}
@@ -134,7 +142,8 @@ export function Hero({
         ref={form}
         role="search"
         style={lifted}
-        className="lp-enter relative z-30 mt-6 flex w-full max-w-[640px] transition-transform duration-300 ease-out motion-reduce:transition-none gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)] sm:mt-4"
+        data-around
+        className="lp-enter relative z-30 mt-4 flex w-full max-w-[520px] transition-transform duration-300 ease-out motion-reduce:transition-none gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)]"
         onSubmit={(e) => {
           e.preventDefault();
           show(text.trim() ? text : now.many);
@@ -197,12 +206,21 @@ export function Hero({
         </button>
         {open && found && Sheet && <Sheet view={found} onJoin={onJoin} />}
       </form>
-      <div className="mt-6 flex min-h-14 flex-wrap items-center justify-center gap-2 sm:mt-10">{cta}</div>
-      {note && <p className="mt-4 max-w-[520px] text-center text-[13px] text-ink-2">{note}</p>}
+      <div
+        className="relative mt-6 flex min-h-14 flex-wrap items-center justify-center gap-2 sm:mt-8"
+        data-around
+      >
+        {cta}
+      </div>
+      {note && (
+        <p className="relative mt-4 max-w-[460px] text-center text-[13px] text-ink-2" data-around>
+          {note}
+        </p>
+      )}
       <a
         href="#features-reel"
         aria-label="See what Orbit does"
-        className="absolute bottom-4 inline-flex h-10 w-10 items-center justify-center rounded-full border border-black/[0.08] bg-white/40 text-ink backdrop-blur-lg transition-[opacity,background-color] hover:bg-transparent hover:opacity-80"
+        className="absolute bottom-4 inline-flex h-10 w-10 items-center justify-center rounded-full border border-black/[0.08] bg-white/90 text-ink transition-colors hover:bg-canvas-2"
       >
         <ChevronDown size={20} strokeWidth={1.9} aria-hidden />
       </a>
@@ -227,7 +245,7 @@ function useLift(form: RefObject<HTMLFormElement | null>, rows: number, coming: 
       // (a search asked for further down is measured where the page is scrolling to: its top)
       const top = section.getBoundingClientRect().top + (coming ? window.scrollY : 0);
       const bottom = top + el.offsetTop + sheet.offsetTop + sheet.offsetHeight;
-      const room = top + (section.firstElementChild as HTMLElement).offsetTop - BAR;
+      const room = top + (section.querySelector('h1') as HTMLElement).offsetTop - BAR;
       const over = bottom + 16 - (window.visualViewport?.height ?? window.innerHeight);
       setLift(Math.max(0, Math.round(Math.min(over, room))));
     };
