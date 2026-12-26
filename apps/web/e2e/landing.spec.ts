@@ -43,29 +43,57 @@ test.describe('Landing page', () => {
     await expect(deck).not.toHaveText(/[–—]/);
   });
 
-  test('the hero says only what is true: two labelled columns, no Live, no student count, no placeholder', async ({
+  test('the company line says only what is true: no Live, no student count, no placeholder, and it can be stopped', async ({
     page,
   }) => {
     await prep(page);
     await page.goto('');
-    const hero = page.getByTestId('trusted-by');
-    await expect(hero).toContainText('Studying at');
-    await expect(hero).toContainText('Students recruit for roles at');
-    await expect(hero).not.toContainText(/\bLive\b|With offers/);
-    await expect(hero.getByTestId('trusted-schools')).toBeVisible();
-    await expect(hero.getByTestId('trusted-companies')).toBeVisible();
+    const line = page.getByTestId('trusted-by');
+    await expect(line).toContainText('Where students want to work');
+    await expect(line).not.toContainText(/\bLive\b|With offers|Trusted by|Used by/);
+    await expect(line.getByTestId('trusted-companies')).toBeVisible();
     await expect(page.getByTestId('trusted-count')).toHaveCount(0);
-    await expect(hero).not.toContainText(/\d{1,3},\d{3}\s+students/);
+    await expect(line).not.toContainText(/\d{1,3},\d{3}\s+students/);
     // nothing on the page claims a number of students, and no real person's photo or credit is shown
     await expect(page.getByTestId('lp-students-line')).toHaveCount(0);
     await expect(page.locator('body')).not.toContainText(/XXX|Altman|Musk/);
     await expect(page.getByTestId('photo-credit')).toHaveCount(0);
+    // the people on the cards are the sample network's, and the page says so
+    await expect(page.getByTestId('lp-superconnectors')).toContainText('sample people');
     // the moving logos can be stopped
-    const pause = hero.getByTestId('trusted-pause');
+    const pause = line.getByTestId('trusted-pause');
     await expect(pause).toHaveAttribute('aria-pressed', 'false');
     await pause.click();
     await expect(pause).toHaveAttribute('aria-pressed', 'true');
-    await expect(hero.locator('.trusted-climb').first()).toHaveCSS('animation-play-state', 'paused');
+    await expect(line.locator('.trusted-climb').first()).toHaveCSS('animation-play-state', 'paused');
+  });
+
+  test('the headline turns through its words, and a search from the top is answered by the sample map', async ({
+    page,
+  }) => {
+    await prep(page, { clock: false });
+    await page.goto('');
+    const word = page.getByTestId('lp-next-word');
+    await expect(word).toContainText('investor');
+    await expect(word).toContainText('cofounder', { timeout: 8_000 });
+    // typing holds the words still, and the search is run on the map
+    const box = page.getByTestId('lp-search');
+    await box.fill('investors');
+    await box.press('Enter');
+    await expect(page.getByTestId('landing-map-search')).toHaveValue('Alina Petrov');
+    await expect(page.getByTestId('landing-map')).toBeInViewport();
+    await expect(page.getByTestId('landing-map-result')).toContainText('Route 1');
+    await expect(page.getByTestId('landing-map').getByText('Your turn')).toBeVisible();
+    // a company works from the top too, and a card's button finds its person
+    await box.fill('stripe');
+    await page.getByTestId('lp-search-go').click();
+    await expect(page.getByTestId('landing-map-legend')).toContainText('7 people at Stripe');
+    await page.getByTestId('lp-superconnector').first().getByRole('button').click();
+    await expect(page.getByTestId('landing-map-search')).toHaveValue('Maya Chen');
+    // the feature row moves with its arrows
+    const row = page.getByTestId('lp-reel-row');
+    await page.getByTestId('lp-reel').getByRole('button', { name: 'More' }).click();
+    await expect.poll(() => row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
   });
 
   test('at 320 px the page does not scroll sideways and Get started is whole', async ({ page }) => {

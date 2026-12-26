@@ -26,10 +26,26 @@ describe('the landing page sample network', () => {
     expect(s.intros[0]!.person.displayName).toBe('Maya Chen');
   });
 
-  it('suggests companies before people, and every person has somewhere to be reached from', () => {
+  it('suggests companies before people', () => {
     expect(suggest('stri')[0]).toMatchObject({ kind: 'company', name: 'Stripe' });
     expect(suggest('elena').map((x) => x.kind)).toEqual(['person', 'person']);
     expect(suggest('')).toEqual([]);
+  });
+
+  it('answers every word the headline turns through, one or many, with someone the student can reach', () => {
+    const titles = (q: string) =>
+      suggest(q).map((x) => (x.kind === 'person' ? x.person.currentTitle : x.name));
+    for (const q of ['investor', 'cofounder', 'co-founder', 'mentor', 'recruiter', 'hiring manager']) {
+      expect(suggest(q).length, q).toBeGreaterThan(0);
+      expect(titles(`${q}s`), q).toEqual(titles(q));
+    }
+    expect(titles('investor')).toEqual(['Investor', 'Investor']);
+    // an investment banker is not an investor
+    expect(titles('investors').join()).not.toContain('Banking');
+    expect(titles('zzzz')).toEqual([]);
+  });
+
+  it('gives every person somewhere to be reached from', () => {
     for (const p of SAMPLE_PEOPLE) expect(routesTo(p.id).length).toBeGreaterThan(0);
   });
 });

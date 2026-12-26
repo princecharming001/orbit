@@ -778,31 +778,85 @@ button.underline:focus-visible {
   }
 }
 
-/* Landing, "Trusted by": two columns of logo tiles drifting past each other, fading at top and bottom */
-.trusted-column {
-  mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent);
+/* Landing, the companies students aim for: one line going by for ever, fading at both ends */
+.trusted-line {
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
 }
 .trusted-climb {
-  animation: trusted-climb 90s linear infinite;
+  animation: trusted-climb 80s linear infinite;
 }
-.trusted-climb-down {
-  animation-direction: reverse;
-}
-.trusted-column:hover .trusted-climb {
+.trusted-line:hover .trusted-climb {
   animation-play-state: paused;
 }
 @keyframes trusted-climb {
-  from {
-    transform: translateY(0);
-  }
   to {
-    transform: translateY(-50%);
+    transform: translateX(-50%);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .trusted-climb,
-  .trusted-column {
-    overflow-y: auto;
+  .trusted-climb {
+    animation: none;
+  }
+  .trusted-line {
+    overflow-x: auto;
+  }
+}
+/* the landing headline's last word: the new one turns down into place as the old one turns away under it */
+.lp-word-in {
+  animation: lp-word-in 0.55s cubic-bezier(0.3, 1.25, 0.5, 1) both;
+}
+.lp-word-out {
+  animation: lp-word-out 0.45s cubic-bezier(0.4, 0, 0.3, 1) both;
+}
+@keyframes lp-word-in {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(-0.45em) rotateX(80deg);
+  }
+}
+@keyframes lp-word-out {
+  to {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translateY(0.45em) rotateX(-80deg);
+  }
+}
+/* a soft light passing over the landing search box's words */
+.lp-shimmer {
+  mask-image: linear-gradient(90deg, transparent 40%, #000 50%, transparent 60%);
+  mask-size: 300% 100%;
+  animation: lp-shimmer 2.4s linear infinite;
+}
+@keyframes lp-shimmer {
+  from {
+    mask-position: 100% 0;
+  }
+  to {
+    mask-position: 0% 0;
+  }
+}
+/* the ring of apps and faces round Orbit's mark; each one turns back so it stays upright */
+.lp-turn {
+  animation: lp-turn 26s linear infinite;
+}
+.lp-turn-back {
+  animation: lp-turn 26s linear infinite reverse;
+}
+@keyframes lp-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-word-in,
+  .lp-word-out,
+  .lp-turn,
+  .lp-turn-back {
+    animation: none;
+  }
+  .lp-shimmer {
+    display: none;
   }
 }
 /* the status line's dot while Orbit works (plan 23 §4.7): a slow breath, still for anyone who asked for less motion */

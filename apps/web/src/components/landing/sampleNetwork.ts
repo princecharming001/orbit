@@ -3,7 +3,7 @@ import { MEDIUM_TIE, orbitGroupKey } from '@orbit/core';
 import { withDemoFaces } from '../../engine/demoFaces';
 
 /**
- * The made-up network the landing page's map searches: a student's ~60 connections across ten companies, who
+ * The made-up network the landing page's map searches: a student's ~60 connections across eleven companies, who
  * among them knows whom, and why. Nothing here touches the student's own data; it only feeds the map and the routes
  * the visitor can try before signing up.
  */
@@ -19,6 +19,7 @@ const COMPANIES = [
   'Goldman Sachs',
   'McKinsey & Company',
   'Vercel',
+  'Y Combinator',
 ] as const;
 
 type Row = [
@@ -77,6 +78,10 @@ const ROWS: Row[] = [
   ['Sana Sato', 'Vercel', 'Developer Advocate', 0.44],
   ['Diego Mehta', 'Vercel', 'Software Engineer', 0.22, 'alumni'],
   ['Freya Holm', 'Vercel', 'Product Manager', 0.12],
+  ['Isabel Duarte', 'Y Combinator', 'Founder, looking for a cofounder', 0.34, 'alumni'],
+  ['Kenji Arai', 'Y Combinator', 'Founder, looking for a cofounder', 0.16],
+  ['Alina Petrov', 'Y Combinator', 'Investor', 0.14],
+  ['Tomas Vega', 'Y Combinator', 'Investor', 0.11],
 ];
 
 /** Ties between two people in the network: who knows whom, how well (0 to 1), and how they know each other. */
@@ -111,6 +116,10 @@ const BRIDGES: [a: string, b: string, weight: number, why: string][] = [
   ['Marcus Lee', 'Ravi Shah', 0.56, 'work together at Goldman Sachs'],
   ['Sana Sato', 'Diego Mehta', 0.55, 'work together at Vercel'],
   ['Maya Chen', 'Amara Adeyemi', 0.6, 'work together at Stripe'],
+  ['Maya Chen', 'Isabel Duarte', 0.7, 'won a hackathon together at Cornell'],
+  ['Jonah Reyes', 'Kenji Arai', 0.66, 'built a side project together'],
+  ['Sofia Bennett', 'Alina Petrov', 0.62, 'worked together at Datadog'],
+  ['Lena Novak', 'Tomas Vega', 0.58, 'worked together at Stripe'],
 ];
 
 const slug = (s: string) =>
@@ -282,7 +291,26 @@ export type Suggestion =
   | { kind: 'company'; name: string; count: number }
   | { kind: 'person'; person: Person };
 
-/** What the search box offers for what has been typed: companies first, then people, six at most. */
+/** The kinds of person the page's headline names, and who in this network is one. */
+const ROLES: [role: string, is: (p: Person) => boolean][] = [
+  ['investor', (p) => /\binvestor\b/i.test(p.currentTitle ?? '')],
+  ['cofounder', (p) => /founder/i.test(p.currentTitle ?? '')],
+  ['mentor', (p) => p.relationshipType === 'mentor'],
+  ['recruiter', (p) => /recruit/i.test(p.currentTitle ?? '')],
+  ['hiring manager', (p) => /engineering manager/i.test(p.currentTitle ?? '')],
+];
+
+/** People by what they do ("investor", "designers"), the easiest to reach first. */
+function byRole(typed: string): Person[] {
+  const s = typed.replace(/co[- ]founder/, 'cofounder').replace(/s$/, '');
+  if (s.length < 4) return [];
+  const role = ROLES.find(([name]) => name.startsWith(s));
+  const is = role ? role[1] : (p: Person) => (p.currentTitle ?? '').toLowerCase().includes(s);
+  const score = (p: Person) => routesTo(p.id, 1)[0]!.score;
+  return SAMPLE_PEOPLE.filter(is).sort((a, b) => score(b) - score(a));
+}
+
+/** What the search box offers for what has been typed: companies first, then people by name, then by role, six at most. */
 export function suggest(q: string): Suggestion[] {
   const s = q.trim().toLowerCase();
   if (!s) return [];
@@ -291,13 +319,17 @@ export function suggest(q: string): Suggestion[] {
     name,
     count: SAMPLE_PEOPLE.filter((p) => p.currentOrganizationRaw === name).length,
   }));
-  const people: Suggestion[] = SAMPLE_PEOPLE.filter(
+  const named = SAMPLE_PEOPLE.filter(
     (p) =>
       p.displayName
         .toLowerCase()
         .split(' ')
         .some((w) => w.startsWith(s)) || p.displayName.toLowerCase().startsWith(s),
-  ).map((person) => ({ kind: 'person', person }));
+  );
+  const people: Suggestion[] = [...new Set([...named, ...byRole(s)])].map((person) => ({
+    kind: 'person',
+    person,
+  }));
   return [...companies, ...people].slice(0, 6);
 }
 

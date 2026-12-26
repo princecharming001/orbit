@@ -1,11 +1,16 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Check, Equal, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
+import { CalendarIcon, GmailIcon, LinkedInIcon } from '../components/landing/AppIcons';
+import { FeatureReel } from '../components/landing/FeatureReel';
+import { Hero } from '../components/landing/Hero';
+import { prefersReducedMotion } from '../components/landing/motion';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
+import { Superconnectors } from '../components/landing/Superconnectors';
 import { TrustedBy } from '../components/landing/TrustedBy';
 import { db } from '../db/schema';
 import { noteStorageError } from '../db/storageHealth';
@@ -39,6 +44,12 @@ function warm(): void {
   void loadAccountEngine().catch(() => undefined);
 }
 
+const HEADER_LINKS: [href: string, name: string][] = [
+  ['#how', 'How it works'],
+  ['#map', 'The map'],
+  ['#faq', 'FAQ'],
+];
+
 export function Landing() {
   const nav = useNavigate();
   const account = useAccount();
@@ -59,6 +70,10 @@ export function Landing() {
   // what loading the demo would discard, asked in the app's own dialog before it goes ahead
   const [askingDemo, setAskingDemo] = useState<string | undefined>();
   const [busy, setBusy] = useState<string | undefined>();
+  const wide = useWide();
+  const [menu, setMenu] = useState(false);
+  // what the hero's search box asked for, handed to the map (the count makes the same words twice a new search)
+  const [ask, setAsk] = useState<{ text: string; n: number } | undefined>();
   const toast = useToast();
   // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
   // the code behind the buttons downloaded in the background, once the browser is idle, so the demo and setup open
@@ -166,60 +181,27 @@ export function Landing() {
       : midSetup
         ? 'Continue setup'
         : 'Get started';
-  const primaryCta = (size: 'md' | 'lg' = 'md', variant: 'dark' | 'secondary' = 'dark') =>
-    resolving ? null : (
-      <Button
-        size={size}
-        variant={variant}
-        onClick={() => void start()}
-        onPointerEnter={warm}
-        onFocus={warm}
-        disabled={!!busy}
-      >
-        {startLabel}
-      </Button>
-    );
-  // offered mid-setup too: demo() asks before it discards the setup
-  const demoCta = (size: 'md' | 'lg' = 'md', className?: string) =>
-    resolving || onboarded ? null : (
-      <Button
-        size={size}
-        variant="secondary"
-        onClick={() => void demo()}
-        onPointerEnter={warm}
-        onFocus={warm}
-        disabled={!!busy}
-        className={className}
-      >
-        {/* the full progress message is in the status pill at the bottom; the button stays its own width */}
-        {busy ? (
-          <>
-            <Spinner /> Loading…
-          </>
-        ) : (
-          'Try the demo'
-        )}
-      </Button>
-    );
-  // a build with Orbit accounts: someone who has one signs in with Google and lands in their own Orbit. Without
-  // accounts, someone who logged out gets back to the profile saved in this browser (never a second, empty one).
-  const logIn =
-    account.mode && !account.signedIn ? (
-      <Button
-        variant="ghost"
-        onClick={() => startGoogleSignIn()}
-        disabled={!!busy}
-        data-testid="landing-login"
-      >
-        Log in
-      </Button>
-    ) : !account.mode && (!userId || isDemo) && saved?.length ? (
-      <Button variant="ghost" onClick={() => nav('/login')} disabled={!!busy} data-testid="landing-login">
-        Log in
-      </Button>
-    ) : null;
+  // Log in is offered to a visitor of a build with accounts, and to someone with a profile saved in this browser
+  const logInAction =
+    account.mode && !account.signedIn
+      ? () => startGoogleSignIn()
+      : !account.mode && (!userId || isDemo) && saved?.length
+        ? () => nav('/login')
+        : undefined;
+  const logIn = logInAction ? (
+    <QuietButton onClick={logInAction} disabled={!!busy} testId="landing-login">
+      Log in
+    </QuietButton>
+  ) : null;
+  // a search from the hero, or a card's button, is answered by the sample map further down
+  const search = (text: string) => {
+    setAsk((a) => ({ text, n: (a?.n ?? 0) + 1 }));
+    document
+      .getElementById('try-map')
+      ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+  };
   return (
-    <div className="min-h-full bg-page text-ink">
+    <div className="min-h-full bg-white text-ink">
       {busy && (
         // whichever button was pressed, the progress shows where the student is looking
         <div
@@ -275,108 +257,124 @@ export function Landing() {
           </div>
         </div>
       </Modal>
-      <header className="sticky top-0 z-40 bg-page/85 backdrop-blur-md">
-        <div className="max-w-[1280px] mx-auto px-5 md:px-8 h-16 flex items-center gap-3">
-          <a href="#top" className="inline-flex items-center gap-2" aria-label="Orbit">
-            <Logo size={22} />
-            <span className="font-medium tracking-[-0.01em] text-[16px]">Orbit</span>
+      <header className="sticky top-0 z-40 h-[68px] lg:h-[92px]">
+        {/* the page fades out under the bar instead of being cut by a line */}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-[104px] bg-gradient-to-b from-canvas-2 from-45% to-canvas-2/0 lg:h-[132px]"
+          aria-hidden
+        />
+        <div className="relative flex h-full items-center gap-3 px-4 text-[15px] font-medium tracking-[-0.01875em] lg:gap-5 lg:px-7">
+          {wide && (
+            <>
+              <a href="#top" className="inline-flex h-8 w-8 items-center justify-center" aria-label="Orbit">
+                <Logo size={28} />
+              </a>
+              <nav className="flex items-center gap-6 text-ink-3" aria-label="Page">
+                {HEADER_LINKS.map(([href, name]) => (
+                  <a key={href} className="transition-colors hover:text-ink" href={href}>
+                    {name}
+                  </a>
+                ))}
+              </nav>
+            </>
+          )}
+          <a
+            href="#top"
+            className="text-[21px] leading-none font-semibold tracking-[-0.045em] text-ink lg:absolute lg:left-1/2 lg:-translate-x-1/2 lg:text-[23px]"
+          >
+            ORBIT
           </a>
-          <nav className="hidden lg:flex items-center gap-7 text-[14px] text-ink-2 absolute left-1/2 -translate-x-1/2">
-            <a className="hover:text-ink transition-colors" href="#how">
-              How it works
-            </a>
-            <a className="hover:text-ink transition-colors" href="#map">
-              The map
-            </a>
-            <a className="hover:text-ink transition-colors" href={`${import.meta.env.BASE_URL}privacy/`}>
-              Privacy
-            </a>
-            <a className="hover:text-ink transition-colors" href="#faq">
-              FAQ
-            </a>
-          </nav>
-          <div className="ml-auto flex items-center gap-2" data-testid="landing-actions">
+          {/* a phone's bar keeps only the next step: the rest is in the hero and the menu */}
+          <div className="ml-auto flex items-center lg:gap-1" data-testid="landing-actions">
             {resolving ? null : isDemo && onboarded ? (
               <>
-                {/* on a phone the hero below has this button too; the header keeps only the next step */}
-                <span className="hidden sm:inline">
-                  <Button variant="secondary" onClick={() => nav('/')}>
-                    Back to the demo
-                  </Button>
-                </span>
-                {logIn}
-                <Button variant="dark" onClick={() => void start()} disabled={!!busy}>
+                {wide && <QuietButton onClick={() => nav('/')}>Back to the demo</QuietButton>}
+                {wide && logIn}
+                <PillButton onClick={() => void start()} disabled={!!busy}>
                   Set up Orbit for me
-                </Button>
+                </PillButton>
               </>
             ) : onboarded ? (
-              <Button variant="dark" onClick={() => nav('/')}>
-                Open Orbit
-              </Button>
+              <PillButton onClick={() => nav('/')}>Open Orbit</PillButton>
             ) : (
               <>
-                {logIn}
-                {/* below 400 px the three buttons are wider than the screen: the hero has the demo button too */}
-                {!midSetup && (
-                  <span className="hidden min-[400px]:inline">
-                    <Button variant="secondary" onClick={() => void demo()} disabled={!!busy}>
-                      Try the demo
-                    </Button>
-                  </span>
+                {wide && logIn}
+                {wide && !midSetup && (
+                  <QuietButton onClick={() => void demo()} disabled={!!busy}>
+                    Try the demo
+                  </QuietButton>
                 )}
-                <Button variant="dark" onClick={() => void start()} disabled={!!busy}>
+                <PillButton onClick={() => void start()} onWarm={warm} disabled={!!busy}>
                   {startLabel}
-                </Button>
+                </PillButton>
               </>
             )}
           </div>
+          {!wide && (
+            <button
+              type="button"
+              className="-mr-2 inline-flex h-11 w-9 items-center justify-center text-ink"
+              aria-label={menu ? 'Close menu' : 'Open menu'}
+              aria-expanded={menu}
+              onClick={() => setMenu((m) => !m)}
+              data-testid="landing-menu"
+            >
+              {menu ? <X size={20} aria-hidden /> : <Equal size={22} aria-hidden />}
+            </button>
+          )}
         </div>
+        {!wide && menu && (
+          <nav
+            className="fade-up absolute inset-x-3 top-[68px] flex flex-col items-start rounded-[20px] bg-white p-2 text-[17px] font-medium tracking-[-0.02em] shadow-[0_20px_60px_-10px_rgba(0,0,0,0.2)]"
+            aria-label="Menu"
+          >
+            {HEADER_LINKS.map(([href, name]) => (
+              <a key={href} className="w-full px-4 py-3" href={href} onClick={() => setMenu(false)}>
+                {name}
+              </a>
+            ))}
+            {!resolving && !(onboarded && !isDemo) && logIn}
+          </nav>
+        )}
       </header>
 
-      <div id="top" className="max-w-[1280px] mx-auto">
-        <section className="px-5 md:px-12 pt-14 md:pt-20 pb-12 grid gap-12 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,0.8fr)] lg:items-center lg:gap-14">
-          <div className="min-w-0">
-            <Reveal delay={60}>
-              <h1 className="display text-[44px] sm:text-[56px] md:text-[64px] lg:text-[58px] xl:text-[64px] max-w-[880px]">
-                {/* "without" starts the second line on wider screens; a phone wraps it where it fits */}
-                Every coffee chat, <br className="hidden sm:inline" />
-                without the busywork.
-              </h1>
-            </Reveal>
-            <Reveal delay={120}>
-              <p className="mt-6 text-[16px] md:text-[17px] leading-[1.55] text-ink-3 max-w-[540px]">
-                Orbit finds the people worth a coffee chat, drafts every message in your voice, and keeps
-                track of each conversation. Nothing is sent without you.
-              </p>
-            </Reveal>
-            <Reveal delay={160}>
-              <div className="mt-8 flex flex-wrap items-center gap-2 min-h-11">
-                {resolving ? <Spinner /> : primaryCta('lg')}
-                {isDemo && onboarded && !resolving && (
-                  <Button size="lg" variant="secondary" onClick={() => nav('/')}>
-                    Back to the demo
-                  </Button>
+      <div id="top" className="-mt-[68px] bg-canvas-2 pt-[68px] lg:-mt-[92px] lg:pt-[92px]">
+        <Hero
+          onSearch={search}
+          cta={
+            resolving ? (
+              <Spinner />
+            ) : (
+              <>
+                <PillButton big onClick={() => void start()} onWarm={warm} disabled={!!busy}>
+                  {startLabel}
+                </PillButton>
+                {/* a wide screen has this one in the bar above */}
+                {wide ? null : isDemo && onboarded ? (
+                  <QuietButton onClick={() => nav('/')}>Back to the demo</QuietButton>
+                ) : onboarded ? null : (
+                  <QuietButton onClick={() => void demo()} disabled={!!busy}>
+                    Try the demo
+                  </QuietButton>
                 )}
-                {demoCta('lg')}
-              </div>
-            </Reveal>
-            {isDemo && onboarded && (
-              <p className="mt-4 text-[13px] text-ink-2">
-                You are in the demo, with a made-up student's data. Setting up your own clears it.
-              </p>
-            )}
-            {onboarded && !isDemo && (
-              <p className="mt-4 text-[13px] text-ink-2">
-                Your data on this browser belongs to {user?.fullName || 'your profile'}. To try the demo
-                instead, use Reset to demo in Settings under Data &amp; privacy.
-              </p>
-            )}
-          </div>
-          <Reveal delay={220}>
-            <TrustedBy />
-          </Reveal>
-        </section>
+              </>
+            )
+          }
+          note={
+            isDemo && onboarded
+              ? "You are in the demo, with a made-up student's data. Setting up your own clears it."
+              : onboarded
+                ? `Your data on this browser belongs to ${user?.fullName || 'your profile'}. To try the demo instead, use Reset to demo in Settings under Data & privacy.`
+                : undefined
+          }
+        />
+      </div>
 
+      <FeatureReel google={google} />
+      <TrustedBy />
+      <Superconnectors onPick={search} />
+
+      <div className="max-w-[1280px] mx-auto pt-12 lg:pt-16">
         <HowItWorks google={google} />
 
         <div id="features" className="scroll-mt-16">
@@ -391,13 +389,15 @@ export function Landing() {
               'Try it below on a sample network: type a company or a person.',
             ]}
           >
-            <Suspense
-              fallback={
-                <div className="h-[600px] rounded-[20px] border border-line bg-canvas motion-safe:animate-pulse" />
-              }
-            >
-              <NetworkDemo />
-            </Suspense>
+            <div id="try-map" className="scroll-mt-20 lg:scroll-mt-24">
+              <Suspense
+                fallback={
+                  <div className="h-[600px] rounded-[20px] border border-line bg-canvas motion-safe:animate-pulse" />
+                }
+              >
+                <NetworkDemo ask={ask} />
+              </Suspense>
+            </div>
           </Feature>
 
           <Feature
@@ -504,114 +504,161 @@ export function Landing() {
             <Faq items={faqItems(google)} />
           </Reveal>
         </section>
-
-        <section className="px-3 md:px-8 pb-16 md:pb-24">
-          <Reveal>
-            <div className="relative overflow-hidden rounded-[28px] bg-accent text-white px-6 py-14 sm:px-12 md:py-20">
-              <div
-                className="absolute inset-0 opacity-[0.12] bg-[radial-gradient(rgba(255,255,255,0.9)_1px,transparent_1px)] [background-size:20px_20px] [mask-image:radial-gradient(ellipse_at_80%_20%,black,transparent_70%)]"
-                aria-hidden
-              />
-              <div className="relative grid lg:grid-cols-[minmax(0,1fr)_auto] gap-10 items-end">
-                <div>
-                  <p className="text-[14px] text-white/70">Five minutes a day. The rest is on Orbit.</p>
-                  <h2 className="display text-balance mt-3 text-[38px] sm:text-[52px] md:text-[60px] max-w-[760px]">
-                    Your next coffee chat, drafted by tonight.
-                  </h2>
-                  <div className="mt-8 flex flex-wrap gap-2 min-h-11">
-                    {primaryCta('lg', 'secondary')}
-                    {demoCta('lg', 'border-white/25 bg-white/10 text-white hover:bg-white/15 shadow-none')}
-                  </div>
-                </div>
-                <DemoFaces />
-              </div>
-            </div>
-          </Reveal>
-        </section>
       </div>
 
-      <footer className="border-t border-line">
-        <div className="max-w-[1280px] mx-auto px-5 md:px-12 pt-12 pb-10 grid gap-10 sm:grid-cols-[1.4fr_1fr_1fr]">
+      <footer className="mt-8 bg-canvas-2 px-4 py-16 lg:px-[72px] lg:py-20">
+        <div className="flex flex-wrap items-end justify-between gap-x-20 gap-y-12">
           <div>
-            <span className="inline-flex items-center gap-2 text-ink">
-              <Logo size={20} />
-              <span className="font-medium text-[16px]">Orbit</span>
-            </span>
-            <p className="mt-3 text-[14px] leading-[1.55] text-ink-3 max-w-[300px]">
-              Coffee chats for college recruiting: who to meet, how to get in, and every message in your
-              voice.
-            </p>
+            <h2 className="text-[48px] leading-none font-bold tracking-[-0.04em] text-ink lg:text-[72px]">
+              Meet who’s
+              <br />
+              next
+            </h2>
+            <div className="mt-8 flex min-h-14 flex-wrap gap-4">
+              {resolving ? null : (
+                <>
+                  <PillButton big wide onClick={() => void start()} onWarm={warm} disabled={!!busy}>
+                    {startLabel}
+                  </PillButton>
+                  {logInAction && !(onboarded && !isDemo) ? (
+                    <PillButton big wide grey onClick={logInAction} disabled={!!busy}>
+                      Log in
+                    </PillButton>
+                  ) : onboarded ? null : (
+                    <PillButton big wide grey onClick={() => void demo()} disabled={!!busy}>
+                      Try the demo
+                    </PillButton>
+                  )}
+                </>
+              )}
+            </div>
           </div>
-          <nav className="text-[14px]" aria-label="Product">
-            <p className="label-mono mb-3">Product</p>
-            <ul className="space-y-2 text-ink-2">
-              <li>
-                <a className="hover:text-ink transition-colors" href="#how">
-                  How it works
-                </a>
-              </li>
-              <li>
-                <a className="hover:text-ink transition-colors" href="#map">
-                  The map
-                </a>
-              </li>
-              <li>
-                <a className="hover:text-ink transition-colors" href="#features">
-                  Drafts, board and prep
-                </a>
-              </li>
-            </ul>
-          </nav>
-          <nav className="text-[14px]" aria-label="Footer">
-            <p className="label-mono mb-3">Trust</p>
-            <ul className="space-y-2 text-ink-2">
-              <li>
-                <a className="hover:text-ink transition-colors" href="#faq">
-                  FAQ
-                </a>
-              </li>
-              <li>
-                {/* static pages (public/about, public/privacy, public/terms), so Google and anyone else can read them */}
-                <a
-                  className="hover:text-ink transition-colors"
-                  href={`${import.meta.env.BASE_URL}about/`}
-                  data-testid="landing-about"
-                >
-                  About Orbit
-                </a>
-              </li>
-              <li>
-                <a
-                  className="hover:text-ink transition-colors"
-                  href={`${import.meta.env.BASE_URL}privacy/`}
-                  data-testid="landing-privacy-policy"
-                >
-                  Privacy policy
-                </a>
-              </li>
-              <li>
-                <a className="hover:text-ink transition-colors" href={`${import.meta.env.BASE_URL}terms/`}>
-                  Terms of service
-                </a>
-              </li>
-              <li>
-                <Link
-                  className="hover:text-ink transition-colors"
-                  to="/remove-me"
-                  data-testid="landing-remove-me"
-                >
-                  Remove me from research
-                </Link>
-              </li>
-            </ul>
-          </nav>
+          <div className="flex gap-16 text-[20px] leading-[23px] font-medium tracking-[-0.02em]">
+            <nav className="flex flex-col items-start gap-6" aria-label="Product">
+              <h3 className="mb-5 tracking-[-0.04em] text-ink-3">Product</h3>
+              <a className="hover:opacity-60" href="#how">
+                How it works
+              </a>
+              <a className="hover:opacity-60" href="#map">
+                The map
+              </a>
+              <a className="hover:opacity-60" href="#features">
+                Features
+              </a>
+              <a className="hover:opacity-60" href="#faq">
+                FAQ
+              </a>
+            </nav>
+            <nav className="flex flex-col items-start gap-6" aria-label="Footer">
+              <h3 className="mb-5 tracking-[-0.04em] text-ink-3">Info</h3>
+              {/* static pages (public/about, public/privacy, public/terms), so Google and anyone else can read them */}
+              <a
+                className="hover:opacity-60"
+                href={`${import.meta.env.BASE_URL}about/`}
+                data-testid="landing-about"
+              >
+                About
+              </a>
+              <a className="hover:opacity-60" href={`${import.meta.env.BASE_URL}terms/`}>
+                Terms
+              </a>
+              <a
+                className="hover:opacity-60"
+                href={`${import.meta.env.BASE_URL}privacy/`}
+                data-testid="landing-privacy-policy"
+              >
+                Privacy
+              </a>
+              <Link className="hover:opacity-60" to="/remove-me" data-testid="landing-remove-me">
+                Remove me
+              </Link>
+            </nav>
+          </div>
         </div>
-        <div className="max-w-[1280px] mx-auto px-5 md:px-12 pb-8 text-[13px] text-ink-3">
-          © {new Date().getFullYear()} Orbit
-          {/* every face on this page is made up (public/demo-faces): there is nobody to credit */}
-        </div>
+        {/* every face on this page is made up (public/demo-faces): there is nobody to credit */}
       </footer>
     </div>
+  );
+}
+
+/** True on a screen wide enough for the whole bar; a phone gets the short one. Where it cannot be asked, wide. */
+function useWide(): boolean {
+  const query = '(min-width: 1024px)';
+  const [wide, setWide] = useState(
+    () => typeof window.matchMedia !== 'function' || window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const m = window.matchMedia(query);
+    const on = () => setWide(m.matches);
+    on();
+    m.addEventListener('change', on);
+    return () => m.removeEventListener('change', on);
+  }, []);
+  return wide;
+}
+
+/** The round button of the bar, the hero and the footer: black, or grey for the second choice. */
+function PillButton({
+  big,
+  wide,
+  grey,
+  onClick,
+  onWarm,
+  disabled,
+  children,
+}: {
+  big?: boolean;
+  wide?: boolean;
+  grey?: boolean;
+  onClick: () => void;
+  onWarm?: () => void;
+  disabled?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      onPointerEnter={onWarm}
+      onFocus={onWarm}
+      disabled={disabled}
+      className={cx(
+        'inline-flex items-center justify-center rounded-full whitespace-nowrap transition-[background-color,transform] active:scale-[0.98] disabled:opacity-60',
+        grey ? 'bg-[#e6e5e3] text-ink hover:bg-[#dcdbd8]' : 'bg-ink text-white hover:bg-[#2a2a2a]',
+        big
+          ? 'h-14 px-7 text-[16px] font-semibold tracking-[-0.02em]'
+          : 'h-10 px-4 text-[14px] font-medium lg:h-12 lg:px-6 lg:text-[15px]',
+        wide && 'min-w-[140px]',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The plain-word button beside it. */
+function QuietButton({
+  onClick,
+  disabled,
+  testId,
+  children,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  testId?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      data-testid={testId}
+      className="inline-flex h-11 items-center justify-center rounded-full px-4 text-[15px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:text-ink disabled:opacity-60 lg:h-12 lg:px-5"
+    >
+      {children}
+    </button>
   );
 }
 
@@ -733,69 +780,6 @@ function Feature({
         {children}
       </Reveal>
     </section>
-  );
-}
-
-/** LinkedIn, Gmail and Google Calendar as small app tiles, drawn inline (no image requests). */
-function LinkedInIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" aria-hidden>
-      <rect width="24" height="24" rx="5" fill="#0A66C2" />
-      <path
-        fill="#fff"
-        d="M7.1 9.6h2.6V18H7.1zM8.4 5.6a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3zM11.3 9.6h2.5v1.2h.04c.35-.66 1.2-1.36 2.47-1.36 2.64 0 3.13 1.74 3.13 4V18h-2.6v-4.04c0-.96-.02-2.2-1.34-2.2-1.34 0-1.55 1.05-1.55 2.13V18h-2.6z"
-      />
-    </svg>
-  );
-}
-function GmailIcon() {
-  return (
-    <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" aria-hidden>
-      <path fill="#4285F4" d="M3.6 19.5h2.7v-6.6L2.4 10v8.1c0 .77.63 1.4 1.2 1.4z" />
-      <path fill="#34A853" d="M17.7 19.5h2.7c.57 0 1.2-.63 1.2-1.4V10l-3.9 2.9z" />
-      <path fill="#FBBC04" d="M17.7 7.1v5.8l3.9-2.9V8.4c0-1.6-1.8-2.5-3.1-1.6z" />
-      <path fill="#EA4335" d="M6.3 12.9V7.1L12 11.4l5.7-4.3v5.8L12 17.2z" />
-      <path fill="#C5221F" d="M2.4 8.4V10l3.9 2.9V7.1l-.8-.6C4.2 5.9 2.4 6.8 2.4 8.4z" />
-    </svg>
-  );
-}
-function CalendarIcon() {
-  // Google Calendar's own icon (the 2020 mark, as published on Wikimedia Commons)
-  return (
-    <svg viewBox="0 0 200 200" className="w-[18px] h-[18px]" aria-hidden>
-      <g transform="translate(3.75 3.75)">
-        <path
-          fill="#FFFFFF"
-          d="M148.882,43.618l-47.368-5.263l-57.895,5.263L38.355,96.25l5.263,52.632l52.632,6.579l52.632-6.579l5.263-53.947L148.882,43.618z"
-        />
-        <path
-          fill="#1A73E8"
-          d="M65.211,125.276c-3.934-2.658-6.658-6.539-8.145-11.671l9.132-3.763c0.829,3.158,2.276,5.605,4.342,7.342c2.053,1.737,4.553,2.592,7.474,2.592c2.987,0,5.553-0.908,7.697-2.724s3.224-4.132,3.224-6.934c0-2.868-1.132-5.211-3.395-7.026s-5.105-2.724-8.5-2.724h-5.276v-9.039H76.5c2.921,0,5.382-0.789,7.382-2.368c2-1.579,3-3.737,3-6.487c0-2.447-0.895-4.395-2.684-5.855s-4.053-2.197-6.803-2.197c-2.684,0-4.816,0.711-6.395,2.145s-2.724,3.197-3.447,5.276l-9.039-3.763c1.197-3.395,3.395-6.395,6.618-8.987c3.224-2.592,7.342-3.895,12.342-3.895c3.697,0,7.026,0.711,9.974,2.145c2.947,1.434,5.263,3.421,6.934,5.947c1.671,2.539,2.5,5.382,2.5,8.539c0,3.224-0.776,5.947-2.329,8.184c-1.553,2.237-3.461,3.947-5.724,5.145v0.539c2.987,1.25,5.421,3.158,7.342,5.724c1.908,2.566,2.868,5.632,2.868,9.211s-0.908,6.776-2.724,9.579c-1.816,2.803-4.329,5.013-7.513,6.618c-3.197,1.605-6.789,2.421-10.776,2.421C73.408,129.263,69.145,127.934,65.211,125.276z"
-        />
-        <path
-          fill="#1A73E8"
-          d="M121.25,79.961l-9.974,7.25l-5.013-7.605l17.987-12.974h6.895v61.197h-9.895L121.25,79.961z"
-        />
-        <path
-          fill="#EA4335"
-          d="M148.882,196.25l47.368-47.368l-23.684-10.526l-23.684,10.526l-10.526,23.684L148.882,196.25z"
-        />
-        <path fill="#34A853" d="M33.092,172.566l10.526,23.684h105.263v-47.368H43.618L33.092,172.566z" />
-        <path
-          fill="#4285F4"
-          d="M12.039-3.75C3.316-3.75-3.75,3.316-3.75,12.039v136.842l23.684,10.526l23.684-10.526V43.618h105.263l10.526-23.684L148.882-3.75H12.039z"
-        />
-        <path
-          fill="#188038"
-          d="M-3.75,148.882v31.579c0,8.724,7.066,15.789,15.789,15.789h31.579v-47.368H-3.75z"
-        />
-        <path fill="#FBBC04" d="M148.882,43.618v105.263h47.368V43.618l-23.684-10.526L148.882,43.618z" />
-        <path
-          fill="#1967D2"
-          d="M196.25,43.618V12.039c0-8.724-7.066-15.789-15.789-15.789h-31.579v47.368H196.25z"
-        />
-      </g>
-    </svg>
   );
 }
 
@@ -968,26 +952,3 @@ const PROMISE_ICONS: Record<PromiseKey, typeof ShieldCheck> = {
   browser: HardDrive,
   wipe: Trash2,
 };
-
-/** The demo's made-up people, as a row of faces beside the last call to action. */
-function DemoFaces() {
-  const people: [string, string][] = [
-    ['Maya', 'Maya Chen'],
-    ['Daniel', 'Daniel Okafor'],
-    ['Priya', 'Priya Ahmed'],
-    ['Lena', 'Lena Novak'],
-    ['Omar', 'Omar Haddad'],
-    ['Hannah', 'Hannah Brooks'],
-  ];
-  return (
-    <div className="lg:text-right" aria-hidden>
-      <div className="flex lg:justify-end -space-x-2.5">
-        {people.map(([first, name]) => (
-          <span key={name} className="flex rounded-full ring-[3px] ring-accent">
-            <Avatar name={name} src={demoFace(first)} size={44} />
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}

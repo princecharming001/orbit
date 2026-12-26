@@ -42,9 +42,10 @@ const nameOf = (id: string) => SAMPLE_BY_ID.get(id)?.displayName ?? '';
  * The landing page's map: the same orbit the app draws, on a made-up student's network. The visitor searches a
  * company or a person and watches the map turn to the company's wedge, or draw the warmest route through people
  * the student already knows; the panel names each hop and why it holds, and drafts the ask. Until the visitor
- * touches it, it plays a few searches on its own, typed into the box as a person would.
+ * touches it, it plays a few searches on its own, typed into the box as a person would. `ask` is a search made in the
+ * hero's box.
  */
-export default function NetworkDemo() {
+export default function NetworkDemo({ ask }: { ask?: { text: string; n: number } }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -106,6 +107,17 @@ export default function NetworkDemo() {
     setAuto(false);
     show({ kind: 'company', name: 'Stripe', count: 0 });
   }, [reduce]);
+
+  // what was typed in the box at the top of the page: the visitor's own search, so the map stops playing by itself
+  useEffect(() => {
+    if (!ask) return;
+    setAuto(false);
+    const hit = suggest(ask.text)[0];
+    if (hit) return show(hit);
+    setShown(undefined);
+    setDraftFor(undefined);
+    setQuery(ask.text);
+  }, [ask]);
 
   useEffect(() => {
     if (!auto || !inView || reduce) return;
