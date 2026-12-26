@@ -206,6 +206,45 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     expect(net.calls.filter((c) => c.url === GMAIL_SEND)).toEqual([]);
   });
 
+  it('a yes that also asks something keeps the answer with the group\u2019s link in it; an answer without the link is the group\u2019s words', async () => {
+    for (const [body, keeps] of [
+      [
+        'Hi Dana,\n\nI started in fintech last spring at a payments team. You can grab any time here: https://cal.com/sam/15\n\nThanks,\nSam',
+        true,
+      ],
+      ['Hi Dana,\n\nI started in fintech last spring at a payments team.\n\nThanks,\nSam', false],
+    ] as const) {
+      const claude = anthropic(() => ({ ...REPLY, body }));
+      const s = makeServices(agentConfig(fakeNet(claude.answer, google())), { db: t.db, now: () => NOW });
+      const r = await replyOf('interested', 'Sure, happy to talk. How did you get into fintech?', {
+        name: 'Dana Wells',
+      });
+      await t.db.sql`
+        update orbit.users set settings = settings || ${{
+          scheduling_link: 'https://cal.com/sam/15',
+          reply_funnels: [
+            {
+              id: 'g1',
+              name: 'Recruiters',
+              personIds: [r.personId],
+              interested: 'link',
+              createdAt: NOW.toISOString(),
+            },
+          ],
+        }}::jsonb where id = ${r.userId}::uuid`;
+      expect(await maybeAutoReply(t.db, r.userId, r.messageId, { services: s })).toMatchObject({
+        action: 'drafted',
+      });
+      // the writer was told what the group says and shown what was asked
+      expect(JSON.stringify(claude.requests[0])).toContain('How did you get into fintech?');
+      expect(JSON.stringify(claude.requests[0]!.system)).toContain('https://cal.com/sam/15');
+      const [d] = await drafts(r.userId);
+      const [row] = await t.db.sql<{ body: string }>`select body from orbit.drafts where id = ${d!.id}::uuid`;
+      expect(row!.body).toContain('https://cal.com/sam/15');
+      expect(row!.body.includes('payments team')).toBe(keeps);
+    }
+  });
+
   it('question: no draft, a Needs you card with the question quoted, a notification, and the bumps wait', async () => {
     const net = fakeNet(google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
