@@ -593,8 +593,10 @@ export interface DraftWordsRequest {
   replyToMessageId?: string;
   /** an introduction: who to, when they are on the account */
   targetPersonId?: string;
-  /** what only the card knows and the message may say (proposed times, the student's typed line); cut at 1,500 */
+  /** what only the card knows and the message may say (proposed times, the student's typed line); at most 2,500 */
   facts?: string;
+  /** an intro request: the note to forward that goes under the ask when the ask points to one */
+  forwardNote?: string;
   /** Orbit's own card, not a message the student asked for */
   orbitStarted?: boolean;
   /** the newest messages of a conversation only the browser holds, at most 12 */

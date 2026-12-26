@@ -180,7 +180,8 @@ async function words(ctx: Ctx): Promise<Response> {
   const kind = b.kind as MessageKind;
   if (!KINDS.includes(kind) || kind === 'forwardable_blurb') throw badRequest('kind is not a message kind');
   if (b.channel !== 'gmail' && b.channel !== 'linkedin') throw badRequest('channel is gmail or linkedin');
-  const facts = optWords(b.facts, 'facts', 1500, true);
+  const facts = optWords(b.facts, 'facts', 2500, true);
+  const forwardNote = optWords(b.forwardNote, 'forwardNote', 2000, true);
   const current = optWords(b.current, 'current', 3000, true);
   const { changes } = groupFields({ changes: b.changes });
   const req: ComposeRequest = {
@@ -193,6 +194,7 @@ async function words(ctx: Ctx): Promise<Response> {
     targetPersonId: optUuid(b, 'targetPersonId'),
     conversation: conversationField(b.conversation),
     ...(facts ? { facts } : {}),
+    ...(kind === 'intro_request' && forwardNote ? { forwardNote, notePair: true } : {}),
     ...(current && changes ? { current } : {}),
     ...(changes ? { changes } : {}),
     ...(b.orbitStarted === true ? { orbitStarted: true } : {}),

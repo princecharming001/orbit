@@ -1202,6 +1202,16 @@ export interface OutboundMessage {
   /** when the draft's words were last written: a draft that says "yesterday" is rewritten the next day */
   draftedAt?: string;
   /**
+   * The words are Orbit's template, standing in until the draft is opened: an account's draft is then written on the
+   * server from the whole conversation (plan 53). Gone once written, and never set on words the student or their
+   * group chose.
+   */
+  placeholder?: boolean;
+  /** the state between the two of them the words were written from (relationship/brief.ts) */
+  briefVersion?: string;
+  /** why the words say what they say, in one line each, for under the draft */
+  plan?: DraftPlanLine;
+  /**
    * Orbit approved it itself, under the trust ladder or autopilot an older build ran. Both are gone: such a message
    * is never sent, and the outbox puts it back as a draft for the student.
    */
@@ -1216,6 +1226,16 @@ export interface OutboundMessage {
   /** when the student starred it in Drafts (starred ones are listed first); absent when it has no star */
   starredAt?: string;
   createdAt: string;
+}
+
+/** What the planner decided about a draft (relationship/plan.ts), as the student sees it. */
+export interface DraftPlanLine {
+  /** "Answers Maya's question from Tuesday first" */
+  reason?: string;
+  /** one quiet line about how it reads ("Longer than you usually write to Maya") */
+  note?: string;
+  /** Orbit started this one and it should wait: another draft is open, they asked for later, they said no */
+  held?: 'hold' | 'skip' | 'ask_student';
 }
 
 /** A file on a draft: the bytes live in the browser's files table (and, for an account, in orbit.user_files). */

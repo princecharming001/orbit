@@ -8,6 +8,7 @@ import type {
   BountyChat,
   CommunityMember,
   Dossier,
+  DraftWords,
   DueItem,
   Friend,
   FriendCloseness,
@@ -218,6 +219,8 @@ export interface FakeState {
   composeLeft?: number;
   /** who writes an outreach message ('template': the model's budget is used up) */
   composeBy?: ServerDraft['generatedBy'];
+  /** what /drafts/words answers: the words, or a code to refuse with (`draft_hold`, `rate_limited`, …) */
+  words?: Partial<DraftWords> | { code: string; message: string; status?: number };
   /** an email approved to go now is held as a draft for this reason, as the server's sendDraft does */
   emailHeld?: string;
   /** how /outreach/split sorts people, or the code it refuses with (unset: 502 upstream) */
@@ -2173,6 +2176,23 @@ export function createFakeOrbitApi(
         if (body.outreach) Object.assign(d, { kind: body.kind, generatedBy: state.composeBy ?? 'llm' });
         state.drafts.set(id, d);
         return json(200, { draft: d });
+      }
+      case '/drafts/words': {
+        const w = state.words;
+        if (w && 'code' in w) return error(w.status ?? 409, w.code, w.message);
+        return json(200, {
+          draft: {
+            kind: body.kind,
+            askedKind: body.kind,
+            subject: body.channel === 'gmail' ? 'Quick question' : null,
+            body: 'Written from your conversation.',
+            generatedBy: 'llm',
+            briefVersion: 'b1',
+            reason: '',
+            needsInput: [],
+            ...w,
+          },
+        });
       }
       case '/outreach/split':
         if (typeof state.split === 'function')

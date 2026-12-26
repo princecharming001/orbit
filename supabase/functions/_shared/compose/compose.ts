@@ -147,6 +147,8 @@ export interface ComposeRequest {
   facts?: string;
   /** messages of theirs the student chose to leave out of this one */
   leaveOut?: string[];
+  /** the note to forward an intro request carries, when the caller already has one (words mode) */
+  forwardNote?: string;
   /** the draft as it stands, when the student asks for a change to it */
   current?: string;
   /** the channel it goes out on when that is not `channel` (Instagram and X are written as a LinkedIn message is) */
@@ -915,7 +917,7 @@ export async function prepareCompose(
       return { ...r, draft: r.draft! };
     },
     words: async (run) => (await finishCompose(run, { dry: true })).composed,
-    dry: (run) => finishCompose(run, { dry: true }),
+    dry: (run) => finishCompose(run, { dry: true, note: req.forwardNote }),
     noteInline,
   };
 

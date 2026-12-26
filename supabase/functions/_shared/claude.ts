@@ -258,6 +258,8 @@ export interface StructuredRequest<S extends z.ZodType> {
   /** whose budget pays; null for system work */
   userId: string | null;
   maxTokens?: number;
+  /** false: `system` is not written to the cache, for a call whose instructions nothing else reads within minutes */
+  cache?: boolean;
   /** give up on the call after this long (a deadline-bound caller, such as a 90-second research brief) */
   timeoutMs?: number;
   /** the answer as it is written: called with all of its text so far. A second call of the same request starts over */
@@ -639,9 +641,13 @@ export function makeClaude(deps: ClaudeDeps) {
  * The `system` param: the stable instructions with the cache breakpoint, then what differs per call (if anything),
  * which is read fresh each time and never keeps the block before it from being read from the cache.
  */
-export function systemBlocks(req: { system: string; systemTail?: string }) {
+export function systemBlocks(req: { system: string; systemTail?: string; cache?: boolean }) {
   return [
-    { type: 'text' as const, text: req.system, cache_control: { type: 'ephemeral' as const } },
+    {
+      type: 'text' as const,
+      text: req.system,
+      ...(req.cache === false ? {} : { cache_control: { type: 'ephemeral' as const } }),
+    },
     ...(req.systemTail ? [{ type: 'text' as const, text: req.systemTail }] : []),
   ];
 }

@@ -30,6 +30,7 @@ import { settledDraft } from './draftLater';
 import { type AskPosting, introNoteBase, noteForAsk, withoutNotePointer } from './introNote';
 import { canReach } from './reach';
 import { lastTouch } from './search';
+import { awaitsWords, talksOn, writeOnServer } from './serverWords';
 
 // ---------- the student's edits ----------
 
@@ -280,7 +281,11 @@ export async function composeDraft(
   const fresh = !chat || chat.stage === 'identified';
   const warmUp = kind === 'outreach' && fresh && !!opts.warmUp;
   const started = await unsentDraftOf(personId, kind);
-  if (started && !warmUp) return { kind: 'draft', draft: started, reopened: true };
+  if (started && !warmUp) {
+    // a card's template nobody opened yet: the student asks for it now, so it is written now
+    if (awaitsWords(started)) writeOnServer(user, started, { inputs: opts.inputs });
+    return { kind: 'draft', draft: started, reopened: true };
+  }
   if (!canReach(person)) return { kind: 'no_way_to_reach' };
   if (kind === 'outreach' && (fresh || (chat!.stage === 'warming' && opts.skipWarmUp))) {
     const r = await startWarmUpOrOutreach(user, personId, channel, 'manual', { skipWarmUp: !warmUp });
@@ -370,6 +375,7 @@ export async function requestIntro(
   const existing = await db.suggestions.where('dedupeKey').equals(dedupeKey).first();
   if (existing) {
     const draft = existing.outboundMessageId ? await db.outbound.get(existing.outboundMessageId) : undefined;
+    if (draft && awaitsWords(draft)) writeOnServer(user, draft);
     return { suggestion: existing, draft, existed: true };
   }
   const knows = opts.path?.hops?.find((h) => h.toId === target.id)?.band;
@@ -382,6 +388,7 @@ export async function requestIntro(
     reasonText: `Ask ${connector.firstName} to introduce you to ${target.displayName}`,
     signals: { path: opts.path?.score ?? 0 },
     payload: {
+      targetPersonId: target.id,
       target: {
         name: target.displayName,
         title: target.currentTitle,
@@ -394,7 +401,14 @@ export async function requestIntro(
         ...(knows ? { knows } : {}),
       },
       ...(opts.targetCompanyId ? { targetCompanyId: opts.targetCompanyId } : {}),
-      channel: connector.primaryEmail ? 'gmail' : 'linkedin',
+      // where the two of them already write to each other, when that is somewhere the student can reach them
+      channel:
+        (await talksOn(user.id, connector.id)) === 'linkedin' &&
+        (connector.linkedinSlug || connector.linkedinUrl)
+          ? 'linkedin'
+          : connector.primaryEmail
+            ? 'gmail'
+            : 'linkedin',
       // plan 21 §8: the route as it was weighed when the student asked, for learning from how intros turn out
       ...(opts.path?.hops
         ? {
@@ -448,6 +462,8 @@ export async function requestIntro(
     const { queueNoteMessage } = await import('./send');
     await queueNoteMessage(user, draft, note, now);
   }
+  // the student asked for this one: the server starts on it now
+  if (draft && awaitsWords(draft)) writeOnServer(user, draft);
   return { suggestion: s, draft, existed: false };
 }
 

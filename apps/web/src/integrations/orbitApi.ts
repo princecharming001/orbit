@@ -54,6 +54,8 @@ import type {
   DraftComposeRequest,
   DraftIdRequest,
   DraftResponse,
+  DraftWordsRequest,
+  DraftWordsResponse,
   DueResponse,
   ForumPostResponse,
   ForumResponse,
@@ -542,6 +544,7 @@ export interface ApiRoutes {
   '/paths/close-to': [CloseToRequest, CloseToResponse];
   '/intros/ask': [IntroAskRequest, IntroAskResponse];
   '/drafts/compose': [DraftComposeRequest, DraftResponse];
+  '/drafts/words': [DraftWordsRequest, DraftWordsResponse];
   '/outreach/split': [OutreachSplitRequest, OutreachSplitResponse];
   '/drafts/approve': [DraftApproveRequest, DraftResponse];
   '/drafts/cancel': [DraftIdRequest, DraftResponse];
@@ -815,6 +818,7 @@ const SLOW_ROUTES: Record<string, number> = {
   '/source/connect': 70_000,
   // the AI writes or thinks before it answers: a slow answer still arrives instead of reading as a lost connection
   '/drafts/compose': 60_000,
+  '/drafts/words': 60_000,
   '/replies/draft': 60_000,
   '/intros/ask': 60_000,
   '/paths/find': 60_000,

@@ -5,7 +5,7 @@ import { type ApiFailure, type ApiResult, type ApiRoutes, callApi, plainServerMe
  * the draft in the last event has been checked and saved, so nothing is kept, sent or approved before it. A server
  * that does not stream answers the whole draft at once, and that is passed on as it is.
  */
-export type StreamedRoute = '/drafts/compose' | '/replies/draft';
+export type StreamedRoute = '/drafts/compose' | '/drafts/words' | '/replies/draft';
 
 /** The words so far; empty again when the server throws a first try away and starts over. */
 export interface DraftSoFar {

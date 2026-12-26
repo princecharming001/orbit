@@ -105,6 +105,7 @@ import { isNonPerson, peopleActedOn } from './people';
 import { personSummary } from './prep';
 import { loadDiscoverSignals, waitingSet } from './recommend';
 import { currentResumeFacets, sharesOrgNow } from './resume';
+import { askServer, rowFor, serverCanWrite, writeOnServer } from './serverWords';
 import { retireSuggestions, runTimedStageRules } from './stages';
 import { inTheirTyping } from './typing';
 
@@ -457,7 +458,7 @@ export async function refreshUntouchedDraft(
   if (draft?.status !== 'draft' || draft.bodyFinal) return false;
   const user = await db.users.get(userId);
   if (!user) return false;
-  return !!(await regenerateDraft(user, draft.id, {}, now));
+  return !!(await regenerateDraft(user, draft.id, {}, now, { unattended: true }));
 }
 
 /**
@@ -1314,7 +1315,13 @@ async function materializeDraft(
       generatedBy: 'llm',
     };
   };
-  const asks = how.model !== false && llmEnabled('drafts') && !template.needsInput.length;
+  // an account's drafts are written on the server (engine/serverWords.ts); the student's own key writes where there
+  // is no account
+  const asks =
+    how.model !== false &&
+    llmEnabled('drafts') &&
+    !template.needsInput.length &&
+    !serverCanWrite(user, person.id);
   if (asks && !how.later) {
     const better = await improve(how.onText);
     if (better) return { ...better, ctx };
@@ -1475,6 +1482,7 @@ export async function draftForSuggestion(
     needsInput: out.needsInput.length ? out.needsInput : undefined,
     opening: out.opening,
     holdUntil: out.holdUntil,
+    ...standIn(user, person.id),
     createdAt: now.toISOString(),
   };
   // an intro ask never points to a note that is not in it, whoever wrote the words (core drafts/introAsk.ts): the
@@ -1566,6 +1574,8 @@ export async function draftMessage(
   /** the chat to write in; undefined finds the person's chat; null drafts outside any chat (a fresh first message) */
   chatId?: string | null,
   inputs: DraftInputs = {},
+  /** `unattended`: nobody is looking, so the words are written when it is opened */
+  how: { unattended?: boolean } = {},
 ): Promise<OutboundMessage> {
   const person = (await db.people.get(personId))!;
   const chat = chatId
@@ -1631,6 +1641,8 @@ export async function draftMessage(
     needsInput: !forGoal && !grouped && out.needsInput.length ? out.needsInput : undefined,
     opening: out.opening,
     holdUntil: out.holdUntil,
+    // the group's own words are never the writer's to change
+    ...(grouped ? {} : standIn(user, personId)),
     createdAt: new Date().toISOString(),
   };
   const withFile = await withKeptResume(user.id, msg);
@@ -1648,8 +1660,21 @@ export async function draftMessage(
       );
       return { bodyDraft: settle(better.body), full: better.full, subject: w.out.subject };
     });
+  // the student asked for this one: the server starts on it now
+  if (!how.unattended && withFile.placeholder) writeOnServer(user, withFile, { inputs });
   return withFile;
 }
+
+/** An account's draft holds the template until it is opened (engine/serverWords.ts). */
+const standIn = (user: User, personId: string): Pick<OutboundMessage, 'placeholder'> =>
+  serverCanWrite(user, personId) ? { placeholder: true } : {};
+
+/** Written on the server already: a loop that wants newer words marks it, and it is written again when opened. */
+const writtenOnServer = (d: OutboundMessage): boolean => !!d.briefVersion;
+
+/** Words that go wrong the next day. */
+const DAY_WORDS =
+  /\b(today|tonight|yesterday|tomorrow|this (morning|afternoon|evening|week)|last night|(on|this|next|last) (mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 
 /**
  * The model's version of a draft that is already saved with the template (engine/draftLater.ts). `wordsOf` turns it
@@ -1777,6 +1802,9 @@ async function wordsAgain(
     claims: out.claims,
     needsInput: out.needsInput.length ? out.needsInput : undefined,
     opening: out.opening,
+    ...(merged ? { placeholder: false } : standIn(user, person.id)),
+    briefVersion: undefined,
+    plan: undefined,
   };
 }
 
@@ -1788,6 +1816,7 @@ async function wordsAgain(
 export function redraftOnceKnown(user: User, draft: OutboundMessage, known: Promise<unknown>): void {
   if (draft.status !== 'draft' || draft.bodyFinal !== undefined) return;
   keepWords(draft.id);
+  if (writeOnServer(user, draft, { after: known, again: true })) return;
   writeLater(draft, async (onText) => {
     await known;
     const [msg, person] = await Promise.all([db.outbound.get(draft.id), db.people.get(draft.personId)]);
@@ -1810,7 +1839,12 @@ export async function regenerateDraft(
    * The text the student has edited. When it still holds the bracketed "Why them" gap, only that gap is filled with
    * their line and the rest of their words stay; the fresh draft becomes what "Reset to suggested" goes back to.
    */
-  opts: { mine?: string; onText?: (text: string) => void } = {},
+  opts: {
+    mine?: string;
+    onText?: (text: string) => void;
+    /** a loop asks, not the student: an account's draft is written again when it is opened */
+    unattended?: boolean;
+  } = {},
 ): Promise<OutboundMessage | undefined> {
   // a redraft takes the place of whatever is still being written for it
   keepWords(messageId);
@@ -1839,7 +1873,19 @@ export async function regenerateDraft(
         createdAt: now.toISOString(),
       });
   }
-  const changes = await wordsAgain(user, msg, person, inputs, now, opts);
+  if (opts.unattended && writtenOnServer(msg)) {
+    await db.outbound.update(messageId, { placeholder: true });
+    return { ...msg, placeholder: true };
+  }
+  const fromServer = async () => {
+    if (opts.unattended || opts.mine || !serverCanWrite(user, person.id)) return undefined;
+    const r = await askServer(user, msg, person, { inputs }, opts.onText).catch(() => undefined);
+    return r?.ok
+      ? { ...(await rowFor(msg, person, r.words)), bodyFinal: undefined, bodyFinalHash: undefined }
+      : undefined;
+  };
+  const changes: Partial<OutboundMessage> & { bodyDraft: string } =
+    (await fromServer()) ?? (await wordsAgain(user, msg, person, inputs, now, opts));
   // the new words may now say a file is attached: the kept resume goes with them
   const withFile = await withKeptResume(user.id, { ...msg, ...changes } as OutboundMessage);
   if (withFile.attachments !== msg.attachments) changes.attachments = withFile.attachments;
@@ -1959,6 +2005,7 @@ export async function fillWhyThemGaps(user: User, now = new Date()): Promise<num
       claims: out.claims,
       needsInput: out.needsInput.length ? out.needsInput : undefined,
       opening: out.opening,
+      ...standIn(user, person.id),
     });
     changed++;
   }
@@ -1982,6 +2029,12 @@ export async function refreshPendingDrafts(
     const d = await db.outbound.get(s.outboundMessageId!);
     if (d?.status !== 'draft' || d.bodyFinal !== undefined) continue;
     if (scope.kinds && !scope.kinds.includes(d.kind)) continue;
+    if (writtenOnServer(d)) {
+      if (d.placeholder) continue;
+      await db.outbound.update(d.id, { placeholder: true });
+      changed++;
+      continue;
+    }
     const person = await db.people.get(d.personId);
     if (!person) continue;
     const chat = d.chatId ? await db.chats.get(d.chatId) : undefined;
@@ -2033,6 +2086,8 @@ export async function refreshDatedDrafts(user: User, now = new Date()): Promise<
     const person = await db.people.get(d.personId);
     if (!person) continue;
     const chat = d.chatId ? await db.chats.get(d.chatId) : undefined;
+    // words the server wrote hold until they name a day
+    if (d.bodyFinal === undefined && writtenOnServer(d) && !DAY_WORDS.test(d.bodyDraft)) continue;
     if (d.bodyFinal === undefined) {
       const { out, generatedBy } = await materializeDraft(
         user,
@@ -2061,6 +2116,9 @@ export async function refreshDatedDrafts(user: User, now = new Date()): Promise<
               generatedBy,
               claims: out.claims,
               opening: out.opening,
+              ...standIn(user, person.id),
+              briefVersion: undefined,
+              plan: undefined,
             }),
       });
       if (body !== d.bodyDraft) changed++;
