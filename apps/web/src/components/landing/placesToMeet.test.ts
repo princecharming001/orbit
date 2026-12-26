@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { demoFace } from '../../engine/demoFaces';
-import { PLACES_TO_MEET, placeAt } from './placesToMeet';
+import { middleOf, PLACES_TO_MEET, placeAt } from './placesToMeet';
 import { SAMPLE_BY_ID, sampleId } from './sampleNetwork';
 
 describe('the landing page list of places', () => {
@@ -11,6 +11,13 @@ describe('the landing page list of places', () => {
     expect(placeAt(-400, 700)).toBe(0);
     expect(placeAt(5000, 700)).toBe(PLACES_TO_MEET.length - 1);
     expect(placeAt(10, 0)).toBe(0);
+  });
+
+  it('has a spot in the scroll for every name, where that name is the lit one', () => {
+    expect(PLACES_TO_MEET.map((_, i) => placeAt(middleOf(i, 700), 700))).toEqual(
+      PLACES_TO_MEET.map((_, i) => i),
+    );
+    expect(middleOf(3, -50)).toBe(0);
   });
 
   it('shows three people at each, as the sample network has them: where, what they do, and whose face', () => {

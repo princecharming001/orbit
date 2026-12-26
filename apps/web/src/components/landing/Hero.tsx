@@ -25,18 +25,7 @@ const HOLD = 4000;
  * word, and one button, with circles of string and people going round them (Circles.tsx). The search is what an account
  * is for, so Enter and the arrow start one.
  */
-export function Hero({
-  cta,
-  note,
-  ask,
-  onJoin,
-}: {
-  cta: ReactNode;
-  note?: ReactNode;
-  /** a search asked for further down the page: it goes in the box */
-  ask?: { text: string; n: number };
-  onJoin: () => void;
-}) {
+export function Hero({ cta, note, onJoin }: { cta: ReactNode; note?: ReactNode; onJoin: () => void }) {
   const [turn, setTurn] = useState({ at: 0, was: -1 });
   const [text, setText] = useState('');
   const [held, setHeld] = useState(false);
@@ -55,13 +44,6 @@ export function Hero({
     const t = setTimeout(() => setSaid(now.many), 540);
     return () => clearTimeout(t);
   }, [now.many]);
-  const input = useRef<HTMLInputElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each search asked for
-  useEffect(() => {
-    if (!ask) return;
-    setText(ask.text);
-    input.current?.focus({ preventScroll: true });
-  }, [ask]);
   const section = useRef<HTMLElement>(null);
   // the circles are only there to look at: fetched once the page is up, and never where they could not be drawn
   const [Around, setAround] = useState<typeof Circles>();
@@ -142,7 +124,6 @@ export function Hero({
           <Search size={22} strokeWidth={1.9} className="shrink-0 text-[#9a9590]" aria-hidden />
           <div className="relative flex min-w-0 flex-1 items-center text-[16px] tracking-[-0.02em] sm:text-[20px]">
             <input
-              ref={input}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onFocus={() => setHeld(true)}

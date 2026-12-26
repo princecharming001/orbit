@@ -67,8 +67,6 @@ export function Landing() {
   const [busy, setBusy] = useState<string | undefined>();
   const wide = useWide();
   const [menu, setMenu] = useState(false);
-  // what a card further down asked for, put in the hero's search box (the count makes the same words twice a new search)
-  const [ask, setAsk] = useState<{ text: string; n: number } | undefined>();
   const toast = useToast();
   // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
   // the code behind the buttons downloaded in the background, once the browser is idle, so setup opens
@@ -183,11 +181,6 @@ export function Landing() {
       Log in
     </QuietButton>
   ) : null;
-  // a company or a card further down is a search: it goes in the box at the top, which answers there
-  const search = (text: string) => {
-    setAsk((a) => ({ text, n: (a?.n ?? 0) + 1 }));
-    document.getElementById('top')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
-  };
   return (
     <div className="min-h-full bg-white text-ink selection:bg-ink selection:text-white [&_*]:selection:bg-ink [&_*]:selection:text-white">
       {busy && (
@@ -306,7 +299,6 @@ export function Landing() {
 
       <div id="top" className="-mt-[68px] bg-canvas-2 pt-[68px] lg:-mt-[92px] lg:pt-[92px]">
         <Hero
-          ask={ask}
           onJoin={() => void start()}
           cta={
             resolving ? (
@@ -326,7 +318,7 @@ export function Landing() {
       </div>
 
       <FeatureReel />
-      <PlacesToMeet onPick={search} />
+      <PlacesToMeet />
       <TrustedBy />
       <Superconnectors onFollow={() => void start()} />
 

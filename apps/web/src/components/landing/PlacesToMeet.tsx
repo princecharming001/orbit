@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { FadeImg } from './FadeImg';
-import { PLACES_TO_MEET, placeAt } from './placesToMeet';
+import { prefersReducedMotion } from './motion';
+import { middleOf, PLACES_TO_MEET, placeAt } from './placesToMeet';
 
 /** Where each of the three portraits hangs beside the list. */
 const HANGS = ['top-[24%] left-0 w-[46%]', 'top-0 right-0 w-[44%]', 'top-[52%] right-0 w-[44%]'];
@@ -10,32 +11,51 @@ const HANGS = ['top-[24%] left-0 w-[46%]', 'top-0 right-0 w-[44%]', 'top-[52%] r
 /**
  * Companies as one big quiet list. The list stays put while the page scrolls past it, and the scroll goes through the
  * names one by one: the lit one gets its logo, and three of the sample people there hang beside the list. Pointing at a
- * name lights it until the next scroll, and pressing it searches for people there.
+ * name lights it until the next scroll, and pressing it scrolls the page to that name's turn.
  */
-export function PlacesToMeet({ onPick }: { onPick: (name: string) => void }) {
+export function PlacesToMeet() {
   const ref = useRef<HTMLElement>(null);
   const [turn, setTurn] = useState(0);
   const [held, setHeld] = useState<number>();
+  // the pressed name stays lit while the page scrolls to it, so the names in between do not flash past
+  const [going, setGoing] = useState<number>();
   useEffect(() => {
     const read = () => {
       const el = ref.current;
       if (!el) return;
       const { top, height } = el.getBoundingClientRect();
-      setTurn(placeAt(-top, height - window.innerHeight));
+      const now = placeAt(-top, height - window.innerHeight);
+      setTurn(now);
+      setGoing((to) => (to === now ? undefined : to));
     };
     const scrolled = () => {
       setHeld(undefined);
       read();
     };
+    // the visitor scrolling somewhere else on the way there takes over
+    const letGo = () => setGoing(undefined);
     read();
     window.addEventListener('scroll', scrolled, { passive: true });
+    for (const by of ['wheel', 'touchstart', 'keydown'])
+      window.addEventListener(by, letGo, { passive: true });
     window.addEventListener('resize', read);
     return () => {
       window.removeEventListener('scroll', scrolled);
+      for (const by of ['wheel', 'touchstart', 'keydown']) window.removeEventListener(by, letGo);
       window.removeEventListener('resize', read);
     };
   }, []);
-  const lit = held ?? turn;
+  const goTo = (i: number) => {
+    const el = ref.current;
+    if (!el) return;
+    const { top, height } = el.getBoundingClientRect();
+    if (i !== turn) setGoing(i);
+    window.scrollTo({
+      top: window.scrollY + top + middleOf(i, height - window.innerHeight),
+      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+    });
+  };
+  const lit = going ?? held ?? turn;
   return (
     <section
       ref={ref}
@@ -55,7 +75,7 @@ export function PlacesToMeet({ onPick }: { onPick: (name: string) => void }) {
               <li key={p.name}>
                 <button
                   type="button"
-                  onClick={() => onPick(p.name)}
+                  onClick={() => goTo(i)}
                   onPointerEnter={(e) => e.pointerType === 'mouse' && setHeld(i)}
                   onFocus={() => setHeld(i)}
                   onBlur={() => setHeld(undefined)}

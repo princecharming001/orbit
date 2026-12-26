@@ -86,7 +86,7 @@ test.describe('Landing page', () => {
     }
   });
 
-  test('scrolling goes through the companies one by one, the list staying put, and a press searches there', async ({
+  test('scrolling goes through the companies one by one, the list staying put, and a press goes to its turn', async ({
     page,
   }) => {
     await prep(page);
@@ -112,9 +112,18 @@ test.describe('Landing page', () => {
     await figma.hover();
     await expect(figma).toHaveAttribute('data-lit', 'true');
     await expect(places.getByTestId('lp-places-people')).toContainText('Hannah Brooks');
-    await figma.click();
-    await expect(page.getByTestId('lp-search')).toHaveValue('Figma');
-    await expect(page.getByTestId('lp-search')).toBeInViewport();
+    // pressing a name goes to its turn in the scroll, up or down the list, and leaves the search box alone
+    for (const i of [1, 5, 0, names.length - 1]) {
+      await places.getByRole('button').nth(i).click();
+      await expect
+        .poll(async () =>
+          Math.abs((await page.evaluate(() => window.scrollY)) - (top + (all * (i + 0.5)) / names.length)),
+        )
+        .toBeLessThan(2);
+      await page.mouse.move(1270, 400);
+      await expect(places.locator('[data-lit]')).toHaveText(names[i]!);
+    }
+    await expect(page.getByTestId('lp-search')).toHaveValue('');
   });
 
   test('the people are followed by the questions, and every link in the bar and the footer has somewhere to go', async ({

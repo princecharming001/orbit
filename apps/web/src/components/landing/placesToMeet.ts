@@ -16,6 +16,11 @@ export function placeAt(gone: number, all: number): number {
   return Math.min(n - 1, Math.max(0, Math.floor((gone / all) * n)));
 }
 
+/** How far into the section name `i` is lit: the middle of its turn, of the `all` px the list stays put for. */
+export function middleOf(i: number, all: number): number {
+  return (Math.max(0, all) * (i + 0.5)) / PLACES_TO_MEET.length;
+}
+
 export const PLACES_TO_MEET: Place[] = [
   {
     name: 'Stripe',
