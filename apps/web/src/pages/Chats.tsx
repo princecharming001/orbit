@@ -13,11 +13,13 @@ import { CalendarClock, ChevronLeft, Video } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { StepDrawers, useWriteHere, writeKey } from '../components/DraftDrawer';
+import { MatchCall } from '../components/MatchCall';
 import { useOpenNextStep } from '../components/people/NextStep';
 import { PrepLink } from '../components/people/PrepHost';
 import { eventsFrom, pendingSuggestions } from '../db/reads';
 import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
+import { canMatch } from '../engine/callMatch';
 import { connectedCallApps } from '../engine/callNotes';
 import { callsList, callsWithNotes, FUNNEL_NOTE, outreachFunnel, type WeekCall } from '../engine/callsWeek';
 import {
@@ -503,9 +505,10 @@ function CallDetail({ call, now, tz }: { call: Call; now: Date; tz: string }) {
       data-testid="chats-detail"
       data-person-id={p?.id}
     >
-      <header className="flex items-center gap-4">
+      <header className="flex items-start gap-4">
         <Avatar name={call.title} src={p?.photoUrl} id={p?.id} size={64} />
-        <div className="min-w-0">
+        {/* as tall as the photo, so the match box opens downwards and nothing beside it moves */}
+        <div className="flex min-h-16 min-w-0 flex-1 flex-col items-start justify-center">
           {p ? (
             <Link to={`/people/${p.id}`} className={cx(name, 'hover:underline')} data-testid="chats-name">
               {p.displayName}
@@ -514,6 +517,7 @@ function CallDetail({ call, now, tz }: { call: Call; now: Date; tz: string }) {
             <h2 className={name}>{call.title}</h2>
           )}
           {p && roleOf(p) && <p className="mt-0.5 text-[14.5px] text-ink-3">{roleOf(p)}</p>}
+          {canMatch(p) && <MatchCall eventId={call.key} person={p} className="mt-0.5" />}
         </div>
       </header>
       <div className="mt-7 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-[18px] bg-canvas-2 px-[18px] py-4">

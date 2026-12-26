@@ -17872,7 +17872,7 @@ var MERGED_LIST_DAYS = 30;
 var MERGED_LIST_MAX = 20;
 async function mergedForYou(db2, userId, now) {
   const rows = await db2.sql`
-    select a.id::text as id, s.id::text as person_id, l.id::text as merged_id, s.display_name as name,
+    select a.id::text as id, a.actor, s.id::text as person_id, l.id::text as merged_id, s.display_name as name,
            to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at
       from orbit.audit_log a
       join orbit.people s on s.id::text = a.target_id and s.user_id = a.user_id
@@ -17891,7 +17891,7 @@ async function mergedForYou(db2, userId, now) {
     mergedId: r.merged_id,
     name: r.name,
     at: r.at,
-    by: "orbit"
+    by: r.actor === "user" ? "student" : "orbit"
   }));
 }
 
@@ -18099,7 +18099,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
   const picked = !!o.pickedByStudent;
   if (!picked) await refuseSocialMerge(db2, userId, [survivor, loser]);
   const [a, b] = survivor < loser ? [survivor, loser] : [loser, survivor];
-  const blocked = picked ? [] : await db2.sql`
+  const blocked = picked || o.byStudent ? [] : await db2.sql`
     select 1 from orbit.do_not_merge where user_id = ${userId}::uuid
        and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
   if (blocked.length) return false;
@@ -18313,7 +18313,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
                jsonb_build_object('merged', $2::text) || $5::jsonb)`,
-      [...p2, picked ? "user" : "system", picked ? { undoable: false } : { undo }]
+      [...p2, picked || o.byStudent ? "user" : "system", picked ? { undoable: false } : { undo }]
     );
     return true;
   });
@@ -39300,6 +39300,37 @@ var memoryRoutes = {
 async function merged(ctx) {
   return json(200, { merged: await mergedForYou(ctx.db, ctx.userId, ctx.now()) });
 }
+async function merge(ctx) {
+  const b = await body(ctx);
+  const keep2 = uuid(b, "keep").toLowerCase();
+  const loser = uuid(b, "merge").toLowerCase();
+  const userId = ctx.userId;
+  if (keep2 === loser) throw new HttpError(400, "bad_request", "keep and merge are the same person");
+  const live = await ctx.db.sql`
+    select 1 from orbit.people
+     where user_id = ${userId}::uuid and id = any(${[keep2, loser]}::uuid[]) and not is_self
+       and deleted_at is null and merged_into is null`;
+  if (live.length !== 2) throw new HttpError(404, "not_found", "no such person");
+  try {
+    await mergePeople(ctx.db, userId, keep2, loser, { byStudent: true });
+  } catch (e) {
+    if (e instanceof SocialMergeRefused)
+      throw new HttpError(409, "cannot_merge", "One of them has an Instagram or X account attached.");
+    throw e;
+  }
+  const [m] = await ctx.db.sql`
+    select id::text as id from orbit.audit_log
+     where user_id = ${userId}::uuid and action = 'people.merge' and target_id = ${keep2}
+       and details->>'merged' = ${loser}
+     order by audit_log.id desc limit 1`;
+  await sqlQueue(ctx.db).enqueue({
+    kind: "score.person",
+    userId,
+    payload: { personIds: [keep2] },
+    dedupeKey: `score.person:merge:${m.id}`
+  }).catch((e) => console.warn("[orbit merge] rescore", e instanceof Error ? e.message : e));
+  return json(200, { mergeId: m.id });
+}
 async function unmerge(ctx) {
   const mergeId = text3(await body(ctx), "mergeId", 20);
   const userId = ctx.userId;
@@ -39316,6 +39347,7 @@ async function unmerge(ctx) {
 }
 var mergeRoutes = {
   "/people/merged": { method: "POST", auth: true, run: merged },
+  "/people/merge": { method: "POST", auth: true, run: merge },
   "/people/unmerge": { method: "POST", auth: true, run: unmerge }
 };
 

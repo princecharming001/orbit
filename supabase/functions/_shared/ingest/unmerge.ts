@@ -238,18 +238,25 @@ export interface MergedRow {
   mergedId: string;
   name: string;
   at: string;
-  /** Orbit merged them on its own (the only kind the server can undo) */
-  by: 'orbit';
+  /** Orbit merged them on its own, or the student said they are one person */
+  by: 'orbit' | 'student';
 }
 
 /**
- * The merges Orbit made on its own in the last 30 days that can still be taken back, newest first, at most 20: there
+ * The merges of the last 30 days that can still be taken back, newest first, at most 20: there
  * is something kept to undo it by, it has not been undone, and the person kept is still there with the other folded
  * into them.
  */
 export async function mergedForYou(db: Db, userId: string, now: Date): Promise<MergedRow[]> {
-  const rows = await db.sql<{ id: string; person_id: string; merged_id: string; name: string; at: string }>`
-    select a.id::text as id, s.id::text as person_id, l.id::text as merged_id, s.display_name as name,
+  const rows = await db.sql<{
+    id: string;
+    person_id: string;
+    merged_id: string;
+    name: string;
+    at: string;
+    actor: string;
+  }>`
+    select a.id::text as id, a.actor, s.id::text as person_id, l.id::text as merged_id, s.display_name as name,
            to_char(a.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as at
       from orbit.audit_log a
       join orbit.people s on s.id::text = a.target_id and s.user_id = a.user_id
@@ -268,6 +275,6 @@ export async function mergedForYou(db: Db, userId: string, now: Date): Promise<M
     mergedId: r.merged_id,
     name: r.name,
     at: r.at,
-    by: 'orbit',
+    by: r.actor === 'user' ? 'student' : 'orbit',
   }));
 }

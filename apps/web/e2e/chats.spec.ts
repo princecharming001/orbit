@@ -138,6 +138,113 @@ test.describe('Chats', () => {
       void context;
     });
 
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 375, height: 812 },
+  ])
+    test(`a call under a bare handle is matched to a person as the name is typed (${size.width})`, async ({
+      page,
+    }) => {
+      test.setTimeout(120_000);
+      await page.setViewportSize(size);
+      await loadDemo(page);
+      const ev = await chatToday(page);
+      // the invite came from an address Orbit does not know: the call sits under its handle
+      const real = await page.evaluate(async (id) => {
+        const db = (
+          window as unknown as {
+            __orbitDb: {
+              events: Db['__orbitDb']['events'];
+              people: {
+                toArray(): Promise<
+                  {
+                    id: string;
+                    userId: string;
+                    displayName: string;
+                    firstName: string;
+                    lastName: string;
+                    isHuman: boolean;
+                    hiddenAt?: string;
+                    linkedinUrl?: string;
+                  }[]
+                >;
+                add(row: unknown): Promise<unknown>;
+              };
+            };
+          }
+        ).__orbitDb;
+        const event = (await db.events.toArray()).find((e) => e.id === id)!;
+        const people = await db.people.toArray();
+        const p = people.find(
+          (x) =>
+            x.isHuman && !x.hiddenAt && x.linkedinUrl && x.lastName && x.id !== event.attendeePersonIds[0],
+        )!;
+        const handle = `${p.firstName}${p.lastName}`.toLowerCase().replace(/[^a-z]/g, '');
+        await db.people.add({
+          id: 'p_handle',
+          userId: p.userId,
+          displayName: handle,
+          firstName: handle,
+          lastName: '',
+          nameNormalized: handle,
+          emails: [`${handle}@mail.test`],
+          primaryEmail: `${handle}@mail.test`,
+          relationshipType: 'unknown',
+          strength: 0,
+          interactionCount: 0,
+          sources: ['calendar'],
+          tags: [],
+          isHuman: true,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+        await db.events.update(id, { attendeePersonIds: ['p_handle'], chatId: undefined });
+        return { id: p.id as string, name: p.displayName as string };
+      }, ev.id);
+      await page.goto(`chats?call=${ev.id}`);
+      const detail = page.getByTestId('chats-detail');
+      await expect(detail).toHaveAttribute('data-person-id', 'p_handle');
+      await detail.getByTestId('match-open').click();
+      const input = detail.getByTestId('match-input');
+      await expect(input).toBeFocused();
+      const option = page.getByTestId('suggest-option');
+      // who the handle probably is, before a letter is typed
+      await expect(option.filter({ hasText: real.name })).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath('likely.png') });
+      // nobody: the box says so
+      await input.fill('zzqqxx');
+      await expect(detail.getByTestId('match-note')).toBeVisible();
+      await expect(option).toHaveCount(0);
+      // a few letters, the student's own people first
+      await input.fill(real.name.slice(0, 4));
+      await expect(option.filter({ hasText: real.name }).first()).toBeVisible();
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: test.info().outputPath('typed.png') });
+      await option.filter({ hasText: real.name }).first().click();
+      await expect(detail).toHaveAttribute('data-person-id', real.id);
+      await expect(detail.getByTestId('chats-name')).toHaveText(real.name);
+      await expect(page.getByText(`Matched to ${real.name}.`)).toBeVisible();
+      await expect(detail.getByTestId('match-open')).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath('matched.png') });
+      await page.getByRole('button', { name: 'Undo' }).click();
+      await expect(detail).toHaveAttribute('data-person-id', 'p_handle');
+      // someone only LinkedIn knows, once it is connected
+      await page.goto('settings/integrations');
+      await page.getByTestId('settings-linkedin-live-connect').click();
+      await expect(page.getByTestId('settings-linkedin-live-connect')).toHaveCount(0);
+      await page.goto(`chats?call=${ev.id}`);
+      await detail.getByTestId('match-open').click();
+      await detail.getByTestId('match-input').fill('engineer');
+      const found = option.filter({ hasText: 'LinkedIn' }).first();
+      await expect(found).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath('linkedin.png') });
+      await found.click();
+      await expect(detail).not.toHaveAttribute('data-person-id', 'p_handle');
+      await expect(page.getByText(/^Matched to /)).toBeVisible();
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow).toBeLessThanOrEqual(0);
+    });
+
   test('every call in the demo opens on something worth reading, on its own person', async ({ page }) => {
     test.setTimeout(120_000);
     await loadDemo(page);

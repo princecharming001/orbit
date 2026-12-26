@@ -32332,7 +32332,7 @@ async function mergePeople(db, userId, survivor, loser, o = {}) {
   const picked = !!o.pickedByStudent;
   if (!picked) await refuseSocialMerge(db, userId, [survivor, loser]);
   const [a, b] = survivor < loser ? [survivor, loser] : [loser, survivor];
-  const blocked = picked ? [] : await db.sql`
+  const blocked = picked || o.byStudent ? [] : await db.sql`
     select 1 from orbit.do_not_merge where user_id = ${userId}::uuid
        and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
   if (blocked.length) return false;
@@ -32546,7 +32546,7 @@ async function mergePeople(db, userId, survivor, loser, o = {}) {
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
                jsonb_build_object('merged', $2::text) || $5::jsonb)`,
-      [...p2, picked ? "user" : "system", picked ? { undoable: false } : { undo }]
+      [...p2, picked || o.byStudent ? "user" : "system", picked ? { undoable: false } : { undo }]
     );
     return true;
   });

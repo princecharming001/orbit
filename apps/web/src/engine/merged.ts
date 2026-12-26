@@ -58,7 +58,7 @@ export async function mergedForYou(
       personId: s.personId,
       name: here?.displayName ?? s.name,
       at: s.at,
-      by: 'orbit',
+      by: s.by,
       serverId: s.id,
     });
   }

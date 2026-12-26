@@ -584,17 +584,20 @@ export async function mergePeople(
    * `pickedByStudent`: the student picked which of the two stays after attaching an Instagram or X account (plan 43
    * §3.4, social/keep.ts). Their word is the merge, so the attached-account refusal and do_not_merge do not apply, and
    * what the account layer holds of the loser (its links, questions, lookups and text days) moves too.
+   * `byStudent`: the student said the two are one person (a call matched to someone). Their word beats an earlier
+   * "different people", and the merge can be undone like Orbit's own; a person with an attached account is refused.
    */
-  o: { pickedByStudent?: boolean } = {},
+  o: { pickedByStudent?: boolean; byStudent?: boolean } = {},
 ): Promise<boolean> {
   if (survivor === loser) return false;
   const picked = !!o.pickedByStudent;
   // plan 43 §3.4: a person who owns an Instagram or X account is never merged; the account is attached instead
   if (!picked) await refuseSocialMerge(db, userId, [survivor, loser]);
   const [a, b] = survivor < loser ? [survivor, loser] : [loser, survivor];
-  const blocked = picked
-    ? []
-    : await db.sql`
+  const blocked =
+    picked || o.byStudent
+      ? []
+      : await db.sql`
     select 1 from orbit.do_not_merge where user_id = ${userId}::uuid
        and ((person_a = ${a}::uuid and person_b = ${b}::uuid) or (person_a = ${b}::uuid and person_b = ${a}::uuid))`;
   if (blocked.length) return false;
@@ -817,7 +820,7 @@ export async function mergePeople(
       `insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
        values ($1::uuid, $4::text, 'people.merge', 'people', $3::text,
                jsonb_build_object('merged', $2::text) || $5::jsonb)`,
-      [...p, picked ? 'user' : 'system', picked ? { undoable: false } : { undo }],
+      [...p, picked || o.byStudent ? 'user' : 'system', picked ? { undoable: false } : { undo }],
     );
     return true;
   });
