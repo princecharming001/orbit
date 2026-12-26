@@ -6,8 +6,10 @@ import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
 import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
+import { listGoals } from '../engine/goals';
 import type { LiveConnectResult } from '../engine/linkedinLive';
 import { saveOwnWords } from '../engine/ownWords';
+import { addTargetCompanies } from '../engine/targets';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -17,6 +19,7 @@ import {
   OPTIONAL_STEPS,
   resolveStep,
   STEP,
+  starFor,
   stepAddress,
   stepFromAddress,
   stepPath,
@@ -50,10 +53,20 @@ vi.mock('../engine/linkedinLive', () => ({
   connectLinkedInLive: async () => live.result,
 }));
 
+/** Not to be pressed yet: off, or waiting for something it names once it is pressed. */
+const held = (b: HTMLButtonElement) => b.disabled || b.getAttribute('aria-disabled') === 'true';
+
 describe('setup steps', () => {
-  it('is three steps between a welcome and a last screen: about you, what you want, add people', () => {
-    expect(visibleSteps(false)).toEqual([STEP.welcome, STEP.you, STEP.goals, STEP.linkedin, STEP.ready]);
-    expect(countedSteps(false)).toEqual([STEP.you, STEP.goals, STEP.linkedin]);
+  it('asks one thing a screen between a welcome and a last screen: about you, the work, companies, add people', () => {
+    expect(visibleSteps(false)).toEqual([
+      STEP.welcome,
+      STEP.you,
+      STEP.goals,
+      STEP.companies,
+      STEP.linkedin,
+      STEP.ready,
+    ]);
+    expect(countedSteps(false)).toEqual([STEP.you, STEP.goals, STEP.companies, STEP.linkedin]);
     // the framing screens are not steps of the setup
     expect(countedSteps(false)).not.toContain(STEP.welcome);
     expect(countedSteps(false)).not.toContain(STEP.ready);
@@ -65,12 +78,20 @@ describe('setup steps', () => {
       STEP.welcome,
       STEP.you,
       STEP.goals,
+      STEP.companies,
       STEP.pay,
       STEP.linkedin,
       STEP.phone,
       STEP.ready,
     ]);
-    expect(countedSteps(true)).toEqual([STEP.you, STEP.goals, STEP.pay, STEP.linkedin, STEP.phone]);
+    expect(countedSteps(true)).toEqual([
+      STEP.you,
+      STEP.goals,
+      STEP.companies,
+      STEP.pay,
+      STEP.linkedin,
+      STEP.phone,
+    ]);
     // the membership is an Orbit account's alone: the server knows who paid
     expect(visibleSteps(false)).not.toContain(STEP.pay);
     // an address left on the Phone step moves on to the step after it
@@ -82,6 +103,8 @@ describe('setup steps', () => {
     expect(stepAddress(STEP.welcome)).toBe('0');
     expect(stepAddress(STEP.you)).toBe('1');
     expect(stepAddress(STEP.goals)).toBe('2');
+    expect(stepAddress(STEP.companies)).toBe('companies');
+    expect(stepFromAddress('companies')).toBe(STEP.companies);
     expect(stepAddress(STEP.linkedin)).toBe('3');
     expect(stepAddress(STEP.phone)).toBe('phone');
     expect(stepAddress(STEP.pay)).toBe('pay');
@@ -91,15 +114,19 @@ describe('setup steps', () => {
     expect(stepFromAddress('nope')).toBeNaN();
     // the old Rate step's address lands on Ready
     expect(resolveStep(stepFromAddress('4.5'), true)).toBe(STEP.ready);
-    // the older written questions are part of Goals and Settings now: their addresses move on to LinkedIn
-    for (const word of ['aim', 'story', 'people', 'style', 'job'])
-      expect(resolveStep(stepFromAddress(word), false)).toBe(STEP.linkedin);
+    // the older written questions are part of Goals and Settings now: their addresses move on to what comes next
+    expect(resolveStep(stepFromAddress('aim'), false)).toBe(STEP.companies);
+    for (const word of ['story', 'people', 'style', 'job'])
+      expect(resolveStep(stepFromAddress(word), false)).toBe(
+        stepFromAddress(word) <= STEP.companies ? STEP.companies : STEP.linkedin,
+      );
     // the old optional source steps came after LinkedIn and are gone: their addresses go on to what is next
     for (const word of ['texts', 'instagram', 'x']) {
       expect(resolveStep(stepFromAddress(word), false)).toBe(STEP.ready);
       expect(resolveStep(stepFromAddress(word), true)).toBe(STEP.phone);
     }
-    expect(stepPath(3.2, false)).toBe('/onboarding/3');
+    expect(stepPath(3.2, false)).toBe('/onboarding/companies');
+    expect(stepPath(3.5, false)).toBe('/onboarding/3');
   });
 
   it('opens a new profile on Welcome, at /onboarding/0', () => {
@@ -115,8 +142,9 @@ describe('setup steps', () => {
     // old 2 About you, 3 Goals: the same content
     expect(resolveStep(2, true)).toBe(STEP.you);
     expect(resolveStep(3, true)).toBe(STEP.goals);
-    // the written questions (3.2 to 3.9) are part of Goals and Settings now: LinkedIn comes next
-    for (const q of [3.1, 3.2, 3.5, 3.9]) expect(resolveStep(q, false)).toBe(STEP.linkedin);
+    // the written questions (3.1 to 3.9) are part of Goals and Settings now: what comes next is companies, then LinkedIn
+    for (const q of [3.1, 3.2]) expect(resolveStep(q, false)).toBe(STEP.companies);
+    for (const q of [3.5, 3.9]) expect(resolveStep(q, false)).toBe(STEP.linkedin);
     // old 4 Resume (no longer a step): LinkedIn comes next
     expect(resolveStep(4, true)).toBe(STEP.linkedin);
     // old 5 Google (Gmail is in Settings now) and everything past it: Ready
@@ -141,8 +169,9 @@ describe('setup steps', () => {
     expect(OPTIONAL_STEPS.has(STEP.linkedin)).toBe(true);
     expect(OPTIONAL_STEPS.has(STEP.phone)).toBe(true);
     expect(OPTIONAL_STEPS.has(STEP.you)).toBe(false);
-    // welcome, you, goals, membership (never skippable), linkedin, phone, ready
+    // welcome, you, goals, companies, membership (never skippable), linkedin, phone, ready
     expect(stepStatuses(steps, STEP.ready, { [STEP.linkedin]: false })).toEqual([
+      'done',
       'done',
       'done',
       'done',
@@ -158,9 +187,10 @@ describe('setup steps', () => {
       'done',
       'done',
       'done',
+      'done',
       'current',
     ]);
-    expect(stepStatuses(countedSteps(false), STEP.you, {})).toEqual(['current', 'todo', 'todo']);
+    expect(stepStatuses(countedSteps(false), STEP.you, {})).toEqual(['current', 'todo', 'todo', 'todo']);
   });
 
   it('reads every counted step as passed on the last screen and as to do on the first', () => {
@@ -171,10 +201,24 @@ describe('setup steps', () => {
     expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: false })).toEqual([
       'done',
       'done',
+      'done',
       'skipped',
     ]);
-    expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: true })).toEqual(['done', 'done', 'done']);
-    expect(stepStatuses(counted, STEP.welcome, {})).toEqual(['todo', 'todo', 'todo']);
+    expect(stepStatuses(counted, STEP.ready, { [STEP.linkedin]: true })).toEqual([
+      'done',
+      'done',
+      'done',
+      'done',
+    ]);
+    expect(stepStatuses(counted, STEP.welcome, {})).toEqual(['todo', 'todo', 'todo', 'todo']);
+  });
+
+  it('gives the star one more colour a step, the same one whichever steps a setup has, and opens it on the last', () => {
+    const account = visibleSteps(true).map(starFor);
+    expect(account.map((t) => t.colors)).toEqual([0, 1, 2, 3, 4, 5, 6, 6]);
+    expect(account.map((t) => t.finale)).toEqual([false, false, false, false, false, false, false, true]);
+    // no membership and no phone in a browser-only setup: their colours come in with the step after
+    expect(visibleSteps(false).map((x) => starFor(x).colors)).toEqual([0, 1, 2, 3, 5, 6]);
   });
 });
 
@@ -330,7 +374,9 @@ describe('the LinkedIn step', () => {
   it('makes live connect the only way in, with no export anywhere', async () => {
     live.available = true;
     const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
-    expect(q('ob-linkedin-live')?.textContent).toBe('Connect LinkedIn');
+    expect(q('ob-linkedin-live')?.textContent?.trim()).toBe('Connect LinkedIn');
+    // LinkedIn's own mark is on the button
+    expect(q('ob-linkedin-live')?.querySelector('svg')).not.toBeNull();
     expect(q('ob-linkedin')).toBeNull();
     expect(q('ob-linkedin-upload')).toBeNull();
     expect(host.textContent).not.toMatch(/export/i);
@@ -500,15 +546,9 @@ describe('what is typed in setup is kept (drafts)', () => {
     again.done();
   });
 
-  it('keeps the kind of work and the pace picked on Goals across a reload (Continue stays available)', async () => {
+  it('keeps the kind of work picked on Goals across a reload (Continue stays available)', async () => {
     const first = await renderSetup('/onboarding/2', STEP.goals);
     await act(async () => first.q('ob-fn-pm')!.click());
-    await act(async () => {
-      const pace = first.q('ob-pace') as HTMLInputElement;
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pace, '12');
-      pace.dispatchEvent(new Event('input', { bubbles: true }));
-      pace.dispatchEvent(new Event('change', { bubbles: true }));
-    });
     await wait(400);
     first.done();
     const again = await reload('/onboarding/2');
@@ -528,7 +568,7 @@ describe('target companies in setup', () => {
   });
 
   it('adds a name as a chip, refuses a pasted paragraph with a note, and warns about a name it does not know', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const { host, q, done } = await renderSetup('/onboarding/companies', STEP.companies);
     const add = async (text: string) => {
       await act(async () => type(q('ob-company') as HTMLInputElement, text));
       const btn = [...host.querySelectorAll('button')].find((b) => /^Add$/.test(b.textContent ?? ''))!;
@@ -552,7 +592,7 @@ describe('target companies in setup', () => {
   });
 
   it('does not take a LinkedIn link or an email address as a company: one plain line, nothing added, Continue waits (V-7)', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const { host, q, done } = await renderSetup('/onboarding/companies', STEP.companies);
     const cont = () =>
       [...host.querySelectorAll('button')].find((b) =>
         /^Continue$/.test(b.textContent ?? ''),
@@ -618,7 +658,7 @@ describe('the email on the About you step', () => {
     const email = q('ob-email') as HTMLInputElement;
     for (const bad of ['sam@umich', 'sam@', '@umich.edu', 'sam umich.edu', 'a@b@c.edu', 'sam@umich..edu']) {
       await act(async () => type(email, bad));
-      expect(goButton(host).disabled, bad).toBe(true);
+      expect(held(goButton(host)), bad).toBe(true);
     }
     // nothing is said while they are still typing
     expect(q('ob-email-error')).toBeNull();
@@ -630,7 +670,7 @@ describe('the email on the About you step', () => {
     expect(email.getAttribute('aria-invalid')).toBe('true');
     await act(async () => type(email, 'sam@umich.edu'));
     expect(q('ob-email-error')).toBeNull();
-    expect(goButton(host).disabled).toBe(false);
+    expect(held(goButton(host))).toBe(false);
     done();
   });
 
@@ -676,7 +716,7 @@ describe('setup addresses', () => {
     expect(welcome.q('landing')).not.toBeNull();
     welcome.done();
     const you = await renderSetup('/onboarding/1', STEP.you);
-    expect(you.q('ob-progress')?.textContent).toBe('Step 1 of 3');
+    expect(you.q('ob-progress')?.textContent).toBe('Step 1 of 4');
     you.done();
     const ready = await renderSetup('/onboarding/5', STEP.ready);
     expect(ready.q('ob-ready')).not.toBeNull();
@@ -728,18 +768,24 @@ describe('the phone step (plan 40)', () => {
 
   it('saves a whole number with its country and moves on; Continue waits for a whole one', async () => {
     const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone, { account: true });
-    expect(q('ob-phone')!.textContent).toContain('Get a text when Orbit is ready');
+    expect(q('ob-phone')!.textContent).toContain('Where should we text you?');
     expect(q('ob-phone')!.textContent).not.toMatch(/[\u2014!]/);
     const input = q('phone-input') as HTMLInputElement;
     const save = q('ob-phone-save') as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    expect(held(save)).toBe(true);
+    // it says why once it is pressed, and stays
+    expect(q('ob-missing')).toBeNull();
+    await act(async () => save.click());
+    expect(q('ob-missing')?.textContent).toBe('Enter the whole number, with its area code.');
+    expect(notifyMock.saves).toEqual([]);
     await act(async () => {
       const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
       set.call(input, '4155550123');
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
     expect(input.value).toBe('(415) 555-0123');
-    expect(save.disabled).toBe(false);
+    expect(held(save)).toBe(false);
+    expect(q('ob-missing')).toBeNull();
     await act(async () => save.click());
     for (let i = 0; i < 20 && host.querySelector('[data-testid="ob-phone"]'); i++)
       await act(() => new Promise((r) => setTimeout(r, 10)));
@@ -768,7 +814,7 @@ describe('the phone step (plan 40)', () => {
   });
 });
 
-describe('what you want (the goal, the companies, the pace)', () => {
+describe('what you want (the work, the goal, the companies)', () => {
   beforeEach(async () => {
     await Promise.all(db.tables.map((t) => t.clear()));
     localStorage.clear();
@@ -786,8 +832,11 @@ describe('what you want (the goal, the companies, the pace)', () => {
     const [g] = await db.goals.toArray();
     expect(g?.aim).toBe('A summer internship at a bank or a startup');
     expect(await db.targetCompanies.count()).toBe(0);
-    // the next step is adding people
-    expect(host.querySelector('h1')?.textContent).toMatch(/LinkedIn/);
+    // the pace is not asked: a new student starts at four a week
+    const u = (await db.users.toArray())[0]!;
+    expect((await db.settings.get(u.id))?.weeklyOutreachTarget).toBe(4);
+    // the next step is the companies
+    expect(host.querySelector('h1')?.textContent).toBe('Where would you love to work?');
     done();
   });
 
@@ -807,8 +856,8 @@ describe('what you want (the goal, the companies, the pace)', () => {
   });
 
   it('names companies in their own labelled field, with a few to tap, and a tap adds one', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
-    expect(host.textContent).toContain('Companies you would love to work at');
+    const { host, q, done } = await renderSetup('/onboarding/companies', STEP.companies);
+    expect(q('ob-company')?.getAttribute('aria-label')).toBe('Companies');
     const starters = [...host.querySelectorAll('[data-testid="ob-company-starter"]')].map((b) =>
       b.textContent?.trim(),
     );
@@ -823,18 +872,28 @@ describe('what you want (the goal, the companies, the pace)', () => {
     done();
   });
 
-  it('starts the pace at 4 a week on a slider from 1 to 20, with one line that says what it is', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
-    expect(q('ob-pace-value')?.textContent).toBe('4 a week');
-    const pace = q('ob-pace') as HTMLInputElement;
-    expect(pace.min).toBe('0');
-    expect(pace.max).toBe('19');
-    expect(host.textContent).not.toContain('Settings, Goals');
-    expect(host.textContent).not.toMatch(/[—!]/);
+  it('never changes a pace that was set before (it is in Settings now)', async () => {
+    const { host, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const u = (await db.users.toArray())[0]!;
+    await db.settings.update(u.id, { weeklyOutreachTarget: 12 });
+    await act(async () => cont(host).click());
+    await settle();
+    expect((await db.settings.get(u.id))?.weeklyOutreachTarget).toBe(12);
+    done();
+  });
+
+  it('makes the recruiting goal as the companies are left, with what was typed but not added', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/companies', STEP.companies);
+    await act(async () => (host.querySelector('[data-testid="ob-company-starter"]') as HTMLElement).click());
+    await settle();
+    await act(async () => type(q('ob-company') as HTMLInputElement, 'Figma'));
     await act(async () => cont(host).click());
     await settle();
     const u = (await db.users.toArray())[0]!;
-    expect((await db.settings.get(u.id))?.weeklyOutreachTarget).toBe(4);
+    const goals = await listGoals(u.id);
+    expect(goals.map((g) => g.kind)).toEqual(['recruiting']);
+    expect([...(goals[0]!.targets?.organizations ?? [])].sort()).toEqual(['Figma', 'Stripe']);
+    expect(host.querySelector('h1')?.textContent).toMatch(/LinkedIn/);
     done();
   });
 
@@ -871,7 +930,10 @@ describe('About you: the name, the email and the resume', () => {
     await act(async () => type(name, 'https://www.linkedin.com/in/sam'));
     await act(async () => name.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
     expect(q('ob-name-error')?.textContent).toBe('That looks like a link. Type your name instead.');
-    expect(continueButton(host).disabled).toBe(true);
+    expect(held(continueButton(host))).toBe(true);
+    // what is missing is said once Continue is pressed
+    expect(q('ob-missing')).toBeNull();
+    await act(async () => continueButton(host).click());
     expect(host.textContent).toContain('a name, not a link');
     done();
   });
@@ -914,12 +976,14 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
       ['Terms', '/terms/'],
       ['Privacy Policy', '/privacy/'],
     ]);
-    // everything else is filled in: only the box holds Continue back, and the page says so
+    // everything else is filled in: only the box holds Continue back, and a press says so
     const go = primary(host, /^Continue$/);
-    expect(go.disabled).toBe(true);
+    expect(held(go)).toBe(true);
+    expect(host.textContent).not.toContain('Tick the box to continue.');
+    await act(async () => go.click());
     expect(host.textContent).toContain('Tick the box to continue.');
     await act(async () => box.click());
-    expect(go.disabled).toBe(false);
+    expect(held(go)).toBe(false);
     expect(host.textContent).not.toContain('Tick the box to continue.');
     const before = Date.now();
     await act(async () => go.click());
@@ -966,7 +1030,10 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
     const { host, q, done } = await renderSetup('/onboarding/0', 1);
     expect(q('ob-welcome')).not.toBeNull();
     const start = primary(host, /^Get started$/);
-    expect(start.disabled).toBe(true);
+    expect(held(start)).toBe(true);
+    expect(q('ob-missing')).toBeNull();
+    await act(async () => start.click());
+    await settle();
     // the reason is under the box it is about, above the button and not grey (F-22)
     const reason = q('ob-missing')!;
     expect(reason.textContent).toBe('Tick the box to continue.');
@@ -975,11 +1042,9 @@ describe('18 or older, and the terms (launch audit item 15)', () => {
       reason.compareDocumentPosition(q('ob-age-terms')!) & Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
     expect(reason.className).not.toMatch(/text-ink-3/);
-    await act(async () => start.click());
-    await settle();
     expect(q('ob-welcome')).not.toBeNull();
     await act(async () => (q('ob-age-terms') as HTMLInputElement).click());
-    expect(start.disabled).toBe(false);
+    expect(held(start)).toBe(false);
     await act(async () => start.click());
     await settle();
     expect(q('ob-welcome')).toBeNull();
@@ -1191,24 +1256,145 @@ describe('the last screen of setup (F-22)', () => {
     done();
   });
 
-  it('cuts a long goal at a whole word, with the dots, and never in the middle of one', async () => {
-    const aim =
-      'I am looking for a summer internship in consulting or finance, ideally in New York, with a return offer';
-    const { host, done } = await readyWith(aim);
-    const detail = host.querySelector('[data-testid="ob-ready-goals"]')!.textContent ?? '';
-    const quoted = detail.match(/\u201c([^\u201d]*)\u201d/)![1]!;
-    expect(quoted.endsWith('\u2026')).toBe(true);
-    const words = quoted.slice(0, -1).split(' ');
-    // the last word may have lost its comma to the dots
-    for (const w of words) expect(aim.split(' ').map((a) => a.replace(/,$/, ''))).toContain(w);
-    expect(quoted.length).toBeLessThanOrEqual(64);
-    // a goal that fits is shown whole
+  it('is the name, one line and one way on: no list of what was answered', async () => {
+    const { host, done } = await readyWith('A summer internship at a bank or a startup');
+    expect(host.querySelector('h1')?.textContent).toBe('This is your orbit, Sam');
+    expect(host.querySelector('[data-testid="ob-ready-open"]')?.textContent).toBe('Step inside');
+    expect(host.textContent).not.toContain('A summer internship');
+    // nobody is in yet, so the way to bring them in is there
+    expect(host.querySelector('[data-testid="ob-ready-connect"]')?.textContent).toBe('Connect LinkedIn');
     done();
+  });
+});
+
+describe('moving through setup faster than it settles', () => {
+  beforeEach(async () => {
     await Promise.all(db.tables.map((t) => t.clear()));
-    const short = await readyWith('A summer internship at a bank or a startup');
-    expect(short.host.querySelector('[data-testid="ob-ready-goals"]')!.textContent).toContain(
-      '\u201cA summer internship at a bank or a startup\u201d',
-    );
-    short.done();
+    localStorage.clear();
+    live.available = false;
+  });
+  const title = (host: HTMLElement) => host.querySelector('h1')?.textContent;
+  const button = (host: HTMLElement, label: RegExp) =>
+    [...host.querySelectorAll('button')].find((b) => label.test(b.textContent ?? '')) as HTMLElement;
+  const arrow = (host: HTMLElement) => host.querySelector('button[aria-label="Back"]') as HTMLElement;
+
+  it('a double press of Continue goes on one step, not two', async () => {
+    const { host, done } = await renderSetup('/onboarding/2', STEP.goals);
+    const go = button(host, /^Continue$/);
+    await act(async () => {
+      go.click();
+      go.click();
+    });
+    await settle();
+    expect(title(host)).toBe('Where would you love to work?');
+    done();
+  });
+
+  it('a double press of Back goes back one step, with what was picked kept', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/companies', STEP.companies);
+    await act(async () => type(q('ob-company') as HTMLInputElement, 'Figma'));
+    await act(async () => {
+      arrow(host).click();
+      arrow(host).click();
+    });
+    await settle();
+    expect(title(host)).toBe('What work do you want?');
+    expect((await db.targetCompanies.toArray()).map((t) => t.nameRaw)).toEqual(['Figma']);
+    done();
+  });
+
+  it('Back and Continue one after the other end where the last press went, and both still work after', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
+    await act(async () => arrow(host).click());
+    await settle();
+    expect(title(host)).toBe('Where would you love to work?');
+    expect(q('ob-star')?.dataset.colors).toBe('3');
+    await act(async () => button(host, /^Continue$/).click());
+    await settle();
+    expect(title(host)).toMatch(/LinkedIn/);
+    expect(q('ob-star')?.dataset.colors).toBe('5');
+    await act(async () => q('ob-skip')!.click());
+    await settle();
+    expect(q('ob-ready')).not.toBeNull();
+    expect(q('ob-star')?.dataset.finale).toBe('true');
+    await act(async () => arrow(host).click());
+    await settle();
+    expect(title(host)).toMatch(/LinkedIn/);
+    expect(q('ob-star')?.dataset.finale).toBeUndefined();
+    done();
+  });
+});
+
+describe('About you after Google sign-in', () => {
+  afterEach(async () => {
+    await leaveFakeApi();
+  });
+
+  it('asks only for the school and the year: Google gave the name and the email', async () => {
+    const { host, q, done } = await renderSetup('/onboarding/1', 2, { account: true });
+    expect(host.querySelector('h1')?.textContent).toMatch(/^Where do you study, \w+\?$/);
+    expect(q('ob-name')).toBeNull();
+    expect(q('ob-email')).toBeNull();
+    expect(q('ob-school')).not.toBeNull();
+    expect(q('ob-year')).not.toBeNull();
+    done();
+  });
+});
+
+describe('the membership step', () => {
+  beforeEach(async () => {
+    await db.delete();
+    await db.open();
+  });
+  afterEach(async () => {
+    await leaveFakeApi();
+  });
+  const open = async (state: Record<string, unknown>) => {
+    const { api, user } = await signInToFakeApi();
+    Object.assign(api.state, { member: false, ...state });
+    await db.users.update(user.id, { onboardingStep: STEP.pay });
+    await addTargetCompanies(user.id, 'Stripe');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/onboarding/pay']}>
+          <SessionProvider>
+            <Routes>
+              <Route path="/onboarding/:step" element={<Onboarding />} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+    return { host, q, done: () => act(() => root.unmount()) };
+  };
+
+  it('says what they get, with the company they named, the whole price and that it is paid once', async () => {
+    const { q, done } = await open({});
+    const page = q('ob-pay')!;
+    expect(page.textContent).toContain('Find who can introduce you at Stripe');
+    expect(q('ob-pay-price')?.textContent).toContain('$30 once');
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    expect(q('ob-pay-plans')).toBeNull();
+    expect(page.textContent).not.toMatch(/[\u2014!]/);
+    done();
+  });
+
+  it('offers the plans the server names, the cheaper a month picked, and the button follows the pick', async () => {
+    const { q, done } = await open({
+      plans: [
+        { id: 'half', months: 6, cents: 3000, payUrl: 'https://buy.stripe.com/a' },
+        { id: 'year', months: 12, cents: 5000, payUrl: 'https://buy.stripe.com/b' },
+      ],
+    });
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $50');
+    expect(q('ob-pay-plan-year')?.textContent).toContain('Save 16%');
+    await act(async () => q('ob-pay-plan-half')!.querySelector('input')!.click());
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    done();
   });
 });

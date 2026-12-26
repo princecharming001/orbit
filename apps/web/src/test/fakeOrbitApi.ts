@@ -1542,6 +1542,7 @@ export function createFakeOrbitApi(
         return json(200, {
           member: (state as { member?: boolean }).member !== false,
           payUrl: 'https://buy.stripe.com/test?client_reference_id=fake',
+          ...((state as { plans?: unknown }).plans ? { plans: (state as { plans?: unknown }).plans } : {}),
         });
       case '/membership/code': {
         if (

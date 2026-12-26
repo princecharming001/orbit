@@ -36,7 +36,9 @@ async function fillYou(page: Page, name: string, email: string, school = 'Cornel
 const HEAD = 'First Name,Last Name,URL,Email Address,Company,Position,Connected On\n';
 
 test.describe('Setup', () => {
-  test('Welcome says what holds Get started back, under the box it is about (F-22)', async ({ page }) => {
+  test('Welcome says what holds Get started back once it is pressed, under the box it is about (F-22)', async ({
+    page,
+  }) => {
     await prep(page);
     await page.goto('');
     await page
@@ -47,6 +49,9 @@ test.describe('Setup', () => {
     const go = welcome.getByRole('button', { name: /get started/i });
     await expect(go).toBeDisabled();
     const reason = page.getByTestId('ob-missing');
+    // nothing to read until it is pressed too soon
+    await expect(reason).toHaveCount(0);
+    await go.click({ force: true });
     await expect(reason).toHaveText('Tick the box to continue.');
     // above the button, below the box
     const [box, line, button] = await Promise.all([
@@ -69,6 +74,7 @@ test.describe('Setup', () => {
     await fillYou(page, 'Sam Okafor', 'sam@cornell.edu');
     await page.getByTestId('ob-aim').fill('A summer internship at a bank or a startup');
     await page.getByTestId('ob-fn-pm').click();
+    await page.getByRole('button', { name: /^continue$/i }).click();
     const company = page.getByTestId('ob-company');
     const error = page.getByTestId('ob-company-error');
     const add = page.getByRole('button', { name: /^add$/i });
@@ -122,6 +128,7 @@ test.describe('Setup', () => {
       );
     await page.getByTestId('ob-fn-pm').click();
     await page.getByRole('button', { name: /^continue$/i }).click();
+    await page.getByRole('button', { name: /^continue$/i }).click(); // companies
     await expect(page).toHaveURL(/\/onboarding\/3$/);
     // Skip carries no note
     await expect(page.getByTestId('ob-note')).toHaveCount(0);
@@ -145,24 +152,56 @@ test.describe('Setup', () => {
     await expect(page.getByTestId('ob-linkedin-done')).toHaveText(line);
     await page.getByRole('button', { name: /^continue$/i }).click();
 
-    // the last screen says the same, and its goal is cut at a whole word
+    // the last screen says the same
     await expect(page).toHaveURL(/\/onboarding\/5$/);
     await expect(page.getByTestId('ob-ready-linkedin')).toContainText(line);
-    const goal = (await page.getByTestId('ob-ready-goals').innerText()).replace(/\s+/g, ' ');
-    const quoted = goal.match(/“([^”]*)”/)![1]!;
-    expect(quoted.endsWith('…')).toBe(true);
-    expect(quoted.length).toBeLessThanOrEqual(64);
-    // every word before the dots is a whole word of the goal (the last may have lost its comma to them)
-    const words =
-      'I am looking for a summer internship in consulting or finance, ideally in New York, with a return offer'
-        .split(' ')
-        .map((w) => w.replace(/,$/, ''));
-    for (const w of quoted.slice(0, -1).split(' ')) expect(words).toContain(w.replace(/,$/, ''));
-
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
     // People shows the five it can show: 7 added, 2 hidden
     await page.goto('people');
     await expect(page.locator('main')).toContainText(/5 people in your orbit/, { timeout: 15_000 });
+  });
+
+  test('pressed faster than anything settles, setup ends on the step last asked for, and the star with it', async ({
+    page,
+  }) => {
+    await prep(page);
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await startSetup(page);
+    await fillYou(page, 'Sam Okafor', 'sam@cornell.edu');
+    const star = page.getByTestId('ob-star');
+    const next = page.getByRole('button', { name: /^continue$/i });
+    const back = page.getByRole('button', { name: /^back$/i });
+    // two quick presses are one step, forward and back
+    await next.dblclick();
+    await expect(page).toHaveURL(/\/onboarding\/companies$/);
+    await expect(star).toHaveAttribute('data-colors', '3');
+    await back.dblclick();
+    await expect(page).toHaveURL(/\/onboarding\/2$/);
+    await expect(star).toHaveAttribute('data-colors', '2');
+    // there and back over and over, each press as soon as its button is there
+    for (let i = 0; i < 4; i++) {
+      await next.click();
+      await expect(page).toHaveURL(/\/onboarding\/companies$/);
+      await back.click();
+      await expect(page).toHaveURL(/\/onboarding\/2$/);
+    }
+    await next.click();
+    await expect(page).toHaveURL(/\/onboarding\/companies$/);
+    await next.click();
+    await page.getByTestId('ob-skip').click();
+    // straight out of the ending again, and straight back in; a reload stays on it
+    await expect(star).toHaveAttribute('data-finale', 'true');
+    await back.click();
+    await expect(page.getByTestId('ob-skip')).toBeVisible();
+    await expect(star).not.toHaveAttribute('data-finale', 'true');
+    await page.getByTestId('ob-skip').click();
+    await expect(page.getByTestId('ob-ready')).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId('ob-ready')).toBeVisible();
+    await page.getByTestId('ob-ready-open').click();
+    await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
+    expect(errors).toEqual([]);
   });
 });

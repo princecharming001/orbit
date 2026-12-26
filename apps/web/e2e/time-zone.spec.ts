@@ -55,8 +55,9 @@ async function setUpStudent(page: Page, school: string, email: string) {
   await page.getByTestId('ob-aim').fill('A summer internship at a bank or a startup');
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
+  await page.getByRole('button', { name: /^continue$/i }).click(); // companies
   await page.getByTestId('ob-skip').click();
-  await page.getByRole('button', { name: /open orbit/i }).click();
+  await page.getByTestId('ob-ready-open').click();
   await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
 }
 

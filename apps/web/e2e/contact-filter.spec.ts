@@ -70,9 +70,10 @@ async function signedIn(page: Page) {
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
+  await page.getByRole('button', { name: /^continue$/i }).click(); // companies
   await page.getByTestId('ob-skip').click();
   await page.getByTestId('ob-phone-skip').click();
-  await page.getByRole('button', { name: /open orbit/i }).click();
+  await page.getByTestId('ob-ready-open').click();
   await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
   return api;
 }

@@ -21,6 +21,7 @@ async function signUp(page: Page) {
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
+  await page.getByRole('button', { name: /^continue$/i }).click(); // companies
   await page.getByTestId('ob-skip').click();
   await page.getByTestId('ob-phone-skip').click();
 }
@@ -92,7 +93,7 @@ test.describe('where setup stands (plan 40, fake orbit-api)', () => {
     const api = await withFakeApi(page);
     api.state.status.google.status = 'needs_reauth';
     await signUp(page);
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
     const chip = page.getByTestId('readiness-chip');
     await expect(chip).toHaveAttribute('data-state', 'problem');
@@ -109,7 +110,7 @@ test.describe('where setup stands (plan 40, fake orbit-api)', () => {
     api.state.notify.pending = 0;
     api.state.status.google.backfill = { phase: 'deep', done: 4750, total: 251, stopped: true };
     await signUp(page);
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
     const chip = page.getByTestId('readiness-chip');
     await expect(chip).toHaveAttribute('data-state', 'problem');

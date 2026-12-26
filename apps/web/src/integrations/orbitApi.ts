@@ -190,6 +190,7 @@ import type {
   ZoomMeetingResponse,
   ZoomStatusResponse,
 } from '@orbit/core';
+import type { MembershipPlan } from '../engine/membershipPlans';
 import { noteNetworkFailure, noteNetworkSuccess } from '../state/useOnline';
 import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
 import { readLocalRow, writeLocalRow } from './prefs';
@@ -431,7 +432,7 @@ export interface ApiRoutes {
   // the feed reached its end: the next few posts drafted now, or a look started when none are left
   '/comments/more': [Record<string, never>, CommentsMoreResponse];
   // membership: $30 once on Stripe's page, or a code (both post)
-  '/membership': [Record<string, never>, { member: boolean; payUrl: string }];
+  '/membership': [Record<string, never>, { member: boolean; payUrl: string; plans?: MembershipPlan[] }];
   '/membership/code': [{ code: string }, { member: true }];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
