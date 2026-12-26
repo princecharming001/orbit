@@ -14,6 +14,18 @@ const LOADS = [
   ['Monday before work', '2026-10-05T07:00:00'],
 ] as const;
 
+/**
+ * Christmas Eve and Day, then New Year's Eve and Day, on a Thursday and Friday: by Saturday afternoon the last
+ * business day is over three days back. The chat that just happened is dated inside the thank-you window all the
+ * same (core demo/seed.ts recentChatStart). Nudges rest over the winter break, so the bump is not asked for here.
+ */
+const LONG_WEEKENDS = [
+  ['Saturday evening after Christmas', '2026-12-26T20:12:00'],
+  ['Sunday morning after Christmas', '2026-12-27T09:00:00'],
+  ['Monday before work after Christmas', '2026-12-28T07:00:00'],
+  ["Saturday afternoon after New Year's Day", '2027-01-02T17:00:00'],
+] as const;
+
 /** Cards the demo seeds a chat for: a scheduled chat, an unanswered outreach, a finished chat, two replies about times. */
 const EXPECTED = ['prep_brief', 'follow_up_bump', 'thank_you', 'schedule_propose', 'schedule_confirm'];
 
@@ -33,5 +45,19 @@ describe('demo loaded from the clock on any day of the week', () => {
           .map((s) => s.kind),
       );
       for (const k of EXPECTED) expect(kinds, `${k} on a ${label}`).toContain(k);
+    }, 60_000);
+
+  for (const [label, at] of LONG_WEEKENDS)
+    it(`still has the thank-you for the chat that just happened on a ${label}`, async () => {
+      vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
+      vi.setSystemTime(new Date(at));
+      const user = await loadDemo({ reset: true });
+      const pending = (await db.suggestions.where('userId').equals(user.id).toArray()).filter(
+        (s) => s.status === 'pending',
+      );
+      expect(
+        pending.map((s) => s.kind),
+        label,
+      ).toContain('thank_you');
     }, 60_000);
 });
