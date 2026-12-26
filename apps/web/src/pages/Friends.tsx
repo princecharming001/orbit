@@ -24,7 +24,6 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { AskIntroBox } from '../components/friends/AskIntroBox';
 import { AsksCard } from '../components/friends/AsksCard';
-import type { BountyPeople } from '../components/friends/BountyThread';
 import {
   FriendSearch,
   GhostTiles,
@@ -53,8 +52,9 @@ import {
   SchoolsSection,
 } from '../components/friends/Schools';
 import { FriendSharePreview } from '../components/friends/SharePreview';
-import { YourBounties } from '../components/friends/YourBounties';
 import { db } from '../db/schema';
+import { groupOfChat } from '../engine/bounties';
+import { catchUpBountyLines, unreadByGroup } from '../engine/bountyChats';
 import {
   acceptFriend,
   askFriendForIntro,
@@ -235,9 +235,10 @@ export function FriendsPage() {
   const [groups, setGroups] = useState(last?.groups);
   const [joining, setJoining] = useState<SchoolGroup>();
   const [openGroup, setOpenGroup] = useState<SchoolGroupSlug>();
-  /** where the drawer opens: a tab, and a bounty in it */
-  const [openOn, setOpenOn] = useState<{ tab: GroupTab; bounty?: string }>();
-  const openAt = (slug: SchoolGroupSlug, on?: { tab: GroupTab; bounty?: string }) => {
+  /** where the drawer opens: a tab, and a bounty or a bounty's chat in it */
+  type OpenOn = { tab: GroupTab; bounty?: string; chat?: string };
+  const [openOn, setOpenOn] = useState<OpenOn>();
+  const openAt = (slug: SchoolGroupSlug, on?: OpenOn) => {
     toast.dismiss(joinToast.current ?? -1);
     setOpenOn(on);
     setOpenGroup(slug);
@@ -355,9 +356,10 @@ export function FriendsPage() {
       { replace: true },
     );
   }, [params, groups]);
-  // a bounty chat from an email (?chat=…): opened in place by the bounties at the top of the page
-  const chat = params.get('chat') ?? undefined;
-  const chatShown = () =>
+  // a bounty chat from an email (?chat=…): its group's drawer, with that chat open
+  useEffect(() => {
+    const chat = params.get('chat');
+    if (!chat || !groups || !user) return;
     setParams(
       (p) => {
         p.delete('chat');
@@ -365,7 +367,16 @@ export function FriendsPage() {
       },
       { replace: true },
     );
-  const inGroups = useMemo(() => (groups ?? []).filter((g) => g.joined), [groups]);
+    void groupOfChat(user, chat).then((slug) => {
+      if (slug && groups.some((g) => g.slug === slug && g.joined)) openAt(slug, { tab: 'bounties', chat });
+      else toast.push({ text: 'That chat is not here anymore.', tone: 'neutral' });
+    });
+  }, [params, groups]);
+  useEffect(() => {
+    if (user) void catchUpBountyLines(user);
+  }, [user?.id]);
+  const unread: Awaited<ReturnType<typeof unreadByGroup>> =
+    useLiveQuery(async () => (user ? unreadByGroup(user.id) : {}), [user?.id]) ?? {};
 
   if (!user) return null;
   if (!available) return <NeedsAccount />;
@@ -678,11 +689,6 @@ export function FriendsPage() {
       }, 60),
     );
   };
-  const people: BountyPeople = {
-    onAsk: (m, t, n, li) => sendAsk(m, t, n, undefined, li),
-    onAdd: addClassmate,
-    onOpenAsks: openAsks,
-  };
   // an ask that waits in Orbit alone, sent to the friend on LinkedIn on this press
   const sendOnLinkedIn = async (a: FriendIntroAsk) => {
     const f = a.friendName.split(' ')[0] ?? a.friendName;
@@ -811,16 +817,7 @@ export function FriendsPage() {
         </Card>
       )}
       <div className="grid grid-cols-1 gap-x-12 gap-y-10 @4xl:grid-cols-[minmax(0,1fr)_300px] items-start">
-        {/* in one column its sections stand in the grid themselves, so the bounties come before the column beside them */}
-        <div className="contents min-w-0 [&>*]:min-w-0 @4xl:block @4xl:space-y-10">
-          <YourBounties
-            user={user}
-            groups={inGroups}
-            people={people}
-            openChat={chat}
-            onChatShown={chatShown}
-            onOpenGroup={(slug) => openAt(slug, { tab: 'bounties' })}
-          />
+        <div className="min-w-0 space-y-10">
           <FriendSearch onSearch={(q) => void search(q)} />
           {searching && (
             <section data-testid="friends-search-results">
@@ -861,6 +858,7 @@ export function FriendsPage() {
           <SchoolsSection
             groups={groups}
             problems={groupProblems}
+            unread={unread}
             onJoin={setJoining}
             onOpen={(g) => openAt(g.slug)}
           />
@@ -955,7 +953,7 @@ export function FriendsPage() {
             </Section>
           )}
         </div>
-        {/* on a phone the link, the requests and the friends come after the bounties, above the grids */}
+        {/* on a phone the link, the requests and the friends come first, above the grids */}
         <aside
           className="min-w-0 space-y-10 order-first @4xl:order-none @4xl:sticky @4xl:top-6 @4xl:max-h-[calc(100dvh-3rem)] @4xl:overflow-y-auto @4xl:[scrollbar-width:none] @4xl:-m-1 @4xl:p-1"
           data-testid="friends-column"
@@ -988,6 +986,8 @@ export function FriendsPage() {
         onOpenAsks={openAsks}
         openOn={openOn?.tab}
         openBounty={openOn?.bounty}
+        openChat={openOn?.chat}
+        unread={openGroup ? unread[openGroup] : undefined}
         onCopied={(ok, l) =>
           ok
             ? toast.push({ text: 'Invite link copied. Send it to a group chat.', tone: 'good' })

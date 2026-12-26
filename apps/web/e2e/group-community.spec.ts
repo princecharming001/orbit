@@ -250,7 +250,15 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(panel.getByTestId('bounty-new')).toBeVisible();
     await expect(panel.getByTestId('bounty')).toHaveCount(1);
     await expect(panel.getByTestId('bounty-reward')).toHaveText('$35');
+    // the list never shows a bio: a press on the bounty opens it on its own, and back keeps the place
+    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    await expect(panel).not.toContainText('Junior in CS.');
+    await panel.getByTestId('bounty-open').click();
     await expect(panel.getByTestId('bounty-bio')).toHaveText('Junior in CS.');
+    await panel.getByTestId('bounty-back').click();
+    await expect(panel.getByTestId('bounty-open')).toBeFocused();
+    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    await panel.getByTestId('bounty-open').click();
     // Escape drops the words and leaves the panel open; saved, the card has them at once
     await panel.getByTestId('bounty-edit').click();
     await panel.getByTestId('bounty-bio-new').fill('Not this');
@@ -259,9 +267,14 @@ test.describe('group community (fake orbit-api)', () => {
     await panel.getByTestId('bounty-edit').click();
     await panel.getByTestId('bounty-bio-new').fill('');
     await panel.getByTestId('bounty-save').click();
-    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
-    // nobody helps yet, so it is called off without a question
-    await panel.getByTestId('bounty-cancel').click();
+    await expect(panel.getByTestId('bounty-bio')).toHaveText('No bio. Edit adds one.');
+    // deleting takes two presses, and a double press on the first one deletes nothing
+    await panel.getByTestId('bounty-delete').dblclick();
+    await expect(panel.getByTestId('bounty-delete')).toBeVisible();
+    await panel.getByTestId('bounty-delete').click();
+    await expect(panel.getByTestId('bounty-foot')).toContainText('Delete this bounty?');
+    expect(api.state.community.bounties[0]!.status).toBe('open');
+    await panel.getByTestId('bounty-delete-yes').click();
     await expect(panel.getByTestId('bounty')).toHaveCount(0);
     await expect.poll(() => api.state.community.bounties[0]!.status).toBe('cancelled');
     expect(api.state.community.elo).toBe(1000);

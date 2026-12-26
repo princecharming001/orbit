@@ -166,6 +166,16 @@ export interface GroupProblem {
   code?: string;
 }
 
+/** Something new to read in a bounty chat here. */
+const UnreadDot = ({ n, testId, className }: { n: number; testId: string; className: string }) => {
+  const words = `${n} bounty chat${n === 1 ? '' : 's'} to read`;
+  return (
+    <span className={cx('inline-block rounded-full bg-ember', className)} title={words} data-testid={testId}>
+      <span className="sr-only">{words}</span>
+    </span>
+  );
+};
+
 /**
  * One group: a card in its own colour, the seal on it and again, large and faint, behind. Wide: the seal at the top,
  * the name and who is in at the foot with one button beside them. Narrow: all of it in one row.
@@ -173,11 +183,14 @@ export interface GroupProblem {
 function SchoolCard({
   group,
   problem,
+  unread = 0,
   onJoin,
   onOpen,
 }: {
   group: SchoolGroup;
   problem?: GroupProblem;
+  /** bounty chats in it with something new to read */
+  unread?: number;
   onJoin: (g: SchoolGroup) => void;
   onOpen: (g: SchoolGroup) => void;
 }) {
@@ -248,11 +261,15 @@ function SchoolCard({
           </div>
           <Button
             variant="secondary"
-            className={cx('shrink-0 rounded-[9px]! border-transparent! shadow-none!', TAP)}
+            className={cx('relative shrink-0 rounded-[9px]! border-transparent! shadow-none!', TAP)}
             onClick={() => (group.joined ? onOpen(group) : onJoin(group))}
             data-testid={group.joined ? 'group-open' : 'group-join'}
           >
             {group.joined ? 'Open' : 'Join'}
+            {group.joined && unread > 0 && (
+              // on the corner, so the button and the words beside it keep their places
+              <UnreadDot n={unread} testId="group-unread" className="absolute -right-1 -top-1 h-2.5 w-2.5" />
+            )}
           </Button>
         </div>
       </div>
@@ -289,12 +306,15 @@ function SchoolCard({
 export function SchoolsSection({
   groups,
   problems,
+  unread,
   onJoin,
   onOpen,
 }: {
   /** undefined while they load */
   groups: SchoolGroup[] | undefined;
   problems: Partial<Record<SchoolGroupSlug, GroupProblem>>;
+  /** bounty chats to read, by group */
+  unread?: Partial<Record<SchoolGroupSlug, number>>;
   onJoin: (g: SchoolGroup) => void;
   onOpen: (g: SchoolGroup) => void;
 }) {
@@ -308,7 +328,14 @@ export function SchoolsSection({
       {groups ? (
         <ul className="grid grid-cols-1 gap-3 @xl:grid-cols-3">
           {groups.map((g) => (
-            <SchoolCard key={g.slug} group={g} problem={problems[g.slug]} onJoin={onJoin} onOpen={onOpen} />
+            <SchoolCard
+              key={g.slug}
+              group={g}
+              problem={problems[g.slug]}
+              unread={unread?.[g.slug]}
+              onJoin={onJoin}
+              onOpen={onOpen}
+            />
           ))}
         </ul>
       ) : (
@@ -586,6 +613,8 @@ export function GroupMembersPanel({
   onOpenAsks,
   openOn,
   openBounty,
+  openChat,
+  unread = 0,
 }: {
   user: User;
   group: SchoolGroup | undefined;
@@ -610,6 +639,10 @@ export function GroupMembersPanel({
   openOn?: GroupTab;
   /** a bounty to show first */
   openBounty?: string;
+  /** a bounty's chat to open */
+  openChat?: string;
+  /** bounty chats here with something new to read */
+  unread?: number;
 }) {
   const slug = group?.slug;
   // the members as they were when this group was last open in this visit, here at once and read again behind. Kept
@@ -693,7 +726,17 @@ export function GroupMembersPanel({
               items={[
                 { value: 'members', label: group.open ? 'Members' : 'Classmates' },
                 { value: 'forums', label: 'Forums' },
-                { value: 'bounties', label: 'Bounties' },
+                {
+                  value: 'bounties',
+                  label: 'Bounties',
+                  mark: unread > 0 && (
+                    <UnreadDot
+                      n={unread}
+                      testId="group-bounties-unread"
+                      className="ml-1.5 h-[7px] w-[7px] align-middle"
+                    />
+                  ),
+                },
               ]}
             />
           </div>
@@ -717,6 +760,7 @@ export function GroupMembersPanel({
               group={group}
               people={{ onAsk, onAdd, onOpenAsks }}
               openBounty={openBounty}
+              openChat={openChat}
             />
           ) : failed ? (
             <p className="text-[13px] text-ink-2" role="alert" data-testid="group-members-failed">

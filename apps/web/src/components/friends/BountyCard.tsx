@@ -1,18 +1,18 @@
 /**
- * One bounty (plan 52), the same card in the group's drawer and on the Friends page: what is asked and what it is worth,
- * a line for each person helping that opens into their private chat, and a foot with the one next step. Someone else's
- * offers "I can help"; the student's own has Edit, Cancel and Found it. A press is true on the card at once; a refusal
- * puts the card back as it was and says why on the foot.
+ * One bounty (plan 52), in the group's drawer: what is asked and what it is worth, a line for each person helping that
+ * opens into their private chat, and a foot with the one next step. Someone else's offers "I can help"; the student's
+ * own has Edit, Delete (always asked again first) and Found it. A press is true on the card at once; a refusal puts the
+ * card back as it was and says why on the foot.
  */
 import {
   BOUNTY_CLAIMS_MAX,
+  BOUNTY_MAX,
   BOUNTY_NOTE_MAX,
   type Bounty,
   type BountyChat,
   type BountyClaim,
   type CommunityMember,
   neededWords,
-  schoolGroup,
   type User,
 } from '@orbit/core';
 import { Check, Flag } from 'lucide-react';
@@ -39,6 +39,36 @@ export function namesOf(people: readonly string[]): string {
     : `${people.slice(0, -1).join(', ')} and ${people[people.length - 1]}`;
 }
 
+/** The color of each urgency level, lowest first: Orbit's green up to red. */
+const URGENCY = ['var(--color-accent)', '#6b8a2f', '#dba514', '#e4701b', 'var(--color-bad)'] as const;
+/** How many of the five steps a price fills: one for every $10, and always at least one. */
+export const urgencyOf = (reward: number) =>
+  Math.min(URGENCY.length, Math.max(1, Math.ceil((reward / BOUNTY_MAX) * URGENCY.length)));
+
+/** How urgent a bounty is, under its price: as many steps as its level, all in that level's color. */
+function UrgencySteps({ reward }: { reward: number }) {
+  const n = urgencyOf(reward);
+  const words = `Urgency ${n} of ${URGENCY.length}`;
+  return (
+    <span
+      className="mt-2 flex justify-end gap-[3px]"
+      role="img"
+      aria-label={words}
+      title={words}
+      data-testid="bounty-urgency"
+      data-level={n}
+    >
+      {URGENCY.map((color, i) => (
+        <span
+          key={color}
+          className="h-1 w-[9px] rounded-[2px] bg-line"
+          style={i < n ? { background: URGENCY[n - 1] } : undefined}
+        />
+      ))}
+    </span>
+  );
+}
+
 const Row = ({ children, testId }: { children: ReactNode; testId?: string }) => (
   <div
     className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 border-t border-line-2 py-2.5"
@@ -53,24 +83,24 @@ export function BountyCard({
   b,
   lines,
   people,
-  across,
   openChat,
+  onOpen,
 }: {
   user: User;
   b: Bounty;
   /** the student's own lines, by claim: newer than the list when something was just written */
   lines: ReadonlyMap<string, BountyChat>;
   people: BountyPeople;
-  /** in a list across groups: the card says which one */
-  across?: boolean;
   /** a chat to open with, from a link */
   openChat?: string;
+  /** in a list: a press on the head opens the bounty on its own, the one place its bio is read. Without it, this is it */
+  onOpen?: () => void;
 }) {
   const toast = useToast();
   const [openClaim, setOpenClaim] = useState(openChat);
   /** chats opened here stay on the card, whatever became of them */
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set(openChat ? [openChat] : []));
-  const [mode, setMode] = useState<'offer' | 'edit' | 'resolve' | 'cancel'>();
+  const [mode, setMode] = useState<'offer' | 'edit' | 'resolve' | 'delete'>();
   const [problem, setProblem] = useState<string>();
   const [note, setNote] = useState('');
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
@@ -227,17 +257,14 @@ export function BountyCard({
   // who, where, when: nothing the rest of the card says already (a chat's line has the name, "The day passed" the day)
   const meta: { key: string; text: string; title?: string; warn?: boolean; testId?: string }[] = [
     ...(b.mine
-      ? across
-        ? []
-        : [{ key: 'who', text: 'You' }]
+      ? [{ key: 'who', text: 'You' }]
       : rows.length
         ? []
         : [{ key: 'who', text: b.author.name, title: `${b.author.name}, ${b.author.level}` }]),
-    ...(across ? [{ key: 'group', text: schoolGroup(b.groupSlug)?.name ?? '' }] : []),
     ...(b.company && !b.ask.toLowerCase().includes(b.company.toLowerCase())
       ? [{ key: 'company', text: b.company }]
       : []),
-    ...(across ? [] : [{ key: 'when', text: relDate(b.createdAt) }]),
+    { key: 'when', text: relDate(b.createdAt) },
     ...(needed && notice?.id !== 'move-day'
       ? [{ key: 'needed', text: needed.label, warn: needed.soon, testId: 'bounty-needed' }]
       : []),
@@ -332,17 +359,23 @@ export function BountyCard({
           </Row>
         );
       if (!open) return <Row testId="bounty-foot">{said('Cancelled')}</Row>;
-      if (mode === 'cancel')
+      // "Keep it" takes the place Delete had, so pressing twice there keeps the bounty
+      if (mode === 'delete')
         return (
           <Row testId="bounty-foot">
-            <span className="min-w-0 flex-1 text-[13px] text-ink-2">
-              Cancel this one? {helping === 1 ? 'The chat closes.' : 'The chats close.'}
+            <span className="min-w-0 flex-1 text-[13px] text-ink-2" role="status">
+              Delete this bounty?{' '}
+              {helping > 1
+                ? 'Its chats close too.'
+                : helping
+                  ? 'Its chat closes too.'
+                  : 'You can’t get it back.'}
             </span>
-            <Act quiet onClick={() => setMode(undefined)} testId="bounty-cancel-no">
-              Keep it
+            <Act bad onClick={() => void remove()} testId="bounty-delete-yes">
+              Delete
             </Act>
-            <Act onClick={() => void cancel()} testId="bounty-cancel-yes">
-              Cancel it
+            <Act quiet onClick={() => setMode(undefined)} testId="bounty-delete-no">
+              Keep it
             </Act>
           </Row>
         );
@@ -352,8 +385,15 @@ export function BountyCard({
           <Act quiet onClick={() => setMode('edit')} testId="bounty-edit">
             Edit
           </Act>
-          <Act quiet onClick={() => (helping ? setMode('cancel') : void cancel())} testId="bounty-cancel">
-            Cancel
+          <Act
+            quiet
+            onClick={() => {
+              setProblem(undefined);
+              setMode('delete');
+            }}
+            testId="bounty-delete"
+          >
+            Delete
           </Act>
           {helping > 0 && (
             <Button
@@ -446,7 +486,7 @@ export function BountyCard({
       </Row>
     );
   };
-  const cancel = async () => {
+  const remove = async () => {
     setMode(undefined);
     setProblem(undefined);
     // the card leaves the list on the press, so a refusal is said where it can still be read
@@ -462,7 +502,7 @@ export function BountyCard({
       data-status={b.status}
       data-bounty={b.id}
     >
-      <div className="flex items-start gap-3 py-4">
+      <div className={cx('flex items-start gap-3 py-4', onOpen && 'group relative')}>
         {company ? (
           <CompanyLogo name={company} size={40} className="shrink-0" />
         ) : (
@@ -478,7 +518,19 @@ export function BountyCard({
             className="text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]"
             data-testid="bounty-text"
           >
-            {b.ask}
+            {onOpen ? (
+              // the whole head is the press; what is under it keeps its own buttons
+              <button
+                type="button"
+                onClick={onOpen}
+                className="cursor-pointer text-left underline-offset-4 outline-none after:absolute after:inset-0 after:rounded-[8px] group-hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ink/25"
+                data-testid="bounty-open"
+              >
+                {b.ask}
+              </button>
+            ) : (
+              b.ask
+            )}
           </p>
           <p className="mt-1 text-[12.5px] leading-snug text-ink-3" data-testid="bounty-meta">
             {meta.map((part, i) => (
@@ -494,21 +546,28 @@ export function BountyCard({
               </Fragment>
             ))}
           </p>
-          {b.bio && (
+          {!onOpen && (
             <p
-              className="mt-2.5 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]"
+              className={cx(
+                'mt-2.5 whitespace-pre-line text-[13.5px] leading-relaxed [overflow-wrap:anywhere]',
+                b.bio ? 'text-ink-2' : 'text-ink-3',
+              )}
               data-testid="bounty-bio"
             >
-              {b.bio}
+              {b.bio || (b.mine ? 'No bio. Edit adds one.' : 'No bio')}
             </p>
           )}
         </div>
-        <span
-          className={cx('shrink-0 text-[17px] font-semibold leading-none tabular', !open && 'text-ink-3')}
-          title={`Worth $${b.reward}`}
-          data-testid="bounty-reward"
-        >
-          ${b.reward}
+        <span className="shrink-0 text-right">
+          <span
+            className={cx('block text-[17px] font-semibold leading-none tabular', !open && 'text-ink-3')}
+            title={`Worth $${b.reward}`}
+            data-testid="bounty-reward"
+          >
+            ${b.reward}
+          </span>
+          {/* what is over is not urgent */}
+          {open && <UrgencySteps reward={b.reward} />}
         </span>
       </div>
       {mode === 'resolve' ? (

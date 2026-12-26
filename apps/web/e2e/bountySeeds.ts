@@ -59,6 +59,13 @@ export async function openDrawer(page: Page) {
   return panel;
 }
 
+/** The same drawer, on what the student asked and offered on. */
+export async function openYours(page: Page) {
+  const panel = await openDrawer(page);
+  await panel.getByTestId('bounties-tab-yours').click();
+  return panel;
+}
+
 /** The page checks the server for news, as it does when the student comes back to the tab. */
 export const news = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));

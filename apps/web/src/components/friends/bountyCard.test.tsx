@@ -17,7 +17,7 @@ import { seedBounty } from '../../test/fakeBounties';
 import { ME, member } from '../../test/fakeCommunity';
 import { type FakeOrbitApi, withSchoolGroup } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { BountyCard, namesOf } from './BountyCard';
+import { BountyCard, namesOf, urgencyOf } from './BountyCard';
 import { readOnlyLine } from './BountyThread';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -155,21 +155,67 @@ describe('someone else’s bounty', () => {
   });
 });
 
+it('shows the bio only on its own, never in a list', async () => {
+  const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: LEO, bio: 'Junior in CS' }, []);
+  await show(b.id);
+  expect(q('bounty-bio')!.textContent).toBe('Junior in CS');
+  const shown = bountyState.get().byId[b.id]!;
+  let opened = 0;
+  await mount(
+    <BountyCard user={user} b={shown} lines={new Map()} people={people} onOpen={() => void opened++} />,
+  );
+  expect(host.textContent).not.toContain('Junior in CS');
+  await click(q('bounty-open'));
+  expect(opened).toBe(1);
+});
+
+describe('urgency', () => {
+  it('fills one step for every $10, at least one, and is gone once the bounty is over', async () => {
+    expect([1, 5, 10, 11, 20, 35, 40, 41, 50].map(urgencyOf)).toEqual([1, 1, 1, 2, 2, 4, 4, 5, 5]);
+    const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: LEO, reward: 50 }, []);
+    await show(b.id);
+    expect(q('bounty-urgency')!.dataset.level).toBe('5');
+    expect(q('bounty-urgency')!.getAttribute('aria-label')).toBe('Urgency 5 of 5');
+    // the steps reached are all in the color of the level: red at the top
+    const colors = () => [...q('bounty-urgency')!.children].map((e) => (e as HTMLElement).style.background);
+    expect(colors()).toEqual(Array(5).fill('var(--color-bad)'));
+    const low = seedBounty(world(), { slug, ask: 'A PM at Notion', author: LEO, reward: 20 }, []);
+    await show(low.id);
+    expect(new Set(colors().slice(0, 2)).size).toBe(1);
+    expect(colors().slice(2)).toEqual(['', '', '']);
+    const done = seedBounty(
+      world(),
+      { slug, ask: 'A PM at Ramp', author: ME, reward: 50, status: 'done' },
+      [],
+    );
+    await show(done.id);
+    expect(q('bounty-urgency')).toBeNull();
+  });
+});
+
 describe('the student’s own', () => {
-  it('asks before closing chats, and asks nothing when nobody helps', async () => {
+  it('asks before it is deleted, whether or not anyone helps', async () => {
     const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: ME }, [
       { helper: LEO, note: 'I can ask' },
     ]);
     await show(b.id);
-    await click(q('bounty-cancel'));
-    expect(q('bounty-foot')!.textContent).toContain('Cancel this one? The chat closes.');
+    await click(q('bounty-delete'));
+    expect(q('bounty-foot')!.textContent).toContain('Delete this bounty? Its chat closes too.');
     expect(b.status).toBe('open');
-    await click(q('bounty-cancel-yes'));
+    await click(q('bounty-delete-yes'));
     await until(() => b.status === 'cancelled');
     const alone = seedBounty(world(), { slug, ask: 'Anyone at Ramp', author: ME }, []);
     await show(alone.id);
     expect(q('bounty-found')).toBeNull();
-    await click(q('bounty-cancel'));
+    await click(q('bounty-delete'));
+    expect(q('bounty-foot')!.textContent).toContain('You can’t get it back.');
+    // what is last on the foot now keeps it: a double press on Delete deletes nothing
+    expect([...q('bounty-foot')!.querySelectorAll('button')].pop()!.dataset.testid).toBe('bounty-delete-no');
+    await click(q('bounty-delete-no'));
+    expect(q('bounty-delete')).not.toBeNull();
+    expect(alone.status).toBe('open');
+    await click(q('bounty-delete'));
+    await click(q('bounty-delete-yes'));
     await until(() => alone.status === 'cancelled');
   });
 

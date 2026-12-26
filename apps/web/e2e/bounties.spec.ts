@@ -12,6 +12,7 @@ import {
   news,
   openDrawer,
   openFriends,
+  openYours,
   PRIYA,
   stanford,
   stripe,
@@ -46,14 +47,13 @@ const mineWithMe = (api: FakeOrbitApi) =>
 async function clean(page: Page) {
   const seen = await page.evaluate(() => {
     const at = document.querySelector('[data-testid="group-members-panel"]') as HTMLElement | null;
-    const block = document.querySelector('[data-testid="your-bounties"]') as HTMLElement | null;
     const labels = [...document.querySelectorAll('[data-testid="bounty"] *')].flatMap((e) => [
       e.getAttribute('aria-label'),
       e.getAttribute('title'),
       e.getAttribute('placeholder'),
     ]);
     return {
-      text: [at?.innerText, block?.innerText, ...labels].filter(Boolean).join('\n'),
+      text: [at?.innerText, ...labels].filter(Boolean).join('\n'),
       wide: Math.max(
         document.documentElement.scrollWidth - window.innerWidth,
         ...[...document.querySelectorAll('[data-testid^="bounty-by-"], [data-testid^="bounty-"] button')].map(
@@ -112,7 +112,12 @@ for (const size of ['desktop', '390'] as const) {
       const api = await openFriends(page, (a) => void stripe(a));
       const badge = size === '390' ? page.getByTestId('tab-more-dot') : page.getByTestId('friends-badge');
       await expect(badge).toBeVisible();
-      const block = page.getByTestId('your-bounties');
+      // the badge leads to the group it is about, then to its Bounties
+      await expect(page.getByTestId('group-unread')).toHaveCount(1);
+      await page.locator('[data-group="stanford"]').getByTestId('group-open').click();
+      const block = page.getByTestId('group-members-panel');
+      await expect(block.getByTestId('group-bounties-unread')).toBeVisible();
+      await block.getByRole('tab', { name: 'Bounties' }).click();
       const rows = block.getByTestId('bounty-chat-row');
       await expect(rows).toHaveCount(2);
       const dana = rows.filter({ hasText: 'Dana' });
@@ -120,6 +125,8 @@ for (const size of ['desktop', '390'] as const) {
       await dana.getByTestId('bounty-chat-toggle').click();
       await expect(dana.getByTestId('bounty-message').first()).toHaveAttribute('data-kind', 'note');
       await expect(badge).toHaveCount(0);
+      await expect(page.getByTestId('group-unread')).toHaveCount(0);
+      await expect(block.getByTestId('group-bounties-unread')).toHaveCount(0);
       const box = dana.getByTestId('bounty-chat-write');
       await box.fill('Here they are');
       if (size === '390') await dana.getByTestId('bounty-chat-send').click();
@@ -148,10 +155,7 @@ for (const size of ['desktop', '390'] as const) {
       page,
     }) => {
       const api = await openFriends(page, (a) => void stripe(a));
-      const dana = page
-        .getByTestId('your-bounties')
-        .getByTestId('bounty-chat-row')
-        .filter({ hasText: 'Dana' });
+      const dana = (await openYours(page)).getByTestId('bounty-chat-row').filter({ hasText: 'Dana' });
       await dana.getByTestId('bounty-chat-toggle').click();
       refuse(api, '/send', 'Something went wrong.', 500, 'internal');
       await dana.getByTestId('bounty-chat-write').fill('Two lines');
@@ -180,17 +184,17 @@ for (const size of ['desktop', '390'] as const) {
         mineWithMe(a);
       });
       const [asked, helping] = world(api).bounties;
-      const block = page.getByTestId('your-bounties');
+      const block = page.getByTestId('group-members-panel');
       await page.goto(`friends?chat=${helping!.claims[0]!.id}`);
       await expect(block.getByTestId('bounty-chat-write')).toBeVisible();
       await expect(block.getByTestId('bounty-message').first()).toContainText('My roommate works there');
       await expect(page).toHaveURL(/friends$/);
-      // read, the tab it was found on stays
-      await expect(block.getByTestId('bounty')).toContainText('Figma');
+      await expect(block.getByTestId('bounties-tab-yours')).toHaveAttribute('aria-selected', 'true');
       await page.goto(`friends?chat=${asked!.claims[1]!.id}`);
       await expect(block.getByTestId('bounty-message').first()).toContainText('I know a PM on Billing');
       await page.goto('friends?chat=nothing');
       await expect(page.getByText('That chat is not here anymore.')).toBeVisible();
+      await expect(block).toHaveCount(0);
       await page.goto(`friends?group=stanford&bounty=${helping!.id}`);
       await expect(
         page.getByTestId('group-members-panel').locator(`[data-bounty="${helping!.id}"]`),
@@ -269,7 +273,7 @@ for (const size of ['desktop', '390'] as const) {
 
     test('from a chat: a friend request, an ask for the intro, a report and a block', async ({ page }) => {
       const api = await openFriends(page, (a) => void stripe(a));
-      const block = page.getByTestId('your-bounties');
+      const block = await openYours(page);
       const dana = block.getByTestId('bounty-chat-row').filter({ hasText: 'Dana' });
       await dana.getByTestId('bounty-chat-toggle').click();
       await dana.getByTestId('bounty-chat-add').click();
@@ -319,19 +323,11 @@ for (const size of ['desktop', '390'] as const) {
       await clean(page);
     });
 
-    test('nothing yet, on the page and in the drawer', async ({ page }) => {
+    test('bounties are in the group only, and say when there are none', async ({ page }) => {
       await openFriends(page);
-      const block = page.getByTestId('your-bounties');
-      await expect(block.getByTestId('your-bounties-empty')).toContainText('see who needs an intro');
-      // the first block at every width: above the search, the invite link and the friends
-      const top = (await block.boundingBox())!;
-      const column = (await page.getByTestId('friends-column').boundingBox())!;
-      if (size === '390') expect(top.y + top.height).toBeLessThanOrEqual(column.y);
-      else expect(top.x + top.width).toBeLessThanOrEqual(column.x);
-      await block.getByTestId('your-bounties-asked').click();
-      await expect(block.getByTestId('your-bounties-empty')).toContainText('Ask for an intro');
-      await block.getByTestId('your-bounties-open').click();
-      const panel = page.getByTestId('group-members-panel');
+      await expect(page.getByRole('heading', { name: 'Bounties' })).toHaveCount(0);
+      await expect(page.getByTestId('group-unread')).toHaveCount(0);
+      const panel = await openDrawer(page);
       await expect(panel.getByTestId('bounty-empty')).toContainText('No open bounties');
       await panel.getByTestId('bounties-tab-yours').click();
       await expect(panel.getByTestId('bounty-empty')).toContainText('Nothing of yours yet');

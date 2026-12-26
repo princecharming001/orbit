@@ -1,9 +1,8 @@
 /**
- * The guided tour: a welcome card, then one stop per tab with the tab lit up and a short card beside it, then the
- * path every person takes through Orbit. Shown once, after setup, and again whenever the student asks (the account
- * menu, search, Settings). Modelled on the tours students already know: a dimmed page with one thing lit (beehiiv,
- * Zoho), small quiet cards with a section name, "3 of 11", Back and Next (Front, Jasper), a welcome that shows the
- * product itself (Pitch) with a plain way out, and the arrow keys.
+ * The guided tour, given by Orbi: it flies to each tab and each part of a page, the page dims round what it stands by,
+ * and it says one short thing about it. It says hello first and ends on the path every person takes through Orbit, then
+ * goes back to sleep in its corner. Shown once, after setup, and again whenever the student asks (the account menu,
+ * search, Settings). The arrow keys work, and there is always a plain way out.
  *
  * Skipping or finishing is remembered per student in this browser (kv `tour:<userId>`), so it never comes back by
  * itself. A browser driven by tests only gets it when the test asks (`__ORBIT_TOUR__`), as the other first-run
@@ -11,23 +10,12 @@
  */
 import {
   ArrowRight,
-  Briefcase,
-  CalendarCheck,
-  ChatCircle,
   ChatsCircle,
-  Compass,
-  GearSix,
   HandWaving,
-  MagnifyingGlass,
-  MapTrifold,
   NotePencil,
   Path,
   type Icon as PhosphorIcon,
-  Planet,
-  Tray,
   UserPlus,
-  UsersThree,
-  X,
 } from '@phosphor-icons/react';
 import {
   type CSSProperties,
@@ -48,29 +36,32 @@ import { isServerUser } from '../../integrations/orbitApi';
 import { everyWhileVisible } from '../../lib/visibleClock';
 import { useSession } from '../../state/session';
 import { Button, cx, useToast } from '../../ui';
+import { Body } from '../mascot/Body';
+import type { Mood } from '../mascot/Face';
+import { inSight, visible } from '../mascot/find';
+import { still } from '../mascot/flight';
+import { setGuiding } from '../mascot/guiding';
+import { lastSeen, reduced, useMotion, viewNow } from '../mascot/useMotion';
+import '../mascot/mascot.css';
 import { heldBack } from './automated';
 import { onStartTour } from './startTour';
-import { type Box, PROCESS, placeCard, type Side, type TourIcon, type TourStep, tourSteps } from './steps';
-import { WelcomeScene } from './WelcomeScene';
-
-const ICONS: Record<TourIcon, PhosphorIcon> = {
-  sparkles: Planet,
-  chat: ChatCircle,
-  search: MagnifyingGlass,
-  people: UsersThree,
-  friends: UserPlus,
-  drafts: Tray,
-  conversations: CalendarCheck,
-  map: MapTrifold,
-  discover: Compass,
-  roles: Briefcase,
-  settings: GearSix,
-};
+import { PROCESS, type TourStep, tourSteps } from './steps';
 
 const tourKey = (userId: string) => `tour:${userId}`;
 /** a little room round the lit item, so its edge is not cut tight */
 const PAD = 5;
-const CARD_WIDTH = 336;
+/** how long a stop waits for its page to draw the thing before it is said from the middle instead */
+const FIND_MS = 1500;
+/** Orbi's size by what it is doing: hello, showing the last steps, standing by something */
+const HELLO = 1.55;
+const BESIDE = 0.86;
+
+interface Box {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
 
 /** Whether this student has already been through it or put it away. */
 export async function tourSeen(userId: string): Promise<boolean> {
@@ -78,16 +69,17 @@ export async function tourSeen(userId: string): Promise<boolean> {
 }
 
 /** The first visible item for a stop: a sidebar item or phone tab marked `data-tour`, or a part of the page by selector. */
-function litItem(anchor: string): Box | null {
+function litItem(anchor: string): HTMLElement | null {
   const found = document.querySelectorAll<HTMLElement>(
     anchor.startsWith('[') ? anchor : `[data-tour="${anchor}"]`,
   );
-  for (const el of found) {
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) return { left: r.left, top: r.top, width: r.width, height: r.height };
-  }
+  for (const el of found) if (visible(el)) return el;
   return null;
 }
+const boxOf = (el: HTMLElement): Box => {
+  const r = el.getBoundingClientRect();
+  return { left: r.left, top: r.top, width: r.width, height: r.height };
+};
 
 const same = (a: Box | null, b: Box | null) =>
   a === b ||
@@ -100,21 +92,37 @@ export function TourHost({ shortcut }: { shortcut: string }) {
   const toast = useToast();
   const roles = useFeature('roles', userId);
   const account = isServerUser(user?.id);
-  const steps = useMemo(() => tourSteps({ account, roles, shortcut }), [account, roles, shortcut]);
+  const stays = useFeature('mascot', userId);
+  const name = user?.firstName;
+  const steps = useMemo(
+    () => tourSteps({ account, roles, stays, shortcut, ...(name ? { name } : {}) }),
+    [account, roles, stays, shortcut, name],
+  );
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
+  // what this stop stands by, once its page has drawn it; null when there is nothing to stand by
+  const [found, setFound] = useState<{ step: string; el: HTMLElement | null }>();
   const [lit, setLit] = useState<Box | null>(null);
-  const [size, setSize] = useState({ width: CARD_WIDTH, height: 220 });
+  const [mood, setMood] = useState<Mood>('happy');
+  const [leaving, setLeaving] = useState(false);
+  const bot = useRef<HTMLSpanElement>(null);
+  const lines = useRef<SVGSVGElement>(null);
+  const float = useRef<HTMLDivElement>(null);
+  const motion = useMotion({ bot, lines, float }, { guide: true });
   const cardRef = useRef<HTMLDivElement>(null);
   const startedAt = useRef('/');
   const pathRef = useRef(here.pathname + here.search);
   pathRef.current = here.pathname + here.search;
   const titleId = useId();
   const step = steps[Math.min(at, steps.length - 1)]!;
+  const el = found?.step === step.id ? found.el : undefined;
 
   const begin = useCallback(() => {
     startedAt.current = pathRef.current;
     setAt(0);
+    setFound(undefined);
+    setLit(null);
+    setLeaving(false);
     setOpen(true);
   }, []);
 
@@ -153,20 +161,31 @@ export function TourHost({ shortcut }: { shortcut: string }) {
     if (pathRef.current.split('?')[0] !== step.route) nav(step.route);
   }, [open, at]);
 
+  // finds what this stop stands by, and keeps up with it: a page takes a moment to draw it, and can move it
+  const asked = useRef(0);
+  useLayoutEffect(() => {
+    void at;
+    asked.current = performance.now();
+  }, [at, open]);
   const measure = useCallback(() => {
-    const next = open && step.anchor ? litItem(step.anchor) : null;
-    setLit((prev) => (same(prev, next) ? prev : next));
-    const card = cardRef.current;
-    if (card && (card.offsetWidth !== size.width || card.offsetHeight !== size.height))
-      setSize({ width: card.offsetWidth, height: card.offsetHeight });
-  }, [open, step.anchor, size.width, size.height]);
+    if (!open || leaving) return;
+    // Orbi's own corner: it is what this stop is about
+    const own = stays && step.anchor === 'search-button';
+    const next = step.anchor && !own ? litItem(step.anchor) : null;
+    if (!next && step.anchor && !own && performance.now() - asked.current < FIND_MS) return;
+    if (next && next !== el && !inSight(next))
+      next.scrollIntoView({ block: 'center', inline: 'center', behavior: 'auto' });
+    setFound((was) => (was?.step === step.id && was.el === next ? was : { step: step.id, el: next }));
+    const box = next && !step.kind ? boxOf(next) : null;
+    setLit((prev) => (same(prev, box) ? prev : box));
+  }, [open, leaving, stays, step, el]);
 
   // the sidebar can still be sliding open, a page can move things: measure again shortly, and on resize
   useLayoutEffect(() => {
     measure();
     if (!open) return;
     // nothing moves that anyone can see in a background tab: measured again the moment it is shown
-    const stop = everyWhileVisible(measure, 250);
+    const stop = everyWhileVisible(measure, 120);
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => {
@@ -176,9 +195,90 @@ export function TourHost({ shortcut }: { shortcut: string }) {
     };
   }, [open, measure]);
 
+  // there is one Orbi: the one in the corner is not drawn while it is out
+  useLayoutEffect(() => {
+    if (!open) return;
+    setGuiding(true);
+    const seen = lastSeen();
+    // from where it was last, or in from the corner of the page
+    const v = viewNow();
+    motion.setAwake(true);
+    motion.from(seen ?? still({ x: v.x + v.w + 70, y: v.y + v.h * 0.72 }, 0.8));
+    return () => {
+      motion.stop();
+      setGuiding(false);
+    };
+  }, [open, motion]);
+
+  // Orbi goes to each stop
+  useEffect(() => {
+    if (!open || leaving || el === undefined) return;
+    let live = true;
+    const go = async () => {
+      setMood('look');
+      if (step.kind || (!el && !(stays && step.anchor === 'search-button'))) {
+        await motion.spot(
+          (words, view) => ({
+            x: view.x + view.w / 2,
+            y: Math.max(view.y + 44, (words?.y ?? view.y + view.h / 2) - (step.kind ? 22 : 34)),
+          }),
+          step.kind ? HELLO : BESIDE,
+          true,
+        );
+        if (!live) return;
+        setMood(step.kind ? 'happy' : 'talk');
+        // the last stop: along the four steps, one after another
+        if (step.kind === 'process' && !reduced() && window.innerWidth >= 700) {
+          await rest(700);
+          for (const row of cardRef.current?.querySelectorAll<HTMLElement>('[data-row]') ?? []) {
+            if (!live) return;
+            row.dataset.on = 'true';
+            await motion.spot(
+              () => {
+                const r = row.getBoundingClientRect();
+                return { x: r.left - 78, y: r.top + 18 };
+              },
+              BESIDE,
+              true,
+            );
+            await rest(420);
+            delete row.dataset.on;
+          }
+          if (!live) return;
+          setMood('happy');
+          await motion.spot(
+            (words, view) => ({ x: view.x + view.w / 2, y: Math.max(view.y + 44, (words?.y ?? 0) - 22) }),
+            HELLO,
+            true,
+          );
+        }
+        return;
+      }
+      if (el) await motion.to(el, [], false, BESIDE);
+      else await motion.home();
+      if (!live) return;
+      setMood('talk');
+      await rest(1500);
+      if (live) setMood('idle');
+    };
+    void go();
+    return () => {
+      live = false;
+    };
+  }, [open, leaving, el, step, stays, motion]);
+
   const close = useCallback(
     (how: 'done' | 'skipped') => {
-      setOpen(false);
+      if (leaving) return;
+      // the words go at once; Orbi flies home, or off the page for a student it does not stay with
+      setLeaving(true);
+      setMood(how === 'done' ? 'happy' : 'idle');
+      const v = viewNow();
+      const off = stays
+        ? (motion.setAwake(false) ?? motion.home())
+        : motion.spot(() => ({ x: v.x + v.w + 90, y: v.y + v.h * 0.3 }), 0.8);
+      // never left up, even where nothing is being drawn (a tab in the background)
+      void Promise.race([off, rest(2500)]).then(() => setOpen(false));
       if (user) void db.kv.put({ key: tourKey(user.id), value: { at: new Date().toISOString(), how } });
       // back to the page the student was on, so the tour leaves nothing behind
       const back = startedAt.current;
@@ -190,7 +290,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
             : 'No problem. You can take the tour any time from the account menu or search.',
       });
     },
-    [user, nav, toast],
+    [user, nav, toast, leaving, stays, motion],
   );
   const last = at >= steps.length - 1;
   const next = useCallback(() => (last ? close('done') : setAt((n) => n + 1)), [last, close]);
@@ -198,7 +298,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
 
   // the arrow keys move, Escape puts it away; Tab stays inside the card
   useEffect(() => {
-    if (!open) return;
+    if (!open || leaving) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -226,7 +326,7 @@ export function TourHost({ shortcut }: { shortcut: string }) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, next, back, close]);
+  }, [open, leaving, next, back, close]);
 
   // focus moves to the card at each stop, so a screen reader reads it and the keyboard starts there
   useEffect(() => {
@@ -235,32 +335,126 @@ export function TourHost({ shortcut }: { shortcut: string }) {
 
   // the page behind it does not scroll while the tour is up
   useEffect(() => {
-    if (!open) return;
+    if (!open || leaving) return;
     const previous = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = previous;
     };
-  }, [open]);
+  }, [open, leaving]);
 
   if (!open || !user) return null;
 
-  const centered = step.kind !== undefined || !lit;
-  const prefer: Side = window.innerWidth < 768 ? 'top' : 'right';
-  const place =
-    !centered && lit
-      ? placeCard(lit, size, { width: window.innerWidth, height: window.innerHeight }, prefer)
-      : null;
-  const Icon = ICONS[step.icon];
-
   return createPortal(
-    <div className={cx('fixed inset-0 z-[80]', centered && 'grid place-items-center p-3')} data-testid="tour">
+    <div
+      className={cx('fixed inset-0 z-[80]', leaving && 'pointer-events-none')}
+      data-testid="tour"
+      data-mascot
+      data-leaving={leaving || undefined}
+    >
       {/* catches the clicks the dim covers, so nothing behind the tour is pressed by accident */}
-      <div className="absolute inset-0" aria-hidden />
-      {lit && !centered ? (
+      {!leaving && <div className="absolute inset-0" aria-hidden />}
+      <Dim lit={leaving ? null : lit} off={leaving} />
+      <div className="mascot-root" data-guide data-up="true">
+        <svg ref={lines} className="mascot-lines" aria-hidden />
+        <div ref={float}>
+          {!leaving && (
+            <div
+              ref={cardRef}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby={titleId}
+              tabIndex={-1}
+              data-testid="tour-card"
+              data-step={step.id}
+              className={cx('mascot-glass guide-say', step.kind && 'guide-big')}
+            >
+              <div key={step.id}>
+                {step.kind ? (
+                  <Big step={step} titleId={titleId} />
+                ) : (
+                  <p id={titleId} className="guide-words">
+                    <Spoken text={step.say} />
+                  </p>
+                )}
+              </div>
+              {step.kind === 'welcome' ? (
+                <div className="guide-hello">
+                  <Button
+                    variant="primary"
+                    size="lg"
+                    onClick={next}
+                    data-testid="tour-start"
+                    className="w-full rounded-full"
+                  >
+                    Show me around <ArrowRight size={16} weight="bold" aria-hidden />
+                  </Button>
+                  <button
+                    type="button"
+                    className="mascot-act"
+                    data-quiet
+                    onClick={() => close('skipped')}
+                    data-testid="tour-later"
+                  >
+                    Maybe later
+                  </button>
+                </div>
+              ) : (
+                <div className="guide-foot">
+                  <span className="tabular" data-testid="tour-count">
+                    <span aria-hidden>
+                      {at + 1} / {steps.length}
+                    </span>
+                    <span className="sr-only">
+                      {at + 1} of {steps.length}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    className="mascot-act"
+                    data-quiet
+                    onClick={() => close('skipped')}
+                    aria-label="Skip the tour"
+                    data-testid="tour-skip"
+                  >
+                    Skip
+                  </button>
+                  <span className="flex-1" />
+                  <button
+                    type="button"
+                    className="mascot-act"
+                    data-quiet
+                    onClick={back}
+                    data-testid="tour-back"
+                  >
+                    Back
+                  </button>
+                  <button type="button" className="mascot-go" onClick={next} data-testid="tour-next">
+                    {last ? 'Finish' : 'Next'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+        <Body ref={bot} mood={mood} id="tour-orbi" />
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+const rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The page dimmed, with a window in it round what Orbi stands by; the window slides along as Orbi flies. */
+function Dim({ lit, off }: { lit: Box | null; off: boolean }) {
+  return (
+    <>
+      <div aria-hidden className="guide-dim" data-on={!lit && !off} />
+      {lit && (
         <div
           aria-hidden
-          className="pointer-events-none absolute rounded-[13px] shadow-[0_0_0_100vmax_rgba(12,20,16,0.42)] ring-[1.5px] ring-white/90 transition-[left,top,width,height] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
+          className="guide-spot"
           style={{
             left: lit.left - PAD,
             top: lit.top - PAD,
@@ -268,216 +462,57 @@ export function TourHost({ shortcut }: { shortcut: string }) {
             height: lit.height + PAD * 2,
           }}
           data-testid="tour-spot"
-        >
-          <span className="tour-halo absolute inset-0 rounded-[13px]" />
-        </div>
-      ) : (
-        <div
-          aria-hidden
-          className="pointer-events-none absolute inset-0 bg-[rgba(12,20,16,0.42)] backdrop-blur-[2px]"
         />
       )}
-      <div
-        ref={cardRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        data-testid="tour-card"
-        data-step={step.id}
-        className={cx(
-          'pop-in bg-canvas text-ink shadow-[0_0_0_1px_rgba(10,10,10,0.05),0_4px_12px_rgba(10,10,10,0.05),0_24px_60px_-16px_rgba(12,20,16,0.38)] outline-none',
-          step.kind ? 'rounded-[22px]' : 'rounded-[18px]',
-          centered
-            ? 'relative'
-            : 'absolute transition-[left,top] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none',
-        )}
-        style={{
-          width: centered
-            ? step.kind === 'process'
-              ? 456
-              : step.kind === 'welcome'
-                ? 448
-                : CARD_WIDTH
-            : CARD_WIDTH,
-          maxWidth: 'calc(100vw - 24px)',
-          ...(place ? { left: place.left, top: place.top } : {}),
-        }}
-      >
-        {place && <Nub side={place.side} at={place.nub} />}
-        {step.kind === 'welcome' ? (
-          <Welcome step={step} titleId={titleId} onStart={next} onSkip={() => close('skipped')} />
-        ) : (
-          <div key={step.id} className={cx('tour-swap', step.kind === 'process' ? 'p-7' : 'p-5')}>
-            <div className="flex h-7 items-center justify-between gap-3">
-              <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-accent">
-                <Icon size={17} weight="duotone" aria-hidden className="shrink-0" />
-                <span className="truncate">{step.eyebrow}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => close('skipped')}
-                className="-mr-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full text-ink-3 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:h-11 max-sm:w-11"
-                aria-label="Skip the tour"
-                data-testid="tour-skip"
-              >
-                <X size={14} weight="bold" aria-hidden />
-              </button>
-            </div>
-            <h2
-              id={titleId}
-              className={cx(
-                'font-semibold tracking-[-0.02em]',
-                step.kind === 'process' ? 'mt-3 text-[23px] leading-[1.2]' : 'mt-2 text-[17px] leading-[1.3]',
-              )}
-            >
-              {step.title}
-            </h2>
-            <p className="mt-1.5 text-pretty text-[13.5px] leading-[1.55] text-ink-2">{step.body}</p>
-            {step.kind === 'process' && <Process />}
-            {at === 1 && (
-              <p className="mt-3 hidden items-center gap-1 text-[12px] text-ink-3 [@media(hover:hover)]:flex">
-                Move with
-                <kbd className="rounded-[5px] bg-canvas-2 px-1.5 py-0.5 font-sans text-ink-2">←</kbd>
-                <kbd className="rounded-[5px] bg-canvas-2 px-1.5 py-0.5 font-sans text-ink-2">→</kbd>
-              </p>
-            )}
-            <Steps at={at} total={steps.length} className="mt-5" />
-            <div className="mt-3.5 flex items-center justify-between gap-3">
-              <span aria-hidden className="text-[12.5px] tabular text-ink-3">
-                {at + 1} of {steps.length}
-              </span>
-              <div className="-mr-0.5 flex items-center gap-1">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={back}
-                  data-testid="tour-back"
-                  className="rounded-full"
-                >
-                  Back
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={next}
-                  data-testid="tour-next"
-                  className="rounded-full px-4"
-                >
-                  {last ? 'Finish' : 'Next'}
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-    </div>,
-    document.body,
+    </>
   );
 }
 
-/** Where you are: a hairline that fills as you go. The count beside the buttons is the same thing in words. */
-export function Steps({ at, total, className }: { at: number; total: number; className?: string }) {
-  const done = Math.min(1, (at + 1) / Math.max(total, 1));
+/** Words that arrive one after another, as if said. */
+function Spoken({ text }: { text: string }) {
   return (
-    <div className={cx('h-[3px] overflow-hidden rounded-full bg-line-2', className)} data-testid="tour-count">
-      <span className="sr-only">
-        {at + 1} of {total}
+    <>
+      <span className="sr-only">{text}</span>
+      <span aria-hidden className="contents">
+        {text.split(' ').map((w, i) => (
+          <span key={i} className="w" style={{ '--i': i } as CSSProperties}>
+            {w}{' '}
+          </span>
+        ))}
       </span>
-      <div
-        aria-hidden
-        className="h-full rounded-full bg-accent transition-[width] duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:transition-none"
-        style={{ width: `${done * 100}%` }}
-      />
-    </div>
-  );
-}
-
-/** The little pointer on the card's edge that faces the lit item. */
-function Nub({ side, at }: { side: Side; at: number }) {
-  const pos: Record<Side, CSSProperties> = {
-    right: { left: -6, top: at - 6, borderWidth: '0 0 1px 1px' },
-    left: { right: -6, top: at - 6, borderWidth: '1px 1px 0 0' },
-    bottom: { top: -6, left: at - 6, borderWidth: '1px 0 0 1px' },
-    top: { bottom: -6, left: at - 6, borderWidth: '0 1px 1px 0' },
-  };
-  return (
-    <span
-      aria-hidden
-      className="absolute h-3 w-3 rotate-45 rounded-[2px] border-black/[0.06] bg-canvas"
-      style={{ ...pos[side], borderStyle: 'solid' }}
-    />
-  );
-}
-
-/** The welcome: a peek at Orbit doing its job, one sentence, and a plain way out. */
-function Welcome({
-  step,
-  titleId,
-  onStart,
-  onSkip,
-}: {
-  step: TourStep;
-  titleId: string;
-  onStart: () => void;
-  onSkip: () => void;
-}) {
-  return (
-    <div className="tour-swap">
-      <WelcomeScene />
-      <div className="px-8 pb-7 pt-3 text-center max-sm:px-6">
-        <h2 id={titleId} className="text-[25px] font-semibold leading-tight tracking-[-0.028em]">
-          {step.title}
-        </h2>
-        <p className="mx-auto mt-2 max-w-[350px] text-balance text-[14px] leading-[1.6] text-ink-2">
-          {step.body}
-        </p>
-        <Button
-          variant="primary"
-          size="lg"
-          onClick={onStart}
-          data-testid="tour-start"
-          className="mt-6 w-full rounded-full"
-        >
-          Show me around <ArrowRight size={16} weight="bold" aria-hidden />
-        </Button>
-        <Button
-          variant="ghost"
-          size="md"
-          onClick={onSkip}
-          data-testid="tour-later"
-          className="mt-1.5 w-full rounded-full text-ink-3"
-        >
-          Maybe later
-        </Button>
-      </div>
-    </div>
+    </>
   );
 }
 
 const PROCESS_ICONS: PhosphorIcon[] = [UserPlus, HandWaving, NotePencil, ChatsCircle];
 
-/** The path every person takes: four stops joined by a line. */
-function Process() {
+/** Hello, and the last stop: the path every person takes, four steps joined by a line. */
+function Big({ step, titleId }: { step: TourStep; titleId: string }) {
   return (
-    <ol className="mt-5" data-testid="tour-process">
-      {PROCESS.map((p, n) => {
-        const StepIcon = PROCESS_ICONS[n] ?? Path;
-        return (
-          <li key={p.title} className="relative flex gap-3.5 pb-4 last:pb-0">
-            {n < PROCESS.length - 1 && (
-              <span aria-hidden className="absolute bottom-0 left-[17px] top-10 w-px bg-line" />
-            )}
-            <span className="relative z-[1] grid h-[35px] w-[35px] shrink-0 place-items-center rounded-full bg-accent-soft text-accent">
-              <StepIcon size={18} weight="duotone" aria-hidden />
-            </span>
-            <div className="min-w-0 pt-0.5">
-              <div className="text-[14px] font-medium leading-snug">{p.title}</div>
-              <p className="mt-0.5 text-[13px] leading-[1.5] text-ink-3">{p.body}</p>
-            </div>
-          </li>
-        );
-      })}
-    </ol>
+    <>
+      <h2 id={titleId} className="guide-title">
+        {step.title}
+      </h2>
+      <p className="guide-under">{step.say}</p>
+      {step.kind === 'process' && (
+        <ol className="mt-4" data-testid="tour-process">
+          {PROCESS.map((p, n) => {
+            const StepIcon = PROCESS_ICONS[n] ?? Path;
+            return (
+              <li key={p.title} data-row className="guide-row">
+                {n < PROCESS.length - 1 && <span aria-hidden className="line" />}
+                <span className="mark">
+                  <StepIcon size={18} weight="duotone" aria-hidden />
+                </span>
+                <span className="min-w-0 pt-0.5">
+                  <b>{p.title}</b>
+                  <small>{p.body}</small>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </>
   );
 }

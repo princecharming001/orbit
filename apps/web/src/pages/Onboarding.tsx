@@ -22,6 +22,7 @@ import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/Comp
 import { CompanyLogo } from '../components/CompanyLogo';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { Logo } from '../components/Logo';
+import SetupOrbi from '../components/mascot/SetupOrbi';
 import { fileImportLine, importProgressLine, readyImportLine } from '../components/onboarding/fileImportLine';
 import {
   ObBack,
@@ -216,18 +217,21 @@ export function Onboarding() {
   else if (step === STEP.ready)
     body = <StepReady account={signedIn ? account.user?.email : undefined} onFinish={finish} onJump={jump} />;
   return (
-    <OnboardingLayout
-      steps={counted.map((s, i) => ({ title: STEP_TITLES[s]!, status: statuses[i]! }))}
-      // Welcome is before the first step, Ready after the last
-      index={step === STEP.welcome ? -1 : step === STEP.ready ? counted.length : counted.indexOf(step)}
-      optional={OPTIONAL_STEPS.has(step)}
-      stepKey={step}
-      direction={direction}
-      // Goals saves what is on screen before it goes back, so it brings its own Back
-      onBack={step === STEP.goals ? undefined : onBack}
-    >
-      {body}
-    </OnboardingLayout>
+    <>
+      <OnboardingLayout
+        steps={counted.map((s, i) => ({ title: STEP_TITLES[s]!, status: statuses[i]! }))}
+        // Welcome is before the first step, Ready after the last
+        index={step === STEP.welcome ? -1 : step === STEP.ready ? counted.length : counted.indexOf(step)}
+        optional={OPTIONAL_STEPS.has(step)}
+        stepKey={step}
+        direction={direction}
+        // Goals saves what is on screen before it goes back, so it brings its own Back
+        onBack={step === STEP.goals ? undefined : onBack}
+      >
+        {body}
+      </OnboardingLayout>
+      <SetupOrbi step={step} hello="Hi, I'm Orbi. I'll stay with you through this." />
+    </>
   );
 }
 

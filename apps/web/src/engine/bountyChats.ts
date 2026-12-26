@@ -6,7 +6,7 @@
  * What a chat shows is kept here, not in the page: a message on its way, or one that was refused, is still there when
  * the chat is closed and opened again.
  */
-import type { BountyChat, BountyChatResponse, BountyMessage, User } from '@orbit/core';
+import type { BountyChat, BountyChatResponse, BountyMessage, SchoolGroupSlug, User } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi } from '../integrations/orbitApi';
 import { type FriendsResult, fail, friendsAvailable, needsAccount } from './friends';
@@ -20,7 +20,7 @@ const LISTED_MS = 30 * 86_400_000;
  * Whether a list still shows this chat. A bounty the student called off, an offer they took back once it ended, and
  * what ended a month ago are on none, so nothing unread there could ever be opened and cleared.
  */
-const reachable = (c: BountyChat) =>
+export const reachable = (c: BountyChat) =>
   c.bountyState === 'open' ||
   (Date.now() - Date.parse(c.updatedAt) < LISTED_MS &&
     (c.role === 'asker' ? c.bountyState !== 'cancelled' : c.state !== 'withdrawn'));
@@ -32,6 +32,14 @@ export async function unreadBountyChats(userId: string): Promise<number> {
     .equals(userId)
     .filter((c) => c.unread > 0 && reachable(c))
     .count();
+}
+
+/** The same, by the group each is in: the dot on its card and on its Bounties tab. */
+export async function unreadByGroup(userId: string): Promise<Partial<Record<SchoolGroupSlug, number>>> {
+  const n: Partial<Record<SchoolGroupSlug, number>> = {};
+  for (const c of await db.bountyChats.where('userId').equals(userId).toArray())
+    if (c.unread > 0 && reachable(c)) n[c.groupSlug] = (n[c.groupSlug] ?? 0) + 1;
+  return n;
 }
 
 /** The student's lines, by the claim each belongs to. */
