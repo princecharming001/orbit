@@ -22,6 +22,8 @@ async function upToPhone(page: Page) {
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
+  // the next step is on screen before its Continue is pressed: the last step has one of the same name
+  await expect(page.getByTestId('ob-company')).toBeVisible();
   await page.getByRole('button', { name: /^continue$/i }).click(); // companies
   await page.getByTestId('ob-skip').click(); // LinkedIn
   await expect(page).toHaveURL(/\/onboarding\/phone$/);

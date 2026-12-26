@@ -1533,8 +1533,15 @@ export function buildDemoDataset(
   }
   // 5. A chat that just happened, with a Granola note -> a thank-you that uses the note (15 §2.8).
   {
-    // today at 10:00 once it is over, otherwise the previous business day at 16:00 (always under three days ago)
-    const C = !isWeekend(now) && now.getHours() >= 11 ? businessDay(now, 0, 10) : businessDay(now, -1, 16);
+    // today at 10:00 once it is over, otherwise the previous business day at 16:00. Days off beside a weekend put that
+    // past the three days a thank-you has (Christmas on a Friday), so then it is the last weekday, day off or not
+    let C = !isWeekend(now) && now.getHours() >= 11 ? businessDay(now, 0, 10) : businessDay(now, -1, 16);
+    if (now.getTime() - C.getTime() >= 3 * 86_400_000) {
+      C = new Date(now);
+      do C.setDate(C.getDate() - 1);
+      while (isWeekend(C));
+      C.setHours(16, 0, 0, 0);
+    }
     const sent = businessDay(C, -6, 9, 35);
     const reply = sameWeekAs(businessDay(C, -4, 12, 10), C);
     const th = addThread([lena], `${schoolShort} ${standingAt(sent)}, your bill matching post`, [
