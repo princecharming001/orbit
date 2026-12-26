@@ -1,0 +1,501 @@
+/**
+ * The guided walkthrough: Orbi shows six things Orbit does, on Orbit's own pages, with a made-up student's people. The
+ * student presses the real buttons; Orbi says what to press and then what the page answered. The page stays in view
+ * under a light veil that opens softly over what is being shown.
+ */
+import { Check, List } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { Body } from '../mascot/Body';
+import type { Mood } from '../mascot/Face';
+import { inSight, measure } from '../mascot/find';
+import { type Box, far } from '../mascot/geometry';
+import { setGuiding } from '../mascot/guiding';
+import { reduced, useMotion, viewNow } from '../mascot/useMotion';
+import { LESSONS, type WalkStep } from './lessons';
+import { lineTo, type Placed, placeWords } from './place';
+import { setWalking, WALK_KEY } from './walking';
+import './walk.css';
+
+type Where = { is: 'hello' | 'list' | 'end' } | { is: 'step'; lesson: number; step: number };
+const DONE_KEY = `${WALK_KEY}:done`;
+const PAD = 8;
+const BAR = 70;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const savedDone = (): string[] => {
+  try {
+    return JSON.parse(sessionStorage.getItem(DONE_KEY) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+};
+
+/** A press on the covered page does nothing, not even take the cursor out of the field being used. */
+const keepCursor = (e: React.MouseEvent) => e.preventDefault();
+
+/** Puts words in a field the way typing does, so the page hears every letter. */
+async function typeInto(sel: string, text: string, live: () => boolean) {
+  const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(sel);
+  if (!el || !('value' in el)) return;
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')?.set;
+  const put = (v: string) => {
+    set?.call(el, v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  };
+  el.focus({ preventScroll: true });
+  if (reduced()) return put(text);
+  for (let i = 1; i <= text.length && live(); i++) {
+    put(text.slice(0, i));
+    await wait(34);
+  }
+}
+
+export default function Walk() {
+  const nav = useNavigate();
+  const loc = useLocation();
+  const [where, setWhere] = useState<Where>(() => ({
+    is: sessionStorage.getItem(WALK_KEY) === 'start' ? 'hello' : 'list',
+  }));
+  const [done, setDone] = useState(savedDone);
+  const [ready, setReady] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const [placed, setPlaced] = useState<Placed>();
+  const [mood, setMood] = useState<Mood>('idle');
+  const [away, setAway] = useState(false);
+
+  const root = useRef<HTMLDivElement>(null);
+  const bot = useRef<HTMLSpanElement>(null);
+  const lines = useRef<SVGSVGElement>(null);
+  const none = useRef<HTMLDivElement>(null);
+  const veil = useRef<HTMLDivElement>(null);
+  const block = useRef<HTMLDivElement>(null);
+  const line = useRef<SVGPathElement>(null);
+  const bar = useRef<HTMLElement>(null);
+  const say = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const motion = useMotion({ bot, lines, float: none }, { guide: true });
+
+  const lesson = where.is === 'step' ? LESSONS[where.lesson]! : undefined;
+  const step: WalkStep | undefined = where.is === 'step' ? lesson!.steps[where.step] : undefined;
+  const key = where.is === 'step' ? `${where.lesson}.${where.step}` : where.is;
+  const path = useRef('');
+  path.current = loc.pathname + loc.search;
+
+  useEffect(() => {
+    // a reload in the middle comes back to the list, not to the hello
+    const first = setTimeout(() => sessionStorage.setItem(WALK_KEY, 'on'), 500);
+    setGuiding(true);
+    setWalking(true);
+    return () => {
+      clearTimeout(first);
+      setGuiding(false);
+      setWalking(false);
+    };
+  }, []);
+  useEffect(() => sessionStorage.setItem(DONE_KEY, JSON.stringify(done)), [done]);
+
+  /** Opens a step on its page. A step with no page of its own goes on from what is open, or from the one before it. */
+  const go = useCallback(
+    (l: number, s: number, back = false) => {
+      const steps = LESSONS[l]!.steps;
+      let to = s;
+      if (back) while (to > 0 && !steps[to]!.at) to--;
+      const at = steps[to]!.at;
+      if (at && path.current !== at) nav(at);
+      if (at === '/')
+        document
+          .querySelector<HTMLElement>('[data-tour="new-chat"], [data-testid="mobile-new-chat"]')
+          ?.click();
+      setReady(false);
+      setMissing(false);
+      setPlaced(undefined);
+      setWhere({ is: 'step', lesson: l, step: to });
+    },
+    [nav],
+  );
+  const list = useCallback(() => {
+    setWhere({ is: 'list' });
+    // a panel left open would sit over the page the student is now free to use
+    if (document.querySelector('[role="dialog"]')) nav(path.current.split('?')[0]!);
+  }, [nav]);
+  const next = useCallback(() => {
+    if (where.is !== 'step') return;
+    if (where.step + 1 < LESSONS[where.lesson]!.steps.length) return go(where.lesson, where.step + 1);
+    const now = [...new Set([...done, LESSONS[where.lesson]!.id])];
+    setDone(now);
+    setMood('happy');
+    if (now.length === LESSONS.length) {
+      nav('/');
+      setWhere({ is: 'end' });
+    } else list();
+  }, [where, done, go, list, nav]);
+  const back = () => where.is === 'step' && where.step > 0 && go(where.lesson, where.step - 1, true);
+
+  // the step itself: find what it is about, keep the opening, the words and the line on it, and see when it is done
+  const nextRef = useRef(next);
+  nextRef.current = next;
+  useEffect(() => {
+    if (!step) return;
+    let live = true;
+    let frame = 0;
+    let typed = false;
+    let pressed = false;
+    let said = false;
+    let box: Box | undefined;
+    let put: { p: Placed; box: Box; w: number; h: number; vw: number; vh: number } | undefined;
+    let scrolled: HTMLElement | undefined;
+    const began = performance.now();
+    let still = 0;
+    let last: Box | undefined;
+    setMood('talk');
+    const calm = setTimeout(() => live && setMood('idle'), 1700);
+
+    const tick = () => {
+      if (!live) return;
+      frame = requestAnimationFrame(tick);
+      const el = step.on();
+      const view = viewNow();
+      if (!el) {
+        if (!said && performance.now() - began > 6000) {
+          said = true;
+          setMissing(true);
+        }
+        return;
+      }
+      if (said) {
+        said = false;
+        setMissing(false);
+      }
+      if (scrolled !== el) {
+        scrolled = el;
+        const r = el.getBoundingClientRect();
+        if (!inSight(el) && r.height < view.h * 0.8)
+          el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      }
+      const m = measure(el).box;
+      still =
+        last &&
+        Math.abs(m.x - last.x) + Math.abs(m.y - last.y) + Math.abs(m.w - last.w) + Math.abs(m.h - last.h) < 1
+          ? still + 1
+          : 0;
+      last = m;
+      if (still < 4 && !box) return;
+      const want: Box = { x: m.x - PAD, y: m.y - PAD, w: m.w + PAD * 2, h: m.h + PAD * 2 };
+      // the opening grows out of what is lit, then stays on it
+      const from = box ?? { x: want.x - 30, y: want.y - 30, w: want.w + 60, h: want.h + 60 };
+      const k = reduced() ? 1 : 0.2;
+      const near = (a: number, b: number) => (Math.abs(b - a) < 0.4 ? b : a + (b - a) * k);
+      box = {
+        x: near(from.x, want.x),
+        y: near(from.y, want.y),
+        w: near(from.w, want.w),
+        h: near(from.h, want.h),
+      };
+      const v = veil.current;
+      if (v)
+        for (const p of ['x', 'y', 'w', 'h'] as const)
+          v.style.setProperty(`--${p}`, `${box[p].toFixed(1)}px`);
+      const b = want;
+      if (block.current)
+        block.current.style.clipPath = `path(evenodd, "M0 0H${view.w + 40}V${view.h + 40}H0ZM${b.x} ${b.y}h${b.w}v${b.h}h${-b.w}Z")`;
+      // the strip gives way to a button it would cover
+      const hit = (step.clear ?? step.press?.on)?.()?.getBoundingClientRect();
+      const strip = bar.current?.getBoundingClientRect();
+      bar.current?.toggleAttribute(
+        'data-aside',
+        !!hit &&
+          !!strip &&
+          hit.bottom > strip.top &&
+          hit.top < strip.bottom &&
+          hit.right > strip.left &&
+          hit.left < strip.right,
+      );
+      const words = say.current;
+      if (words) {
+        const w = words.offsetWidth;
+        const h = Math.max(words.offsetHeight, 62);
+        if (
+          !put ||
+          put.w !== w ||
+          put.h !== h ||
+          put.vw !== view.w ||
+          put.vh !== view.h ||
+          far(put.box, want) > 20 ||
+          Math.abs(put.box.w - want.w) + Math.abs(put.box.h - want.h) > 30
+        ) {
+          const room = { x: view.x + 14, y: view.y + 14, w: view.w - 28, h: view.h - 28 - BAR };
+          put = { p: placeWords(want, { w, h }, room), box: want, w, h, vw: view.w, vh: view.h };
+          setPlaced(put.p);
+          setReady(true);
+          const p = put.p;
+          const spot = { x: p.orbi === 'left' ? p.x + 33 : p.x + w - 33, y: p.y + 27 };
+          void motion.spot(() => spot, 0.82);
+        }
+        line.current?.setAttribute('d', lineTo(motion.at(), want));
+      }
+      if (step.type && !typed) {
+        typed = true;
+        void typeInto(step.type.into, step.type.text, () => live);
+      }
+      if (step.press && !pressed && step.press.until()) {
+        pressed = true;
+        setMood('happy');
+        setTimeout(() => live && nextRef.current(), 380);
+      }
+    };
+    frame = requestAnimationFrame(tick);
+    // what was pressed may take the lit thing away with it (a panel that closes): still a press that worked
+    const gone = setInterval(() => {
+      if (live && box && !pressed && step.press && !step.on() && step.press.until()) {
+        pressed = true;
+        setMood('happy');
+        nextRef.current();
+      }
+    }, 150);
+    return () => {
+      live = false;
+      cancelAnimationFrame(frame);
+      clearTimeout(calm);
+      clearInterval(gone);
+      line.current?.setAttribute('d', '');
+    };
+  }, [step, motion]);
+
+  // on the screens of its own, Orbi stands by what it says
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the screen decides, not each redraw
+  useEffect(() => {
+    if (where.is === 'step') return;
+    const big = where.is !== 'list';
+    setMood(where.is === 'end' ? 'happy' : 'talk');
+    const calm = setTimeout(() => setMood('idle'), 2200);
+    void motion.spot(
+      () => {
+        const r = panel.current?.getBoundingClientRect();
+        if (!r) return { x: window.innerWidth - 60, y: window.innerHeight - 50 };
+        return big ? { x: r.left + r.width / 2, y: r.top + 52 } : { x: r.right - 50, y: r.top - 14 };
+      },
+      big ? 1.5 : 0.9,
+    );
+    return () => clearTimeout(calm);
+  }, [key, away, motion]);
+
+  const showMe = () => {
+    const el = step?.press?.on();
+    // a list that closes when its field loses the cursor listens for the press, not the click
+    el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    el?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    el?.click();
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (where.is !== 'step') return;
+      const typing = (e.target as HTMLElement | null)?.closest?.('input,textarea,[contenteditable="true"]');
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        e.preventDefault();
+        list();
+      } else if (!typing && e.key === 'ArrowRight' && !step?.press) next();
+      else if (!typing && e.key === 'ArrowLeft') back();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
+
+  const upNext = LESSONS.findIndex((l) => !done.includes(l.id));
+  const lastStep = where.is === 'step' && where.step === lesson!.steps.length - 1;
+
+  return createPortal(
+    <div
+      className="walk"
+      ref={root}
+      data-mascot
+      data-testid="walk"
+      data-at={key}
+      data-ready={ready || undefined}
+    >
+      {where.is === 'step' && (
+        <>
+          <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />
+          <div key={ready ? 'open' : 'wait'} className="walk-veil" ref={veil} aria-hidden />
+          <svg className="walk-line" aria-hidden>
+            <path ref={line} data-testid="walk-line" />
+          </svg>
+          <div
+            ref={say}
+            className="walk-say"
+            data-testid="walk-say"
+            data-orbi={placed?.orbi}
+            style={{
+              transform: placed && `translate(${placed.x}px,${placed.y}px)`,
+              visibility: placed || missing ? undefined : 'hidden',
+            }}
+          >
+            <div key={key}>
+              <div aria-live="polite">
+                <h2 className="walk-title">{step!.title}</h2>
+                <p className="walk-words">{step!.say}</p>
+              </div>
+              <div className="walk-acts">
+                {step!.press && !missing ? (
+                  <button type="button" className="walk-quiet" onClick={showMe} data-testid="walk-show">
+                    Do it for me
+                  </button>
+                ) : (
+                  <button type="button" className="walk-next" onClick={next} data-testid="walk-next">
+                    {lastStep ? 'Done' : 'Next'}
+                  </button>
+                )}
+                {where.step > 0 && (
+                  <button type="button" className="walk-quiet" onClick={back} data-testid="walk-back">
+                    Back
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+          <nav ref={bar} className="walk-bar" aria-label="Walkthrough" data-testid="walk-bar">
+            <b>{lesson!.name}</b>
+            <span className="walk-parts">
+              {LESSONS.map((l, i) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  title={l.name}
+                  aria-label={l.name}
+                  aria-current={i === where.lesson || undefined}
+                  onClick={() => go(i, 0)}
+                >
+                  <i
+                    style={
+                      {
+                        '--done':
+                          i === where.lesson
+                            ? (where.step + 1) / l.steps.length
+                            : done.includes(l.id)
+                              ? 1
+                              : 0,
+                      } as React.CSSProperties
+                    }
+                  />
+                </button>
+              ))}
+            </span>
+            <button
+              type="button"
+              className="walk-quiet"
+              onClick={list}
+              aria-label="All six"
+              title="All six"
+              data-testid="walk-list-open"
+            >
+              <List size={17} aria-hidden />
+            </button>
+          </nav>
+        </>
+      )}
+
+      {(where.is === 'hello' || where.is === 'end') && (
+        <>
+          <div className="walk-block" aria-hidden />
+          <div className="walk-veil" data-whole="true" aria-hidden />
+          <div className="walk-mid" ref={panel} key={where.is} data-testid={`walk-${where.is}`}>
+            <h2>{where.is === 'hello' ? 'Hi, I’m Orbi' : 'That’s Orbit'}</h2>
+            <p>
+              {where.is === 'hello'
+                ? 'Let’s try six things together. The people are made up and nothing gets sent, so press anything.'
+                : 'You found a way in, wrote to someone, and got ready for a call. Now do it with people you know.'}
+            </p>
+            <div className="walk-acts">
+              {where.is === 'hello' ? (
+                <>
+                  <button
+                    type="button"
+                    className="walk-next"
+                    onClick={() => go(0, 0)}
+                    data-testid="walk-start"
+                  >
+                    Start
+                  </button>
+                  <button type="button" className="walk-quiet" onClick={list}>
+                    Let me pick
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="walk-next"
+                    onClick={() => nav('/walkthrough')}
+                    data-testid="walk-again"
+                  >
+                    Play it again
+                  </button>
+                  <button type="button" className="walk-quiet" onClick={list}>
+                    Look around
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {where.is === 'list' && !away && (
+        <div className="walk-list" ref={panel} data-testid="walk-list">
+          <h2>
+            {done.length === LESSONS.length ? 'All six done' : done.length ? 'What next?' : 'Pick one to try'}
+          </h2>
+          <p>
+            {done.length} of {LESSONS.length} done
+          </p>
+          {LESSONS.map((l, i) => (
+            <button
+              key={l.id}
+              type="button"
+              className="walk-item"
+              data-next={i === upNext || undefined}
+              onClick={() => go(i, 0)}
+              data-testid={`walk-item-${l.id}`}
+            >
+              <span className="walk-tick" data-done={done.includes(l.id) || undefined}>
+                {done.includes(l.id) && <Check size={12} strokeWidth={3} aria-label="Done" />}
+              </span>
+              <span>
+                <b>{l.name}</b>
+                <small>{l.gain}</small>
+              </span>
+            </button>
+          ))}
+          <div className="walk-foot">
+            <button
+              type="button"
+              className="walk-quiet"
+              onClick={() => setAway(true)}
+              data-testid="walk-away"
+            >
+              Look around
+            </button>
+          </div>
+        </div>
+      )}
+      {where.is === 'list' && away && (
+        <button
+          type="button"
+          onClick={() => setAway(false)}
+          aria-label="Show the list"
+          data-testid="walk-return"
+          style={{ position: 'absolute', right: 12, bottom: 8, width: 96, height: 84, pointerEvents: 'auto' }}
+        />
+      )}
+
+      <div className="mascot-root" data-guide data-up="true">
+        <svg ref={lines} className="mascot-lines" aria-hidden />
+        <div ref={none} />
+        <Body ref={bot} mood={mood} id="walk-orbi" />
+      </div>
+    </div>,
+    document.body,
+  );
+}

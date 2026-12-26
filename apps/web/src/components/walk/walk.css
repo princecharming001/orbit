@@ -1,0 +1,385 @@
+/* the walkthrough: a light veil with a soft opening over what is being shown, Orbi, and words with no box */
+.walk {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  color: var(--color-ink);
+  --edge: 26px;
+}
+.walk-veil {
+  position: absolute;
+  inset: 0;
+  background: rgb(255 255 255 / 0.54);
+  transition: opacity 0.4s ease;
+  animation: walk-in 0.4s ease;
+  /* outside the lit box sideways, or outside it up and down; each edge fades over --edge, so there is no line */
+  --l: calc(var(--x) - var(--edge));
+  --r: calc(var(--x) + var(--w));
+  --t: calc(var(--y) - var(--edge));
+  --b: calc(var(--y) + var(--h));
+  mask-image:
+    linear-gradient(
+      to right,
+      #000 var(--l),
+      rgb(0 0 0 / 0.84) calc(var(--l) + var(--edge) * 0.25),
+      rgb(0 0 0 / 0.5) calc(var(--l) + var(--edge) * 0.5),
+      rgb(0 0 0 / 0.16) calc(var(--l) + var(--edge) * 0.75),
+      transparent calc(var(--l) + var(--edge)),
+      transparent var(--r),
+      rgb(0 0 0 / 0.16) calc(var(--r) + var(--edge) * 0.25),
+      rgb(0 0 0 / 0.5) calc(var(--r) + var(--edge) * 0.5),
+      rgb(0 0 0 / 0.84) calc(var(--r) + var(--edge) * 0.75),
+      #000 calc(var(--r) + var(--edge))
+    ),
+    linear-gradient(
+      to bottom,
+      #000 var(--t),
+      rgb(0 0 0 / 0.84) calc(var(--t) + var(--edge) * 0.25),
+      rgb(0 0 0 / 0.5) calc(var(--t) + var(--edge) * 0.5),
+      rgb(0 0 0 / 0.16) calc(var(--t) + var(--edge) * 0.75),
+      transparent calc(var(--t) + var(--edge)),
+      transparent var(--b),
+      rgb(0 0 0 / 0.16) calc(var(--b) + var(--edge) * 0.25),
+      rgb(0 0 0 / 0.5) calc(var(--b) + var(--edge) * 0.5),
+      rgb(0 0 0 / 0.84) calc(var(--b) + var(--edge) * 0.75),
+      #000 calc(var(--b) + var(--edge))
+    );
+}
+.walk-veil[data-whole="true"] {
+  background: rgb(255 255 255 / 0.95);
+  mask-image: none;
+}
+.walk-block {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+.walk-line {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.walk-line path {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1 7;
+  opacity: 0.75;
+}
+.walk .mascot-lines path {
+  stroke: var(--color-accent);
+}
+.walk-say {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: min(344px, calc(100vw - 28px));
+  pointer-events: none;
+}
+.walk-say > div {
+  position: relative;
+  padding: 0 0 0 78px;
+  animation: walk-in 0.35s ease 0.12s backwards;
+}
+.walk-say[data-orbi="right"] > div {
+  padding: 0 78px 0 0;
+}
+/* the veil is thicker right behind the words, with no edge of its own */
+.walk-say > div::before,
+.walk-mid::before {
+  content: "";
+  position: absolute;
+  inset: -14px -16px;
+  z-index: -1;
+  border-radius: 34px;
+  background: rgb(255 255 255 / 0.94);
+  filter: blur(15px);
+}
+.walk-title {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+.walk-words {
+  margin-top: 3px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+}
+.walk-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 9px;
+  pointer-events: auto;
+}
+.walk-next {
+  height: 32px;
+  padding: 0 15px;
+  border-radius: 16px;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.walk-next:hover {
+  filter: brightness(0.86);
+}
+.walk-quiet {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink-3);
+}
+.walk-quiet:first-child {
+  margin-left: -10px;
+}
+.walk-quiet:hover {
+  background: var(--color-canvas-2);
+  color: var(--color-ink);
+}
+.walk :is(button):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* the strip at the foot: where you are, and the way out */
+.walk-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 20px);
+  height: 44px;
+  padding: 0 6px 0 16px;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 6px 28px rgb(12 20 16 / 0.13);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: auto;
+  transform: translateX(-50%);
+  animation: walk-in 0.4s ease;
+}
+.walk-bar[data-aside] {
+  opacity: 0;
+  pointer-events: none;
+}
+.walk-bar b {
+  font-weight: 600;
+}
+.walk-parts {
+  display: flex;
+  gap: 4px;
+}
+.walk-parts button {
+  position: relative;
+  width: 26px;
+  height: 28px;
+}
+.walk-parts i {
+  position: absolute;
+  inset: 12.5px 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-line);
+}
+.walk-parts button:hover i {
+  background: var(--color-ink-3);
+}
+.walk-parts i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--color-accent);
+  transform: scaleX(var(--done));
+  transform-origin: left;
+  transition: transform 0.4s ease;
+}
+
+/* the list */
+.walk-list {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  width: min(312px, calc(100vw - 24px));
+  padding: 18px 8px 8px;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 10px 44px rgb(12 20 16 / 0.15);
+  pointer-events: auto;
+  animation: walk-up 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.walk-list h2 {
+  padding: 0 12px;
+  font-size: 15.5px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.walk-list h2 + p {
+  padding: 1px 12px 8px;
+  font-size: 13px;
+  color: var(--color-ink-3);
+}
+.walk-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 48px;
+  padding: 5px 12px;
+  border-radius: 14px;
+  text-align: left;
+}
+.walk-item:hover,
+.walk-item[data-next="true"] {
+  background: var(--color-canvas-2);
+}
+.walk-item > span:last-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.walk-item b,
+.walk-item small {
+  display: block;
+}
+.walk-item b {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.walk-item small {
+  font-size: 12.5px;
+  color: var(--color-ink-3);
+}
+.walk-tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--color-line);
+  color: #fff;
+}
+.walk-tick[data-done="true"] {
+  background: var(--color-accent);
+  box-shadow: none;
+}
+.walk-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 4px 0 12px;
+}
+
+/* hello and goodbye */
+.walk-mid {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  width: min(372px, calc(100vw - 40px));
+  padding-top: 118px;
+  text-align: center;
+  pointer-events: auto;
+  transform: translate(-50%, -52%);
+  animation: walk-in 0.5s ease;
+}
+.walk-mid::before {
+  inset: -30px;
+  filter: blur(30px);
+}
+.walk-mid h2 {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.024em;
+}
+.walk-mid p {
+  margin-top: 7px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+  text-wrap: balance;
+}
+.walk-mid .walk-acts {
+  margin-top: 16px;
+}
+.walk-mid .walk-quiet:first-child {
+  margin-left: 0;
+}
+.walk-mid .walk-next {
+  height: 40px;
+  padding: 0 22px;
+  border-radius: 20px;
+  font-size: 14px;
+}
+@keyframes walk-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes walk-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* one veil at a time: the page's own dark backdrops step aside */
+html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\)\]).inset-0 {
+  background: transparent;
+}
+
+@media (max-width: 767px) {
+  .walk-say {
+    width: calc(100vw - 28px);
+  }
+  .walk-say > div {
+    padding-left: 70px;
+  }
+  .walk-say[data-orbi="right"] > div {
+    padding-right: 70px;
+  }
+  .walk-bar {
+    bottom: 10px;
+    gap: 6px;
+  }
+  .walk-parts button {
+    width: 16px;
+    height: 40px;
+  }
+  .walk-parts i {
+    inset: 18.5px 0;
+  }
+  .walk-list {
+    right: 12px;
+    bottom: 12px;
+  }
+  .walk-next,
+  .walk-quiet {
+    height: 40px;
+    border-radius: 20px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .walk,
+  .walk * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media (prefers-contrast: more) {
+  .walk-say > div::before,
+  .walk-mid::before {
+    background: #fff;
+  }
+}

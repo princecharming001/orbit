@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ChatEngineOverride } from './chat/engineOverride';
 import type { ChatEngine } from './chat/types';
@@ -35,6 +36,9 @@ import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
 import { useAccount } from './state/useAccount';
 import { Spinner, ToastProvider } from './ui';
+
+/** The new walkthrough while it is being tried out: on this computer only, never in a build. */
+const WalkStart = import.meta.env.DEV ? lazy(() => import('./components/walk/WalkStart')) : undefined;
 
 function Gate({ children }: { children: React.ReactNode }) {
   const { loading, user, userId } = useSession();
@@ -121,6 +125,16 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
               <Routes>
                 {/* the landing page stays reachable for someone signed in (a bookmark, the demo's way back) */}
                 <Route path="/welcome" element={<Landing />} />
+                {WalkStart && (
+                  <Route
+                    path="/walkthrough"
+                    element={
+                      <Suspense fallback={null}>
+                        <WalkStart />
+                      </Suspense>
+                    }
+                  />
+                )}
                 {/* Log in: Google with Orbit accounts, the profiles saved in this browser without them */}
                 <Route path="/login" element={<LogInPage />} />
                 {/* the plain HTML pages next to the app, written without the slash at the end */}
