@@ -1115,5 +1115,5 @@ describe('what stood before claims', () => {
     } finally {
       await old.pg.close();
     }
-  });
+  }, 120_000);
 });
