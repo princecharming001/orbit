@@ -11252,7 +11252,7 @@ var MAX_WORDS = {
   first_touch: 110,
   warm_first_touch: 110,
   forwardable_blurb: 90,
-  // plan 29 §A4: the friend's own words around the blurb they pass on; the blurb itself is counted
+  // plan 29 §A4: a short introduction in the friend's own words
   forward_intro: 160,
   reengage: 90
 };
@@ -36173,21 +36173,13 @@ function forwardSubject(i) {
   return `Intro: ${i.askerFirst} and ${i.targetFirst}`;
 }
 function forwardBody(i) {
-  const note2 = i.note.trim().replace(/^["“]+|["”]+$/g, "");
+  const year = i.askerYear ? `'${String(i.askerYear).slice(-2)}` : "";
+  const from = i.askerSchool?.trim() ? ` (${[i.askerSchool.trim(), year].filter(Boolean).join(" ")})` : "";
   return [
     `Hi ${i.targetFirst},`,
-    `${i.askerName} asked me to put you two in touch. In their words:`,
-    `"${note2}"`,
-    `Cc'ing ${i.askerFirst} so you two can take it from here. No pressure either way, and no need to reply to me.`,
+    `I'd like to introduce you to ${i.askerName}${from}, who asked me for an intro and would love to talk with you.`,
+    `Cc'ing ${i.askerFirst} so you two can take it from here. No worries if now isn't a good time.`,
     i.meFirst
-  ].join("\n\n");
-}
-function askMessage(i) {
-  const note2 = i.note.trim().replace(/^["“]+|["”]+$/g, "");
-  return [
-    `Hi ${i.friendFirst}, could you introduce me to ${i.targetName}? Here is a note you could forward:`,
-    `"${note2}"`,
-    `No pressure either way. You can forward it in one press from Orbit: ${i.link}`
   ].join("\n\n");
 }
 
@@ -37562,17 +37554,7 @@ async function sendAsk(ctx, row) {
     );
     return { row: as ?? row };
   }
-  const [friend, [target]] = await Promise.all([
-    userLite(db2, row.friend_user_id),
-    db2.sql`
-      select display_name from orbit.people where id = ${row.target_person_id}::uuid`
-  ]);
-  const text6 = askMessage({
-    friendFirst: firstOf(friend),
-    targetName: target?.display_name ?? "someone you know",
-    note: row.note,
-    link: `${ctx.env.appUrl}/friends`
-  });
+  const text6 = row.note;
   const out = await linkedinSend(ctx.services(), {
     accountId: reach.accountId,
     attendeeId: reach.member,
@@ -37728,7 +37710,8 @@ async function respond(ctx, askId, b) {
     targetFirst,
     askerName: nameOf2(asker),
     askerFirst: firstOf(asker),
-    note: r.note,
+    askerSchool: asker.school ? schoolShort(asker.school) || asker.school : null,
+    askerYear: asker.grad_year,
     meFirst: firstOf(meRow)
   };
   const customBody = typeof b.body === "string" && b.body.trim() ? b.body.trim() : null;

@@ -40,6 +40,7 @@
  * Nothing here reads a friend's whole projection to answer a small question: the counts on the list are counted in
  * the database for every friend at once, a page is cut there, and one shared person is fetched by id.
  */
+import { schoolShort } from '@orbit/core/drafts/phrasing';
 import type {
   Friend,
   FriendAskNotSent,
@@ -65,7 +66,7 @@ import { toServerDraft } from '../../_shared/compose/drafts.ts';
 import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
-import { askMessage, forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
+import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
 import { GROUP_MAX, groupNetwork } from '../../_shared/friends/groupNetwork.ts';
 import { type AccountSync, importStage, networkState } from '../../_shared/friends/network.ts';
 import {
@@ -1323,17 +1324,8 @@ async function sendAsk(ctx: Ctx, row: AskRow): Promise<{ row: AskRow; notSent?: 
     );
     return { row: as ?? row };
   }
-  const [friend, [target]] = await Promise.all([
-    userLite(db, row.friend_user_id),
-    db.sql<{ display_name: string }>`
-      select display_name from orbit.people where id = ${row.target_person_id}::uuid`,
-  ]);
-  const text = askMessage({
-    friendFirst: firstOf(friend),
-    targetName: target?.display_name ?? 'someone you know',
-    note: row.note,
-    link: `${ctx.env.appUrl}/friends`,
-  });
+  // the student's own words, exactly as they wrote them: nothing is put before, around or after them
+  const text = row.note;
   const out = await linkedinSend(ctx.services(), {
     accountId: reach.accountId,
     attendeeId: reach.member,
@@ -1514,7 +1506,8 @@ async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Pro
     targetFirst,
     askerName: nameOf(asker),
     askerFirst: firstOf(asker),
-    note: r.note,
+    askerSchool: asker.school ? schoolShort(asker.school) || asker.school : null,
+    askerYear: asker.grad_year,
     meFirst: firstOf(meRow),
   };
   const customBody = typeof b.body === 'string' && b.body.trim() ? b.body.trim() : null;

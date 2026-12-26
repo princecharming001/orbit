@@ -91,7 +91,9 @@ export function BountiesTab({
       <div className="mb-2 flex items-center gap-3" data-testid="bounty-head">
         <div className="min-w-0 flex-1">
           <h3 className="text-[15px] font-semibold leading-tight">Intro bounties</h3>
-          <p className="mt-0.5 text-balance text-[13px] leading-snug text-ink-2">Say who you want to meet.</p>
+          <p className="mt-0.5 text-balance text-[13px] leading-snug text-ink-2">
+            Put a price on how much an intro matters.
+          </p>
         </div>
         {!composing && (
           <Button

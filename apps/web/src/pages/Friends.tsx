@@ -686,23 +686,29 @@ export function FriendsPage() {
   // an ask that waits in Orbit alone, sent to the friend on LinkedIn on this press
   const sendOnLinkedIn = async (a: FriendIntroAsk) => {
     const f = a.friendName.split(' ')[0] ?? a.friendName;
-    const r = await sendAskOnLinkedIn(user, a.id).catch((e: unknown) => ({
-      ok: false as const,
-      message: e instanceof Error ? e.message : 'Try again.',
-    }));
-    if (!r.ok) {
-      toast.push({ text: `Your ask to ${f} did not go on LinkedIn. ${r.message}`, tone: 'bad' });
-      return;
-    }
-    toast.push(
-      r.value.sent
-        ? { text: `Sent to ${f} on LinkedIn. It waits on ${f}.`, tone: 'good' }
-        : {
-            text: `Not marked as sent on LinkedIn: ${askNotSentWhy(r.notSent ?? 'linkedin_failed', f)}. It still waits for ${f} in Orbit.`,
-            tone: 'bad',
-            ttl: 9000,
-          },
-    );
+    // the row says sent on the press; when it did not go, the row takes it back and the toast says why
+    const said = toast.push({ text: `Sent to ${f} on LinkedIn. It waits on ${f}.`, tone: 'good' });
+    await instant({
+      key: `friend:ask:${a.id}`,
+      apply: async () => {
+        await db.friendAsks.update(a.id, { sent: { channel: 'linkedin', at: new Date().toISOString() } });
+        return async () => {
+          await db.friendAsks.update(a.id, { sent: a.sent });
+        };
+      },
+      run: () => sendAskOnLinkedIn(user, a.id),
+      refused: (r) =>
+        !r.ok ? r.message : r.value.sent ? undefined : `${askNotSentWhy(r.notSent ?? 'linkedin_failed', f)}.`,
+      failed: '',
+      onFail: (why) => {
+        toast.dismiss(said);
+        toast.push({
+          text: `Not marked as sent on LinkedIn: ${why} It still waits for ${f} in Orbit.`,
+          tone: 'bad',
+          ttl: 9000,
+        });
+      },
+    });
   };
   const respond = async (askRow: { id: string }, action: 'forward' | 'decline') => {
     if (action === 'decline') {

@@ -15,7 +15,7 @@ import {
   staysWords,
 } from '../engine/draftPicks';
 import { Avatar, Button, ChannelMark, cx, Modal, PickCircle, useToast, useWorking } from '../ui';
-import type { RowPick } from './useDraftPicks';
+import { type RowPick, setGoing } from './useDraftPicks';
 
 /** Picking drafts: the circle over a row's photo, the star on it, and the bar with what to do with the picked ones. */
 
@@ -147,12 +147,25 @@ export function DraftPickBar({
   const send = async (go: OutboundMessage[]) => {
     setPlan(undefined);
     onClear();
-    await working.run('send', go.length === 1 ? 'Sending…' : `Sending ${go.length}…`, async () => {
-      const out = await sendBatchNow(user, undefined, go);
-      const text = sentWords(out);
-      const bad = out.some((o) => !o.ok);
-      toast.push({ text, tone: bad ? 'bad' : 'good', sticky: true, ttl: bad ? 12_000 : 4000 });
-    });
+    // sent the moment it is pressed: the rows leave now, and one that cannot go comes back with the reason
+    const ids = go.map((m) => m.id);
+    setGoing(ids, true);
+    const said = toast.push({ text: `Sent ${go.length}.`, tone: 'good', sticky: true, ttl: 4000 });
+    const out = await sendBatchNow(user, undefined, go).catch((e: unknown) =>
+      go.map((m) => ({
+        draftId: m.id,
+        ok: false as const,
+        error: e instanceof Error ? e.message : 'Try again.',
+        channel: m.channel,
+      })),
+    );
+    const back = out.filter((o) => !o.ok).map((o) => o.draftId);
+    setGoing(back, false);
+    // the ones that went are read as sent by now; a moment longer, so none shows as a draft in between
+    setTimeout(() => setGoing(ids, false), 2000);
+    if (!back.length) return;
+    toast.dismiss(said);
+    toast.push({ text: sentWords(out), tone: 'bad', sticky: true, ttl: 12_000 });
   };
   return (
     <>
@@ -213,7 +226,7 @@ export function DraftPickBar({
             variant="primary"
             className="ml-1.5 pointer-coarse:h-11"
             disabled={none}
-            loading={working.isBusy('plan') || working.isBusy('send')}
+            loading={working.isBusy('plan')}
             onClick={() => void ask()}
             data-testid="drafts-pick-send"
           >

@@ -289,7 +289,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(page.getByTestId('friend-network-panel-title')).toHaveText(`${first}'s network`);
   });
 
-  test('A asks B for the intro: the ask goes to Ana with a blurb, never a note to Dan', async ({ page }) => {
+  test('A asks B for the intro: the ask goes to Ana as written, never a note to Dan', async ({ page }) => {
     const api = await signedInWithAna(page);
     await page.goto('friends');
     await page.getByTestId('friend-ask-intro').first().click();
@@ -297,8 +297,8 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(page.getByTestId('friend-ask-match')).toHaveCount(1);
     await page.getByTestId('friend-ask-match').click();
     await expect(page.getByTestId('friend-ask-picked')).toContainText('Dan Lee');
-    // Orbit has written the note; the student may write their own
-    await expect(page.getByTestId('friend-ask-note')).toHaveValue(/^Hi Dan, /);
+    // a short message to Ana is there; the student may write their own
+    await expect(page.getByTestId('friend-ask-note')).toHaveValue(/^Hey Ana, .*Dan Lee/);
     await page
       .getByTestId('friend-ask-note')
       .fill('Junior at Cornell on payments infra, would love 15 minutes.');
@@ -353,10 +353,10 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await page.getByTestId('friend-ask-intro').first().click();
     await page.getByTestId('friend-ask-target').fill('Dan Lee');
     await page.getByTestId('friend-ask-match').click();
-    await expect(page.getByTestId('friend-ask-note')).toHaveValue(/^Hi Dan, /);
+    await expect(page.getByTestId('friend-ask-note')).toHaveValue(/^Hey Ana, .*Dan Lee/);
     await expect(page.getByTestId('friend-ask-send')).toHaveText('Ask Ana on LinkedIn');
     await expect(page.getByTestId('friend-ask-foot')).toHaveText(
-      'Goes to Ana on LinkedIn and in Orbit. Ana can forward it to Dan.',
+      'Sent to Ana exactly as written, on LinkedIn and in Orbit.',
     );
     if (process.env.SHOTS) {
       await page.getByTestId('friend-ask-send').scrollIntoViewIfNeeded();

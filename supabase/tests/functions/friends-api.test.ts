@@ -612,10 +612,8 @@ describe('friends over orbit-api', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toMatchObject({ account_id: 'acc-maya-ask', attendees_ids: 'ACoAna' });
     const text = String((sent[0]!.body as { text: string }).text);
-    expect(text).toMatch(/^Hi Ana, could you introduce me to Dan Lee\?/);
-    expect(text).toContain(note);
-    expect(text).toContain('/friends');
-    expect(text).not.toMatch(/[!—–]/);
+    // the student's own words are the whole message: no opening, no quotes, no link
+    expect(text).toBe(note);
     // Dan's address is Ana's alone: it is not in what Maya sends
     expect(text).not.toContain('dan@stripe.com');
     // kept with Ana's history on Maya's side, so her answer has a thread
@@ -754,7 +752,9 @@ describe('friends over orbit-api', () => {
     expect(fwd.body.draft.subject).toBe('Intro: Maya and Dan');
     expect(fwd.body.draft.body).toContain('Hi Dan,');
     expect(fwd.body.draft.body).toContain("Cc'ing Maya so you two can take it from here");
-    expect(fwd.body.draft.body).toContain('Junior at Stanford on payments infra');
+    expect(fwd.body.draft.body).toMatch(/I'd like to introduce you to Maya\b.*, who asked me for an intro/);
+    // what Maya wrote was to Ana: Dan is never shown it
+    expect(fwd.body.draft.body).not.toContain('payments infra');
     expect(fwd.body.draft.body).not.toMatch(/[—–!]/);
     const [row] = await t.db.sql<{
       via: { cc: string; friendAskId: string };

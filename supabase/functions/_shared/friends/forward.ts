@@ -1,9 +1,10 @@
 /**
- * The forward (plan 29 §A4): when a friend says yes to an intro ask, Orbit writes the note the friend sends to their
- * own contact, with the asker's blurb quoted unchanged and the asker in cc, so a reply reaches the asker without the
- * contact's address ever crossing. The friend approves it like any draft; it never goes on its own and never on
- * LinkedIn. The shape follows plan 15 §2.12: the target by name, why the friend is passing it on, the blurb in
- * quotes, an out.
+ * The forward (plan 29 §A4): when a friend says yes to an intro ask, Orbit starts the note the friend sends to their
+ * own contact, in the friend's voice, with the asker in cc, so a reply reaches the asker without the contact's address
+ * ever crossing. The friend changes and approves it like any draft; it never goes on its own and never on LinkedIn.
+ *
+ * What the asker wrote is a message to the friend, and it reached them word for word: it is never quoted to the
+ * contact.
  */
 
 export interface ForwardInput {
@@ -12,8 +13,9 @@ export interface ForwardInput {
   /** the asker, as the friend knows them */
   askerName: string;
   askerFirst: string;
-  /** the forwardable blurb, the asker's own words */
-  note: string;
+  /** where the asker studies, as they put it on Orbit */
+  askerSchool?: string | null;
+  askerYear?: number | null;
   /** the friend's first name, the sign-off */
   meFirst: string;
 }
@@ -23,31 +25,12 @@ export function forwardSubject(i: Pick<ForwardInput, 'askerFirst' | 'targetFirst
 }
 
 export function forwardBody(i: ForwardInput): string {
-  const note = i.note.trim().replace(/^["“]+|["”]+$/g, '');
+  const year = i.askerYear ? `'${String(i.askerYear).slice(-2)}` : '';
+  const from = i.askerSchool?.trim() ? ` (${[i.askerSchool.trim(), year].filter(Boolean).join(' ')})` : '';
   return [
     `Hi ${i.targetFirst},`,
-    `${i.askerName} asked me to put you two in touch. In their words:`,
-    `"${note}"`,
-    `Cc'ing ${i.askerFirst} so you two can take it from here. No pressure either way, and no need to reply to me.`,
+    `I'd like to introduce you to ${i.askerName}${from}, who asked me for an intro and would love to talk with you.`,
+    `Cc'ing ${i.askerFirst} so you two can take it from here. No worries if now isn't a good time.`,
     i.meFirst,
-  ].join('\n\n');
-}
-
-/**
- * The ask as the friend gets it on LinkedIn, from the asker's own account: who they would like to meet, the note to
- * forward in quotes, an out, and where one press forwards it. The asker's press on Ask sends it; Orbit never does on
- * its own.
- */
-export function askMessage(i: {
-  friendFirst: string;
-  targetName: string;
-  note: string;
-  link: string;
-}): string {
-  const note = i.note.trim().replace(/^["“]+|["”]+$/g, '');
-  return [
-    `Hi ${i.friendFirst}, could you introduce me to ${i.targetName}? Here is a note you could forward:`,
-    `"${note}"`,
-    `No pressure either way. You can forward it in one press from Orbit: ${i.link}`,
   ].join('\n\n');
 }

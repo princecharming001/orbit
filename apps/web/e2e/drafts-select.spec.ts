@@ -105,6 +105,27 @@ test.describe('Drafts, wide', () => {
     await expect(bar(page)).toHaveCount(0);
   });
 
+  test('the keys stay with the list while each draft opens beside it: move twice, pick, let go', async ({
+    page,
+  }) => {
+    const option = (n: number) => rows(page).nth(n).getByTestId('drafts-row');
+    const body = page.getByTestId('drafts-reading').getByLabel('Message body');
+    const words: string[] = [];
+    for (const n of [1, 2]) {
+      await page.keyboard.press('j');
+      await expect(option(n)).toHaveAttribute('aria-selected', 'true');
+      // its message is on screen, and did not take the cursor: the next key is still the list's
+      await expect(body).toBeVisible();
+      await expect(body).not.toBeFocused();
+      words.push(await body.inputValue());
+    }
+    await page.keyboard.press('x');
+    await expect(count(page)).toHaveText('1 selected');
+    await page.keyboard.press('Escape');
+    await expect(bar(page)).toHaveCount(0);
+    expect(await body.inputValue()).toBe(words[1]);
+  });
+
   test('Select, then Select all, picks the list it heads; cards that are not messages cannot be picked', async ({
     page,
   }) => {

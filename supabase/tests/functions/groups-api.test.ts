@@ -466,7 +466,9 @@ describe('school groups over orbit-api', () => {
     expect(fwd.status).toBe(200);
     expect(fwd.body.ask.status).toBe('forwarded');
     expect(fwd.body.draft).toMatchObject({ kind: 'forward_intro', status: 'draft' });
-    expect(fwd.body.draft.body).toContain('Maya Rivera asked me to put you two in touch');
+    expect(fwd.body.draft.body).toMatch(
+      /I'd like to introduce you to Maya Rivera\b.*, who asked me for an intro/,
+    );
   });
 
   it('leaving ends it both ways at once, ends the asks still waiting through the group, and can be undone', async () => {

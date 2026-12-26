@@ -172,7 +172,7 @@ export function DraftsSplit({
         className="min-w-0 sticky top-4 mt-6"
         data-testid="drafts-reading"
       >
-        {selected?.s && <SuggestionCard key={selected.id} s={selected.s} defaultOpen />}
+        {selected?.s && <SuggestionCard key={selected.id} s={selected.s} defaultOpen beside />}
         {selected?.o && (
           <MessagePane key={selected.id} o={selected.o} person={byId.get(selected.o.personId)} />
         )}

@@ -902,10 +902,10 @@ export function createFakeOrbitApi(
         'gmail',
         typeof body.body === 'string' && body.body.trim()
           ? body.body
-          : `Hi ${ask.targetName.split(' ')[0]},\n\n${ask.askerName} asked me to put you two in touch. In their words:\n\n${ask.note}\n\nCc'ing ${ask.askerName.split(' ')[0]} so you two can take it from here. No pressure either way.\n\n${state.user.firstName ?? ''}`,
+          : `Hi ${ask.targetName.split(' ')[0]},\n\nI'd like to introduce you to ${ask.askerName}, who asked me for an intro and would love to talk with you.\n\nCc'ing ${ask.askerName.split(' ')[0]} so you two can take it from here. No worries if now isn't a good time.\n\n${state.user.firstName ?? ''}`,
         clock,
       );
-      d.subject = `Intro: ${ask.askerName.split(' ')[0]} <> ${ask.targetName.split(' ')[0]}`;
+      d.subject = `Intro: ${ask.askerName.split(' ')[0]} and ${ask.targetName.split(' ')[0]}`;
       state.drafts.set(id, d);
       ask.status = 'forwarded';
       ask.forwardedDraftId = id;
