@@ -6,7 +6,7 @@ import {
   ownWordsOf,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Linkedin, Minus, Plus, RefreshCw, Upload, Users, X } from 'lucide-react';
+import { Check, Linkedin, Lock, Minus, Plus, RefreshCw, Upload, Users, X } from 'lucide-react';
 import {
   type FormEvent,
   type InputHTMLAttributes,
@@ -65,7 +65,8 @@ import {
   isEmptyLinkedInImport,
 } from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
-import { membershipStatus, redeemMembershipCode } from '../engine/membership';
+import { type MembershipState, membershipStatus, redeemMembershipCode } from '../engine/membership';
+import { bestPlan, dollars, perMonth, planLength, savedPercent } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
 import { saveOwnWords } from '../engine/ownWords';
 import { pullNow } from '../engine/serverSync';
@@ -1221,7 +1222,13 @@ function StepPhone({ email, onNext }: { email?: string; onNext: () => void }) {
 function StepPay({ onNext }: { onNext: () => void }) {
   const location = useLocation();
   const back = new URLSearchParams(location.search).has('paid');
-  const [state, setState] = useState<{ member: boolean; payUrl?: string; error?: string }>();
+  const user = useSession().user!;
+  const [state, setState] = useState<MembershipState>();
+  const [picked, setPicked] = useState<string>();
+  const companies = useLiveQuery(
+    async () => (await db.targetCompanies.where('userId').equals(user.id).toArray()).map((t) => t.nameRaw),
+    [user.id],
+  );
   const [waiting, setWaiting] = useState(back);
   const [codeOpen, setCodeOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -1264,53 +1271,105 @@ function StepPay({ onNext }: { onNext: () => void }) {
         <Spinner /> {waiting ? 'Confirming your payment…' : 'One moment…'}
       </div>
     );
+  const plans = state.plans ?? [];
+  const plan = plans.find((p) => p.id === picked) ?? bestPlan(plans);
+  const payUrl = plan?.payUrl ?? state.payUrl;
+  const price = plan ? dollars(plan.cents) : '$30';
+  const first = user.fullName.trim().split(/\s+/)[0];
+  const gains = [
+    companies?.length
+      ? `Find who can introduce you at ${companies.slice(0, 2).join(' and ')}`
+      : 'Find who can introduce you',
+    'A draft for every coffee chat ask',
+    'Follow-ups and thank-yous on time',
+  ];
   return (
     <div data-testid="ob-pay">
-      <ObHeader
-        title="Become a member"
-        subtitle="One payment, no subscription. Orbit does the busywork from here."
-      />
-      <div className="rounded-[16px] border border-line bg-canvas p-5 shadow-[var(--shadow-card)]">
-        <div className="flex items-baseline justify-between gap-3">
-          <div className="text-[15px] font-semibold text-ink">Orbit membership</div>
-          <div className="text-[22px] font-semibold tracking-tight text-ink">
-            $30<span className="ml-1 text-[13px] font-normal text-ink-3">once</span>
-          </div>
-        </div>
-        <ul className="mt-4 space-y-2 text-[13.5px] text-ink-2">
-          {[
-            'Drafts for every coffee chat ask',
-            'Warm intros through people you know',
-            'Follow-ups and thank-yous on time',
-          ].map((t) => (
-            <li key={t} className="flex items-center gap-2">
-              <Check size={14} className="shrink-0 text-good" aria-hidden />
-              {t}
-            </li>
-          ))}
-        </ul>
-      </div>
+      <ObHeader title={first ? `Your orbit is almost ready, ${first}` : 'Your orbit is almost ready'} />
+      <ul className="mx-auto mb-6 w-fit max-w-full space-y-2.5 text-[14.5px] text-ink-2">
+        {gains.map((g) => (
+          <li key={g} className="flex items-start gap-2.5">
+            <Check size={16} strokeWidth={2.2} className="mt-[3px] shrink-0 text-ink" aria-hidden />
+            {g}
+          </li>
+        ))}
+      </ul>
+      {plans.length > 1 ? (
+        <fieldset className="mb-1 space-y-2" data-testid="ob-pay-plans">
+          <legend className="sr-only">How long to join for</legend>
+          {plans.map((p) => {
+            const saved = savedPercent(p, plans);
+            const on = p.id === plan?.id;
+            return (
+              <label
+                key={p.id}
+                className={cx(
+                  'flex cursor-pointer items-center gap-3 rounded-[16px] border bg-white px-4 py-3 transition-[border-color,box-shadow] has-focus-visible:ring-4 has-focus-visible:ring-ink/10',
+                  on
+                    ? 'border-ink shadow-[inset_0_0_0_1px_var(--color-ink)]'
+                    : 'border-line hover:border-[#d4d2ce]',
+                )}
+                data-testid={`ob-pay-plan-${p.id}`}
+              >
+                <input
+                  type="radio"
+                  name="ob-pay-plan"
+                  checked={on}
+                  onChange={() => setPicked(p.id)}
+                  className="h-4 w-4 shrink-0 accent-ink outline-none"
+                />
+                <span className="flex min-w-0 flex-1 items-center gap-2 text-[15px] font-medium text-ink">
+                  {planLength(p.months)}
+                  {saved > 0 ? (
+                    <span className="rounded-full bg-canvas-2 px-2 py-0.5 text-[12px] text-ink-2">
+                      Save {saved}%
+                    </span>
+                  ) : null}
+                </span>
+                <span className="text-right">
+                  <span className="block text-[15px] font-semibold text-ink">{dollars(p.cents)}</span>
+                  <span className="block text-[12.5px] text-ink-3">
+                    {dollars(Math.ceil(perMonth(p)))} a month
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </fieldset>
+      ) : (
+        <p className="mb-1 text-center" data-testid="ob-pay-price">
+          <span className="text-[34px] font-semibold leading-none tracking-[-0.035em] text-ink">{price}</span>{' '}
+          <span className="text-[15px] text-ink-2">once</span>
+          <span className="mt-1.5 block text-[13.5px] text-ink-3">
+            About five coffees. Never a subscription.
+          </span>
+        </p>
+      )}
       {state.error && (
-        <p className="mt-3 text-[13px] text-bad" role="alert">
+        <p className="mb-3 text-center text-[13px] text-bad" role="alert">
           {state.error}
         </p>
       )}
       {back && !state.member && (
-        <p className="mt-3 text-[13px] text-ink-3" data-testid="ob-pay-pending">
+        <p className="mb-3 text-center text-[13px] text-ink-3" data-testid="ob-pay-pending">
           Stripe has not confirmed yet. If you paid, give it a minute and refresh.
         </p>
       )}
       <ObPrimary
         type="button"
-        className="mt-6"
-        disabled={!state.payUrl}
+        className="mt-5"
+        disabled={!payUrl}
         onClick={() => {
-          if (state.payUrl) window.location.assign(state.payUrl);
+          if (payUrl) window.location.assign(payUrl);
         }}
         data-testid="ob-pay-go"
       >
-        Pay $30
+        Unlock Orbit for {price}
       </ObPrimary>
+      <p className="mt-3 flex items-center justify-center gap-1.5 text-[12.5px] text-ink-3">
+        <Lock size={12} aria-hidden />
+        {plans.length > 1 ? 'One payment through Stripe. It does not renew.' : 'Secure checkout with Stripe'}
+      </p>
       {codeOpen ? (
         <form
           className="mt-4 flex items-center gap-2"
@@ -1348,7 +1407,7 @@ function StepPay({ onNext }: { onNext: () => void }) {
         </ObQuiet>
       )}
       {codeError && (
-        <p className="mt-2 text-[13px] text-bad" role="alert" data-testid="ob-pay-code-error">
+        <p className="mt-2 text-center text-[13px] text-bad" role="alert" data-testid="ob-pay-code-error">
           {codeError}
         </p>
       )}

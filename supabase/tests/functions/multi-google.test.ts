@@ -274,7 +274,11 @@ describe('the callback for an added account', () => {
       expect.arrayContaining(['me2@example.com', 'school2@example.com']),
     );
 
-    const queued = (await jobs()).map((r) => r.message).filter((m) => m.userId === userId);
+    // the two wait in different queues, so queued in the same instant they come back in either order
+    const queued = (await jobs())
+      .map((r) => r.message)
+      .filter((m) => m.userId === userId)
+      .sort((x, y) => y.kind.localeCompare(x.kind));
     expect(queued.map((m) => [m.kind, m.payload.accountId, m.dedupeKey])).toEqual([
       ['sync.gmail.backfill', added!.id, `gmail-backfill:${userId}:${added!.id}:recent`],
       ['sync.calendar', added!.id, `calendar-connect:${userId}:${added!.id}`],

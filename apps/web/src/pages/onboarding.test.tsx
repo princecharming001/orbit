@@ -8,6 +8,7 @@ import { createLocalUser } from '../engine/account';
 import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import type { LiveConnectResult } from '../engine/linkedinLive';
 import { saveOwnWords } from '../engine/ownWords';
+import { addTargetCompanies } from '../engine/targets';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -1210,5 +1211,63 @@ describe('the last screen of setup (F-22)', () => {
       '\u201cA summer internship at a bank or a startup\u201d',
     );
     short.done();
+  });
+});
+
+describe('the membership step', () => {
+  beforeEach(async () => {
+    await db.delete();
+    await db.open();
+  });
+  afterEach(async () => {
+    await leaveFakeApi();
+  });
+  const open = async (state: Record<string, unknown>) => {
+    const { api, user } = await signInToFakeApi();
+    Object.assign(api.state, { member: false, ...state });
+    await db.users.update(user.id, { onboardingStep: STEP.pay });
+    await addTargetCompanies(user.id, 'Stripe');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={['/onboarding/pay']}>
+          <SessionProvider>
+            <Routes>
+              <Route path="/onboarding/:step" element={<Onboarding />} />
+            </Routes>
+          </SessionProvider>
+        </MemoryRouter>,
+      );
+    });
+    await settle();
+    const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+    return { host, q, done: () => act(() => root.unmount()) };
+  };
+
+  it('says what they get, with the company they named, the whole price and that it is paid once', async () => {
+    const { q, done } = await open({});
+    const page = q('ob-pay')!;
+    expect(page.textContent).toContain('Find who can introduce you at Stripe');
+    expect(q('ob-pay-price')?.textContent).toContain('$30 once');
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    expect(q('ob-pay-plans')).toBeNull();
+    expect(page.textContent).not.toMatch(/[\u2014!]/);
+    done();
+  });
+
+  it('offers the plans the server names, the cheaper a month picked, and the button follows the pick', async () => {
+    const { q, done } = await open({
+      plans: [
+        { id: 'half', months: 6, cents: 3000, payUrl: 'https://buy.stripe.com/a' },
+        { id: 'year', months: 12, cents: 5000, payUrl: 'https://buy.stripe.com/b' },
+      ],
+    });
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $50');
+    expect(q('ob-pay-plan-year')?.textContent).toContain('Save 16%');
+    await act(async () => q('ob-pay-plan-half')!.querySelector('input')!.click());
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    done();
   });
 });
