@@ -61786,10 +61786,9 @@ function makeApiHandler(deps2) {
         const at2 = now().getTime();
         const fresh2 = (m, k) => at2 - (m.get(k) ?? -Infinity) < rememberMs;
         const knownSession = fresh2(goodSessions, claims.sessionId);
-        const counted3 = limit([
-          ...ipLimit,
-          ...userBuckets("api", who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay })
-        ]);
+        const counted3 = limit(
+          userBuckets("api", who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay })
+        );
         const refused = refusals.get(who);
         if (knownSession && !(refused && refused > at2)) {
           const later = counted3.catch(() => void refusals.set(who, at2 + 6e4));

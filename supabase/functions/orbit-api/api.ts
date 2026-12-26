@@ -495,10 +495,10 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         const at = now().getTime();
         const fresh = (m: Map<string, number>, k: string) => at - (m.get(k) ?? -Infinity) < rememberMs;
         const knownSession = fresh(goodSessions, claims.sessionId);
-        const counted = limit([
-          ...ipLimit,
-          ...userBuckets('api', who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay }),
-        ]);
+        // counted by the student alone, never by their network: a whole campus can share one address
+        const counted = limit(
+          userBuckets('api', who, now(), { perMinute: limits.userPerMinute, perDay: limits.userPerDay }),
+        );
         const refused = refusals.get(who);
         if (knownSession && !(refused && refused > at)) {
           // over the limit: the next requests of this minute wait for their count, and are refused by it

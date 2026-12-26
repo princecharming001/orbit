@@ -715,9 +715,11 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
           'x-should-retry': 'false',
         });
     }
+    // a signed-in student is counted as themselves, never by their network: a whole campus can share one address
+    const counted = signedIn ? (await sha256(`${deps.salt ?? 'orbit'}:${who}`)).slice(0, 32) : visitor;
     // the request counters are read beside the totals, and still decide first
     const verdict = await Promise.resolve()
-      .then(() => deps.take(buckets(visitor, now(), limits, call, !signedIn)))
+      .then(() => deps.take(buckets(counted, now(), limits, call, !signedIn)))
       .catch(() => undefined);
     if (!verdict)
       return apiError(503, 'api_error', 'Orbit’s shared Claude access is unavailable right now.', h);

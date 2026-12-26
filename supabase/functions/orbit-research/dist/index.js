@@ -6308,7 +6308,11 @@ function makeHandler(deps) {
         { ...h, "x-orbit-connector": "unconfigured" }
       );
     const t = now();
-    const visitor = (await sha256(`${salt}:${clientIp(req)}`)).slice(0, 32);
+    const member = deps.members && path !== "/remove" ? await requestMember(req, deps.members, t) : void 0;
+    const visitor = (await sha256(`${salt}:${member?.ok ? `user:${member.userId}` : clientIp(req)}`)).slice(
+      0,
+      32
+    );
     try {
       const v = await deps.take([
         minuteBucket(`ip:${visitor}`, t, deps.visitorPerMinute ?? 20),
@@ -6339,8 +6343,8 @@ function makeHandler(deps) {
       );
     }
     if (path === "/remove") return removeRoute(deps, body, h);
-    if (deps.members) {
-      const v = await requestMember(req, deps.members, t);
+    if (member) {
+      const v = member;
       if (!v.ok)
         return json(
           v.status,

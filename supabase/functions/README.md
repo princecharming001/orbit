@@ -72,7 +72,7 @@ supabase functions deploy orbit-webhooks --no-verify-jwt
 | `UNIPILE_API_KEY`, `UNIPILE_BASE_URL` | orbit-api, orbit-worker | for LinkedIn (H5) | Hosted auth (`/linkedin/connect/start`), `/linkedin/sync`, the `sync.linkedin` job and account deletion. Without them LinkedIn routes answer unconfigured and LinkedIn jobs end `skipped` |
 | `GMAIL_PUBSUB_TOPIC` | orbit-worker | no (H3) | `projects/<gcp project>/topics/orbit-gmail`; without it no Gmail watch is registered and the 10-minute poll keeps mail current |
 | `ORBIT_ANTHROPIC_API_KEY` | orbit-worker | no | Haiku for replies the heuristic classifier is unsure of (§8.6); without it the heuristic answer is kept |
-| `ORBIT_API_IP_PER_MINUTE`, `ORBIT_API_USER_PER_MINUTE`, `ORBIT_API_USER_PER_DAY` | orbit-api | no | Defaults 120, 240, 20000 (counters in `public.orbit_proxy_take`) |
+| `ORBIT_API_IP_PER_MINUTE`, `ORBIT_API_USER_PER_MINUTE`, `ORBIT_API_USER_PER_DAY` | orbit-api | no | Defaults 120, 240, 20000. The per-address one counts only calls without a valid session (sign-in, a refresh, a bad token): a whole campus can share one address, so a signed-in student is counted alone (counters in `public.orbit_proxy_take`) |
 | `ORBIT_CRON_SECRET` | orbit-worker | yes | Same value as the Vault secret `orbit_cron_secret` |
 | `ORBIT_WORKER_BUDGET_MS` | orbit-worker | no | Default 110000 (free plan); 300000 on a paid plan |
 | `ORBIT_PUBSUB_TOKEN` | orbit-webhooks | for `/gmail` (H3) | Also in the Pub/Sub push URL `…/orbit-webhooks/gmail?token=` |
