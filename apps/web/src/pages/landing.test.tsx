@@ -66,7 +66,7 @@ describe('Landing header for a returning user (L26)', () => {
 
   it('shows the first-visit buttons when there is no profile', async () => {
     const seen = await headerStates();
-    expect(seen.at(-1)).toBe('Try the demo,Get started');
+    expect(seen.at(-1)).toBe('Log in,Sign up');
   });
 });
 

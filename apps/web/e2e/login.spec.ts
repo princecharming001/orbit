@@ -60,6 +60,22 @@ test.describe('Log out and log in', () => {
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
   });
 
+  test('the landing bar says Log in and Sign up, in the demo too, and Log in there leaves the demo as it is', async ({
+    page,
+  }) => {
+    const bar = page.getByTestId('landing-actions').getByRole('button');
+    await page.goto('welcome');
+    await expect(bar).toHaveText(['Log in', 'Sign up']);
+    await loadDemo(page);
+    await page.goto('welcome');
+    await expect(bar).toHaveText(['Log in', 'Sign up']);
+    await bar.first().click();
+    await expect(page.getByTestId('login-none')).toBeVisible();
+    await page.getByTestId('login-start').click();
+    await page.getByRole('button', { name: 'Back to the demo' }).click();
+    await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
+  });
+
   test('with nothing saved in this browser, Log in says so instead of making a second profile', async ({
     page,
   }) => {

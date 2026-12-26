@@ -52,6 +52,7 @@ test.describe('Landing page', () => {
     await expect.poll(inFront).toBe(true);
     await person.hover();
     await expect.poll(inFront).toBe(true);
+    await expect(person).toContainText('Stripe · 77.1K connections');
     await expect(card).toHaveText('Follow');
     await expect(card).toHaveAccessibleName('Follow Maya Chen');
     const covers = await person.locator('img[src*="covers/"]').evaluateAll((all) =>
@@ -179,20 +180,20 @@ test.describe('Landing page', () => {
     }
   });
 
-  test('at 320 px the page does not scroll sideways and Get started is whole', async ({ page }) => {
+  test('at 320 px the page does not scroll sideways and Sign up is whole', async ({ page }) => {
     await prep(page);
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto('');
     const actions = page.getByTestId('landing-actions');
-    await expect(actions.getByRole('button', { name: /get started/i })).toBeVisible();
-    const box = await actions.getByRole('button', { name: /get started/i }).boundingBox();
+    await expect(actions.getByRole('button', { name: 'Sign up' })).toBeVisible();
+    const box = await actions.getByRole('button', { name: 'Sign up' }).boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(320);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     // the hero still offers the demo
     await expect(page.getByRole('button', { name: /try the demo/i }).first()).toBeVisible();
   });
 
-  test('a phone has Log in in the bar itself, whole beside Get started and the menu', async ({ page }) => {
+  test('a phone has Log in in the bar itself, whole beside Sign up and the menu', async ({ page }) => {
     await withFakeApi(page);
     for (const width of [320, 390]) {
       await page.setViewportSize({ width, height: 700 });
@@ -201,10 +202,7 @@ test.describe('Landing page', () => {
       await expect(login).toBeVisible();
       const [a, b, c] = [
         await login.boundingBox(),
-        await page
-          .getByTestId('landing-actions')
-          .getByRole('button', { name: /get started/i })
-          .boundingBox(),
+        await page.getByTestId('landing-actions').getByRole('button', { name: 'Sign up' }).boundingBox(),
         await page.getByTestId('landing-menu').boundingBox(),
       ];
       expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 1);

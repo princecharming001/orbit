@@ -24,8 +24,8 @@ export function LogInPage() {
   const [opening, setOpening] = useState<string>();
   const account = isAccountMode();
   const none = !account && !loading && profiles?.length === 0;
-  // already in: Log in has nothing to do
-  if (!loading && userId) return <Navigate to="/" replace />;
+  // already in: Log in has nothing to do. The demo is nobody's own, so it does not count as being in
+  if (!loading && userId && userId !== DEMO_USER_ID) return <Navigate to="/" replace />;
   const open = async (u: User) => {
     setOpening(u.id);
     await setUserId(u.id);
@@ -95,7 +95,7 @@ export function LogInPage() {
               className="mt-8"
               title="No profile is saved in this browser"
               body="Orbit keeps your network in the browser you set it up in. Open Orbit there, or start fresh here."
-              action={{ label: 'Start fresh', to: '/', look: 'primary', testId: 'login-start' }}
+              action={{ label: 'Start fresh', to: '/welcome', look: 'primary', testId: 'login-start' }}
               testId="login-none"
             />
           )
@@ -104,7 +104,7 @@ export function LogInPage() {
         {!none && (
           <p className="mt-8 text-[13.5px] text-ink-3">
             New to Orbit?{' '}
-            <Link to="/" className="text-ink underline underline-offset-4">
+            <Link to="/welcome" className="text-ink underline underline-offset-4">
               Get started or try the demo
             </Link>
           </p>

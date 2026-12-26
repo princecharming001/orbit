@@ -28,7 +28,7 @@ export function Superconnectors({ onFollow }: { onFollow: () => void }) {
           return (
             <li
               key={s.name}
-              className="group isolate w-[208px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white sm:w-[224px]"
+              className="group isolate w-[224px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white"
               data-testid="lp-superconnector"
             >
               <div
@@ -59,7 +59,7 @@ export function Superconnectors({ onFollow }: { onFollow: () => void }) {
                   {s.name}
                 </p>
                 <p className="mt-1 w-full truncate text-[14px] leading-[20px] tracking-[-0.02em] text-ink-3">
-                  {s.at} · knows {s.knows} here
+                  {s.at} · {s.connections}K connections
                 </p>
                 <button
                   type="button"

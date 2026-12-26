@@ -9,7 +9,7 @@ const COLORS = [
   ['#e0a417', '#f3c84b'],
   ['#2c6bb8', '#6ea3dd'],
 ];
-const EACH = 9;
+const EACH = 7;
 
 /** the same numbers every time, so the drawing never changes between visits */
 const some = (n: number) => {
@@ -21,14 +21,14 @@ const some = (n: number) => {
 const STRINGS = COLORS.flatMap((pair, ring) =>
   Array.from({ length: EACH }, (_, i) => {
     const n = ring * EACH + i;
-    const r = 242 + ring * 46 + (some(n) - 0.5) * 20;
+    const r = 226 + ring * 15 + (some(n) - 0.5) * 9;
     return {
       n,
       color: pair[i % 2],
       rx: r,
-      ry: r * (0.975 + some(n + 100) * 0.05),
-      x: 450 + (some(n + 200) - 0.5) * 12,
-      y: 450 + (some(n + 300) - 0.5) * 12,
+      ry: r * (0.985 + some(n + 100) * 0.03),
+      x: 300 + (some(n + 200) - 0.5) * 6,
+      y: 300 + (some(n + 300) - 0.5) * 6,
       turn: some(n + 400) * 360,
       part: 45 + some(n + 500) * 50,
       wide: 0.7 + some(n + 600) * 0.7,
@@ -36,7 +36,7 @@ const STRINGS = COLORS.flatMap((pair, ring) =>
   }),
 );
 
-/** The hero's circles again, faint, still thin, and turning very slowly behind a heading. Decoration only. */
+/** The hero's circles again, small and faint, turning very slowly as one narrow ring round a heading. Decoration only. */
 export function FaintStrings({ className }: { className?: string }) {
   const [ref, on] = usePlaying<HTMLDivElement>();
   return (
@@ -47,7 +47,7 @@ export function FaintStrings({ className }: { className?: string }) {
       data-testid="lp-faint-strings"
     >
       <svg
-        viewBox="0 0 900 900"
+        viewBox="0 0 600 600"
         fill="none"
         className="lp-faint-turn h-full w-full"
         style={{ animationPlayState: on ? 'running' : 'paused' }}
@@ -60,7 +60,7 @@ export function FaintStrings({ className }: { className?: string }) {
             cy={s.y}
             rx={s.rx}
             ry={s.ry}
-            transform={`rotate(${s.turn} 450 450)`}
+            transform={`rotate(${s.turn} 300 300)`}
             stroke={s.color}
             strokeWidth={s.wide}
             strokeLinecap="round"

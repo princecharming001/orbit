@@ -5,7 +5,7 @@ import { FadeImg } from './FadeImg';
 import { PLACES_TO_MEET, placeAt } from './placesToMeet';
 
 /** Where each of the three portraits hangs beside the list. */
-const HANGS = ['top-[24%] left-0 w-[42%]', 'top-0 right-0 w-[38%]', 'top-[52%] right-0 w-[38%]'];
+const HANGS = ['top-[24%] left-0 w-[46%]', 'top-0 right-0 w-[44%]', 'top-[52%] right-0 w-[44%]'];
 
 /**
  * Companies as one big quiet list. The list stays put while the page scrolls past it, and the scroll goes through the
@@ -39,10 +39,10 @@ export function PlacesToMeet({ onPick }: { onPick: (name: string) => void }) {
   return (
     <section
       ref={ref}
-      className="h-[calc(100svh+7*18svh)] lg:h-[calc(100svh+7*26svh)]"
+      className="h-[calc(100svh+7*40svh)] lg:h-[calc(100svh+7*55svh)]"
       data-testid="lp-places"
     >
-      <div className="sticky top-0 flex h-svh flex-col justify-center px-4 pt-[68px] lg:px-8 lg:pt-[120px]">
+      <div className="sticky top-0 mx-auto flex h-svh max-w-[1120px] lg:max-w-[min(1120px,128svh)] flex-col justify-center px-4 pt-[68px] lg:px-8 lg:pt-[120px]">
         <h2 className="text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px]">
           Find people at
         </h2>
@@ -85,7 +85,7 @@ export function PlacesToMeet({ onPick }: { onPick: (name: string) => void }) {
             ))}
           </ul>
           <div
-            className="relative hidden w-[34%] max-w-[min(480px,49svh)] shrink-0 lg:block"
+            className="relative hidden w-[36%] max-w-[min(400px,44svh)] shrink-0 lg:block"
             data-testid="lp-places-people"
           >
             {PLACES_TO_MEET.map((p, i) =>

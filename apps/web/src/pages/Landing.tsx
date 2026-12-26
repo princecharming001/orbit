@@ -174,17 +174,17 @@ export function Landing() {
     nav(onboardingPath(2), { replace: true });
   };
   const startLabel = isDemo
-    ? 'Set up Orbit for me'
+    ? 'Get started'
     : onboarded
       ? 'Open Orbit'
       : midSetup
         ? 'Continue setup'
         : 'Get started';
-  // Log in is offered to a visitor of a build with accounts, and to someone with a profile saved in this browser
+  // Log in is offered to everyone who is not in an account or a profile of their own (the demo is neither)
   const logInAction =
     account.mode && !account.signedIn
       ? () => startGoogleSignIn()
-      : !account.mode && (!userId || isDemo) && saved?.length
+      : !account.mode && (!userId || isDemo)
         ? () => nav('/login')
         : undefined;
   const logIn = logInAction ? (
@@ -288,26 +288,13 @@ export function Landing() {
           </a>
           {/* a phone's bar keeps logging in and the next step: the rest is in the hero and the menu */}
           <div className="ml-auto flex items-center lg:gap-1" data-testid="landing-actions">
-            {resolving ? null : isDemo && onboarded ? (
-              <>
-                {wide && <QuietButton onClick={() => nav('/')}>Back to the demo</QuietButton>}
-                {wide && logIn}
-                <PillButton onClick={() => void start()} disabled={!!busy}>
-                  Set up Orbit for me
-                </PillButton>
-              </>
-            ) : onboarded ? (
+            {resolving ? null : onboarded && !isDemo ? (
               <PillButton onClick={() => nav('/')}>Open Orbit</PillButton>
             ) : (
               <>
                 {logIn}
-                {wide && !midSetup && (
-                  <QuietButton onClick={() => void demo()} disabled={!!busy}>
-                    Try the demo
-                  </QuietButton>
-                )}
                 <PillButton onClick={() => void start()} onWarm={warm} disabled={!!busy}>
-                  {startLabel}
+                  {midSetup ? startLabel : 'Sign up'}
                 </PillButton>
               </>
             )}
@@ -346,7 +333,6 @@ export function Landing() {
                 {name}
               </a>
             ))}
-            {!resolving && onboarded && isDemo && logIn}
           </nav>
         )}
       </header>
@@ -363,8 +349,7 @@ export function Landing() {
                 <PillButton big onClick={() => void start()} onWarm={warm} disabled={!!busy}>
                   {startLabel}
                 </PillButton>
-                {/* a wide screen has this one in the bar above */}
-                {wide ? null : isDemo && onboarded ? (
+                {isDemo && onboarded ? (
                   <QuietButton onClick={() => nav('/')}>Back to the demo</QuietButton>
                 ) : onboarded ? null : (
                   <QuietButton onClick={() => void demo()} disabled={!!busy}>
@@ -389,25 +374,22 @@ export function Landing() {
       <TrustedBy />
       <Superconnectors onFollow={() => void start()} />
 
-      <div className="overflow-clip">
-        <section
-          id="faq"
-          className="mx-auto grid max-w-[1440px] scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] md:items-center lg:px-8 lg:py-32"
-        >
-          <Reveal className="relative isolate py-12 md:py-0">
-            {/* round the heading, and gone before the questions begin */}
-            <div className="absolute -top-24 -right-4 -bottom-10 -left-[50vw] -z-10 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_60%,transparent)] md:top-1/2 md:bottom-auto md:h-[900px] md:-translate-y-1/2 md:[mask-image:linear-gradient(to_right,#000_calc(100%-200px),transparent)]">
-              <FaintStrings className="absolute top-[calc(50%+28px)] left-[calc(50vw+(100%-50vw-16px)/2)] h-[min(900px,170vw)] w-[min(900px,170vw)] -translate-x-1/2 -translate-y-1/2 opacity-30 md:top-1/2" />
-            </div>
-            <h2 className="mx-auto max-w-[420px] text-center text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[40px] lg:text-[48px]">
-              What students ask before starting.
-            </h2>
-          </Reveal>
-          <Reveal delay={80}>
-            <Faq items={faqItems(google)} />
-          </Reveal>
-        </section>
-      </div>
+      <section
+        id="faq"
+        className="mx-auto grid max-w-[1240px] scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] lg:gap-14 md:items-center lg:px-8 lg:py-32"
+      >
+        <Reveal className="relative mx-auto grid aspect-square w-full max-w-[540px] place-items-center">
+          <FaintStrings className="absolute inset-0 opacity-40" />
+          <h2 className="text-center whitespace-nowrap text-[30px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[44px] md:text-[28px] lg:text-[36px] xl:text-[44px]">
+            What students
+            <br /> ask before
+            <br /> starting.
+          </h2>
+        </Reveal>
+        <Reveal delay={80}>
+          <Faq items={faqItems(google)} />
+        </Reveal>
+      </section>
 
       <footer className="bg-canvas-2 px-4 py-16 lg:px-[72px] lg:py-20">
         <div className="flex flex-wrap items-end justify-between gap-x-20 gap-y-12">

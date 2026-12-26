@@ -945,7 +945,7 @@ test.describe('Manual onboarding', () => {
     await expect(page).toHaveURL(/\/onboarding\/2$/);
     // while the stored profile is read, the header never offers the first-visit buttons, not even for one frame
     for (const state of await landingHeaderStates(page))
-      expect(state).not.toMatch(/try the demo|get started/i);
+      expect(state).not.toMatch(/try the demo|get started|sign up|log in/i);
     await page.goto('welcome');
     // the question is the app's own dialog, never a browser's
     const native: string[] = [];
