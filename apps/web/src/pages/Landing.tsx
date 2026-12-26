@@ -1,7 +1,7 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2 } from 'lucide-react';
-import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
@@ -11,7 +11,6 @@ import { FeatureReel } from '../components/landing/FeatureReel';
 import { Hero } from '../components/landing/Hero';
 import { prefersReducedMotion } from '../components/landing/motion';
 import { PlacesToMeet } from '../components/landing/PlacesToMeet';
-import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { Superconnectors } from '../components/landing/Superconnectors';
 import { TrustedBy } from '../components/landing/TrustedBy';
 import { db } from '../db/schema';
@@ -23,15 +22,11 @@ import { startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId } from '../integrations/prefs';
 import { useSession } from '../state/session';
 import { useAccount } from '../state/useAccount';
-import { isOffline, whenOnline } from '../state/useOnline';
+import { isOffline } from '../state/useOnline';
 import { Avatar, Button, Chip, cx, Modal, Spinner, useToast } from '../ui';
 import { connectText, faqItems, type PromiseKey, privacyLine, promises } from './landingCopy';
 import { loadApp } from './lazyPages';
 import { onboardingPath } from './onboardingPath';
-
-// the interactive map draws on a canvas with the app's map engine: loaded after the page itself (and, with no
-// connection, once there is one)
-const NetworkDemo = lazy(whenOnline(() => import('../components/landing/NetworkDemo')));
 
 // Nothing the demo, setup or the app itself need is downloaded with this page (a visitor who only reads it never pays
 // for the engine): each is fetched by `import()` the first time it is wanted, and on a good connection a little
@@ -50,8 +45,8 @@ function warm(): void {
 const FOOTER_FACES = ['Maya', 'Omar', 'Sofia', 'Theo'];
 
 const HEADER_LINKS: [href: string, name: string][] = [
+  ['#features-reel', 'Features'],
   ['#how', 'How it works'],
-  ['#map', 'The map'],
   ['#faq', 'FAQ'],
 ];
 
@@ -77,7 +72,7 @@ export function Landing() {
   const [busy, setBusy] = useState<string | undefined>();
   const wide = useWide();
   const [menu, setMenu] = useState(false);
-  // what the hero's search box asked for, handed to the map (the count makes the same words twice a new search)
+  // what a card further down asked for, put in the hero's search box (the count makes the same words twice a new search)
   const [ask, setAsk] = useState<{ text: string; n: number } | undefined>();
   const toast = useToast();
   // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
@@ -198,12 +193,10 @@ export function Landing() {
       Log in
     </QuietButton>
   ) : null;
-  // a search from the hero, or a card's button, is answered by the sample map further down
+  // a company or a card further down is a search: it goes in the box at the top, which answers there
   const search = (text: string) => {
     setAsk((a) => ({ text, n: (a?.n ?? 0) + 1 }));
-    document
-      .getElementById('try-map')
-      ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    document.getElementById('top')?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   };
   return (
     <div className="min-h-full bg-white text-ink selection:bg-ink selection:text-white [&_*]:selection:bg-ink [&_*]:selection:text-white">
@@ -361,7 +354,7 @@ export function Landing() {
 
       <div id="top" className="-mt-[68px] bg-canvas-2 pt-[68px] lg:-mt-[92px] lg:pt-[92px]">
         <Hero
-          onSearch={search}
+          ask={ask}
           onJoin={() => void start()}
           cta={
             resolving ? (
@@ -399,73 +392,6 @@ export function Landing() {
 
       <div className="mx-auto max-w-[1440px]">
         <HowItWorks google={google} />
-
-        <div id="features" className="scroll-mt-16">
-          <Feature
-            id="map"
-            title="See who can get you in, before you write a word."
-            points={[
-              'Everyone you know, ranked by how well they fit your goals and how easy they are to reach.',
-              'The warmest route to anyone, through people you already know, with a score for every hop.',
-              'Try it below on a sample network: type a company or a person.',
-            ]}
-          >
-            <div id="try-map" className="scroll-mt-20 lg:scroll-mt-24">
-              <Suspense
-                fallback={
-                  <div className="h-[600px] rounded-[20px] border border-line bg-canvas motion-safe:animate-pulse" />
-                }
-              >
-                <NetworkDemo ask={ask} />
-              </Suspense>
-            </div>
-          </Feature>
-
-          <Feature
-            title="Every message drafted in your voice. Sent only when you say."
-            points={[
-              'Each draft starts from what you know about them: a post, a shared school, what they said last time.',
-              'Thank-yous, follow-ups and times to meet are waiting for you each morning, most urgent first.',
-              'You read it, change what you like and send it yourself.',
-            ]}
-          >
-            <Stage testId="lp-stage-drafts">
-              <div className="p-3 sm:p-8 lg:p-12">
-                <DraftsPreview />
-              </div>
-            </Stage>
-          </Feature>
-
-          <Feature
-            title="Every chat on one board, each with its next step."
-            points={[
-              'Replies move a chat along by themselves: replied, scheduling, scheduled.',
-              'A chat that goes quiet is flagged, with one short follow-up ready.',
-              'After a call, the thank-you is drafted and the next nudge is on the calendar.',
-            ]}
-          >
-            <Stage testId="lp-stage-board">
-              <div className="p-3 sm:p-8 lg:p-10">
-                <BoardPreview />
-              </div>
-            </Stage>
-          </Feature>
-
-          <Feature
-            title="Walk into every call ready."
-            points={[
-              'A short deck for the minute before a call: who they are, what you share, where you left off.',
-              'Your 30-second intro, openers and three questions worth asking.',
-              'Deep research on a person when you want more, with every claim linked to its source.',
-            ]}
-          >
-            <Stage testId="lp-stage-prep" interactive>
-              <div className="p-4 sm:p-10 lg:p-14">
-                <PrepShowcase />
-              </div>
-            </Stage>
-          </Feature>
-        </div>
 
         <section id="privacy" className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
           <Reveal>
@@ -565,14 +491,11 @@ export function Landing() {
           <div className="flex gap-16 text-[20px] leading-[23px] font-medium tracking-[-0.02em]">
             <nav className="flex flex-col items-start gap-6" aria-label="Product">
               <h3 className="mb-5 tracking-[-0.04em] text-ink-3">Product</h3>
+              <a className="hover:opacity-60" href="#features-reel">
+                Features
+              </a>
               <a className="hover:opacity-60" href="#how">
                 How it works
-              </a>
-              <a className="hover:opacity-60" href="#map">
-                The map
-              </a>
-              <a className="hover:opacity-60" href="#features">
-                Features
               </a>
               <a className="hover:opacity-60" href="#faq">
                 FAQ
@@ -781,41 +704,6 @@ function Faq({ items }: { items: [string, string][] }) {
         );
       })}
     </div>
-  );
-}
-
-/** One feature: its number and title on the left, what it does on the right, and the product itself below. */
-function Feature({
-  id,
-  title,
-  points,
-  children,
-}: {
-  id?: string;
-  title: string;
-  points: string[];
-  children: ReactNode;
-}) {
-  return (
-    <section id={id} className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
-      <Reveal>
-        <div className="grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] gap-6 lg:gap-16 items-start">
-          <div>
-            <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[640px]">
-              {title}
-            </h2>
-          </div>
-          <ul className="max-w-[520px] space-y-3 lg:pt-2">
-            {points.map((p) => (
-              <Point key={p}>{p}</Point>
-            ))}
-          </ul>
-        </div>
-      </Reveal>
-      <Reveal delay={100} className="mt-8 md:mt-10">
-        {children}
-      </Reveal>
-    </section>
   );
 }
 

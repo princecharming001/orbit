@@ -17,7 +17,6 @@ import { Landing } from './Landing';
 vi.mock('../engine/demo', () => {
   throw new Error('the file could not be downloaded');
 });
-vi.mock('../components/landing/NetworkDemo', () => ({ default: () => null }));
 // what the error looks like (a missing file after a deploy, or anything else) is the error boundary's own test
 // (ErrorBoundary.test.tsx): here it is whatever the test says
 const reload = vi.hoisted(() => ({ reloadOnce: vi.fn(() => false), stale: true }));

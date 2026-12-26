@@ -26,9 +26,3 @@ export function peekSample(text: string): PeekResponse {
     })),
   };
 }
-
-/** The one person in the made-up network who fits a question best: who the map goes to for "designers at figma". */
-export function sampleBest(text: string): string | undefined {
-  const { exact, hits } = peekIn(LIST, readPeek(text));
-  return exact ? hits[0]?.p.displayName : undefined;
-}

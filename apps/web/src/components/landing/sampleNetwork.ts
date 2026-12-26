@@ -3,9 +3,8 @@ import { MEDIUM_TIE, orbitGroupKey } from '@orbit/core';
 import { withDemoFaces } from '../../engine/demoFaces';
 
 /**
- * The made-up network the landing page's map searches: a student's ~60 connections across eleven companies, who
- * among them knows whom, and why. Nothing here touches the student's own data; it only feeds the map and the routes
- * the visitor can try before signing up.
+ * The made-up network the landing page's search box answers from until there is a real one: a student's ~60
+ * connections across eleven companies, who among them knows whom, and why. Nothing here touches anyone's own data.
  */
 
 const COMPANIES = [
@@ -187,7 +186,7 @@ for (const [a, b, weight, why] of BRIDGES) {
   }
 }
 
-/** Each person's ties inside the network, strongest first: the map draws these lines on hover. */
+/** Each person's ties inside the network, strongest first. */
 export const SAMPLE_CONNECTIONS = new Map<string, string[]>(
   [...ties].map(([id, m]) => [id, [...m].sort((a, b) => b[1].weight - a[1].weight).map(([to]) => to)]),
 );
@@ -262,76 +261,4 @@ export function routesTo(targetId: string, max = 3): Route[] {
   return out;
 }
 
-export interface CompanyResult {
-  name: string;
-  groupKey: string;
-  people: Person[];
-  warm: number;
-  /** the best way to each person there, warmest first */
-  intros: { person: Person; route: Route }[];
-}
-
-export function companyResult(name: string): CompanyResult | undefined {
-  const org = [...SAMPLE_ORGS.values()].find((o) => o.name === name);
-  if (!org) return undefined;
-  const people = SAMPLE_PEOPLE.filter((p) => p.currentOrganizationId === org.id);
-  const intros = people
-    .map((person) => ({ person, route: routesTo(person.id, 1)[0]! }))
-    .sort((a, b) => b.route.score - a.route.score);
-  return {
-    name: org.name,
-    groupKey: orbitGroupKey(people[0]!, SAMPLE_ORGS),
-    people,
-    warm: people.filter((p) => p.strength >= MEDIUM_TIE).length,
-    intros,
-  };
-}
-
-export type Suggestion =
-  | { kind: 'company'; name: string; count: number }
-  | { kind: 'person'; person: Person };
-
-/** The kinds of person the page's headline names, and who in this network is one. */
-const ROLES: [role: string, is: (p: Person) => boolean][] = [
-  ['investor', (p) => /\binvestor\b/i.test(p.currentTitle ?? '')],
-  ['cofounder', (p) => /founder/i.test(p.currentTitle ?? '')],
-  ['mentor', (p) => p.relationshipType === 'mentor'],
-  ['recruiter', (p) => /recruit/i.test(p.currentTitle ?? '')],
-  ['hiring manager', (p) => /engineering manager/i.test(p.currentTitle ?? '')],
-];
-
-/** People by what they do ("investor", "designers"), the easiest to reach first. */
-function byRole(typed: string): Person[] {
-  const s = typed.replace(/co[- ]founder/, 'cofounder').replace(/s$/, '');
-  if (s.length < 4) return [];
-  const role = ROLES.find(([name]) => name.startsWith(s));
-  const is = role ? role[1] : (p: Person) => (p.currentTitle ?? '').toLowerCase().includes(s);
-  const score = (p: Person) => routesTo(p.id, 1)[0]!.score;
-  return SAMPLE_PEOPLE.filter(is).sort((a, b) => score(b) - score(a));
-}
-
-/** What the search box offers for what has been typed: companies first, then people by name, then by role, six at most. */
-export function suggest(q: string): Suggestion[] {
-  const s = q.trim().toLowerCase();
-  if (!s) return [];
-  const companies: Suggestion[] = COMPANIES.filter((c) => c.toLowerCase().includes(s)).map((name) => ({
-    kind: 'company',
-    name,
-    count: SAMPLE_PEOPLE.filter((p) => p.currentOrganizationRaw === name).length,
-  }));
-  const named = SAMPLE_PEOPLE.filter(
-    (p) =>
-      p.displayName
-        .toLowerCase()
-        .split(' ')
-        .some((w) => w.startsWith(s)) || p.displayName.toLowerCase().startsWith(s),
-  );
-  const people: Suggestion[] = [...new Set([...named, ...byRole(s)])].map((person) => ({
-    kind: 'person',
-    person,
-  }));
-  return [...companies, ...people].slice(0, 6);
-}
-
-export const SAMPLE_COMPANIES = COMPANIES;
 export const sampleId = idOf;

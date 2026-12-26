@@ -22,17 +22,18 @@ const BAR = 92;
 /**
  * The top of the landing page: one line whose last word turns over every few seconds, a search box that says the same
  * word, and one button, on an empty ground. Who is within reach shows under the box as the visitor types (peek.ts);
- * Enter runs the search on the page's sample map further down, or stays with the answers when they are real ones.
+ * Enter shows them again.
  */
 export function Hero({
   cta,
   note,
-  onSearch,
+  ask,
   onJoin,
 }: {
   cta: ReactNode;
   note?: ReactNode;
-  onSearch: (text: string) => void;
+  /** a search asked for further down the page: it goes in the box, with its answers open */
+  ask?: { text: string; n: number };
   onJoin: () => void;
 }) {
   const [turn, setTurn] = useState({ at: 0, was: -1 });
@@ -66,9 +67,19 @@ export function Hero({
         () => undefined,
       );
   };
+  const show = (words: string) => {
+    setText(words);
+    setOpen(true);
+    loadSheet();
+    input.current?.focus({ preventScroll: true });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for each search asked for
+  useEffect(() => {
+    if (ask) show(ask.text);
+  }, [ask]);
   const form = useRef<HTMLFormElement>(null);
   const rows = open && found && Sheet ? found.people.length : -1;
-  const lift = useLift(form, rows);
+  const lift = useLift(form, rows, !!ask && text === ask.text);
   const lifted = { transform: lift ? `translateY(-${lift}px)` : undefined };
   return (
     <section
@@ -126,10 +137,7 @@ export function Hero({
         className="lp-enter relative z-30 mt-6 flex w-full max-w-[640px] transition-transform duration-300 ease-out motion-reduce:transition-none gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)] sm:mt-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (found && !found.sample) return setOpen(true);
-          setOpen(false);
-          input.current?.blur();
-          onSearch(text.trim() || now.word);
+          show(text.trim() ? text : now.many);
         }}
         onKeyDown={(e) => {
           if (e.key !== 'Escape' || !open) return;
@@ -206,7 +214,7 @@ export function Hero({
  * How far the headline and the box move up so the whole sheet of answers is on the screen (above a phone's keyboard
  * too), never so far that the headline goes under the bar. `rows` is how many answers show, or -1 for no sheet.
  */
-function useLift(form: RefObject<HTMLFormElement | null>, rows: number): number {
+function useLift(form: RefObject<HTMLFormElement | null>, rows: number, coming: boolean): number {
   const [lift, setLift] = useState(0);
   useLayoutEffect(() => {
     const el = form.current;
@@ -216,7 +224,8 @@ function useLift(form: RefObject<HTMLFormElement | null>, rows: number): number 
       const section = el.parentElement;
       if (!sheet || !section) return;
       // where things stand with no lift: offsets are not moved by a transform
-      const top = section.getBoundingClientRect().top;
+      // (a search asked for further down is measured where the page is scrolling to: its top)
+      const top = section.getBoundingClientRect().top + (coming ? window.scrollY : 0);
       const bottom = top + el.offsetTop + sheet.offsetTop + sheet.offsetHeight;
       const room = top + (section.firstElementChild as HTMLElement).offsetTop - BAR;
       const over = bottom + 16 - (window.visualViewport?.height ?? window.innerHeight);
@@ -225,7 +234,7 @@ function useLift(form: RefObject<HTMLFormElement | null>, rows: number): number 
     measure();
     window.visualViewport?.addEventListener('resize', measure);
     return () => window.visualViewport?.removeEventListener('resize', measure);
-  }, [form, rows]);
+  }, [form, rows, coming]);
   return lift;
 }
 

@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setOrbitApiBaseForTests as setOrbitApiBase } from '../../integrations/orbitApi';
 import { PEEK_ROWS, type PeekView, resetPeek, usePeek } from './peek';
-import { peekSample, sampleBest } from './peekSample';
+import { peekSample } from './peekSample';
 import { SAMPLE_PEOPLE } from './sampleNetwork';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -125,10 +125,5 @@ describe('the sample answers', () => {
       'investors in fintech',
     ])
       expect(peekSample(w).total, w).toBeGreaterThan(0);
-  });
-
-  it('knows who the map should go to for a whole question', () => {
-    expect(sampleBest('recruiter at stripe')).toBe('Priya Costa');
-    expect(sampleBest('zzzz')).toBeUndefined();
   });
 });

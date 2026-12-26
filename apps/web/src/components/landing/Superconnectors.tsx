@@ -5,9 +5,9 @@ import { SUPERCONNECTORS } from './superconnectors';
 
 /**
  * The people in a network who know the most others: one card each, with three of the people they can introduce. They
- * are the sample network's made-up people, and the page says so. A card's button searches the map for them.
+ * are the sample network's made-up people, and the page says so. A card's button searches for the people where they work.
  */
-export function Superconnectors({ onPick }: { onPick: (name: string) => void }) {
+export function Superconnectors({ onPick }: { onPick: (company: string) => void }) {
   return (
     <section className="pt-24 lg:pt-32" data-testid="lp-superconnectors">
       <div className="flex items-end justify-between gap-6 px-4 lg:px-8">
@@ -19,12 +19,6 @@ export function Superconnectors({ onPick }: { onPick: (name: string) => void }) 
             The people who can open the most doors. These are sample people.
           </p>
         </div>
-        <a
-          href="#try-map"
-          className="hidden h-12 shrink-0 items-center rounded-full border border-black/[0.06] bg-[#f1f0ee] px-6 text-[15px] font-medium tracking-[-0.02em] text-ink transition-colors hover:bg-[#e6e5e3] sm:inline-flex"
-        >
-          Open the sample map
-        </a>
       </div>
       <SideScroller className="mt-8" band="h-[104px] sm:h-[111px]" gap={24} testId="lp-superconnectors-row">
         {SUPERCONNECTORS.map((s) => {
@@ -65,7 +59,7 @@ export function Superconnectors({ onPick }: { onPick: (name: string) => void }) 
                 </p>
                 <button
                   type="button"
-                  onClick={() => onPick(s.name)}
+                  onClick={() => onPick(s.at)}
                   className="mt-4 inline-flex h-10 w-full items-center justify-center rounded-full bg-ink text-[14px] font-medium tracking-[-0.02em] text-white transition-colors hover:bg-[#2a2a2a]"
                 >
                   See the way in

@@ -8,9 +8,6 @@ import { createLocalUser } from '../engine/account';
 import { SessionProvider } from '../state/session';
 import { Landing } from './Landing';
 
-// the landing page's map draws on a canvas, which jsdom does not have; these tests are about the header and buttons
-vi.mock('../components/landing/NetworkDemo', () => ({ default: () => null }));
-
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Renders the landing page and records what the header actions show after every commit. */

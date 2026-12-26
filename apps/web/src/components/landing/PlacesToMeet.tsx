@@ -10,7 +10,7 @@ const HANGS = ['top-[24%] left-0 w-[42%]', 'top-0 right-0 w-[38%]', 'top-[52%] r
 
 /**
  * Companies as one big quiet list. One name at a time is lit, its logo slides in before it, and three of the sample
- * people there hang beside the list; it moves on by itself until the visitor points at a name. A name searches the map.
+ * people there hang beside the list; it moves on by itself until the visitor points at a name. A name searches for people there.
  */
 export function PlacesToMeet({ onPick }: { onPick: (name: string) => void }) {
   const [ref, on] = usePlaying<HTMLElement>();

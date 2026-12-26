@@ -3,47 +3,6 @@ import { withFakeApi } from './fakeApi';
 import { prep } from './helpers';
 
 test.describe('Landing page', () => {
-  test('the Prep deck works: Next, Back, a card from the list, the arrow keys and a swipe', async ({
-    page,
-  }) => {
-    await prep(page);
-    await page.goto('');
-    const deck = page.getByTestId('lp-prep');
-    await deck.scrollIntoViewIfNeeded();
-    await expect(deck).toHaveAttribute('data-step', '5');
-    await expect(deck).toContainText('Your 30-second intro');
-    await page.getByTestId('lp-prep-next').click();
-    await expect(deck).toHaveAttribute('data-step', '6');
-    await expect(deck).toContainText('Openers');
-    await page.getByTestId('lp-prep-back').click();
-    await page.getByTestId('lp-prep-back').click();
-    await expect(deck).toHaveAttribute('data-step', '4');
-    await page.getByTestId('lp-prep-jump').filter({ hasText: 'Questions' }).click();
-    await expect(deck).toHaveAttribute('data-step', '7');
-    // up to three questions tick
-    const boxes = deck.getByRole('checkbox');
-    for (let i = 0; i < 3; i++) await boxes.nth(i).check();
-    await expect(boxes.nth(3)).toBeDisabled();
-    await deck.focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(deck).toHaveAttribute('data-step', '8');
-    await deck.dispatchEvent('pointerdown', {
-      pointerType: 'touch',
-      clientX: 300,
-      clientY: 300,
-      bubbles: true,
-    });
-    await deck.dispatchEvent('pointerup', {
-      pointerType: 'touch',
-      clientX: 100,
-      clientY: 305,
-      bubbles: true,
-    });
-    await expect(deck).toHaveAttribute('data-step', '9');
-    await expect(page.getByTestId('lp-prep-next')).toHaveText(/start over/i);
-    await expect(deck).not.toHaveText(/[–—]/);
-  });
-
   test('the company line says only what is true: no Live, no student count, no placeholder, and it can be stopped', async ({
     page,
   }) => {
@@ -69,28 +28,28 @@ test.describe('Landing page', () => {
     await expect(line.locator('.trusted-climb').first()).toHaveCSS('animation-play-state', 'paused');
   });
 
-  test('the headline turns through its words, and a search from the top is answered by the sample map', async ({
-    page,
-  }) => {
+  test('the headline turns through its words, and a search is answered under the box', async ({ page }) => {
     await prep(page, { clock: false });
     await page.goto('');
     const word = page.getByTestId('lp-next-word');
     await expect(word).toContainText('investor');
     await expect(word).toContainText('cofounder', { timeout: 8_000 });
-    // typing holds the words still, and the search is run on the map
+    // Enter on an empty box searches for the word in the headline
     const box = page.getByTestId('lp-search');
-    await box.fill('investors');
-    await box.press('Enter');
-    await expect(page.getByTestId('landing-map-search')).toHaveValue('Alina Petrov');
-    await expect(page.getByTestId('landing-map')).toBeInViewport();
-    await expect(page.getByTestId('landing-map-result')).toContainText('Route 1');
-    await expect(page.getByTestId('landing-map').getByText('Your turn')).toBeVisible();
-    // a company works from the top too, and a card's button finds its person
-    await box.fill('stripe');
+    const sheet = page.getByTestId('lp-peek');
     await page.getByTestId('lp-search-go').click();
-    await expect(page.getByTestId('landing-map-legend')).toContainText('7 people at Stripe');
-    await page.getByTestId('lp-superconnector').first().getByRole('button').click();
-    await expect(page.getByTestId('landing-map-search')).toHaveValue('Maya Chen');
+    await expect(box).toHaveValue(/^(cofounders|mentors|recruiters|hiring managers|investors)$/);
+    await expect(sheet.getByTestId('lp-peek-row').first()).toBeVisible();
+    // a card's button, far down the page, searches where its person works and brings the box back
+    const card = page.getByTestId('lp-superconnector').first().getByRole('button');
+    await card.scrollIntoViewIfNeeded();
+    await expect(box).not.toBeInViewport();
+    await card.click();
+    await expect(box).toHaveValue('Stripe');
+    await expect(box).toBeInViewport();
+    await expect(sheet.getByTestId('lp-peek-row').first()).toContainText('Stripe');
+    // with every answer on the screen
+    await expect(sheet.getByTestId('lp-peek-join')).toBeInViewport({ ratio: 1 });
     // the feature row moves with its arrows
     const row = page.getByTestId('lp-reel-row');
     await page.getByTestId('lp-reel').getByRole('button', { name: 'More' }).click();
@@ -125,9 +84,9 @@ test.describe('Landing page', () => {
     await expect(sheet).not.toContainText(/Priya|Omar|Ava/);
     await box.press('Escape');
     await expect(sheet).toHaveCount(0);
-    // a whole question goes to the person on the map who fits it
+    // Enter brings the answers back
     await box.press('Enter');
-    await expect(page.getByTestId('landing-map-result')).toContainText('Route 1');
+    await expect(page.getByTestId('lp-peek-row').first()).toContainText('Figma');
     await box.fill('recruiters');
     await page.getByTestId('lp-peek-row').first().click();
     await expect(page).toHaveURL(/onboarding/);
@@ -154,7 +113,7 @@ test.describe('Landing page', () => {
     await expect(sheet).toContainText('Nobody like that yet');
   });
 
-  test('the places list lights a name under the pointer, shows its people, and a press searches the map', async ({
+  test('the places list lights a name under the pointer, shows its people, and a press searches there', async ({
     page,
   }) => {
     await prep(page);
@@ -169,7 +128,29 @@ test.describe('Landing page', () => {
     await page.waitForTimeout(2600);
     await expect(figma).toHaveAttribute('data-lit', 'true');
     await figma.click();
-    await expect(page.getByTestId('landing-map-legend')).toContainText('at Figma');
+    await expect(page.getByTestId('lp-search')).toHaveValue('Figma');
+    await expect(page.getByTestId('lp-search')).toBeInViewport();
+    await expect(page.getByTestId('lp-peek-row').first()).toContainText('Figma');
+  });
+
+  test('the steps are followed by the promises, and every link in the bar and the footer has somewhere to go', async ({
+    page,
+  }) => {
+    await prep(page);
+    await page.goto('');
+    const next = page.locator('#how + section');
+    await expect(next).toHaveAttribute('id', 'privacy');
+    const missing = await page
+      .locator('a[href^="#"]')
+      .evaluateAll((links) =>
+        links.map((a) => a.getAttribute('href')!).filter((h) => !document.getElementById(h.slice(1))),
+      );
+    expect(missing).toEqual([]);
+    // every company in the big list has someone behind it
+    for (const name of await page.getByTestId('lp-places').getByRole('button').allInnerTexts()) {
+      await page.getByTestId('lp-search').fill(name.trim());
+      await expect(page.getByTestId('lp-peek-row').first()).toContainText(name.trim());
+    }
   });
 
   test('at 320 px the page does not scroll sideways and Get started is whole', async ({ page }) => {
