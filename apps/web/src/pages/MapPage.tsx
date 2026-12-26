@@ -47,7 +47,7 @@ import { UnsettledCompany } from '../components/CompanyChooser';
 import { CompanyLogo, LogoText } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
-import { ThroughFriends } from '../components/friends/ThroughFriends';
+import { useFriendAsk, useFriendRoutes } from '../components/friends/FriendWays';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { BestWaysIn } from '../components/map/BestWaysIn';
 import { PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
@@ -59,6 +59,7 @@ import { type MissView, NoMatch } from '../components/map/NoMatch';
 import { ReachMutuals } from '../components/map/ReachMutuals';
 import { ReachSearch } from '../components/map/ReachSearch';
 import { RouteCard } from '../components/map/RouteCard';
+import { RouteAvatar, useFriendRows } from '../components/map/RoutePerson';
 import { useClosenessKey } from '../components/map/useCloseness';
 import { WarmPoolToggle } from '../components/map/WarmPoolToggle';
 import { type CardPlace, OrbitMap, useCoarsePointer } from '../components/OrbitMap';
@@ -76,6 +77,13 @@ import { schoolLink } from '../engine/alumni';
 import { draftMessage } from '../engine/brief';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
 import { useFeature } from '../engine/features';
+import {
+  friendRouteOn,
+  isStandIn,
+  standInsFor,
+  withFriendPaths,
+  withFriendPeople,
+} from '../engine/friendWays';
 import {
   buildReachGraph,
   COMPANY_ROUTED,
@@ -174,14 +182,6 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** Someone the search can offer: a person with a real name, not hidden. */
 const named = (p: Person) => p.isHuman && !p.hiddenAt && hasRealName(p);
 
-/** With close ties only: the routes all connections would add, the ones that start with someone outside the pool. */
-function outsidePool(g: WeightedGraph, targetId: string, candidates: ExternalCandidate[]): number {
-  const pool = connectorsIn(g);
-  return reachPersonIn(g, targetId, 3, candidates, { pool: 'all' }).filter(
-    (r) => r.hops.length > 1 && !pool.has(r.hops[0]!.toId),
-  ).length;
-}
-
 export function MapPage() {
   const { userId, user } = useSession();
   // why a route goes through someone: hidden unless the student turned explanations on
@@ -231,9 +231,7 @@ export function MapPage() {
   const poolRef = useRef(pool);
   poolRef.current = pool;
   // undefined while routes are being computed, so the panel never claims "no route" before it knows
-  const [paths, setPaths] = useState<WarmReachPath[] | undefined>([]);
-  // with close ties only: how many more routes all connections would show (the line under the routes offers them)
-  const [moreRoutes, setMoreRoutes] = useState(0);
+  const [ownPaths, setPaths] = useState<WarmReachPath[] | undefined>([]);
   // plan 21: routes re-ranked by evidence that landed while the student was reading; applied when they say so
   const [pendingPaths, setPendingPaths] = useState<WarmReachPath[]>();
   // the LinkedIn mutuals and Village introducers the current routes were ranked with, for re-ranking on new evidence
@@ -713,7 +711,6 @@ export function MapPage() {
       setPaths(undefined);
       setPendingPaths(undefined);
       setPathIdx(0);
-      setMoreRoutes(0);
       candidatesRef.current = [];
       // Orbit's own routes show at once; LinkedIn mutuals and Village introducers join them when they answer. With no
       // route of its own, the panel keeps saying it is looking rather than "No route found" before they have.
@@ -725,7 +722,6 @@ export function MapPage() {
       if (cancelled) return;
       candidatesRef.current = extra;
       setPaths(extra.length ? reachPersonIn(g, p.id, 3, extra, { pool }) : local);
-      setMoreRoutes(pool === 'close' ? outsidePool(g, p.id, extra) : 0);
       // plan 21: now that the student opened them, read how well the target's mutuals know them, best-first
       const mutualIds = extra.filter((c) => c.kind === 'linkedin_mutual').map((c) => c.introducerId);
       if (!user || !p.linkedinMemberId || !mutualIds.length) return;
@@ -781,6 +777,22 @@ export function MapPage() {
       offNotes();
     };
   }, [userId, target?.id]);
+  // a friend on Orbit is a close tie: who they can reach is ranked with the student's own routes
+  const friends = useFriendRows();
+  const friendRoutes = useFriendRoutes(
+    user ?? undefined,
+    target
+      ? { person: target }
+      : company
+        ? { company: company.org?.name ?? company.label, domain: company.org?.domains?.[0] }
+        : {},
+  );
+  const friendAsk = useFriendAsk(user ?? undefined);
+  const standIns = useMemo(() => standInsFor(friendRoutes ?? [], friends), [friendRoutes, friends]);
+  const paths = useMemo(
+    () => (target && ownPaths ? withFriendPaths(ownPaths, friendRoutes ?? [], friends, target.id) : ownPaths),
+    [target, ownPaths, friendRoutes, friends],
+  );
   // plan 27: someone on a route was rescored (a warm reply read): the routes re-rank like new evidence
   const routePeople = useMemo(() => (paths ?? []).flatMap((r) => r.hops.map((h) => h.toId)), [paths]);
   const routeCloseness = useClosenessKey(routePeople);
@@ -851,7 +863,13 @@ export function MapPage() {
       .catch(() => undefined);
   }, [pool]);
   // the company's strongest ways in, in the one order the panel and "Plan my way in" share (engine/waysIn.ts)
-  const companyWays = useMemo(() => (company ? strongestWaysIn(company.people) : undefined), [company]);
+  const companyWays = useMemo(
+    () =>
+      company
+        ? strongestWaysIn(withFriendPeople(company.people, friendRoutes ?? [], friends, peopleById))
+        : undefined,
+    [company, friendRoutes, friends, peopleById],
+  );
   /** the people the "Best ways in" cards show: the lists under them need not lead with the same names */
   const [waysShown, setWaysShown] = useState<string[]>([]);
   // "Show more ways in" at the end of the list, at a big company: routes for the next people there
@@ -1174,7 +1192,14 @@ export function MapPage() {
   const villageFor = (personId: string) =>
     targetIntros?.find((w) => w.introducer.personId === personId && w.targetPersonId === target?.id);
   // the stored warm-connector pool, for the Map's own lists (the routes read it through the reach graph)
-  const poolIds = useMemo(() => new Set(people.filter((p) => storedConnector(p)).map((p) => p.id)), [people]);
+  const poolIds = useMemo(
+    () =>
+      new Set([
+        ...people.filter((p) => storedConnector(p)).map((p) => p.id),
+        ...friends.flatMap((f) => (f.personId ? [f.personId] : [])),
+      ]),
+    [people, friends],
+  );
   // an introducer Orbit does not have yet is shown too, by name and LinkedIn; only someone Orbit has can be asked here.
   // With close ties only (the default), warmIntrosFor has kept to them.
   const extraIntros = (targetIntros ?? []).filter(
@@ -1204,7 +1229,9 @@ export function MapPage() {
   const resultOpen = reachMode && !!(target || companyFocus || choices || job || answer);
   // a faint tie the student has to the target, offered after the warmer routes: the panel says why it comes last
   const coldDirect = paths?.find((p, i) => i > 0 && isColdDirect(p));
-  const routeIds = current ? ['user', ...current.hops.map((h) => h.toId)].join('>') : '';
+  const routeIds = current
+    ? ['user', ...current.hops.map((h) => h.toId).filter((id) => !isStandIn(id))].join('>')
+    : '';
   const focus: FocusSpec | undefined = useMemo(() => {
     if (target)
       return { kind: 'reach', targetId: target.id, status, ids: routeIds ? routeIds.split('>') : [] };
@@ -1233,7 +1260,7 @@ export function MapPage() {
   const routeSentence =
     target && paths && current && current.hops.length > 1 && !isColdDirect(current)
       ? `Route ${pathIdx + 1} of ${paths.length} to ${target.displayName}, through ${
-          byId.get(current.hops[0]!.toId)?.firstName ?? 'someone'
+          (byId.get(current.hops[0]!.toId) ?? standIns.get(current.hops[0]!.toId))?.firstName ?? 'someone'
         }.`
       : '';
   // one line under the filters that says what the map shows, in words, whenever it changes
@@ -1872,14 +1899,18 @@ export function MapPage() {
                   </button>
                 )}
                 {paths?.map((p, i) => {
-                  const first = byId.get(p.hops[0]!.toId);
+                  const viaFriend = friendRouteOn(p);
+                  const first = byId.get(p.hops[0]!.toId) ?? standIns.get(p.hops[0]!.toId);
                   // the same introducer in Village's warm intros: said on the route, never listed twice
                   const village = p.hops.length > 1 ? villageFor(p.hops[0]!.toId) : undefined;
                   const selected = i === pathIdx;
                   // the person searched for need not be someone the student knows yet: their name is known from the
                   // search, so a hop to them never waits on a placeholder
                   const named = (id: string) =>
-                    byId.get(id) ?? peopleById.get(id) ?? (id === target.id ? target : undefined);
+                    byId.get(id) ??
+                    peopleById.get(id) ??
+                    standIns.get(id) ??
+                    (id === target.id ? target : undefined);
                   return (
                     <RouteCard
                       key={i}
@@ -1904,12 +1935,16 @@ export function MapPage() {
                             size="sm"
                             variant={selected ? 'primary' : 'secondary'}
                             className={TAP}
-                            onClick={() => askIntro(p)}
+                            onClick={() => (viaFriend ? friendAsk.ask(viaFriend) : void askIntro(p))}
                             loading={isAsking(p.hops[0]!.toId, target.id)}
                             data-testid="reach-path-action"
                           >
                             {askLabel(
-                              asks.get(`${p.hops[0]!.toId}:${target.id}`),
+                              viaFriend
+                                ? friendAsk.asked(viaFriend)
+                                  ? 'asked'
+                                  : undefined
+                                : asks.get(`${p.hops[0]!.toId}:${target.id}`),
                               first?.firstName ?? 'them',
                             )}
                           </Button>
@@ -1929,20 +1964,6 @@ export function MapPage() {
                     />
                   );
                 })}
-                {pool === 'close' && moreRoutes > 0 && (
-                  <p className="text-[12.5px] text-ink-3" data-testid="map-pool-more">
-                    {moreRoutes} more {moreRoutes === 1 ? 'route starts' : 'routes start'} with a connection
-                    you have not been in touch with.{' '}
-                    <button
-                      type="button"
-                      className={cx('font-medium text-ink-2 hover:text-ink hover:underline', TAP)}
-                      onClick={() => setPool('all')}
-                      data-testid="map-pool-show-all"
-                    >
-                      Show all connections
-                    </button>
-                  </p>
-                )}
                 {/* warm intros from Village through someone no route above goes through: one more route each */}
                 {extraIntros.length > 0 && (
                   <div className="space-y-2" data-testid="map-warm-intros">
@@ -2054,10 +2075,9 @@ export function MapPage() {
                     ]}
                   />
                 )}
-                {/* plan 29 §A5: friends on Orbit who know them, each a route the friend forwards */}
-                <ThroughFriends user={user} target={{ person: target }} />
               </>
             )}
+            {friendAsk.panel}
             {job?.state === 'reading' && (
               <p className="text-[13px] text-ink-3" data-testid="job-plan-reading" aria-busy="true">
                 Reading the posting and finding who can get you in…
@@ -2119,11 +2139,17 @@ export function MapPage() {
                   <BestWaysIn
                     key={pool}
                     ways={companyWays}
-                    named={(id) => byId.get(id) ?? peopleById.get(id)}
+                    named={(id) => byId.get(id) ?? peopleById.get(id) ?? standIns.get(id)}
                     reasons={reasons}
-                    askState={(viaId, targetId) => asks.get(`${viaId}:${targetId}`)}
+                    askState={(w) => {
+                      const viaFriend = friendRouteOn(w.entry.route.path);
+                      if (viaFriend) return friendAsk.asked(viaFriend) ? 'asked' : undefined;
+                      return asks.get(`${w.entry.route.path!.hops[0]!.toId}:${w.entry.person.id}`);
+                    }}
                     onAsk={(w) => {
                       const path = w.entry.route.path!;
+                      const viaFriend = friendRouteOn(path);
+                      if (viaFriend) return friendAsk.ask(viaFriend);
                       void askIntroVia(path.hops[0]!.toId, w.entry.person.id, path.score, path.hops);
                     }}
                     asking={(w) => isAsking(w.entry.route.path!.hops[0]!.toId, w.entry.person.id)}
@@ -2161,11 +2187,6 @@ export function MapPage() {
                     testId="map-company-people"
                   />
                 )}
-                {/* plan 29 §A5: the people friends on Orbit know there */}
-                <ThroughFriends
-                  user={user}
-                  target={{ company: company.org?.name ?? company.label, domain: company.org?.domains?.[0] }}
-                />
                 {(
                   [
                     ['People you know there', company.direct],
@@ -2191,12 +2212,7 @@ export function MapPage() {
                         <ul className="space-y-1.5">
                           {(showAll === title ? list : list.slice(0, LIST_SHOWN)).map((d) => (
                             <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
-                              <Avatar
-                                name={d.person.displayName}
-                                src={d.person.photoUrl}
-                                id={d.person.id}
-                                size={22}
-                              />
+                              <RouteAvatar person={d.person} id={d.person.id} size={22} />
                               <button
                                 className={cx('hover:underline truncate text-left', TAP)}
                                 onClick={() => setParams({ reach: d.person.id })}

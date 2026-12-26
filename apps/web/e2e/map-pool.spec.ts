@@ -60,8 +60,6 @@ test('the Map routes through close ties by default, and through any connection w
   const close = await firstHops(page);
   expect(close.length).toBeGreaterThan(0);
   for (const name of close) expect(byName.get(name)?.close, `${name} is a close tie`).toBe(true);
-  // the routes it leaves out are counted under the routes, with a way to see them
-  await expect(page.getByTestId('map-pool-more')).toContainText(/\d+ more routes? start/);
 
   // all connections: a route may start with someone the student has never been in touch with
   await page.getByTestId('map-pool-all').click();
@@ -71,7 +69,6 @@ test('the Map routes through close ties by default, and through any connection w
       timeout: 30_000,
     })
     .toBe(true);
-  await expect(page.getByTestId('map-pool-more')).toHaveCount(0);
   await test.info().attach('map-pool-all', { body: await page.screenshot(), contentType: 'image/png' });
 
   // remembered for the student: a reload keeps all connections
@@ -85,13 +82,16 @@ test('the Map routes through close ties by default, and through any connection w
 
   // and back to close ties with the toggle
   await page.getByTestId('map-pool-close').click();
-  await expect(page.getByTestId('map-pool-more')).toBeVisible({ timeout: 30_000 });
+  await expect
+    .poll(
+      async () => {
+        const names = await firstHops(page);
+        return names.length > 0 && names.every((n) => byName.get(n)?.close === true);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
   const again = await firstHops(page);
-  expect(again.length).toBeGreaterThan(0);
   for (const name of again) expect(byName.get(name)?.close, `${name} is a close tie`).toBe(true);
   await test.info().attach('map-pool-close', { body: await page.screenshot(), contentType: 'image/png' });
-
-  // "Show all connections" under the routes does the same as the toggle
-  await page.getByTestId('map-pool-show-all').click();
-  await expect(page.getByTestId('map-pool-all')).toHaveAttribute('aria-checked', 'true');
 });

@@ -33,7 +33,6 @@ import {
   respondToAsk,
   sendAskOnLinkedIn,
   setShareMode,
-  throughFriendsLine,
 } from './friends';
 import { cachedPath, clearPathCacheForTests, findPathsOnServer, recentPaths } from './paths';
 import { flushQueue, pushOutbox } from './serverSync';
@@ -371,7 +370,6 @@ describe('friends against the fake orbit-api', () => {
     // Maya Chen is the student's own person too: the route joins to their row
     const maya = stripe.find((r) => r.target.name === 'Maya Chen')!;
     expect(maya.target.personId).toBe('p_maya_chen');
-    expect(throughFriendsLine(stripe)).toBe('Through friends: 2 people');
     expect(await friendRoutes(user, { company: 'Linear' })).toEqual([]);
     const toMaya = await friendRoutes(user, { personId: 'p_maya_chen' });
     expect(toMaya).toHaveLength(1);
@@ -630,10 +628,8 @@ describe('school groups against the fake orbit-api', () => {
     const routes = await friendRoutes(user, { company });
     expect(routes.length).toBeGreaterThan(0);
     expect(routes[0]!.friend).toMatchObject({ name: 'Dev Shah', first: 'Dev', group: 'Berkeley' });
-    expect(throughFriendsLine(routes)).toMatch(/^Through classmates: \d+ (person|people)$/);
     const viaAna = await friendRoutes(user, { company: 'Stripe' });
     expect(viaAna.every((r) => !r.friend.group)).toBe(true);
-    expect(throughFriendsLine([...routes, ...viaAna])).toMatch(/^Through friends and classmates: /);
     // the same closeness reads lower through someone the student has not met
     const close = (rs: typeof routes) => rs.find((r) => r.closeness === 3)!;
     expect(close(routes).p).toBeLessThan(close(viaAna).p);

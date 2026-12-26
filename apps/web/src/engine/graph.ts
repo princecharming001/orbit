@@ -199,7 +199,7 @@ async function updateEdgesNow(userId: string, personIds: string[]): Promise<numb
 type ReachGraph = { g: WeightedGraph; people: Map<string, Person>; edges: Edge[] };
 
 /** Every table the reach graph reads besides the people: a write to any of them builds it again. */
-const REACH_TABLES = ['edges', 'users', 'chats', 'outbound', 'pairNotes', 'engagement'] as const;
+const REACH_TABLES = ['edges', 'users', 'chats', 'outbound', 'pairNotes', 'engagement', 'friends'] as const;
 /** The people count only when something but a photo changed: photos arrive all day and move nobody on the graph. */
 const reachStamp = (userId: string): string => `${writeStamp(REACH_TABLES)}|${peopleStamp(userId)}`;
 /** A graph built for "now" serves later asks for "now" this long, while none of its tables changed. */
@@ -256,7 +256,7 @@ export function resetReachGraphForTests(): void {
 }
 
 async function buildReachGraphNow(userId: string, now: Date): Promise<ReachGraph> {
-  const [people, edges, user, chats, asks] = await Promise.all([
+  const [people, edges, user, chats, asks, friends] = await Promise.all([
     allPeople(userId),
     db.edges.where('userId').equals(userId).toArray().then(withoutRetiredTies),
     db.users.get(userId),
@@ -266,10 +266,17 @@ async function buildReachGraphNow(userId: string, now: Date): Promise<ReachGraph
       .equals(userId)
       .filter((o) => o.kind === 'intro_request')
       .toArray(),
+    db.friends.where('ownerId').equals(userId).toArray(),
   ]);
   // follow ties and the like are retired: withoutRetiredTies leaves them out, their rows kept
   const evidence = await evidenceTies(userId, people, now);
-  return reachGraphFrom(people, edges, now, { user, chats, introAsks: asks, evidence });
+  return reachGraphFrom(people, edges, now, {
+    user,
+    chats,
+    introAsks: asks,
+    evidence,
+    friends: new Set(friends.flatMap((f) => (f.personId ? [f.personId] : []))),
+  });
 }
 
 /** Plan 21's pair evidence for the reach graph: stored LinkedIn activity and what the student said about pairs. */
@@ -320,11 +327,18 @@ const contexts = new WeakMap<WeightedGraph, ReachContext>();
 
 const DAY = 86_400_000;
 
+/** The chance a friend on Orbit is asked and agrees, as the server counts it (plan 29 §A4). */
+const FRIEND_ASK = 0.9;
+
 function routePeopleFrom(
   map: Map<string, Person>,
   edges: Edge[],
   now: Date,
-  extra: { chats?: CoffeeChat[]; introAsks?: { personId: string; createdAt: string }[] },
+  extra: {
+    chats?: CoffeeChat[];
+    introAsks?: { personId: string; createdAt: string }[];
+    friends?: ReadonlySet<string>;
+  },
 ): Map<string, RoutePerson> {
   // someone who introduced the student before is likelier to do it again (§4.2)
   const introducers = new Set(
@@ -356,6 +370,8 @@ function routePeopleFrom(
       owesReply: owes.has(p.id),
       askedRecently: asked.has(p.id),
       lastContactAt: p.strengthBreakdown?.lastConversationAt,
+      // a friend on Orbit said yes to being asked, whatever the messages between them say
+      ...(extra.friends?.has(p.id) ? { pAsk: FRIEND_ASK } : {}),
     });
   return out;
 }
@@ -370,6 +386,8 @@ export function reachGraphFrom(
     introAsks?: { personId: string; createdAt: string }[];
     /** plan 21: LinkedIn activity, recommendations and the student's word between contacts, and blocked pairs */
     evidence?: { ties: Tie[]; blocked: ReadonlySet<string> };
+    /** the student's own records of their friends on Orbit: close ties, always */
+    friends?: ReadonlySet<string>;
   } = {},
 ): { g: WeightedGraph; people: Map<string, Person>; edges: Edge[] } {
   const g = makeGraph();
@@ -391,14 +409,15 @@ export function reachGraphFrom(
     addEdge(g, a, b, c.weight, type, describePairHop(pa, pb, c.edges), true);
     addEdge(g, b, a, c.weight, type, describePairHop(pb, pa, c.edges), true);
   }
+  const close = (p: Person) => !!storedConnector(p) || !!extra.friends?.has(p.id);
   const known = edges.filter((e) => map.has(e.personAId) && map.has(e.personBId));
   contexts.set(g, {
     people: map,
     routePeople: routePeopleFrom(map, known, now, extra),
     pairs: mergeTies(pairsFromEdges(known, now), extra.evidence?.ties ?? [], now),
     // read, never worked out here: scoring stored it on each person (repo.ts locally, the server's people columns)
-    connectors: new Set([...map.values()].filter((p) => storedConnector(p)).map((p) => p.id)),
-    known: new Set([...map.values()].filter((p) => storedConnector(p) || reallyKnows(p)).map((p) => p.id)),
+    connectors: new Set([...map.values()].filter(close).map((p) => p.id)),
+    known: new Set([...map.values()].filter((p) => close(p) || reallyKnows(p)).map((p) => p.id)),
     blocked: extra.evidence?.blocked ?? new Set(),
     user: extra.user,
     now,

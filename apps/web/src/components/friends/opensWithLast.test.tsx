@@ -23,12 +23,12 @@ import { holdAnswers } from '../../test/held';
 import { ToastProvider } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
 import { FriendNetwork } from './FriendNetwork';
+import { useFriendRoutes } from './FriendWays';
 import { BountiesTab } from './GroupCommunity';
 import { ForumTab } from './GroupForum';
 import { type Picked, pickFriend } from './NetworkPicker';
 import { GroupMembersPanel } from './Schools';
 import { FriendSharePreview } from './SharePreview';
-import { ThroughFriends } from './ThroughFriends';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -71,6 +71,15 @@ afterEach(async () => {
 
 const all = (id: string) => [...document.body.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 const q = (id: string) => all(id)[0] ?? null;
+/** Who friends can reach at a company, as the Map and the company page read it. */
+function FriendsAt({ company }: { company: string }) {
+  const routes = useFriendRoutes(user, { company });
+  return (routes ?? []).map((r) => (
+    <p key={r.pathId} data-testid="reach-friend-route">
+      {r.friend.first} {r.phrase}
+    </p>
+  ));
+}
 const text = (id: string) => all(id).map((e) => e.textContent ?? '');
 const settle = (ms = 0) =>
   act(async () => {
@@ -417,7 +426,7 @@ describe('the second opening shows what the first one did, before the server ans
   });
 
   it('the routes through friends to a company, kept for this visit only', async () => {
-    const through = <ThroughFriends user={user} target={{ company: 'Stripe' }} />;
+    const through = <FriendsAt company="Stripe" />;
     await open(through);
     await until(() => all('reach-friend-route').length > 0);
     const routes = text('reach-friend-route');
@@ -428,7 +437,7 @@ describe('the second opening shows what the first one did, before the server ans
     expect(text('reach-friend-route')).toEqual(routes);
     expect(held.asked()).toContain('/friends/routes');
     // another company has nothing kept
-    await open(<ThroughFriends user={user} target={{ company: 'Ramp' }} />);
+    await open(<FriendsAt company="Ramp" />);
     expect(all('reach-friend-route')).toHaveLength(0);
     held.release();
     await settle(30);

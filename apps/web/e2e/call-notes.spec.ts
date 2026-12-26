@@ -79,7 +79,13 @@ test.describe('Notes from the call', () => {
       expect(notes[0]!.rawText).toContain('Transcript:');
       // the Chats row says the notes are in
       await page.goto('chats');
-      const past = page.getByTestId('chats-just-happened').locator(`[data-person-id="${ev.personId}"]`);
+      await page
+        .getByTestId('chats-earlier')
+        .locator(`[data-person-id="${ev.personId}"]`)
+        .first()
+        .getByTestId('chats-row-open')
+        .click();
+      const past = page.getByTestId('chats-detail');
       await expect(past.getByTestId('chats-after')).toHaveAttribute('data-kind', 'notes_in');
       await expect(past.getByTestId('chats-after')).toContainText('Notes in');
       // opening the page again never files the same call twice
@@ -100,7 +106,13 @@ test.describe('Notes from the call', () => {
     const ev = await chatJustHeldOn(page, 'https://us02web.zoom.us/j/85012345678?pwd=demo');
     expect(await notesFor(page, ev.id)).toHaveLength(0);
     await page.goto('chats');
-    const past = page.getByTestId('chats-just-happened').locator(`[data-person-id="${ev.personId}"]`);
+    await page
+      .getByTestId('chats-earlier')
+      .locator(`[data-person-id="${ev.personId}"]`)
+      .first()
+      .getByTestId('chats-row-open')
+      .click();
+    const past = page.getByTestId('chats-detail');
     await expect(past.getByTestId('chats-after')).toHaveAttribute('data-kind', 'notes_in', {
       timeout: 20_000,
     });

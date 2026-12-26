@@ -142,26 +142,16 @@ test.describe('Layout', () => {
     }
   });
 
-  test("a phone's month calendar keeps each call inside its day", async ({ page }) => {
+  test('Conversations fits at every width, the list and an open call', async ({ page }) => {
     await loadDemo(page);
-    await page.evaluate(() => localStorage.setItem('orbit:chats-view', 'month'));
-    for (const width of [360, 390, 768]) {
+    for (const width of [360, 390, 768, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto('chats');
-      const calls = page.getByTestId('chats-month-call');
-      await expect(calls.first()).toBeVisible();
-      const spills = await calls.evaluateAll((items) =>
-        items.flatMap((li) => {
-          const day = li.closest('ul')!.parentElement!.getBoundingClientRect();
-          return [...li.querySelectorAll<HTMLElement>('*')]
-            .filter((el) => {
-              const r = el.getBoundingClientRect();
-              return r.width > 1 && (r.left < day.left - 1 || r.right > day.right + 1);
-            })
-            .map((el) => (el.textContent ?? '').trim());
-        }),
-      );
-      expect(spills, `Month, ${width}px`).toEqual([]);
+      await expect(page.getByTestId('chats-row').first()).toBeVisible();
+      expect(await pastTheEdge(page), `List, ${width}px`).toEqual([]);
+      await page.getByTestId('chats-row-open').first().click();
+      await expect(page.getByTestId('chats-detail')).toBeVisible();
+      expect(await pastTheEdge(page), `Open call, ${width}px`).toEqual([]);
     }
   });
 

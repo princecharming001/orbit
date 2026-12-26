@@ -131,20 +131,12 @@ test.describe('Pipeline QA fixes', () => {
     expect(fits).toEqual({ page: true, main: true });
   });
 
-  test('Chats: the sections under the calendar follow it, and the List view holds only the list (PP-20)', async ({
+  test('Conversations: a row is a button and its action another, never one inside the other (SH-19)', async ({
     page,
   }) => {
     await loadDemo(page);
     await page.goto('chats');
-    await expect(page.getByTestId('chats-week')).toBeVisible();
-    // the actions on a row are links or buttons, never a button inside a link (SH-19)
     await expect(page.getByTestId('chats-row').first()).toBeVisible();
-    await expect(page.locator('main a button, main button a')).toHaveCount(0);
-    await page.getByTestId('chats-view-list').click();
-    await expect(page.getByTestId('chats-list')).toBeVisible();
-    await expect(page.getByTestId('chats-day')).toHaveCount(0);
-    await expect(page.getByTestId('chats-just-happened')).toHaveCount(0);
-    await page.getByTestId('chats-view-week').click();
-    await expect(page.getByTestId('chats-week')).toBeVisible();
+    await expect(page.locator('main a button, main button a, main button button')).toHaveCount(0);
   });
 });

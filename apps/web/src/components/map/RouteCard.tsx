@@ -10,10 +10,10 @@
 import type { Person, ReachHop } from '@orbit/core';
 import { TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { userTieWeight, type WarmReachPath } from '../../engine/graph';
-import { Avatar, cx } from '../../ui';
+import { cx } from '../../ui';
 import { firstOf, RouteChain } from './RouteChain';
+import { opensWithFriend, RouteAvatar, RouteName, useIsFriend } from './RoutePerson';
 import { StrengthRing, strengthWord } from './StrengthRing';
 
 /** A tie that is only a LinkedIn connection says nothing the timeline does not: it gets no line of its own. */
@@ -94,6 +94,16 @@ export function RouteCard({
   const first = named(head.toId);
   const hops = path.hops.length;
   const tieScore = first ? Math.round(userTieWeight(first) * 100) : 0;
+  // a friend on Orbit is a close tie whatever the messages between them say; a classmate says where from
+  const isFriend = useIsFriend();
+  const friendly =
+    hops < 2
+      ? undefined
+      : isFriend(head.toId) || opensWithFriend(path)
+        ? 'Your friend on Orbit'
+        : path.friend
+          ? head.text
+          : undefined;
   const caption = captionOf?.(hops) ?? `Route ${index + 1} · ${hops} ${hops === 1 ? 'hop' : 'hops'}`;
   const ring = (
     <button
@@ -158,19 +168,22 @@ export function RouteCard({
                     last={last}
                     testId="reach-hop"
                     avatar={
-                      <Avatar name={p?.displayName ?? '…'} src={p?.photoUrl} id={p?.id ?? h.toId} size={28} />
+                      <RouteAvatar
+                        person={p}
+                        id={h.toId}
+                        size={28}
+                        friend={k === 0 && opensWithFriend(path)}
+                      />
                     }
                   >
                     {p ? (
-                      <Link
-                        to={`/people/${p.id}`}
-                        className="block truncate text-[13px] leading-[18px] font-medium text-ink hover:underline"
+                      <RouteName
+                        person={p}
+                        className="block truncate text-[13px] leading-[18px] font-medium text-ink"
                         title={`${p.displayName}: ${h.text}`}
-                        data-name={p.displayName}
-                        data-testid="reach-hop-name"
                       >
                         {p.displayName}
-                      </Link>
+                      </RouteName>
                     ) : (
                       <span
                         className="block text-[13px] leading-[18px] font-medium text-ink"
@@ -193,10 +206,10 @@ export function RouteCard({
                         <>
                           {first && (
                             <span
-                              title={`Your tie: ${tieScore} of 100. ${h.text}`}
+                              title={friendly ? undefined : `Your tie: ${tieScore} of 100. ${h.text}`}
                               data-testid="reach-hop-tie"
                             >
-                              Your {TIE_BAND_LABELS[tieBand(tieScore)].toLowerCase()} tie
+                              {friendly ?? `Your ${TIE_BAND_LABELS[tieBand(tieScore)].toLowerCase()} tie`}
                             </span>
                           )}
                           {village && (
@@ -215,7 +228,7 @@ export function RouteCard({
                         </span>
                       )}
                     </span>
-                    {k === 0 && reasons && h.text && !BARE_LINKEDIN.test(h.text) && (
+                    {k === 0 && reasons && !friendly && h.text && !BARE_LINKEDIN.test(h.text) && (
                       <span
                         className="block text-[12px] leading-[16px] text-ink-3"
                         data-testid="reach-hop-text"

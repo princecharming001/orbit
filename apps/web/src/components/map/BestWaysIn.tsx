@@ -11,6 +11,7 @@
 import type { Person } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { isStandIn } from '../../engine/friendWays';
 import { showMore, shownAtFirst, type WayIn, type WaysIn } from '../../engine/waysIn';
 import { Button, cx } from '../../ui';
 import { CometLoader } from '../../ui/CometLoader';
@@ -45,8 +46,8 @@ export function BestWaysIn({
   named: (id: string) => Person | undefined;
   /** explanations on: how the student knows the first person on a route through someone, in words */
   reasons: boolean;
-  /** where the intro request for this pair stands, so its button says so */
-  askState?: (introducerId: string, targetId: string) => 'drafted' | 'asked' | undefined;
+  /** where the intro request for this way stands, so its button says so */
+  askState?: (way: WayIn) => 'drafted' | 'asked' | undefined;
   onAsk: (way: WayIn) => void;
   asking?: (way: WayIn) => boolean;
   onWrite: (way: WayIn) => void;
@@ -157,7 +158,7 @@ export function BestWaysIn({
                             loading={asking?.(w)}
                             data-testid="way-in-action"
                           >
-                            {askLabel(askState?.(viaId, target.id), via)}
+                            {askLabel(askState?.(w), via)}
                           </Button>
                         ) : (
                           <Button
@@ -171,7 +172,7 @@ export function BestWaysIn({
                             Write to {first}
                           </Button>
                         )}
-                        {onOpen && (
+                        {onOpen && !isStandIn(target.id) && (
                           <button
                             type="button"
                             className={cx(QUIET, TAP)}

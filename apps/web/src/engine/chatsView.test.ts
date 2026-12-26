@@ -1,6 +1,14 @@
-import type { CalendarEvent, CoffeeChat, MeetingNote, Person, PersonFact, Suggestion } from '@orbit/core';
+import type {
+  CalendarEvent,
+  CoffeeChat,
+  EmailMessage,
+  MeetingNote,
+  Person,
+  PersonFact,
+  Suggestion,
+} from '@orbit/core';
 import { describe, expect, it } from 'vitest';
-import { afterText, clockOf, timeWords, upcomingChats } from './chatsView';
+import { afterText, callWhen, chatBrief, clockOf, rowWhen, timeWords, upcomingChats } from './chatsView';
 
 const TZ = 'America/Detroit';
 // Tuesday Oct 20 2026, 1 pm in Detroit
@@ -314,5 +322,113 @@ describe('a chat agreed to with no time set reads the same card Drafts shows (au
     expect(timeWords('2026-10-22T18:00:00.000Z', TZ)).toBe('Thursday 2pm');
     expect(timeWords('2026-10-22T18:30:00.000Z', TZ)).toBe('Thursday 2:30pm');
     expect(timeWords('2026-10-22T16:00:00.000Z', TZ)).toBe('Thursday 12pm');
+  });
+});
+
+describe('the open call', () => {
+  const fact = (text: string, extra: Partial<PersonFact> = {}) =>
+    ({
+      id: text,
+      userId: 'u',
+      personId: dana.id,
+      type: 'hook',
+      text,
+      sourceTable: 'notes',
+      sourceId: 'n_old',
+      confidence: 0.8,
+      createdAt: '2026-10-01T00:00:00Z',
+      ...extra,
+    }) as PersonFact;
+  const said = (bodyText: string, sentAt = '2026-10-19T12:00:00Z') =>
+    ({ fromPersonId: dana.id, direction: 'inbound', isAutomated: false, bodyText, sentAt }) as EmailMessage;
+  const none = { facts: [], messages: [] };
+
+  it('says the question picked, then the surest facts, three lines at most and none twice', () => {
+    const b = chatBrief({
+      person: dana,
+      chat: chat('c', dana.id, 'scheduled', { prepQuestions: ['How is the team split?'] }),
+      facts: [
+        fact('Runs marathons', { confidence: 0.6 }),
+        fact('Leads payments', { confidence: 0.9 }),
+        fact('leads payments', { id: 'x', confidence: 0.7 }),
+        fact('Is moving to Seattle', { confidence: 0.5 }),
+        fact('dana@x.test', { type: 'contact_info', confidence: 1 }),
+      ],
+      messages: [],
+      ask: 'never used when one is picked',
+    });
+    expect(b).toEqual({
+      kind: 'knew',
+      lines: ['Ask: How is the team split?', 'Leads payments', 'Runs marathons'],
+      lastSaid: undefined,
+    });
+  });
+
+  it('with nothing known, a call ahead still opens on something to say; one behind suggests nothing', () => {
+    const alum = { ...dana, isAlumni: true };
+    expect(
+      chatBrief({ ...none, person: alum, school: 'Cornell', ask: 'What drew you to Ramp?' }).lines,
+    ).toEqual(['Also went to Cornell', 'Ask: What drew you to Ramp?']);
+    expect(chatBrief({ ...none, person: dana, past: true, ask: 'What drew you to Ramp?' }).lines).toEqual([]);
+  });
+
+  it('who introduced them, a target company and the job before fill what the facts leave, the question last', () => {
+    const at = { ...dana, currentOrganizationRaw: 'Figma' };
+    const known = { introducedBy: 'Ines Rahman', target: true, before: 'Designer at Notion' };
+    expect(chatBrief({ ...none, ...known, person: at, past: true }).lines).toEqual([
+      'Ines Rahman introduced you',
+      'Figma is on your target list',
+      'Before this: Designer at Notion',
+    ]);
+    expect(chatBrief({ ...none, ...known, person: at, ask: 'Why Figma?' }).lines).toEqual([
+      'Ines Rahman introduced you',
+      'Figma is on your target list',
+      'Ask: Why Figma?',
+    ]);
+  });
+
+  it('after a call, what its notes brought; without notes, what was known going in', () => {
+    const facts = [fact('Offered to refer you', { sourceId: 'n_call' }), fact('Leads payments')];
+    const after = chatBrief({ person: dana, facts, messages: [], past: true, noteIds: new Set(['n_call']) });
+    expect(after).toMatchObject({ kind: 'learned', lines: ['Offered to refer you'] });
+    expect(chatBrief({ person: dana, facts, messages: [], past: true })).toMatchObject({ kind: 'knew' });
+  });
+
+  it('their latest message without the greeting, whole sentences, never a wall of text', () => {
+    const b = chatBrief({
+      ...none,
+      person: dana,
+      messages: [
+        said('Old one.', '2026-10-01T00:00:00Z'),
+        said(
+          `Hi Alex,\n\nHappy to chat! Does Thursday work?\n\n${'More about the role and the team. '.repeat(20)}`,
+        ),
+      ],
+    });
+    expect(b.lastSaid).toMatch(/^Happy to chat! Does Thursday work\? More about/);
+    expect(b.lastSaid!.length).toBeLessThanOrEqual(220);
+    expect(b.lastSaid).toMatch(/\.$/);
+  });
+
+  it('leaves their name and sign-off out from under the message', () => {
+    const last = (t: string) => chatBrief({ ...none, person: dana, messages: [said(t)] }).lastSaid;
+    expect(last('Does Thursday work?\n\nBest,\nDana')).toBe('Does Thursday work?');
+    expect(last('Same link.\n\nDana')).toBe('Same link.');
+    expect(last('Thanks')).toBe('Thanks');
+  });
+
+  it('says when, near days by name and far ones by date', () => {
+    const at = (iso: string, mins = 30) =>
+      callWhen({ startAt: iso, endAt: new Date(Date.parse(iso) + mins * 60_000).toISOString() }, NOW, TZ);
+    expect(at('2026-10-20T18:00:00Z')).toEqual({ title: 'Today, 2:00 pm', sub: 'October 20, 30 minutes' });
+    expect(at('2026-10-21T18:00:00Z', 60)).toEqual({ title: 'Tomorrow, 2:00 pm', sub: 'October 21, 1 hour' });
+    expect(at('2026-10-19T18:00:00Z').title).toBe('Yesterday, 2:00 pm');
+    expect(at('2026-10-23T18:00:00Z').title).toBe('Friday, 2:00 pm');
+    expect(at('2026-11-10T19:00:00Z')).toEqual({ title: 'November 10, 2:00 pm', sub: 'Tuesday, 30 minutes' });
+    expect(at('2025-12-10T19:00:00Z').title).toBe('December 10, 2025, 2:00 pm');
+    expect(at('2026-10-20T16:45:00Z')).toEqual({ title: 'Happening now', sub: 'Until 1:15 pm' });
+    expect(rowWhen('2026-10-20T18:00:00Z', NOW, TZ)).toEqual({ clock: '2:00 pm' });
+    expect(rowWhen('2026-10-22T14:00:00Z', NOW, TZ)).toEqual({ day: 'Thu 22', clock: '10:00 am' });
+    expect(rowWhen('2026-10-02T14:00:00Z', NOW, TZ).day).toBe('Oct 2');
   });
 });

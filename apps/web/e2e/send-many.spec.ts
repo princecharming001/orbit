@@ -273,23 +273,20 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     expect(kept.at(-1)!.personIds.length).toBeGreaterThan(0);
   });
 
-  test('the calls: a week on the Chats page, with the next week a click away', async ({ page }) => {
+  test('the calls: what is coming, what happened, and the outreach in three numbers', async ({ page }) => {
     await loadDemo(page);
     await page.goto('chats');
-    await expect(page.getByTestId('chats-week')).toBeVisible();
-    await expect(page.getByTestId('chats-week-call').first()).toBeVisible();
-    await page.getByTestId('chats-week-next').click();
-    await expect(page.getByTestId('chats-week')).toContainText(/Next week/);
-    // a month, and a list of what is coming and what happened
-    await page.getByTestId('chats-view-month').click();
-    await expect(page.getByTestId('chats-month')).toBeVisible();
-    await expect(page.getByTestId('chats-month-call').first()).toBeVisible();
-    await page.getByTestId('chats-view-list').click();
-    await expect(page.getByTestId('chats-list-upcoming')).toBeVisible();
-    await expect(page.getByTestId('chats-list-call').first()).toBeVisible();
-    // the choice is kept for the next visit
+    await expect(page.getByTestId('chats-funnel')).toContainText('Written to');
+    await expect(page.getByTestId('chats-upcoming').getByTestId('chats-row').first()).toBeVisible();
+    const earlier = page.getByTestId('chats-earlier').getByTestId('chats-row');
+    await expect(earlier).toHaveCount(10);
+    await page.getByTestId('chats-more-earlier').click();
+    expect(await earlier.count()).toBeGreaterThan(10);
+    // the open call is in the address: a reload keeps it
+    await earlier.nth(3).getByTestId('chats-row-open').click();
+    const id = await earlier.nth(3).getAttribute('data-person-id');
     await page.reload();
-    await expect(page.getByTestId('chats-list')).toBeVisible();
+    await expect(page.getByTestId('chats-detail')).toHaveAttribute('data-person-id', id!);
   });
 });
 

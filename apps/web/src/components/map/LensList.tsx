@@ -1,8 +1,9 @@
 import type { Person } from '@orbit/core';
 import { Users } from 'lucide-react';
 import { useState } from 'react';
-import { Avatar, cx, StateCard } from '../../ui';
+import { cx, StateCard } from '../../ui';
 import { LogoText } from '../CompanyLogo';
+import { RouteAvatar } from './RoutePerson';
 
 /** How many rows show before "Show all". */
 const SHOWN = 30;
@@ -65,7 +66,7 @@ export function LensList({
                     className="w-full flex items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left hover:bg-canvas-2 pointer-coarse:min-h-11"
                     data-testid="map-lens-row"
                   >
-                    <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
+                    <RouteAvatar person={p} id={p.id} size={30} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium">{p.displayName}</span>
                       {(role || p.currentOrganizationRaw) && (

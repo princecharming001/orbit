@@ -8,9 +8,10 @@ import { CompanyBackLink } from '../components/BackLink';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { StepDrawers, useIntroAsks, useOpenDraft } from '../components/DraftDrawer';
-import { ThroughFriends } from '../components/friends/ThroughFriends';
+import { useFriendAsk, useFriendRoutes } from '../components/friends/FriendWays';
 import { BestWaysIn } from '../components/map/BestWaysIn';
 import { RouteBadge } from '../components/map/RouteBadge';
+import { useFriendRows } from '../components/map/RoutePerson';
 import { PersonRow } from '../components/PersonRow';
 import { useStartWarmUp } from '../components/StartWarmUp';
 import { TargetPlanCard } from '../components/TargetPlanCard';
@@ -20,6 +21,7 @@ import { startWarmUpOrOutreach } from '../engine/brief';
 import { companyCounts, groupAlso, viaGroups } from '../engine/companyAsks';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
 import { composeDraft } from '../engine/drafts';
+import { friendRouteOn, standInsFor, withFriendPeople } from '../engine/friendWays';
 import {
   COMPANY_TEAM_LABELS,
   type CompanyPerson,
@@ -357,7 +359,28 @@ function CompanyBody({
   // you know there"), "warm" a Warm tie or closer (the Map's "2 warm"), "through someone" a route past the first hop
   const { known, warm, through, alumni } = companyCounts(reach);
   // the strongest ways in, the same list in the same order as the Map's company panel and "Plan my way in"
-  const ways = useMemo(() => strongestWaysIn(people), [people]);
+  // a friend on Orbit is a close tie: who they know there is ranked with the student's own ways in
+  const friends = useFriendRows();
+  const friendRoutes = useFriendRoutes(user, { company: name, domain: reach.org?.domains?.[0] });
+  const friendAsk = useFriendAsk(user);
+  const standIns = useMemo(() => standInsFor(friendRoutes ?? [], friends), [friendRoutes, friends]);
+  const theirs = useMemo(() => {
+    const ids = (friendRoutes ?? []).flatMap((r) => (r.target.personId ? [r.target.personId] : []));
+    return ids.join(',');
+  }, [friendRoutes]);
+  const ownTargets = useLiveQuery(
+    async () =>
+      new Map(
+        (await db.people.bulkGet(theirs ? theirs.split(',') : [])).flatMap((p) =>
+          p ? [[p.id, p] as const] : [],
+        ),
+      ),
+    [theirs],
+  );
+  const ways = useMemo(
+    () => strongestWaysIn(withFriendPeople(people, friendRoutes ?? [], friends, ownTargets ?? new Map())),
+    [people, friendRoutes, friends, ownTargets],
+  );
   const reasons = useShowReasoning();
   // the people a route goes through are not at the company: read by id, for their names and photos
   const viaIds = useMemo(
@@ -376,7 +399,8 @@ function CompanyBody({
     undefined,
   );
   // no warm path: the people Orbit finds there on LinkedIn are the page, without being asked
-  if (!people.length && !reach.former.length) return <CompanyPeopleFound company={name} />;
+  if (!people.length && !reach.former.length && !ways.ways.length)
+    return <CompanyPeopleFound company={name} />;
   let drawn = 0;
   return (
     <div className="space-y-5">
@@ -404,14 +428,22 @@ function CompanyBody({
         />
       </dl>
       {/* first: the three strongest paths in (the Map's "Best ways in"), then everyone there by team */}
-      {people.length > 0 && (
+      {(people.length > 0 || ways.warm > 0) && (
         <BestWaysIn
           className="max-w-[560px]"
           ways={ways}
-          named={(id) => viaById.get(id)}
+          named={(id) => viaById.get(id) ?? standIns.get(id)}
           reasons={reasons}
-          askState={(viaId, targetId) => asks?.get(`${viaId}:${targetId}`)}
-          onAsk={(w) => onAct(w.entry)}
+          askState={(w) => {
+            const viaFriend = friendRouteOn(w.entry.route.path);
+            if (viaFriend) return friendAsk.asked(viaFriend) ? 'asked' : undefined;
+            return asks?.get(`${w.entry.route.path!.hops[0]!.toId}:${w.entry.person.id}`);
+          }}
+          onAsk={(w) => {
+            const viaFriend = friendRouteOn(w.entry.route.path);
+            if (viaFriend) friendAsk.ask(viaFriend);
+            else onAct(w.entry);
+          }}
           asking={(w) => isBusy(actKey(w.entry))}
           onWrite={(w) => onAct(w.entry)}
           writing={(w) => isBusy(actKey(w.entry))}
@@ -428,8 +460,7 @@ function CompanyBody({
           longShots={ways.warm > 0 ? undefined : longShots(reach)}
         />
       )}
-      {/* plan 29 §A1: "Through friends: 3 people", with names and how well the friend knows each */}
-      <ThroughFriends user={user} target={{ company: name, domain: reach.org?.domains?.[0] }} />
+      {friendAsk.panel}
       {people.length > 0 && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Team" data-testid="company-teams">
           <TeamChip on={filter === 'all'} onClick={() => setFilter('all')} label="All teams" />

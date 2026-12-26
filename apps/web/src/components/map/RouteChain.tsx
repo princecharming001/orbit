@@ -6,8 +6,8 @@
  */
 import type { Person, ReachHop } from '@orbit/core';
 import { ChevronRight } from 'lucide-react';
-import { Link } from 'react-router-dom';
-import { Avatar, cx } from '../../ui';
+import { cx } from '../../ui';
+import { RouteAvatar, RouteName } from './RoutePerson';
 
 export const firstOf = (p: Person | undefined) => p?.firstName || p?.displayName || '…';
 
@@ -36,17 +36,15 @@ export function RouteChain({
         return (
           <li key={k} className="inline-flex items-center gap-1.5 min-w-0 max-w-full" data-testid="reach-hop">
             <ChevronRight size={13} className="text-ink-3 shrink-0" aria-hidden />
-            <Avatar name={p?.displayName ?? '…'} src={p?.photoUrl} id={p?.id ?? h.toId} size={22} />
+            <RouteAvatar person={p} id={h.toId} size={22} />
             {p ? (
-              <Link
-                to={`/people/${p.id}`}
-                className={cx('text-ink hover:underline truncate', whole && 'font-medium')}
+              <RouteName
+                person={p}
+                className={cx('text-ink truncate', whole && 'font-medium')}
                 title={`${p.displayName}: ${h.text}`}
-                data-name={p.displayName}
-                data-testid="reach-hop-name"
               >
                 {whole ? p.displayName : firstOf(p)}
-              </Link>
+              </RouteName>
             ) : (
               <span className="text-ink" data-testid="reach-hop-name">
                 …

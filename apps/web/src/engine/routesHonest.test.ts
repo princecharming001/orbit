@@ -1,6 +1,6 @@
 import type { Edge, Person } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
-import { leaveOutKnown } from '../components/friends/ThroughFriends';
+import { leaveOutKnown } from '../components/friends/FriendWays';
 import { companyCounts, groupAlso, viaGroups } from './companyAsks';
 import type { FriendRoute } from './friends';
 import {

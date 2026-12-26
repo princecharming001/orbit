@@ -322,3 +322,153 @@ export function afterText(a: ChatAfter): string {
       return 'No notetaker';
   }
 }
+
+/** What the open call says about the person: three short lines, and what they last wrote. */
+export interface ChatBrief {
+  /** `learned`: what this call's notes brought; `knew`: what Orbit had before it (or has, for a call ahead) */
+  kind: 'learned' | 'knew';
+  lines: string[];
+  /** their last message, short */
+  lastSaid?: string;
+}
+
+const BRIEF_LINES = 3;
+
+/** Their message without its greeting and their name under it, whole sentences up to about two lines. */
+function shortMessage(text: string | undefined, person: Person): string | undefined {
+  const paras = (text ?? '')
+    .split(/\n+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (paras.length > 1 && /^(hi|hey|hello|dear)\b[^.!?]{0,40}[,!]?$/i.test(paras[0]!)) paras.shift();
+  const names = [person.firstName, person.displayName].map((n) => n.toLowerCase());
+  const signed = (l: string) =>
+    names.includes(l.replace(/^[-\u2013\u2014\s]+|[.,\s]+$/g, '').toLowerCase()) ||
+    /^((best|kind|warm)( regards| wishes)?|regards|thanks|thank you|cheers|talk soon|sincerely),?$/i.test(l);
+  while (paras.length > 1 && signed(paras.at(-1)!)) paras.pop();
+  const t = paras.join(' ').replace(/\s+/g, ' ');
+  if (!t) return undefined;
+  let out = '';
+  for (const s of t.split(/(?<=[.!?])\s+/)) {
+    if (out && out.length + s.length > 170) break;
+    out = out ? `${out} ${s}` : s;
+  }
+  return out.length > 220 ? `${out.slice(0, 217).trimEnd()}…` : out;
+}
+
+/**
+ * The brief for one call, from the student's rows about that person. A call with notes says what they brought; any
+ * other says what Orbit knows: the question picked for it, the surest facts, then the shared school and a question
+ * that fits their work (`ask`), so a call with someone Orbit knows little about still opens on something to say.
+ */
+export function chatBrief(input: {
+  person: Person;
+  chat?: CoffeeChat;
+  facts: PersonFact[];
+  messages: EmailMessage[];
+  /** the notes of this call */
+  noteIds?: ReadonlySet<string>;
+  /** the call is over: nothing is suggested to ask */
+  past?: boolean;
+  school?: string;
+  /** who introduced them to the student, by name */
+  introducedBy?: string;
+  /** their company is one the student is going for */
+  target?: boolean;
+  /** the job they had before this one: "Product Manager at Ramp" */
+  before?: string;
+  /** a question that fits them, for a call ahead */
+  ask?: string;
+  /** a fact as the student reads it ("you", never "I") */
+  say?: (text: string) => string;
+}): ChatBrief {
+  const { person, chat, noteIds, past } = input;
+  const say = input.say ?? ((t: string) => t);
+  const facts = input.facts
+    .filter((f) => f.personId === person.id && !f.deletedAt && f.type !== 'contact_info')
+    .sort((a, b) => b.confidence - a.confidence || b.createdAt.localeCompare(a.createdAt));
+  const fromCall = (f: PersonFact) => f.sourceTable === 'notes' && !!noteIds?.has(f.sourceId);
+  const lines: string[] = [];
+  const add = (text: string | undefined) => {
+    const t = text?.trim();
+    if (t && lines.length < BRIEF_LINES && !lines.some((l) => l.toLowerCase() === t.toLowerCase()))
+      lines.push(t);
+  };
+  const last = input.messages
+    .filter((m) => m.fromPersonId === person.id && m.direction === 'inbound' && !m.isAutomated)
+    .sort((a, b) => b.sentAt.localeCompare(a.sentAt))[0];
+  const lastSaid = shortMessage(last?.bodyText, person);
+  if (past) {
+    for (const f of facts.filter(fromCall)) add(say(f.text));
+    if (lines.length) return { kind: 'learned', lines, lastSaid };
+  }
+  const q = chat?.prepQuestions?.[0];
+  if (q) add(past ? `You planned to ask: ${q}` : `Ask: ${q}`);
+  else if (chat?.goalTags.length) add(`For ${chat.goalTags.join(', ')}`);
+  for (const f of facts.filter((f) => !fromCall(f))) add(say(f.text));
+  if (input.introducedBy) add(`${input.introducedBy} introduced you`);
+  if (person.isAlumni && input.school) add(`Also went to ${input.school}`);
+  if (input.target && person.currentOrganizationRaw)
+    add(`${person.currentOrganizationRaw} is on your target list`);
+  if (input.before) add(`Before this: ${input.before}`);
+  // with nothing picked to ask, a question that fits them has the last place
+  if (!past && !q && input.ask) {
+    lines.splice(BRIEF_LINES - 1);
+    add(`Ask: ${input.ask}`);
+  }
+  return { kind: 'knew', lines, lastSaid };
+}
+
+/** When a call is, as its row says it: "2:00 pm" today, "Thu 24" over "10:00 am" this week or next, else "Jan 14". */
+export function rowWhen(startAt: string, now: Date, tz: string): { day?: string; clock: string } {
+  const clock = clockOf(startAt, tz);
+  const key = dayKey(startAt, tz);
+  const days = daysFrom(key, now, tz);
+  if (days === 0) return { clock };
+  const d = new Date(`${key}T12:00:00Z`);
+  if (days > 0 && days < 14)
+    return {
+      day: `${dateText(d, 'en-US', { weekday: 'short', timeZone: 'UTC' })} ${d.getUTCDate()}`,
+      clock,
+    };
+  return { day: dateText(d, 'en-US', { month: 'short', day: 'numeric', ...year(key, now, tz) }), clock };
+}
+
+/** When the open call is, in two lines: "Today, 2:00 pm" over "December 23, 30 minutes". */
+export function callWhen(
+  call: { startAt: string; endAt?: string },
+  now: Date,
+  tz: string,
+): { title: string; sub: string } {
+  const start = Date.parse(call.startAt);
+  const end = call.endAt ? Date.parse(call.endAt) : start;
+  if (start <= now.getTime() && end > now.getTime())
+    return { title: 'Happening now', sub: `Until ${clockOf(call.endAt!, tz)}` };
+  const key = dayKey(call.startAt, tz);
+  const days = daysFrom(key, now, tz);
+  const d = new Date(`${key}T12:00:00Z`);
+  const date = dateText(d, 'en-US', { month: 'long', day: 'numeric', ...year(key, now, tz) });
+  const weekday = dateText(d, 'en-US', { weekday: 'long', timeZone: 'UTC' });
+  const near = days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : days === -1 ? 'Yesterday' : undefined;
+  const minutes = Math.round((end - start) / 60_000);
+  // an all-day block is not a call's length
+  const length =
+    minutes <= 0 || minutes >= 720
+      ? undefined
+      : minutes % 60 === 0
+        ? `${minutes / 60} ${minutes === 60 ? 'hour' : 'hours'}`
+        : `${minutes} minutes`;
+  const close = near ?? (Math.abs(days) < 7 ? weekday : undefined);
+  return {
+    title: `${close ?? date}, ${clockOf(call.startAt, tz)}`,
+    sub: [close ? date : weekday, length].filter(Boolean).join(', '),
+  };
+}
+
+const daysFrom = (key: string, now: Date, tz: string) =>
+  Math.round((Date.parse(`${key}T00:00:00Z`) - Date.parse(`${dayKey(now, tz)}T00:00:00Z`)) / DAY);
+
+const year = (key: string, now: Date, tz: string) => ({
+  timeZone: 'UTC',
+  ...(key.slice(0, 4) === dayKey(now, tz).slice(0, 4) ? {} : { year: 'numeric' as const }),
+});
