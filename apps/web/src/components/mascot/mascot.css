@@ -492,9 +492,12 @@
   background: rgb(12 20 16 / 0.34);
   opacity: 0;
   transition: opacity 0.45s ease;
+  animation: guide-in 0.45s ease;
 }
+/* it takes over from the lit item's own shade the moment that goes, or the page would flash bright between them */
 .guide-dim[data-on="true"] {
   opacity: 1;
+  transition: none;
 }
 .guide-spot {
   border-radius: 13px;
@@ -545,6 +548,13 @@
   width: min(400px, calc(100vw - 24px));
   padding: 40px 24px 16px;
   border-radius: 26px;
+  /* too big to be carried across the page: it comes in as Orbi arrives. A name of its own, or it would not start again */
+  animation: guide-big-in 0.4s ease 0.4s backwards;
+}
+@keyframes guide-big-in {
+  from {
+    opacity: 0;
+  }
 }
 .guide-title {
   font-size: 23px;

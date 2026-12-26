@@ -240,5 +240,6 @@ for (const [w, h] of [
     await page.waitForTimeout(2600);
     await free();
     await page.screenshot({ path: `test-results/setup-${w}-2.png` });
-    moves(await stop(page), 500);
+    // it did get about: how far depends on how much room the screen has
+    moves(await stop(page), Math.min(500, w * 0.8));
   });
