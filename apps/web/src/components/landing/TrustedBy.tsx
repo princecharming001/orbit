@@ -68,7 +68,7 @@ export function TrustedBy() {
   );
   return (
     <section className="pt-24 lg:pt-32" data-testid="trusted-by" aria-label="Used by teams at">
-      <div className="px-4 lg:px-8">
+      <div className="px-4 sm:pl-[10vw]">
         <p className="text-[17px] font-medium tracking-[-0.02em] text-ink-3 lg:text-[20px]" aria-hidden>
           Used by teams at
         </p>

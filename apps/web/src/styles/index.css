@@ -778,21 +778,6 @@ button.underline:focus-visible {
     overflow-x: auto;
   }
 }
-/* the small atom over the questions' heading */
-.lp-atom-turn {
-  animation: lp-atom-turn 120s linear infinite;
-  will-change: transform;
-}
-@keyframes lp-atom-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .lp-atom-turn {
-    animation: none;
-  }
-}
 /* the landing headline's last word: the new one turns down into place as the old one turns away under it */
 .lp-word-in {
   animation: lp-word-in 0.9s cubic-bezier(0.3, 1.25, 0.5, 1) both;

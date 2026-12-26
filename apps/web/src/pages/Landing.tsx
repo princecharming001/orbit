@@ -5,12 +5,12 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
-import { Atom } from '../components/landing/Atom';
 import { FadeImg } from '../components/landing/FadeImg';
 import { FeatureReel } from '../components/landing/FeatureReel';
 import { Hero } from '../components/landing/Hero';
 import { prefersReducedMotion } from '../components/landing/motion';
 import { PlacesToMeet } from '../components/landing/PlacesToMeet';
+import { Spiral } from '../components/landing/Spiral';
 import { Superconnectors } from '../components/landing/Superconnectors';
 import { TrustedBy } from '../components/landing/TrustedBy';
 import { db } from '../db/schema';
@@ -334,8 +334,8 @@ export function Landing() {
         id="faq"
         className="mx-auto grid max-w-[1240px] scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] md:gap-16 lg:gap-28 md:items-center lg:px-8 lg:py-32"
       >
-        <Reveal className="flex flex-col items-center gap-8 lg:gap-10">
-          <Atom className="h-[190px] w-[190px] lg:h-[240px] lg:w-[240px]" />
+        <Reveal className="relative grid min-h-[320px] place-items-center lg:min-h-[410px]">
+          <Spiral className="absolute top-1/2 left-1/2 h-[320px] w-[320px] -translate-x-1/2 -translate-y-1/2 opacity-30 lg:h-[410px] lg:w-[410px]" />
           <h2 className="text-center whitespace-nowrap text-[30px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[44px] md:text-[28px] lg:text-[36px] xl:text-[44px]">
             What students
             <br /> ask before

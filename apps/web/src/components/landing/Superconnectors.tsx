@@ -11,7 +11,7 @@ import { SUPERCONNECTORS } from './superconnectors';
 export function Superconnectors({ onFollow }: { onFollow: () => void }) {
   return (
     <section className="pt-24 lg:pt-32" data-testid="lp-superconnectors">
-      <div className="flex items-end justify-between gap-6 px-4 lg:px-8">
+      <div className="flex items-end justify-between gap-6 px-4 sm:pl-[10vw]">
         <div>
           <h2 className="max-w-[420px] text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px]">
             Meet the superconnectors
