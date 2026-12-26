@@ -55,11 +55,14 @@ export async function answerReply(
   const person = await db.people.get(card.personId);
   if (!person) return { ok: false, message: 'Orbit no longer has that person.' };
   const chat = card.chatId ? await db.chats.get(card.chatId) : undefined;
-  const body = [
-    `Hi ${person.firstName || person.displayName.split(' ')[0]},`,
-    `Thanks for asking. ${answer.replace(/[.!?]*$/, '')}. Happy to say more whenever works for you.`,
-    `Best,\n${user.firstName ?? ''}`.trim(),
-  ].join('\n\n');
+  // the answer goes back where the question was asked
+  const asked = messageId ? await db.messages.get(messageId) : undefined;
+  const onLinkedIn = asked?.channel === 'linkedin';
+  const first = person.firstName || person.displayName.split(' ')[0];
+  const said = `${answer.replace(/[.!?]*$/, '')}. Happy to say more whenever works for you.`;
+  const body = onLinkedIn
+    ? `Hi ${first}, thanks for asking. ${said}`
+    : [`Hi ${first},`, `Thanks for asking. ${said}`, `Best,\n${user.firstName ?? ''}`.trim()].join('\n\n');
   const draft: OutboundMessage = {
     id: newId('out'),
     userId: user.id,
@@ -67,10 +70,16 @@ export async function answerReply(
     chatId: chat?.id,
     suggestionId: card.id,
     goalId: chat?.goalId,
-    channel: 'gmail',
+    ...(onLinkedIn
+      ? { channel: 'linkedin' as const, toLinkedinUrl: person.linkedinUrl }
+      : {
+          channel: 'gmail' as const,
+          externalThreadId: chat?.threadId
+            ? (await db.threads.get(chat.threadId))?.externalThreadId
+            : undefined,
+          toEmail: mailAddress(person),
+        }),
     kind: 'reply',
-    externalThreadId: chat?.threadId ? (await db.threads.get(chat.threadId))?.externalThreadId : undefined,
-    toEmail: mailAddress(person),
     bodyDraft: body,
     status: 'draft',
     generatedBy: 'template',

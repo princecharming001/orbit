@@ -25,6 +25,7 @@ import {
 import { audit } from '../db/repo';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { wroteAfter } from './relationship';
 
 const KEY = 'afteraccept:';
 
@@ -139,6 +140,10 @@ export async function draftAcceptedFollowUps(user: Pick<User, 'id'>, now = new D
     }
     if (note.status !== 'sent' && note.status !== 'handed_off') continue;
     if (!person.linkedinConnectedOn) continue;
+    // one of them wrote since these words were kept: they may not fit any more, and the card says so
+    const since = await wroteAfter(user.id, person.id, note.sentAt ?? f.savedAt, [
+      note.bodyFinal ?? note.bodyDraft,
+    ]).catch(() => false);
     const draft: OutboundMessage = {
       id: newId('out'),
       userId: user.id,
@@ -167,8 +172,10 @@ export async function draftAcceptedFollowUps(user: Pick<User, 'id'>, now = new D
         personId: person.id,
         chatId: note.chatId,
         outboundMessageId: draft.id,
-        priorityScore: 0.85,
-        reasonText: `${person.firstName} accepted your request. Your follow up is ready to send.`,
+        priorityScore: since ? 0.5 : 0.85,
+        reasonText: since
+          ? `You and ${person.firstName} have written since you kept this follow up. Read it before you send it.`
+          : `${person.firstName} accepted your request. Your follow up is ready to send.`,
         signals: {},
         payload: { afterAccept: true },
         carriedOver: 0,

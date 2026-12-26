@@ -654,14 +654,11 @@ export const updateDraftBody = defineTool({
   name: 'update_draft_body',
   kind: 'write',
   description:
-    'Call this when the student asks to change a draft\'s wording or subject ("shorten it", "change the second sentence", "make the subject Quick question about Evercore"). For a change of tone, length or content pass `changes` in the student\'s words and Orbit rewrites it in their voice; pass the full new body only when they gave the exact words, and/or the subject. A connection note: 200 characters at most. Only a draft that has not been sent can change.',
+    'Call this when the student asks to change a draft\'s wording or subject. Pass `changes` ("shorten it", "mention the fair") and Orbit rewrites it in their voice; pass `body` only for words they gave. A connection note: 200 characters at most. Unsent drafts only.',
   input: z.object({
     draftId: z.string().describe('The draft id.'),
-    changes: z
-      .string()
-      .optional()
-      .describe('What to change, in the student\'s words ("shorter", "mention the fall career fair").'),
-    body: z.string().optional().describe('The whole message text as it should now read.'),
+    changes: z.string().optional().describe('What to change, in their words.'),
+    body: z.string().optional().describe('The whole new text.'),
     subject: z.string().optional().describe('The subject line (new emails only).'),
   }),
   capabilities: ['draft_edit_text', 'draft_close_keep'],

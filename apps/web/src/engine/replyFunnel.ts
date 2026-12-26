@@ -536,19 +536,29 @@ async function bookLocal(
     minute: '2-digit',
     timeZone: (person && personZone(person)) || user.timezone || undefined,
   });
+  // the confirmation goes back where they named the time
+  const onLinkedIn = reply.channel === 'linkedin';
+  const works = `${label} works for me, and the calendar invite is on its way. Looking forward to it.`;
   const draft = {
     id: newId('out'),
     userId: user.id,
     personId: chat.personId,
     chatId: chat.id,
     goalId: chat.goalId,
-    channel: 'gmail' as const,
+    ...(onLinkedIn
+      ? { channel: 'linkedin' as const, toLinkedinUrl: person?.linkedinUrl }
+      : {
+          channel: 'gmail' as const,
+          externalThreadId: chat.threadId
+            ? (await db.threads.get(chat.threadId))?.externalThreadId
+            : undefined,
+          inReplyToMessageId: reply.externalMessageId,
+          toEmail: mailAddress(person),
+        }),
     kind: 'schedule' as const,
-    externalThreadId: chat.threadId ? (await db.threads.get(chat.threadId))?.externalThreadId : undefined,
-    inReplyToMessageId: reply.externalMessageId,
-    toEmail: mailAddress(person),
-    bodyDraft:
-      `Hi ${person?.firstName ?? 'there'},\n\n${label} works for me, and the calendar invite is on its way. Looking forward to it.\n\nBest,\n${user.firstName ?? ''}`.trim(),
+    bodyDraft: onLinkedIn
+      ? `Hi ${person?.firstName ?? 'there'}, ${works}`
+      : `Hi ${person?.firstName ?? 'there'},\n\n${works}\n\nBest,\n${user.firstName ?? ''}`.trim(),
     status: 'draft' as const,
     generatedBy: 'template' as const,
     draftedAt: now.toISOString(),
