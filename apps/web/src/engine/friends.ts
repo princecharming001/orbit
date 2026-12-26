@@ -117,6 +117,20 @@ export const NO_FRIEND_RECHECK_MS = 10 * 60_000;
 /** Test hook. */
 export function resetFriendRoutesForTests(): void {
   noSharingFriendUntil = 0;
+  friendsReadFor.clear();
+}
+
+const friendsReadFor = new Set<string>();
+
+/**
+ * The friends list read once a visit for a page that only marks who is a friend (the Map, a company): it is otherwise
+ * read on the Friends page, and a student who opens the Map first would see their friends as strangers.
+ */
+export async function knowFriends(user: Pick<User, 'id'>): Promise<void> {
+  if (!friendsAvailable(user) || friendsReadFor.has(user.id)) return;
+  friendsReadFor.add(user.id);
+  const r = await listFriends(user).catch(() => undefined);
+  if (!r?.ok) friendsReadFor.delete(user.id);
 }
 
 /** The friends and what is pending either way, from the server; the list the tab reads is kept here too. */
@@ -622,19 +636,6 @@ export async function friendRoutes(
     if (fr) out.push(fr);
   }
   return out.sort((a, b) => b.p - a.p);
-}
-
-/**
- * The shared people a friend knows at a company, as the company page line wants them: "Through friends: 3 people".
- * Routes that all run through classmates from a school group say so; a mix says both.
- */
-export function throughFriendsLine(routes: FriendRoute[]): string {
-  const people = new Set(routes.map((r) => r.target.nodeId));
-  const n = people.size;
-  const classmates = routes.filter((r) => r.friend.group).length;
-  const who =
-    classmates === 0 ? 'friends' : classmates === routes.length ? 'classmates' : 'friends and classmates';
-  return `Through ${who}: ${n} ${n === 1 ? 'person' : 'people'}`;
 }
 
 // ---- school groups -----------------------------------------------------------------------------------------------

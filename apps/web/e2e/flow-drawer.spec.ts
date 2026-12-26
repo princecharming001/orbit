@@ -92,24 +92,29 @@ test.describe('Drafts open over the page you are on', () => {
   test('Chats: the thank-you and Propose times open over Chats and close when sent', async ({ page }) => {
     await demo(page);
     await page.goto('chats');
+    await page
+      .locator('[data-testid="chats-row"]', { hasText: 'Lena' })
+      .getByTestId('chats-row-open')
+      .click();
     await page.getByTestId('chats-thank-you').click();
     await expect(stepPanel(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/chats\?next=/);
+    await expect(page).toHaveURL(/\/chats\?call=[^&]+&next=/);
     await expect(page.getByTestId('next-panel-title')).toContainText('Lena');
     await expect(stepPanel(page).getByLabel('Message body')).toHaveValue(/Hi Lena/);
     // closed, the student is on Chats as they left it
     await page.getByTestId('next-panel-close').click();
     await expect(stepPanel(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/chats$/);
+    await expect(page).toHaveURL(/\/chats\?call=[^&]+$/);
 
-    await page.getByTestId('chats-propose').click();
+    // the row's own button does what the open call's does
+    await page.getByTestId('chats-row-propose').click();
     // Omar suggested a time: the button confirms it, in the step panel, not a blank draft (PP-03)
     await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
-    await expect(page).toHaveURL(/\/chats\?next=/);
+    await expect(page).toHaveURL(/\/chats\?call=[^&]+&next=/);
     await expect(page.getByTestId('next-panel-title')).toHaveText('Confirm a time with Omar');
     await stepPanel(page).getByRole('button', { name: 'Send to Omar' }).click();
     await expect(stepPanel(page)).toHaveCount(0);
-    await expect(page).toHaveURL(/\/chats$/);
+    await expect(page).toHaveURL(/\/chats\?call=[^&]+$/);
     await expect(page.getByTestId('chats-page')).toBeVisible();
   });
 
@@ -125,8 +130,12 @@ test.describe('Drafts open over the page you are on', () => {
       watch.observe(document, { childList: true, subtree: true });
     });
     await page.goto('chats');
+    await page
+      .locator('[data-testid="chats-row"]', { hasText: 'Lena' })
+      .getByTestId('chats-row-open')
+      .click();
     await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
-    await expect(page).toHaveURL(/\/chats\?next=/);
+    await expect(page).toHaveURL(/\/chats\?call=[^&]+&next=/);
   });
 
   test('Discover and the People list: the first message opens over the list', async ({ page }) => {

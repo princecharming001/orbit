@@ -65,23 +65,88 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
   test("A finds a route to B's contact on the Map, drawn through the friend", async ({ page }) => {
     const api = await signedInWithAna(page);
     await page.goto('map?reach=1&company=Stripe');
-    const through = page.getByTestId('reach-through-friends');
-    await expect(through).toContainText('Through friends: 2 people', { timeout: 20_000 });
-    await expect(through).toContainText('Dan Lee');
-    await expect(page.getByTestId('route-badge-friend').first()).toContainText('via Ana');
-    if (process.env.SHOTS) await through.screenshot({ path: `${process.env.SHOTS}/friend-routes.png` });
-    // the closer of the two first: Ana is close to Dan, and knows Maya well
-    await expect(through.getByTestId('reach-friend-route').first()).toContainText('Ana is close to Dan');
-    // Maya is one of the student's own people: her name opens their record of her
-    await expect(through.getByRole('link', { name: 'Maya Chen' })).toHaveAttribute(
-      'href',
-      /\/people\/p_maya_chen$/,
-    );
+    // the friend's people are ways in like any other, in the one list: no section of their own
+    const ways = page.getByTestId('best-ways').getByTestId('way-in');
+    const dan = ways.filter({ hasText: 'Dan Lee' });
+    await expect(dan).toBeVisible({ timeout: 20_000 });
+    await expect(dan).toContainText('Ana');
+    await expect(dan.getByTestId('friend-ring')).toHaveCount(1);
+    await expect(page.getByText(/through friends/i)).toHaveCount(0);
+    if ((await dan.getByTestId('reach-path').getAttribute('data-selected')) !== 'true')
+      await dan.getByTestId('reach-path-score').click();
+    await expect(dan).toContainText('Your friend on Orbit');
+    await expect(dan).toContainText('Close to Ana');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/friend-routes.png` });
+    // the ask goes to the friend, written in place
+    await dan.getByTestId('way-in-action').click();
+    await expect(page.getByTestId('friend-ask-panel')).toContainText('Ana');
+    await page.keyboard.press('Escape');
     // the friends' routes alone were asked for, once: never the whole route search behind them
     expect(api.calls.filter((c) => c.route === '/friends/routes').map((c) => c.body)).toEqual([
       { target: { company: 'Stripe' } },
     ]);
     expect(api.calls.some((c) => c.route === '/paths/find')).toBe(false);
+  });
+
+  test('a route through a friend is one of the routes to a person, ranked with the rest', async ({
+    page,
+  }) => {
+    await signedInWithAna(page);
+    // Maya Chen is the student's own person, with another way to them; the friend, Ana, is one of their people too
+    await page.evaluate(async () => {
+      type Table = { toArray(): Promise<{ id: string }[]>; bulkPut(rows: unknown[]): Promise<unknown> };
+      const db = (window as unknown as { __orbitDb: Record<'users' | 'people' | 'edges', Table> }).__orbitDb;
+      const userId = (await db.users.toArray())[0]!.id;
+      const at = '2026-10-01T12:00:00.000Z';
+      const person = (id: string, displayName: string, more: object) => ({
+        id,
+        userId,
+        displayName,
+        firstName: displayName.split(' ')[0],
+        lastName: displayName.split(' ')[1],
+        nameNormalized: displayName.toLowerCase(),
+        emails: [],
+        relationshipType: 'other',
+        strength: 0,
+        interactionCount: 0,
+        sources: ['manual'],
+        isHuman: true,
+        tags: [],
+        createdAt: at,
+        updatedAt: at,
+        ...more,
+      });
+      await db.people.bulkPut([
+        person('p_maya_chen', 'Maya Chen', {
+          currentTitle: 'Software Engineer',
+          currentOrganizationRaw: 'Stripe',
+        }),
+        person('p_bo_reyes', 'Bo Reyes', { strength: 0.5, interactionCount: 8 }),
+      ]);
+      await db.edges.bulkPut([
+        {
+          id: 'e_bo_maya',
+          userId,
+          personAId: 'p_bo_reyes',
+          personBId: 'p_maya_chen',
+          type: 'linkedin_mutual',
+          weight: 0.3,
+          evidence: {},
+          createdAt: at,
+        },
+      ]);
+    });
+    await page.goto('map?reach=p_maya_chen');
+    const routes = page.getByTestId('reach-path');
+    const ana = routes.filter({ hasText: 'Ana' });
+    await expect(ana).toHaveCount(1, { timeout: 20_000 });
+    await expect(ana).toContainText('Ask Ana for an intro');
+    await expect(ana.getByTestId('friend-ring')).toHaveCount(1);
+    await expect(page.getByTestId('friend-ring')).toHaveCount(1);
+    await expect(page.getByText(/through friends|more routes? start/i)).toHaveCount(0);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/friend-person.png` });
+    await ana.getByRole('button', { name: 'Ask Ana for an intro' }).click();
+    await expect(page.getByTestId('friend-ask-panel')).toContainText('Ana');
   });
 
   test('the row says who a friend is close to, the ask box lists who she knows best, and what she sees is one tap away', async ({
@@ -411,7 +476,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await expect(page.getByTestId('friends-empty')).toBeVisible();
     await page.goto('map?reach=1&company=Stripe');
     await expect(page.getByTestId('company-none')).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('reach-through-friends')).toHaveCount(0);
+    await expect(page.getByTestId('friend-ring')).toHaveCount(0);
   });
 
   test('local mode: the tab is one paragraph and the sign-in', async ({ page }) => {

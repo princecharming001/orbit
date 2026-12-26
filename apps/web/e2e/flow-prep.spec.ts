@@ -40,15 +40,8 @@ test.describe('Prep closes to the page underneath', () => {
     await expect(page.getByTestId('chats-page')).toBeVisible();
   });
 
-  test('from the week calendar and from Coming up in Drafts', async ({ page }) => {
+  test('from Coming up in Drafts', async ({ page }) => {
     await loadDemo(page);
-    await page.goto('chats');
-    await page.getByTestId('chats-week-call').last().getByRole('link').click();
-    await expect(deck(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/chats\?prep=/);
-    await page.getByTestId('prep-close').click();
-    await expect(deck(page)).toHaveCount(0);
-
     await page.goto('inbox');
     await page.getByTestId('coming-up-prep').first().click();
     await expect(deck(page)).toBeVisible();

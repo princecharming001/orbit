@@ -89,7 +89,8 @@ export function strongestWaysIn(people: readonly CompanyPerson[]): WaysIn {
       continue;
     }
     const used = uses.get(via) ?? 0;
-    if (used >= MAX_BRIDGE_USES) continue;
+    // a friend on Orbit agreed to be asked: every person they share stays
+    if (used >= MAX_BRIDGE_USES && !w.entry.route.path?.friend) continue;
     uses.set(via, used + 1);
     (used === 0 ? lead : again).push(w);
   }

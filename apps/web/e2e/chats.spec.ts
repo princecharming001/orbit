@@ -56,40 +56,42 @@ test.describe('Chats', () => {
       await loadDemo(page);
       const ev = await chatToday(page);
       await page.goto('chats');
-      const today = page.getByTestId('chats-day').filter({ hasText: 'Today' });
-      await expect(today).toBeVisible();
-      const row = today.locator(`[data-testid="chats-row"][data-person-id="${ev.personId}"]`);
+      const row = page
+        .getByTestId('chats-upcoming')
+        .locator(`[data-testid="chats-row"][data-person-id="${ev.personId}"]`);
       await expect(row).toBeVisible();
-      await expect(row.getByTestId('chats-when')).toHaveText(/^\d{1,2}:\d\d [ap]m · 30 min$/);
-      // Join opens the meeting in a new tab
-      await expect(row.getByTestId('chats-join')).toHaveAttribute('target', '_blank');
-      await expect(row.getByTestId('chats-join')).toHaveAttribute('href', /^https:\/\//);
-      // the disclosure has its lines
-      const more = row.getByTestId('chats-more');
-      if (await more.count()) {
-        await more.click();
-        const lines = row.getByTestId('chats-lines').locator('li');
-        expect(await lines.count()).toBeGreaterThan(0);
-        expect(await lines.count()).toBeLessThanOrEqual(3);
-      }
-      // the sidebar (or the More sheet) counts today's chats as the page does
-      if (size.width >= 768) {
-        const shown = await today.getByTestId('chats-row').count();
-        await expect(page.getByTestId('chats-badge')).toHaveText(String(shown));
+      await expect(row).toContainText(/\d{1,2}:\d\d [ap]m/);
+      const detail = page.getByTestId('chats-detail');
+      const wide = size.width >= 768;
+      if (wide) {
+        // the next call is open beside the list by itself, and the sidebar counts today's
+        await expect(detail).toHaveAttribute('data-person-id', ev.personId);
+        await expect(page.getByTestId('chats-badge')).toHaveText('1');
       } else {
-        await page.getByTestId('tab-more').click();
-        await expect(
-          page.getByTestId('more-sheet').getByRole('link', { name: 'Conversations' }),
-        ).toBeVisible();
-        await page.keyboard.press('Escape');
+        // a phone shows the list; the call opens in its place and Back returns
+        await expect(detail).toBeHidden();
+        await row.getByTestId('chats-row-open').click();
+        await expect(detail).toBeVisible();
+        await expect(page.getByTestId('chats-list')).toBeHidden();
+        await page.goBack();
+        await expect(page.getByTestId('chats-list')).toBeVisible();
+        await row.getByTestId('chats-row-open').click();
       }
+      await expect(detail.getByTestId('chats-when')).toHaveText(/^Today, \d{1,2}:\d\d [ap]m$/);
+      await expect(detail.getByTestId('chats-when-sub')).toHaveText(/, 30 minutes$/);
+      // Join opens the meeting in a new tab
+      await expect(detail.getByTestId('chats-join')).toHaveAttribute('target', '_blank');
+      await expect(detail.getByTestId('chats-join')).toHaveAttribute('href', /^https:\/\//);
+      const lines = detail.getByTestId('chats-lines').locator('li');
+      expect(await lines.count()).toBeGreaterThan(0);
+      expect(await lines.count()).toBeLessThanOrEqual(3);
       // Prep opens the person's prep over Conversations: closing it leaves the student there
-      await row.getByTestId('chats-prep').click();
+      await detail.getByTestId('chats-prep').click();
       await expect(page.getByTestId('prep-deck')).toBeVisible();
-      await expect(page).toHaveURL(/\/chats\?prep=/);
+      await expect(page).toHaveURL(/\/chats\?(call=[^&]+&)?prep=/);
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('prep-deck')).toHaveCount(0);
-      await expect(page).toHaveURL(/\/chats$/);
+      await expect(page).toHaveURL(/\/chats(\?call=[^&]+)?$/);
       await expect(page.getByTestId('chats-page')).toBeVisible();
       // after the chat: a note filed for it flips the row to what came back
       await page.evaluate(async (id) => {
@@ -101,7 +103,13 @@ test.describe('Chats', () => {
         });
       }, ev.id);
       await page.goto('chats');
-      const past = page.getByTestId('chats-just-happened').locator(`[data-person-id="${ev.personId}"]`);
+      await page
+        .getByTestId('chats-earlier')
+        .locator(`[data-person-id="${ev.personId}"]`)
+        .first()
+        .getByTestId('chats-row-open')
+        .click();
+      const past = page.getByTestId('chats-detail');
       await expect(past.getByTestId('chats-after')).toBeVisible();
       await page.evaluate(
         async ({ id, personId }) => {
@@ -129,4 +137,26 @@ test.describe('Chats', () => {
       expect(overflow).toBeLessThanOrEqual(0);
       void context;
     });
+
+  test('every call in the demo opens on something worth reading, on its own person', async ({ page }) => {
+    test.setTimeout(120_000);
+    await loadDemo(page);
+    await page.goto('chats');
+    await expect(page.getByTestId('chats-row').first()).toBeVisible();
+    await page.getByTestId('chats-more-earlier').click();
+    const rows = page.getByTestId('chats-row');
+    const n = await rows.count();
+    expect(n).toBeGreaterThan(10);
+    const detail = page.getByTestId('chats-detail');
+    for (let i = 0; i < n; i++) {
+      const row = rows.nth(i);
+      const id = (await row.getAttribute('data-person-id'))!;
+      await row.getByTestId('chats-row-open').click();
+      await expect(detail).toHaveAttribute('data-person-id', id);
+      await expect(detail.getByTestId('chats-when')).toHaveText(/\S/);
+      await expect(detail.getByTestId('chats-last')).toHaveText(/\S/);
+      await expect(detail.getByTestId('chats-thin')).toHaveCount(0);
+      expect(await detail.innerText()).not.toMatch(/undefined|null|NaN|Invalid|[–—]/);
+    }
+  });
 });

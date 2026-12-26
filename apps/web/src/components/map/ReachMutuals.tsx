@@ -21,6 +21,7 @@ import { pairNotesFor, subscribePairNotes } from '../../engine/pairNotes';
 import { useShowReasoning } from '../../state/showReasoning';
 import { Avatar, Button, cx, type StateAction, StateCard, type StateTone, Working } from '../../ui';
 import { PairNoteMenu } from './PairNoteMenu';
+import { FriendRing } from './RoutePerson';
 import { useClosenessKey } from './useCloseness';
 
 const SHOWN = 6;
@@ -316,7 +317,9 @@ export function ReachMutuals({
               data-you-know={r.youKnow ? 'true' : undefined}
             >
               <div className="flex items-center gap-2 min-w-0">
-                <Avatar name={name} src={person?.photoUrl ?? view.photoUrl} id={r.personId} size={24} />
+                <FriendRing id={r.personId} name={name}>
+                  <Avatar name={name} src={person?.photoUrl ?? view.photoUrl} id={r.personId} size={24} />
+                </FriendRing>
                 <Link
                   to={`/people/${r.personId}`}
                   className="font-medium hover:underline truncate"

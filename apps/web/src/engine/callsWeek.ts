@@ -1,5 +1,5 @@
 /**
- * The calls, at a glance (plan 38 §F): a week of booked calls by day, and how the student's outreach turned into them
+ * The calls, at a glance (plan 38 §F): what is booked and what happened, and how the student's outreach turned into them
  * over the last 30 days (people written to first, of them who replied, and who booked a call). Read from this
  * browser's events, messages and chats; an account's come down with each pull.
  */
@@ -9,15 +9,6 @@ import { db } from '../db/schema';
 
 const DAY = 86_400_000;
 
-/** Monday 00:00 of the week `at` falls in, in the student's own time. */
-export function weekStart(at: Date): Date {
-  const d = new Date(at);
-  d.setHours(0, 0, 0, 0);
-  const dow = (d.getDay() + 6) % 7;
-  d.setDate(d.getDate() - dow);
-  return d;
-}
-
 export interface WeekCall {
   id: string;
   startAt: string;
@@ -25,12 +16,6 @@ export interface WeekCall {
   title: string;
   personId?: string;
   conferenceUrl?: string;
-}
-
-export interface WeekView {
-  start: Date;
-  days: { date: Date; calls: WeekCall[] }[];
-  total: number;
 }
 
 /** A call: a coffee chat, or any meeting with someone the student knows, not cancelled. */
@@ -59,42 +44,6 @@ export async function callsBetween(userId: string, from: Date, to: Date): Promis
     });
   }
   return out;
-}
-
-/** The calls of `count` days from `start` (a local midnight), placed on their own day. */
-async function callsByDay(userId: string, start: Date, count: number): Promise<WeekView> {
-  const days = Array.from({ length: count }, (_, i) => {
-    const date = new Date(start);
-    date.setDate(start.getDate() + i);
-    return { date, calls: [] as WeekCall[] };
-  });
-  const end = new Date(days[count - 1]!.date);
-  end.setDate(end.getDate() + 1);
-  const key = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  const byKey = new Map(days.map((d) => [key(d.date), d]));
-  for (const c of await callsBetween(userId, start, end)) byKey.get(key(new Date(c.startAt)))?.calls.push(c);
-  return { start, days, total: days.reduce((n, d) => n + d.calls.length, 0) };
-}
-
-export async function callsWeek(userId: string, start: Date): Promise<WeekView> {
-  return callsByDay(userId, start, 7);
-}
-
-/** The first of the month `offset` months from the one `at` falls in. */
-export function monthStart(at: Date, offset = 0): Date {
-  return new Date(at.getFullYear(), at.getMonth() + offset, 1);
-}
-
-/** A month as whole weeks, Monday to Sunday: the days around it are there, and `inMonth` says which are its own. */
-export async function callsMonth(
-  userId: string,
-  month: Date,
-): Promise<WeekView & { month: Date; weeks: number }> {
-  const first = weekStart(month);
-  const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
-  const weeks = Math.ceil((Math.round((last.getTime() - first.getTime()) / DAY) + 1) / 7);
-  const v = await callsByDay(userId, first, weeks * 7);
-  return { ...v, month, weeks };
 }
 
 /** The list: calls from today on (the next `ahead` days), and the last `behind` days' calls, latest first. */
