@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { FadeImg } from './FadeImg';
-import { PLACES_TO_MEET, placeAt } from './placesToMeet';
+import { PLACES_TO_MEET, placeAt } from './placesToMeetData';
 
 /** Where each of the three portraits hangs beside the list. */
 const HANGS = ['top-[24%] left-0 w-[46%]', 'top-0 right-0 w-[44%]', 'top-[52%] right-0 w-[44%]'];

@@ -2,7 +2,7 @@ import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { FadeImg } from './FadeImg';
 import { SideScroller } from './FeatureReel';
-import { SUPERCONNECTORS } from './superconnectors';
+import { SUPERCONNECTORS } from './superconnectorsData';
 
 /**
  * The people in a network who know the most others: one card each, with where they work

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { demoFace } from '../../engine/demoFaces';
-import { PLACES_TO_MEET, placeAt } from './placesToMeet';
+import { PLACES_TO_MEET, placeAt } from './placesToMeetData';
 import { SAMPLE_BY_ID, sampleId } from './sampleNetwork';
 
 describe('the landing page list of places', () => {

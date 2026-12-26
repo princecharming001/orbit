@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { demoFace } from '../../engine/demoFaces';
 import { SAMPLE_BY_ID, SAMPLE_CONNECTIONS, SAMPLE_PEOPLE, sampleId } from './sampleNetwork';
-import { SUPERCONNECTORS } from './superconnectors';
+import { SUPERCONNECTORS } from './superconnectorsData';
 
 describe('the landing page superconnectors', () => {
   it('has each where the sample network has them, with pictures that exist', () => {

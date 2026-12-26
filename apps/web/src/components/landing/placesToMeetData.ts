@@ -1,6 +1,6 @@
 /**
  * The companies in the page's big list, each with three of the sample network's made-up people there. Kept as plain
- * data so the first load does not carry the whole network; placesToMeet.test.ts holds it to that network.
+ * data so the first load does not carry the whole network; placesToMeetData.test.ts holds it to that network.
  */
 export interface Place {
   name: string;
