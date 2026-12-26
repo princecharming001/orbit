@@ -2605,11 +2605,11 @@ export const openPage = defineTool({
   name: 'open_page',
   kind: 'read',
   description:
-    'Call this when the student wants to change, add, connect or find a setting (pass `setting`), or asks to go to, open or show a page of the app (People with its board, list and companies views, a person, a company, the Map, reach mode, Discover, Roles, Drafts, Add note, a Settings section, the landing page), or to change a view the page itself holds (a People view, a Map filter). Returns the in-app link the UI offers as "Open in app"; nothing else changes.',
+    'Call this when the student wants to change, add, connect or find a setting (pass `setting`), or asks to go to, open or show a page of the app (People with its board, list and companies views, a person, a company, the Map, reach mode, Discover, Roles, Drafts, Add note, a Settings section, the landing page), or to change a view the page itself holds (a People view, a Map filter). Returns the "Open in app" link; nothing else changes.',
   input: z.object({
     page: z
       .enum(Object.keys(PAGES) as [keyof typeof PAGES, ...(keyof typeof PAGES)[]])
-      .describe('The page to open.'),
+      .describe('Which page.'),
     id: z.string().optional().describe('The person or organization id for a person or company page.'),
     tab: z.enum(['timeline', 'facts', 'connections', 'prep']).optional().describe('A person page tab.'),
     view: z
