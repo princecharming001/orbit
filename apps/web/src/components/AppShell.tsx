@@ -105,6 +105,7 @@ const AddPersonDialog = soon(() => loadAdd().then((m) => ({ default: m.AddPerson
 
 // Not on the first page, so not in its download: the search (fetched once the page is up, so it is there when it is
 // pressed), what opens over a page, and the quiet work behind it all
+const loadSync = arrives(() => import('../engine/sync'), 'sync');
 const loadPalette = arrives(() => import('./CommandPalette'), 'CommandPalette');
 const CommandPalette = soon(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
 const loadMascot = arrives(() => import('./mascot/Mascot'), 'Mascot');
@@ -397,7 +398,9 @@ export function AppShell() {
   useEffect(() => {
     if (!user?.onboardingCompletedAt) return;
     return afterOpen(() =>
-      import('../engine/sync').then((m) => m.dailyMaintenance(user)).catch(console.error),
+      loadSync()
+        .then((m) => m.dailyMaintenance(user))
+        .catch(console.error),
     );
   }, [user?.id, user?.onboardingCompletedAt]);
   useEffect(() => {

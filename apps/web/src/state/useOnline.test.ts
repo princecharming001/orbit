@@ -127,6 +127,30 @@ describe('a download that needs the connection', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('back online, waits until the network carries something, so a download is never tried too early', async () => {
+    let carries = false;
+    const probe = vi.fn(async () => carries);
+    resetOnlineForTests({ probe });
+    watchOnline();
+    browser(false);
+    const load = vi.fn(async () => 'the page');
+    const early = whenOnline(load)();
+    // the browser says online before its event is heard, and before anything gets through
+    Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
+    const beforeTheEvent = whenOnline(load)();
+    browser(true);
+    const after = whenOnline(load)();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(probe.mock.calls.length).toBeGreaterThan(1);
+    expect(load).not.toHaveBeenCalled();
+    carries = true;
+    await expect(Promise.all([early, beforeTheEvent, after])).resolves.toHaveLength(3);
+    // settled: the next one is not checked again
+    const asked = probe.mock.calls.length;
+    await whenOnline(load)();
+    expect(probe).toHaveBeenCalledTimes(asked);
+  });
+
   it('counts a site that stopped answering as offline, and waits for it to answer again', async () => {
     const probe = vi.fn(async () => false);
     resetOnlineForTests({ probe });

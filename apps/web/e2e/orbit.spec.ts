@@ -1941,10 +1941,15 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     const promises = await page.evaluate(() => {
       const copy = document.body.cloneNode(true) as HTMLElement;
       copy.querySelector('[data-testid="trusted-by"]')?.remove();
+      // The sources card is the one exception, asked for by the owner while the page is being designed. It names what
+      // Orbit does not read yet (X, iMessage) and what this build does not (Gmail, Google Calendar): before the page
+      // goes live the card changes or the claim comes true, and this line goes.
+      const tiles = [...copy.querySelectorAll('[data-testid="lp-reel-tile"]')];
+      for (const t of tiles) if (t.textContent?.includes('Orbit draws from')) t.remove();
       return copy.innerText;
     });
     expect(promises).not.toMatch(/Google/);
-    await expect(page.locator('body')).toContainText(/does not sign in to your LinkedIn, email or calendar/i);
+    await expect(page.locator('#faq')).toContainText('Orbit never signs in to your LinkedIn.');
     await loadDemo(page);
     await page.goto('settings/integrations');
     // there is no Google sign-in in this version: no Google row that can only say "Not available" (F-20)

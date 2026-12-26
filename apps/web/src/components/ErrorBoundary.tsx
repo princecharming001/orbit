@@ -32,11 +32,13 @@ export function reloadOnce(): boolean {
 
 /**
  * A part of the app that did not download (vite's `vite:preloadError`). Online, a deploy replaced it: load the new
- * version once. Just after the connection came back it is the network settling: the file is asked for again by the
- * import itself, so nothing reloads. Returns true when the error is handled (the caller stops it from throwing).
+ * version once. Just after the connection came back it is the network settling, so nothing reloads. Returns true when
+ * the error is handled (the caller stops it from throwing): a style that did not load, whose page can still open. A
+ * page's code that did not load has to throw, or the import answers with nothing and the page crashes on it
+ * (state/useOnline `whenOnline` keeps one from being asked for too early).
  */
-export function handlePreloadError(): boolean {
-  if (justReconnected()) return true;
+export function handlePreloadError(error?: unknown): boolean {
+  if (justReconnected()) return !isStaleChunk(error);
   return reloadOnce();
 }
 

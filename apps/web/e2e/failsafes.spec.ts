@@ -201,6 +201,9 @@ test.describe('a page whose code is not in the tab yet', () => {
         performance.getEntriesByType('resource').some((e) => /\/assets\/SendMany-/.test(e.name)),
       );
     expect(await downloaded()).toBe(false);
+    // the pages downloaded in the background are all here: one cut off halfway by the wifi is remembered as failed by
+    // the browser, and what shares its files can then only open with a reload
+    await page.waitForLoadState('networkidle');
     const asked: string[] = [];
     page.on('request', (r) => {
       if (isChunk(r.url())) asked.push(r.url());
@@ -237,8 +240,17 @@ test.describe('a page whose code is not in the tab yet', () => {
     await shot(page, 'page-offline-390');
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // the connection comes back: the page opens in place, in the same tab
+    // the connection comes back, but nothing gets through for a second and a half, as on real wifi: the page still
+    // opens in place, in the same tab, with no crash on the way
+    let settled = false;
+    await page.route('**/*', (r) => (settled ? r.continue() : r.abort('internetdisconnected')));
+    const crashes: string[] = [];
+    page.on('console', (m) => {
+      if (/page error|Cannot read properties/.test(m.text())) crashes.push(m.text());
+    });
     await context.setOffline(false);
+    await page.waitForTimeout(1500);
+    settled = true;
     // (with nobody picked, Send to many's heading counts who it would write to)
     await expect(page.getByTestId('send-many').getByRole('heading', { level: 1 })).toHaveText(
       /^Messages to/,
@@ -248,6 +260,7 @@ test.describe('a page whose code is not in the tab yet', () => {
     );
     await expect(state).toHaveCount(0);
     expect(asked.length).toBeGreaterThan(0);
+    expect(crashes).toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { __sameTab?: boolean }).__sameTab)).toBe(true);
     await expect(page).toHaveURL(/\/send$/);
   });

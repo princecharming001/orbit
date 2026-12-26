@@ -14,6 +14,8 @@ import { isKept } from '../keepFiles';
 const FAILURES_BEFORE_CHECK = 2;
 const RECHECK_MS = 8_000;
 const PROBE_TIMEOUT_MS = 5_000;
+/** between two looks at whether the network carries something yet, just after the connection came back */
+const SETTLE_MS = 300;
 
 const browserSays = () => (typeof navigator === 'undefined' ? true : navigator.onLine !== false);
 
@@ -26,6 +28,8 @@ let recheck: ReturnType<typeof setTimeout> | undefined;
 let watching = false;
 /** when the connection last came back (the browser said so, or Orbit's own site answered again) */
 let backAt = 0;
+/** waiting for the network to carry something after it came back; every download in that time waits for the same one */
+let settling: Promise<void> | undefined;
 let probe: () => Promise<boolean> = defaultProbe;
 const listeners = new Set<() => void>();
 
@@ -34,7 +38,10 @@ function set(next: { browserOnline?: boolean; unreachable?: boolean }): void {
   if (next.browserOnline !== undefined) browserOnline = next.browserOnline;
   if (next.unreachable !== undefined) unreachable = next.unreachable;
   if (isOnline() !== before) {
-    if (!before) backAt = Date.now();
+    if (!before) {
+      backAt = Date.now();
+      settling = undefined;
+    }
     for (const l of [...listeners]) l();
   }
 }
@@ -148,16 +155,39 @@ export function onceOnline(fn: () => void): () => void {
 }
 
 /**
+ * Resolves once the network carries something again: in the first seconds back online Orbit's own site is asked until
+ * it answers. At once at any other time.
+ */
+function carrying(): Promise<void> {
+  // the browser says online and its event is still on the way: the connection came back just now
+  if (watching && !browserOnline && browserSays()) onBrowserOnline();
+  if (!justReconnected()) return Promise.resolve();
+  settling ??= (async () => {
+    while (justReconnected() && !isOffline()) {
+      if (await probe().catch(() => false)) return;
+      await new Promise((r) => setTimeout(r, SETTLE_MS));
+    }
+  })();
+  return settling;
+}
+
+/**
  * A download that needs the network, such as a page's code the first time the page is opened. With no connection it
- * is not started: it waits for the connection and starts then. The browser remembers a failed download of a page's
- * code for as long as the tab is open, so one tried offline could not succeed later without a reload; waiting is what
- * lets the page open by itself when the student is back online. `part` names the file it is in: one kept on this
- * device is opened at once.
+ * is not started: it waits for the connection, and for the connection to carry something, and starts then. The
+ * browser remembers a failed download of a page's code for as long as the tab is open, so one tried too early could
+ * not succeed later without a reload; waiting is what lets the page open by itself when the student is back online.
+ * `part` names the file it is in: one kept on this device is opened at once.
  */
 export function whenOnline<T>(load: () => Promise<T>, part?: string): () => Promise<T> {
-  const wait = () => new Promise<void>((resolve) => onceOnline(resolve)).then(load);
+  const wait = async (): Promise<T> => {
+    do {
+      await new Promise<void>((resolve) => onceOnline(resolve));
+      await carrying();
+    } while (isOffline());
+    return load();
+  };
   return () => {
-    if (!isOffline()) return load();
+    if (!isOffline() && !justReconnected() && (browserOnline || !watching)) return load();
     return part ? isKept(part).then((kept) => (kept ? load() : wait())) : wait();
   };
 }
@@ -185,6 +215,8 @@ export function noteNetworkSuccess(): void {
   if (!unreachable) return;
   stopRecheck();
   set({ unreachable: false });
+  // something got through: nothing has to wait and see
+  settling = Promise.resolve();
 }
 
 /** True while the browser has a connection. Every page reads the same value. */
@@ -204,6 +236,7 @@ export function resetOnlineForTests(opts: { probe?: () => Promise<boolean> } = {
   failures = 0;
   probing = undefined;
   backAt = 0;
+  settling = undefined;
   stopRecheck();
   probe = opts.probe ?? defaultProbe;
   listeners.clear();

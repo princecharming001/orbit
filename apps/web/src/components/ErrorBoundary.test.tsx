@@ -82,8 +82,10 @@ describe('the page boundary', () => {
     watchOnline();
     browser(false);
     browser(true);
-    // handled (the import asks again), and nothing is reloaded or remembered as a reload
-    expect(handlePreloadError()).toBe(true);
+    // a style is let go; a page's code throws, or the page would be drawn from nothing. Nothing is reloaded or remembered as one
+    expect(handlePreloadError(new Error('Unable to preload CSS for /assets/People-abc.css'))).toBe(true);
+    const missing = new TypeError('Failed to fetch dynamically imported module: /assets/People-abc.js');
+    expect(handlePreloadError(missing)).toBe(false);
     expect(sessionStorage.length).toBe(0);
   });
 

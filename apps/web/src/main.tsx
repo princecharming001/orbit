@@ -31,7 +31,7 @@ function startup(): void {
   // then (the idle preload of the other pages hits this the moment the wifi drops), and a page whose code is
   // missing says it is offline in its place
   window.addEventListener('vite:preloadError', (e) => {
-    if (handlePreloadError()) e.preventDefault();
+    if (handlePreloadError(e.payload)) e.preventDefault();
   });
 
   // A tab left open across a deploy loads the new version when the student comes back to it (src/staleTab.ts)
