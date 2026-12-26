@@ -4,7 +4,7 @@ import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { FadeImg } from './FadeImg';
 import { prefersReducedMotion } from './motion';
-import { PeekPanel } from './PeekPanel';
+import type { PeekPanel } from './PeekPanel';
 import { usePeek, warmPeek } from './peek';
 
 /** What the headline turns through: the word, how the search box says it, and two made-up faces beside it. */
@@ -56,8 +56,18 @@ export function Hero({
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const found = usePeek(text);
+  // the sheet draws company logos with the app's own code, too much to download with the page: fetched when the
+  // visitor goes to the box, and again the next time if that did not work
+  const [Sheet, setSheet] = useState<typeof PeekPanel>();
+  const loadSheet = () => {
+    if (!Sheet)
+      void import('./PeekPanel').then(
+        (m) => setSheet(() => m.PeekPanel),
+        () => undefined,
+      );
+  };
   const form = useRef<HTMLFormElement>(null);
-  const rows = open && found ? found.people.length : -1;
+  const rows = open && found && Sheet ? found.people.length : -1;
   const lift = useLift(form, rows);
   const lifted = { transform: lift ? `translateY(-${lift}px)` : undefined };
   return (
@@ -144,6 +154,7 @@ export function Hero({
                 setHeld(true);
                 setOpen(true);
                 warmPeek();
+                loadSheet();
               }}
               onBlur={() => setHeld(false)}
               aria-label="Search for people by role, company or industry"
@@ -176,7 +187,7 @@ export function Hero({
         >
           <ArrowRight size={22} strokeWidth={1.9} aria-hidden />
         </button>
-        {open && found && <PeekPanel view={found} onJoin={onJoin} />}
+        {open && found && Sheet && <Sheet view={found} onJoin={onJoin} />}
       </form>
       <div className="mt-6 flex min-h-14 flex-wrap items-center justify-center gap-2 sm:mt-10">{cta}</div>
       {note && <p className="mt-4 max-w-[520px] text-center text-[13px] text-ink-2">{note}</p>}
