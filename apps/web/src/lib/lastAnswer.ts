@@ -4,8 +4,10 @@
  * it too. What is kept is only ever shown, never acted on: the fresh answer always follows.
  */
 import { db } from '../db/schema';
+import { memory } from './lastAnswerMemory';
 
-const memory = new Map<string, unknown>();
+export { resetLastAnswersForTests } from './lastAnswerMemory';
+
 const rowKey = (key: string) => `last:${key}`;
 
 /** What the page showed last, if it was open earlier in this visit. */
@@ -39,9 +41,4 @@ export function keepForVisit<T>(key: string, value: T): void {
 /** Drop an answer kept for this visit: the server said it is no longer there to see. */
 export function forgetForVisit(key: string): void {
   memory.delete(key);
-}
-
-/** Test hook. */
-export function resetLastAnswersForTests(): void {
-  memory.clear();
 }

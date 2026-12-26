@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach } from 'vitest';
-import { resetLastAnswersForTests } from '../lib/lastAnswer';
+import { resetLastAnswersForTests } from '../lib/lastAnswerMemory';
 import { forgetScrolls, forgetViews } from '../state/viewState';
 
 // the demo student keeps Roles in tests (visitors to the demo do not see it while it waits on the owner's account)
