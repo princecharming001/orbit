@@ -6,7 +6,7 @@
  * make it stutter.
  */
 import { type RefObject, useCallback, useEffect, useMemo, useRef } from 'react';
-import { controlsAt, find, type Look, measure, OWN, takenAt, visible, wordsAt } from './find';
+import { controlsAt, find, type Look, measure, OWN, takenAt, visible } from './find';
 import { type Body, bodyAt, css, type Flight, plan, spotOf, still } from './flight';
 import {
   around,
@@ -77,8 +77,8 @@ export function useMotion(
     lines: RefObject<SVGSVGElement | null>;
     float: RefObject<HTMLDivElement | null>;
   },
-  /** `guide`: its words travel with it, and what it stands by is never let go of. `offWords`: off all text too */
-  { guide = false, offWords = false }: { guide?: boolean; offWords?: boolean } = {},
+  /** `guide`: its words travel with it, and what it stands by is never let go of. */
+  { guide = false }: { guide?: boolean } = {},
 ) {
   const s = useRef({
     body: undefined as Body | undefined,
@@ -148,7 +148,7 @@ export function useMotion(
           me,
           view,
           m.body ? spotOf(m.body) : m.home,
-          (b) => controlsAt(b, t.el) || (offWords && wordsAt(b, t.el)),
+          (b) => controlsAt(b, t.el),
           guide && f?.firstElementChild ? { w: f.offsetWidth, h: f.offsetHeight } : undefined,
         );
       return standsBy(box, me, view)[t.side]!;
@@ -495,7 +495,7 @@ export function useMotion(
         stopFlight();
       },
     };
-  }, [run, guide, offWords, parts.bot, parts.lines, parts.float]);
+  }, [run, guide, parts.bot, parts.lines, parts.float]);
 
   // its corner is read again when the page changes under it: a tab bar, a message box, a toast, another size
   useEffect(() => {

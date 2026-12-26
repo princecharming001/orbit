@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { loadDemo } from './helpers';
 
 /**
- * Orbi showing someone round, and with them in setup. What matters is that it moves: every frame is written down, so a
+ * Orbi showing someone round. What matters is that it moves: every frame is written down, so a
  * jump, a stutter that skips ground, or a picture that is simply somewhere else is a failure here.
  */
 type Seen = { t: number; x: number; y: number; turn: number };
@@ -194,52 +194,18 @@ test('with less motion asked for, it is simply beside each thing', async ({ page
   expect(await box(page, 'tour-orbi')).toEqual(at);
 });
 
-for (const [w, h] of [
-  [1280, 800],
-  [390, 844],
-] as const)
-  test(`Orbi goes through setup with a new student at ${w}x${h}`, async ({ page }) => {
-    await page.setViewportSize({ width: w, height: h });
-    const free = async () => {
-      // never over a field, a button or the words of the title
-      const orbi = await box(page, 'setup-orbi-body');
-      for (const el of await page.locator('main :is(input,button,p,h1 span span)').all()) {
-        const b = await el.boundingBox();
-        if (b) expect(overlap(orbi, b)).toBeLessThan(40);
-      }
-    };
-    await page.goto('');
-    await page
-      .getByRole('button', { name: /^get started/i })
-      .first()
-      .click();
-    await expect(page).toHaveURL(/\/onboarding\/0$/);
-    await watch(page, 'setup-orbi-body');
-    await page.waitForTimeout(2300);
-    await page.screenshot({ path: `test-results/setup-${w}-0.png` });
-    await free();
-    await page.getByTestId('ob-age-terms').check();
-    await page
-      .getByTestId('ob-welcome')
-      .getByRole('button', { name: /get started/i })
-      .click();
-    await expect(page).toHaveURL(/\/onboarding\/1$/);
-    await page.waitForTimeout(2600);
-    await page.screenshot({ path: `test-results/setup-${w}-1.png` });
-    await free();
-    await page.getByTestId('ob-name').fill('Sam Okafor');
-    await page.getByTestId('ob-email').fill('sam@umich.edu');
-    await page.waitForTimeout(1500);
-    await free();
-    await page.screenshot({ path: `test-results/setup-${w}-1b.png` });
-    await page.getByTestId('ob-school').fill('University of Michigan');
-    await page.getByTestId('ob-school').press('Escape');
-    await page.getByTestId('ob-year').selectOption({ index: 4 });
-    await page.getByRole('button', { name: /^continue$/i }).click();
-    await expect(page).toHaveURL(/\/onboarding\/2$/);
-    await page.waitForTimeout(2600);
-    await free();
-    await page.screenshot({ path: `test-results/setup-${w}-2.png` });
-    // it did get about: how far depends on how much room the screen has
-    moves(await stop(page), Math.min(500, w * 0.8));
-  });
+test('setup has no Orbi in it', async ({ page }) => {
+  await page.goto('');
+  await page
+    .getByRole('button', { name: /^get started/i })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/\/onboarding\/0$/);
+  await page.getByTestId('ob-age-terms').check();
+  await page
+    .getByTestId('ob-welcome')
+    .getByRole('button', { name: /get started/i })
+    .click();
+  await expect(page).toHaveURL(/\/onboarding\/1$/);
+  await expect(page.locator('[data-mascot]')).toHaveCount(0);
+});

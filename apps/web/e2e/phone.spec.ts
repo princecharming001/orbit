@@ -22,6 +22,7 @@ async function upToPhone(page: Page) {
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
+  await page.getByRole('button', { name: /^continue$/i }).click(); // companies
   await page.getByTestId('ob-skip').click(); // LinkedIn
   await expect(page).toHaveURL(/\/onboarding\/phone$/);
   return api;
@@ -32,8 +33,8 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     test.setTimeout(120_000);
     const api = await upToPhone(page);
     const step = page.getByTestId('ob-phone');
-    await expect(step).toContainText('Get a text when Orbit is ready');
-    await expect(step).toContainText(`email you at ${api.state.user.email}`);
+    await expect(step).toContainText('Where should we text you?');
+    await expect(page.getByTestId('ob-phone-skip')).toHaveText('Skip, just email me');
     // the country is in the field: the US first for a student in a US time zone
     await expect(page.getByTestId('phone-country')).toHaveAttribute('data-country', 'US');
     await expect(page.getByTestId('phone-country')).toContainText('+1');
@@ -52,7 +53,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(page.getByTestId('phone-input')).toHaveValue('(415) 555-0123');
     await save.click();
     await expect(page.getByTestId('ob-ready')).toBeVisible();
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
     // the account's server holds the number: it is what sends the text
     expect(api.state.notify).toMatchObject({ phone: '+14155550123', country: 'US', smsOn: true });
@@ -81,7 +82,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await upToPhone(page);
     await page.getByTestId('ob-phone-skip').click();
     await expect(page.getByTestId('ob-ready')).toBeVisible();
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
     await openProfileForm(page);
     const row = page.getByTestId('settings-phone');
@@ -111,6 +112,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await page.getByTestId('ob-year').selectOption({ index: 4 });
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-fn-pm').click();
+    await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-company').fill('Goldman Sachs');
     await page.getByRole('button', { name: /^add$/i }).click();
     await page.getByRole('button', { name: /^continue$/i }).click();
@@ -119,7 +121,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(page).toHaveURL(/\/onboarding\/5$/);
     await expect(page.getByTestId('ob-phone')).toHaveCount(0);
     await expect(page.getByTestId('ob-ready')).not.toContainText(/text you|email you/i);
-    await page.getByRole('button', { name: /open orbit/i }).click();
+    await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
     await openProfileForm(page);
     // nothing can be sent from a browser alone, so Settings does not offer a phone number or a text at all

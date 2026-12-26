@@ -281,7 +281,7 @@ export function PhoneField({
           'flex items-stretch transition-[border-color,box-shadow]',
           line
             ? 'h-10 border-b border-line focus-within:border-ink'
-            : 'h-11 rounded-[10px] border border-line bg-white hover:border-[#d4d2ce] focus-within:border-[#a8a5a0] focus-within:ring-4 focus-within:ring-ink/[0.05]',
+            : 'h-[50px] rounded-[16px] border border-line bg-white hover:border-[#d4d2ce] focus-within:border-[#a8a5a0] focus-within:ring-4 focus-within:ring-ink/[0.05]',
           disabled && 'opacity-60',
         )}
       >
@@ -298,7 +298,7 @@ export function PhoneField({
           }}
           className={cx(
             'flex shrink-0 items-center gap-1.5 text-[15px] text-ink focus-visible:outline-none focus-visible:bg-black/[0.03]',
-            line ? 'pr-2.5' : 'rounded-l-[10px] pl-3 pr-2.5 hover:bg-black/[0.02]',
+            line ? 'pr-2.5' : 'rounded-l-[16px] pl-4 pr-2.5 hover:bg-black/[0.02]',
           )}
           aria-haspopup="listbox"
           aria-expanded={open}
@@ -335,7 +335,7 @@ export function PhoneField({
           // settings-chip-input: the Settings pages' flat field style is the wrapper's here, not this input's
           className={cx(
             'settings-chip-input min-w-0 flex-1 bg-transparent text-[15px] tabular-nums text-ink placeholder:text-[#a59f97] focus:outline-none',
-            line ? 'pl-2.5' : 'rounded-r-[10px] pl-3 pr-3.5',
+            line ? 'pl-2.5' : 'rounded-r-[16px] pl-3 pr-3.5',
           )}
           data-testid="phone-input"
         />

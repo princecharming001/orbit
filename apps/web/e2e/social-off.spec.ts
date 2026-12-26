@@ -53,7 +53,7 @@ test('setup has no Instagram, X or Texts step', async ({ page }) => {
   await page.getByTestId('ob-age-terms').check();
   await page.getByTestId('ob-google-signin').click();
   await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
-  await expect(page.getByTestId('ob-name')).toBeVisible();
+  await expect(page.getByTestId('ob-school')).toBeVisible();
   await expect(page.locator('body')).not.toContainText(/Instagram|Texts/);
   for (const word of ['instagram', 'x', 'texts']) {
     await page.goto(`onboarding/${word}`);
