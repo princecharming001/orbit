@@ -83,7 +83,7 @@ async function sentMessage(userId: string, to: string, body: string) {
 }
 
 describe('compose (§7)', () => {
-  it('writes in the user’s voice with Opus 5.5: the §7.6 prompt, research ids, exemplars by cosine, validated', async () => {
+  it('writes in the user’s voice with Opus 5.5: the rules every draft shares cached, research ids, their own messages as examples, validated', async () => {
     const claude = anthropic(() => GOOD_FIRST_TOUCH);
     const net = fakeNet(claude.answer);
     const call = api(t, net);
@@ -96,11 +96,6 @@ describe('compose (§7)', () => {
       userId,
       leo,
       `Hi Leo, ${words}. Could we talk for fifteen minutes next week about robots? Thanks again, Sam`,
-    );
-    await sentMessage(
-      userId,
-      jane,
-      `Hi Jane, ${words}. This one went to the same recipient and must not be used here.`,
     );
     const g = await call<{ goal: { id: string } }>('/goals/upsert', token, {
       goal: { kind: 'recruiting', title: 'Robotics internship', targets: { roles: ['robotics engineer'] } },
@@ -137,14 +132,29 @@ describe('compose (§7)', () => {
     expect(sys).toContain('You write one message that Sam will send as themselves.');
     expect(sys).toContain('- 50–110 words; one ask: call; subject 2–6 words.');
     expect(sys).toContain(
-      "- Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
+      "Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
     );
+    // the cached rules say nothing about this student or this message
+    expect(q.system[0]!.text).not.toContain('Sam');
+    expect(q.system[1]!.cache_control).toBeUndefined();
     const u = userText(q);
-    for (const tag of ['user_context', 'goal', 'recipient', 'research', 'thread', 'via', 'voice', 'examples'])
+    for (const tag of [
+      'user_context',
+      'goal',
+      'recipient',
+      'research',
+      'via',
+      'voice',
+      'register',
+      'examples',
+      'relationship',
+      'conversation',
+      'open',
+    ])
       expect(u).toContain(`<${tag}>`);
     expect(u).toContain('[S2]');
     expect(u).toContain('Hi [name], I would love to hear');
-    expect(u).not.toContain('must not be used here');
+    expect(u).toContain('they have never written to each other');
     const [row] = await t.db.sql<{ prompt_version: string; generated_by: string }>`
       select prompt_version, generated_by from orbit.drafts where person_id = ${jane}::uuid`;
     expect(row).toEqual({ prompt_version: PROMPT_VERSION, generated_by: 'llm' });

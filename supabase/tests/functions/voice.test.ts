@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { exemplars, loadUserRow, styleCardOf } from '../../functions/_shared/compose/context.ts';
+import { loadUserRow, styleCardOf } from '../../functions/_shared/compose/context.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { distillVoice, relearnCard } from '../../functions/_shared/voice/voice.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
@@ -74,7 +74,7 @@ describe('the style card through /settings/profile', () => {
 });
 
 describe('sent mail into embeddings', () => {
-  it('embeds the student’s own sent mail as Gmail is ingested, and exemplars() finds it', async () => {
+  it('embeds the student’s own sent mail as Gmail is ingested, and nobody else’s', async () => {
     const u = await connectedUser(t.db, { email: 'maya@example.com' });
     const time = virtualTime(NOW);
     const google = new FakeGoogle(time, 'maya@example.com');
@@ -99,16 +99,6 @@ describe('sent mail into embeddings', () => {
        where user_id = ${u}::uuid and embedding is not null group by direction`;
     expect(rows.find((r) => r.direction === 'out')?.n ?? 0).toBeGreaterThan(0);
     expect(rows.find((r) => r.direction === 'in')).toBeUndefined();
-    const [someone] = await t.db.sql<{ id: string }>`
-      select id from orbit.people where user_id = ${u}::uuid and not is_self and display_name <> 'Priya Patel' limit 1`;
-    const ex = await exemplars(
-      { db: t.db, embed: fakeEmbed },
-      u,
-      someone!.id,
-      'coffee chat product design call',
-    );
-    expect(ex.length).toBeGreaterThan(0);
-    expect(ex[0]).toMatch(/\[name\]|design/);
   });
 
   it('voice.embed_sent embeds the newest sent mail that has none, and a missing model changes nothing', async () => {
@@ -578,8 +568,9 @@ describe('the voice is learned on its own, from a sample', () => {
     expect((after.style_card as { sources: unknown }).sources).toEqual({ email: 6 });
     // the model is asked to write in their greeting and sign-off, not the preset's
     const voice = userText(claude.requests[0]!);
-    expect(voice).toContain('greetings: Hey {first},');
-    expect(voice).toContain('sign-offs: Cheers, Sam');
+    expect(voice).toMatch(/greeting: [a-z ]+\("hey \{first\}"\)/i);
+    expect(voice).toMatch(/sign-off: [a-z ]+\("cheers/i);
+    expect(voice).not.toContain('greetings: Hi {first},');
   });
 
   it('with nothing to learn from yet, drafting looks once and not again for an hour', async () => {

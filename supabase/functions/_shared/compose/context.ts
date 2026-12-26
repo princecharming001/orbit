@@ -251,7 +251,17 @@ export function styleCardOf(u: UserRow): StyleCard {
   return withVoiceNotes(base, notesOf(u.settings));
 }
 
-export function voiceText(c: StyleCard): string {
+/** The card for the writer. With the register in hand it only says what the register cannot: phrases, nevers, notes. */
+export function voiceText(c: StyleCard, o: { registered?: boolean } = {}): string {
+  if (o.registered)
+    return [
+      `contractions: ${c.contractions ? 'yes' : 'no'}`,
+      c.characteristicPhrases.length ? `phrases they use: ${c.characteristicPhrases.join(' | ')}` : '',
+      c.avoid.length ? `never: ${c.avoid.join(' | ')}` : '',
+      c.notes ? `notes: ${c.notes}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
   return [
     `greetings: ${c.greetingPatterns.join(' | ')}`,
     `sign-offs: ${c.signoffs.map((x) => x.replace(/\n/g, ' ')).join(' | ')}`,
@@ -263,70 +273,6 @@ export function voiceText(c: StyleCard): string {
   ]
     .filter(Boolean)
     .join('\n');
-}
-
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/**
- * Three of the user's sent messages most like the situation (§7.3): outbound, ≥ 25 words, not to this recipient,
- * recipients' names replaced by [name]. `replies` prefers their own replies (§8.3). Empty without embeddings.
- */
-export async function exemplars(
-  s: Pick<Services, 'db' | 'embed'>,
-  userId: string,
-  personId: string,
-  situation: string,
-  opts: {
-    replies?: boolean;
-    limit?: number;
-    maxChars?: number;
-    /** message providers of the optional sources out of use (plan 43 §3.2): never an example */
-    excludedProviders?: readonly string[];
-  } = {},
-): Promise<string[]> {
-  const excluded = [...(opts.excludedProviders ?? NO_SOURCES.excluded.providers)];
-  let q: number[] | null = null;
-  try {
-    q = await s.embed(situation);
-  } catch {
-    q = null;
-  }
-  if (!q?.length) return [];
-  const limit = opts.limit ?? 3;
-  const pick = (onlyReplies: boolean) => s.db.sql<{ id: string; body_text: string; to_person_ids: string[] }>`
-    select m.id, m.body_text, m.to_person_ids from orbit.messages m
-     where m.user_id = ${userId}::uuid and m.direction = 'out' and m.embedding is not null
-       and m.provider <> all(${excluded}::text[])
-       and m.body_text is not null and not (${personId}::uuid = any(m.to_person_ids))
-       and coalesce(array_length(regexp_split_to_array(btrim(m.body_text), '\\s+'), 1), 0) >= 25
-       and (${onlyReplies}::boolean = false or m.in_reply_to is not null)
-     order by m.embedding <=> ${vec(q)}::vector
-     limit ${limit}::int`;
-  let rows = await pick(!!opts.replies);
-  if (opts.replies && rows.length < limit) {
-    const more = await pick(false);
-    rows = [...rows, ...more.filter((m) => !rows.some((r) => r.id === m.id))].slice(0, limit);
-  }
-  const ids = [...new Set(rows.flatMap((r) => r.to_person_ids ?? []))];
-  const names = ids.length
-    ? await s.db.sql<{ first_name: string | null; last_name: string | null; display_name: string }>`
-        select first_name, last_name, display_name from orbit.people
-         where user_id = ${userId}::uuid and id = any(${ids}::uuid[])`
-    : [];
-  const words = [
-    ...new Set(
-      names
-        .flatMap((n) => [n.display_name, n.first_name, n.last_name])
-        .filter((x): x is string => !!x?.trim()),
-    ),
-  ].sort((a, b) => b.length - a.length);
-  return rows.map((r) => {
-    let text = stripQuotedReply(r.body_text)
-      .trim()
-      .slice(0, opts.maxChars ?? 1200);
-    for (const w of words) text = text.replace(new RegExp(`\\b${escapeRe(w)}\\b`, 'g'), '[name]');
-    return text.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (m) => `${m.split(/\s+/)[0]} [name]`);
-  });
 }
 
 // ---- research --------------------------------------------------------------------------------------------------

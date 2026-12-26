@@ -72,6 +72,7 @@ export * from './recommend/score';
 export * from './recommend/title';
 export * from './recommend/wantToMeet';
 export * from './recommend/why';
+export * from './relationship/index';
 export * from './resume/parse';
 export * from './resume/profile';
 export * from './resume/schools';
