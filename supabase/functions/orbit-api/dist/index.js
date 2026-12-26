@@ -23866,7 +23866,9 @@ var CLAIMS_PER_DAY = 10;
 var BOUNTY_EXTENDS_MAX = 2;
 var REOPEN_DONE_DAYS = 7;
 var REOPEN_EXPIRED_DAYS = 14;
-var NEEDED_BY_MAX_DAYS = 60;
+var BOUNTY_URGENCY = ["No rush", "Low", "Medium", "High", "Urgent"];
+var BOUNTY_URGENCY_MAX = BOUNTY_URGENCY.length;
+var BOUNTY_URGENCY_DEFAULT = 3;
 var BOUNTY_EMAILS_PER_DAY = 3;
 var ELO_TRUSTED = 1050;
 var LEVELS = [
@@ -23897,39 +23899,12 @@ function sortThreads(threads, sort, now) {
   };
   return [...threads].sort(by[sort]);
 }
-var DAY_MS4 = 864e5;
-function dayNumber(day3) {
-  if (typeof day3 !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day3)) return void 0;
-  const at2 = /* @__PURE__ */ new Date(`${day3}T00:00:00Z`);
-  if (Number.isNaN(at2.getTime()) || at2.toISOString().slice(0, 10) !== day3) return void 0;
-  return at2.getTime() / DAY_MS4;
-}
-function daysUntil(day3, now, tz) {
-  const to = dayNumber(day3);
-  return to === void 0 ? void 0 : to - dayNumber(todayKey(now, tz));
-}
-function neededByRange(now, tz) {
-  const min = todayKey(now, tz);
-  const max = new Date((dayNumber(min) + NEEDED_BY_MAX_DAYS) * DAY_MS4).toISOString().slice(0, 10);
-  return { min, max };
-}
-function validNeededBy(neededBy, now, tz) {
-  const days2 = daysUntil(neededBy, now, tz);
-  return days2 !== void 0 && days2 >= 0 && days2 <= NEEDED_BY_MAX_DAYS;
-}
 var endRank = (status4) => status4 === "open" || status4 === "claimed" ? 0 : status4 === "done" ? 2 : 1;
-function bountyOrder(a, b, now, tz) {
+function bountyOrder(a, b) {
   const rank2 = endRank(a.status) - endRank(b.status);
   if (rank2) return rank2;
-  if (!endRank(a.status)) {
-    const due2 = (x) => {
-      const days2 = daysUntil(x.neededBy, now, tz);
-      return days2 === void 0 || days2 < 0 ? Number.MAX_SAFE_INTEGER : days2;
-    };
-    const byDay = due2(a) - due2(b);
-    if (byDay) return byDay;
-  }
-  return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || a.id.localeCompare(b.id);
+  const level = (x) => x.urgency ?? BOUNTY_URGENCY_DEFAULT;
+  return (endRank(a.status) ? 0 : level(b) - level(a)) || new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime() || a.id.localeCompare(b.id);
 }
 
 // supabase/functions/_shared/warmup/shape.ts
@@ -24585,7 +24560,7 @@ async function lastSeenAt(db2, userId) {
 }
 
 // supabase/functions/orbit-api/routes/bountyInbox.ts
-var DAY_MS5 = 864e5;
+var DAY_MS4 = 864e5;
 var LINE_MAX = 140;
 var oneLine = (s, max) => s.replace(/\s+/g, " ").trim().slice(0, max).replace(/[\ud800-\udbff]$/, "");
 var FIRST_NAME = `coalesce(nullif(trim(u.first_name), ''), nullif(split_part(trim(u.full_name), ' ', 1), ''),
@@ -24704,7 +24679,7 @@ async function mailBounty(s, appUrl, now, n) {
     const [today] = await tx.sql`
       select count(*)::int as n from orbit.audit_log
        where user_id = ${u2.id}::uuid and action = 'bounty.mailed'
-         and created_at > ${new Date(now.getTime() - DAY_MS5)}::timestamptz`;
+         and created_at > ${new Date(now.getTime() - DAY_MS4)}::timestamptz`;
     if ((today?.n ?? 0) >= BOUNTY_EMAILS_PER_DAY) return "enough_today";
     const [before] = await tx.query(
       `select ${mine.mailed} as at from orbit.group_bounty_claims
@@ -24827,7 +24802,7 @@ function schoolGroupFor(name) {
 }
 
 // supabase/functions/orbit-api/routes/community.ts
-var DAY_MS6 = 864e5;
+var DAY_MS5 = 864e5;
 var nameOf = (u2) => u2.full_name?.trim() || u2.first_name?.trim() || u2.email.split("@")[0];
 async function standingOf(db2, me2) {
   const [[rep], [reach], [helped]] = await Promise.all([
@@ -24982,7 +24957,7 @@ async function forum(ctx) {
   ) : await ctx.db.query(
     `${THREAD_SELECT} where t.group_slug = $1 and t.deleted_at is null and t.last_post_at > $2::timestamptz
           order by t.last_post_at desc limit 100`,
-    [def.slug, new Date(now.getTime() - 30 * DAY_MS6)]
+    [def.slug, new Date(now.getTime() - 30 * DAY_MS5)]
   );
   const views = await threadViews(ctx.db, rows);
   const counts2 = await counting;
@@ -25062,7 +25037,7 @@ async function thread(ctx) {
   return json(200, out);
 }
 async function underPostLimit(ctx, me2) {
-  const since2 = new Date(ctx.now().getTime() - DAY_MS6);
+  const since2 = new Date(ctx.now().getTime() - DAY_MS5);
   const [r] = await ctx.db.sql`
     select count(*)::int as n from orbit.group_posts
      where user_id = ${me2}::uuid and created_at > ${since2}::timestamptz`;
@@ -25237,15 +25212,10 @@ async function report(ctx) {
   });
   return postResponse(ctx, me2, postId);
 }
-var BOUNTY_COLUMNS = `b.id, b.group_slug, b.user_id, b.ask, b.company, b.bio, b.reward, b.status,
-  to_char(b.needed_by, 'YYYY-MM-DD') as needed_by, b.extended, b.hidden_at, b.done_at, b.created_at, b.expires_at`;
+var BOUNTY_COLUMNS = `b.id, b.group_slug, b.user_id, b.ask, b.company, b.bio, b.reward, b.urgency,
+  b.status, b.extended, b.hidden_at, b.done_at, b.created_at, b.expires_at`;
 var NOT_BLOCKED = `not exists (select 1 from orbit.friendships x where x.status = 'blocked'
   and ((x.a = b.user_id and x.b = $1::uuid) or (x.b = b.user_id and x.a = $1::uuid)))`;
-async function zoneOf(db2, me2) {
-  const [u2] = await db2.sql`
-    select timezone from orbit.users where id = ${me2}::uuid`;
-  return validZone(u2?.timezone);
-}
 var ranOut = (r, now) => (r.status === "open" || r.status === "claimed") && new Date(r.expires_at).getTime() < now.getTime();
 function bountyNow(r, now) {
   return ranOut(r, now) ? { ...r, status: "expired" } : r;
@@ -25288,6 +25258,7 @@ async function bountyViews(db2, me2, rows, now) {
       ...r.company ? { company: r.company } : {},
       ...r.bio ? { bio: r.bio } : {},
       reward: r.reward,
+      urgency: r.urgency,
       status: open ? picked ? "claimed" : "open" : r.status,
       author: member(r.user_id),
       mine,
@@ -25298,7 +25269,6 @@ async function bountyViews(db2, me2, rows, now) {
       offerCount: standing.length,
       offered: standing.some((c) => c.user_id === me2),
       ...helper ? { helper: member(helper.user_id) } : {},
-      ...r.needed_by ? { neededBy: r.needed_by } : {},
       claimCount: active2.length,
       ...my ? { myClaim: { id: my.id, status: my.status } } : {},
       ...mine ? {
@@ -25324,8 +25294,8 @@ async function bountyViews(db2, me2, rows, now) {
 }
 function canReopen(r, now) {
   const since2 = (d) => d ? now.getTime() - new Date(d).getTime() : Infinity;
-  if (r.status === "done") return since2(r.done_at) <= REOPEN_DONE_DAYS * DAY_MS6;
-  return r.status === "expired" && since2(r.expires_at) <= REOPEN_EXPIRED_DAYS * DAY_MS6;
+  if (r.status === "done") return since2(r.done_at) <= REOPEN_DONE_DAYS * DAY_MS5;
+  return r.status === "expired" && since2(r.expires_at) <= REOPEN_EXPIRED_DAYS * DAY_MS5;
 }
 var ENDED = {
   resolved: {
@@ -25426,14 +25396,11 @@ function rewardOf(b) {
     throw badRequest(`reward is a whole number from ${BOUNTY_MIN} to ${BOUNTY_MAX}`);
   return reward;
 }
-async function neededByOf(ctx, me2, b, kept = null) {
-  if (b.neededBy === void 0 || b.neededBy === null) return null;
-  if (b.neededBy === kept) return kept;
-  const now = ctx.now();
-  const tz = await zoneOf(ctx.db, me2);
-  if (validNeededBy(b.neededBy, now, tz)) return b.neededBy;
-  const { min, max } = neededByRange(now, tz);
-  throw badRequest(`Pick a day from ${min} to ${max}.`);
+function urgencyOf(b) {
+  const urgency = b.urgency;
+  if (typeof urgency !== "number" || !Number.isInteger(urgency) || urgency < 1 || urgency > BOUNTY_URGENCY_MAX)
+    throw badRequest(`urgency is a whole number from 1 to ${BOUNTY_URGENCY_MAX}`);
+  return urgency;
 }
 var notOpen = (status4 = 409) => new HttpError(status4, "not_open", "This bounty is no longer open.");
 function askerOnly(r, me2, may) {
@@ -25484,23 +25451,19 @@ function move(run) {
 async function bounties(ctx) {
   const { def, me: me2 } = await memberOnly(ctx);
   const now = ctx.now();
-  const since2 = new Date(now.getTime() - 30 * DAY_MS6);
-  const [rows, tz] = await Promise.all([
-    // one that ran out is not listed, closed yet or not
-    ctx.db.query(
-      `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
+  const since2 = new Date(now.getTime() - 30 * DAY_MS5);
+  const rows = await ctx.db.query(
+    `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
         where b.group_slug = $2
           and ((b.status in ('open', 'claimed') and b.expires_at >= $4) or (b.status = 'done' and b.done_at > $3))
           and (b.hidden_at is null or b.user_id = $1::uuid) and ${NOT_BLOCKED}
         order by (b.status in ('open', 'claimed')) desc, b.created_at desc limit 100`,
-      [me2, def.slug, since2, now]
-    ),
-    zoneOf(ctx.db, me2)
-  ]);
+    [me2, def.slug, since2, now]
+  );
   const [views, standing] = await Promise.all([bountyViews(ctx.db, me2, rows, now), standingOf(ctx.db, me2)]);
   const out = {
     slug: def.slug,
-    bounties: views.sort((a, b) => bountyOrder(a, b, now, tz)),
+    bounties: views.sort(bountyOrder),
     standing
   };
   return json(200, out);
@@ -25510,10 +25473,8 @@ async function myBounties(ctx) {
   const now = ctx.now();
   const slugs = (await ctx.db.sql`
       select group_slug from orbit.group_members where user_id = ${me2}::uuid and status = 'member'`).map((g) => g.group_slug);
-  const [rows, tz] = await Promise.all([
-    // one they stepped back from is not one they are helping with; one the asker passed on stays, with its last word
-    ctx.db.query(
-      `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
+  const rows = await ctx.db.query(
+    `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
         where b.group_slug = any($2::text[])
           and ((b.status in ('open', 'claimed') and b.expires_at > $3)
                or coalesce(b.closed_at, b.done_at, b.updated_at) > $3)
@@ -25521,12 +25482,10 @@ async function myBounties(ctx) {
                 select 1 from orbit.group_bounty_claims c
                  where c.bounty_id = b.id and c.user_id = $1::uuid and c.status <> 'withdrawn')))
         order by (b.status in ('open', 'claimed')) desc, b.created_at desc limit 200`,
-      [me2, slugs, new Date(now.getTime() - 30 * DAY_MS6)]
-    ),
-    zoneOf(ctx.db, me2)
-  ]);
+    [me2, slugs, new Date(now.getTime() - 30 * DAY_MS5)]
+  );
   const [views, standing] = await Promise.all([bountyViews(ctx.db, me2, rows, now), standingOf(ctx.db, me2)]);
-  views.sort((a, b) => bountyOrder(a, b, now, tz));
+  views.sort(bountyOrder);
   const out = {
     asked: views.filter((v) => v.mine),
     helping: views.filter((v) => !v.mine),
@@ -25540,14 +25499,14 @@ async function newBounty(ctx) {
   const company = companyOf(b);
   const bio = bioOf(b);
   const reward = rewardOf(b);
-  const neededBy = await neededByOf(ctx, me2, b);
+  const urgency = b.urgency === void 0 ? BOUNTY_URGENCY_DEFAULT : urgencyOf(b);
   const now = ctx.now();
   const id = await ctx.db.begin(async (tx) => {
     await underOpenLimit(tx, me2, now);
     const [r] = await tx.sql`
-      insert into orbit.group_bounties (group_slug, user_id, ask, company, bio, reward, needed_by, expires_at, created_at)
-      values (${def.slug}, ${me2}::uuid, ${ask3}, ${company}, ${bio}, ${reward}, ${neededBy}::text::date,
-              ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS6)}::timestamptz, ${now}::timestamptz)
+      insert into orbit.group_bounties (group_slug, user_id, ask, company, bio, reward, urgency, expires_at, created_at)
+      values (${def.slug}, ${me2}::uuid, ${ask3}, ${company}, ${bio}, ${reward}, ${urgency},
+              ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS5)}::timestamptz, ${now}::timestamptz)
       returning id`;
     return r.id;
   });
@@ -25559,12 +25518,12 @@ var setBio = move(async (tx, { r, b, me: me2 }) => {
   if (r.status !== "open") throw notOpen();
   await tx.sql`update orbit.group_bounties set bio = ${bio} where id = ${r.id}::uuid`;
 });
-var editBounty = move(async (tx, { r, b, me: me2 }, ctx) => {
+var editBounty = move(async (tx, { r, b, me: me2 }) => {
   askerOnly(r, me2, "change it");
   const next = {
     bio: b.bio === void 0 ? r.bio : bioOf(b),
     reward: b.reward === void 0 ? r.reward : rewardOf(b),
-    neededBy: b.neededBy === void 0 ? r.needed_by : await neededByOf({ ...ctx, db: tx }, me2, b, r.needed_by),
+    urgency: b.urgency === void 0 ? r.urgency : urgencyOf(b),
     ask: b.ask === void 0 ? r.ask : text3(b, "ask", ASK_MAX),
     company: b.company === void 0 ? r.company : companyOf(b)
   };
@@ -25575,14 +25534,14 @@ var editBounty = move(async (tx, { r, b, me: me2 }, ctx) => {
     if (any) throw new HttpError(409, "has_claims", "People already offered on this wording.");
   }
   await tx.sql`
-    update orbit.group_bounties set bio = ${next.bio}, reward = ${next.reward}, needed_by = ${next.neededBy}::text::date,
+    update orbit.group_bounties set bio = ${next.bio}, reward = ${next.reward}, urgency = ${next.urgency},
            ask = ${next.ask}, company = ${next.company}
      where id = ${r.id}::uuid`;
 });
 async function underMessageLimit(tx, me2, now, more3 = 1) {
   const [n] = await tx.sql`
     select count(*)::int as n from orbit.group_bounty_messages
-     where user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS6)}::timestamptz`;
+     where user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS5)}::timestamptz`;
   if ((n?.n ?? 0) + more3 > BOUNTY_MESSAGES_PER_DAY)
     throw new HttpError(
       429,
@@ -25603,7 +25562,7 @@ async function underClaimLimit(tx, bountyId) {
   if ((n?.n ?? 0) >= BOUNTY_CLAIMS_MAX) throw new HttpError(409, "full", "Eight people are already helping.");
 }
 async function underDayOfClaims(tx, me2, now) {
-  const since2 = new Date(now.getTime() - DAY_MS6);
+  const since2 = new Date(now.getTime() - DAY_MS5);
   const [n] = await tx.sql`
     select ((select count(*) from orbit.group_bounty_claims
               where user_id = ${me2}::uuid and created_at > ${since2}::timestamptz)
@@ -25780,7 +25739,7 @@ var reopen = move(async (tx, { r, me: me2, now }) => {
   await underOpenLimit(tx, me2, now);
   await tx.sql`
     update orbit.group_bounties set status = 'open', done_at = null, closed_at = null, helper_user_id = null,
-           claimed_at = null, expires_at = ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS6)}::timestamptz
+           claimed_at = null, expires_at = ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS5)}::timestamptz
      where id = ${r.id}::uuid`;
   const were = await tx.sql`
     select id, user_id from orbit.group_bounty_claims
@@ -25807,7 +25766,7 @@ var extend = move(async (tx, { r, me: me2, now }) => {
     throw new HttpError(409, "no_more", "You already kept this one open twice.");
   await tx.sql`
     update orbit.group_bounties set extended = extended + 1,
-           expires_at = ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS6)}::timestamptz
+           expires_at = ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS5)}::timestamptz
      where id = ${r.id}::uuid`;
 });
 var cancel = move(async (tx, { r, me: me2, now }) => {
@@ -33018,12 +32977,12 @@ function askedChecks(goal) {
   const fromFilters = goal.peopleOnly ? filterChecks(goal.filters).map((f2) => ({ text: f2.text, need: f2.need, filter: f2.key })) : [];
   return [...fromFilters, ...goal.checks ?? []];
 }
-var DAY_MS7 = 864e5;
+var DAY_MS6 = 864e5;
 var SOURCING_CACHE_TTL = {
-  exa: 7 * DAY_MS7,
-  apollo: 7 * DAY_MS7,
-  scholar: 30 * DAY_MS7,
-  searchParameters: 30 * DAY_MS7
+  exa: 7 * DAY_MS6,
+  apollo: 7 * DAY_MS6,
+  scholar: 30 * DAY_MS6,
+  searchParameters: 30 * DAY_MS6
 };
 async function cachedCall(ctx, kind, req, ttlMs, call) {
   const cache4 = ctx.deps.cache;
@@ -33947,7 +33906,7 @@ var PROFILE_LIMITS = {
   /** no post of their own in this many days is a sign, beside another */
   silentDays: 365
 };
-var DAY_MS8 = 864e5;
+var DAY_MS7 = 864e5;
 var SAYS_ENOUGH = 3;
 function blankHeadline(h) {
   const t = (h ?? "").normalize("NFKC").trim();
@@ -33977,7 +33936,7 @@ function profileSigns(f2, now = /* @__PURE__ */ new Date()) {
   }
   if (f2.lastPost !== void 0) {
     const t = f2.lastPost === "none" ? Number.NaN : Date.parse(f2.lastPost);
-    if (!Number.isFinite(t) || now.getTime() - t > PROFILE_LIMITS.silentDays * DAY_MS8) out.push("silent");
+    if (!Number.isFinite(t) || now.getTime() - t > PROFILE_LIMITS.silentDays * DAY_MS7) out.push("silent");
   }
   return out;
 }
@@ -36933,7 +36892,7 @@ var ASK_DAYS = 14;
 var SHARES_PAGE = 50;
 var PREVIEW_PAGE_MAX = 200;
 var MODES = ["all", "companies", "none"];
-var DAY_MS9 = 864e5;
+var DAY_MS8 = 864e5;
 var forbidden = () => new HttpError(403, "forbidden", "not a friend or a classmate who shares with you");
 function modeOf(b, required = true) {
   const m = b.mode;
@@ -37269,10 +37228,10 @@ async function invite(ctx) {
            and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)`;
     const [today] = await db2.sql`
       select count(*)::int as n from orbit.friend_invites
-       where from_user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS9)}::timestamptz`;
+       where from_user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS8)}::timestamptz`;
     if ((today?.n ?? 0) >= INVITES_PER_DAY)
       throw new HttpError(429, "rate_limited", `at most ${INVITES_PER_DAY} invites a day`);
-    const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS9);
+    const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS8);
     [row] = await db2.sql`
       insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
       values (${me2}::uuid, ${email2}, ${linkedInTo}::uuid, ${inviteCode()}, 'pending',
@@ -37798,7 +37757,7 @@ async function askView(db2, r) {
 var ASK_COLUMNS = "id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at";
 function askNow(r, now) {
   if (r.status !== "asked") return r;
-  const ends = new Date(r.created_at).getTime() + ASK_DAYS * DAY_MS9;
+  const ends = new Date(r.created_at).getTime() + ASK_DAYS * DAY_MS8;
   return ends < now.getTime() ? { ...r, status: "expired", answered_at: new Date(ends) } : r;
 }
 async function listAsks(ctx) {
@@ -37937,8 +37896,8 @@ async function ask(ctx) {
   const friendUserId = uuid(b, "friendUserId");
   const targetPersonId = uuid(b, "targetPersonId");
   const note2 = text3(b, "note", 1200);
-  const since2 = new Date(now.getTime() - DAY_MS9);
-  const waitingSince = new Date(now.getTime() - ASK_DAYS * DAY_MS9);
+  const since2 = new Date(now.getTime() - DAY_MS8);
+  const waitingSince = new Date(now.getTime() - ASK_DAYS * DAY_MS8);
   const asked = started(
     db2.sql`
       select count(*) filter (where friend_user_id = ${friendUserId}::uuid and created_at > ${since2}::timestamptz)::int as n,
@@ -38123,7 +38082,7 @@ var SUGGEST_TO_INVITE = 24;
 var SEARCH_RESULTS = 20;
 var SUGGEST_SHOWN_MAX = 2e3;
 var LINK_DAYS = 90;
-var DAY_MS10 = 864e5;
+var DAY_MS9 = 864e5;
 async function candidates(db2, me2, opts) {
   const hidden = opts.hidden ?? NO_SOURCES.hidden;
   const pattern = opts.q ? `%${opts.q.toLowerCase().replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
@@ -38197,7 +38156,7 @@ function tieScore(c, now) {
   if (c.same_school) s += c.near_year ? 3 : 2;
   if (c.same_org) s += 1;
   const seen = c.last_seen_at ? new Date(c.last_seen_at).getTime() : 0;
-  if (seen && now.getTime() - seen < 14 * DAY_MS10) s += 0.5;
+  if (seen && now.getTime() - seen < 14 * DAY_MS9) s += 0.5;
   return s;
 }
 var yy = (y) => y ? ` '${String(y).slice(-2)}` : "";
@@ -38229,7 +38188,7 @@ function view(c, me2) {
 }
 function inviteReason(r, school, now) {
   const last = r.contact_state ? r.contact_state === "talked" ? r.last_contact_at : null : r.last_interaction_at;
-  const days2 = last ? (now.getTime() - new Date(last).getTime()) / DAY_MS10 : null;
+  const days2 = last ? (now.getTime() - new Date(last).getTime()) / DAY_MS9 : null;
   if ((r.closeness ?? 0) >= 60) return "You know them well";
   if (r.is_alumni && school) return `${school} alum`;
   if (days2 !== null && days2 <= 45) return "You talked recently";
@@ -38265,7 +38224,7 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
      order by closeness desc nulls last, (p.photo_url is not null) desc, p.last_interaction_at desc nulls last
      limit ${(skip + SUGGEST_TO_INVITE) * 3 + 1}`;
   const score2 = (r) => {
-    const days2 = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS10 : Number.POSITIVE_INFINITY;
+    const days2 = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS9 : Number.POSITIVE_INFINITY;
     return (r.closeness ?? 0) + (r.is_alumni ? 15 : 0) + (["peer", "classmate", "friend", "family_friend", "colleague"].includes(r.relationship_type ?? "") ? 10 : 0) + (days2 <= 60 ? 10 : 0) + (r.photo_url ? 5 : 0);
   };
   const ranked = rows.sort((a, b) => score2(b) - score2(a) || a.id.localeCompare(b.id));
@@ -38341,7 +38300,7 @@ async function request(ctx) {
   const [today] = await db2.sql`
     select count(*)::int as n from orbit.friendships
      where requested_by = ${me2}::uuid and status = 'pending'
-       and created_at > ${new Date(now.getTime() - DAY_MS10)}::timestamptz
+       and created_at > ${new Date(now.getTime() - DAY_MS9)}::timestamptz
        and not (a = ${other.id}::uuid or b = ${other.id}::uuid)`;
   if ((today?.n ?? 0) >= REQUESTS_PER_DAY)
     throw new HttpError(429, "rate_limited", `at most ${REQUESTS_PER_DAY} requests a day`);
@@ -38364,7 +38323,7 @@ async function link(ctx) {
   const [open] = await db2.sql`
     select code, expires_at from orbit.friend_invites
      where from_user_id = ${me2}::uuid and to_email is null and status = 'pending'
-       and expires_at > ${new Date(now.getTime() + DAY_MS10)}::timestamptz
+       and expires_at > ${new Date(now.getTime() + DAY_MS9)}::timestamptz
      order by created_at desc limit 1`;
   let code = open?.code;
   let expires = open ? new Date(open.expires_at) : void 0;
@@ -38372,7 +38331,7 @@ async function link(ctx) {
     code = "";
     while (code.length < 22) code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
     code = code.slice(0, 22);
-    expires = new Date(now.getTime() + LINK_DAYS * DAY_MS10);
+    expires = new Date(now.getTime() + LINK_DAYS * DAY_MS9);
     await db2.sql`
       insert into orbit.friend_invites (from_user_id, to_email, code, status, created_at, expires_at)
       values (${me2}::uuid, null, ${code}, 'pending', ${now}::timestamptz, ${expires}::timestamptz)`;
@@ -58448,7 +58407,7 @@ var WARMUP_ACTIVITY = {
   /** someone not active: the request follows the profile view by this many minutes, at random between the two */
   requestAfterViewMinutes: { min: 30, max: 90 }
 };
-var DAY_MS11 = 864e5;
+var DAY_MS10 = 864e5;
 var MIN_MS = 6e4;
 function inWorkingHours(now, tz) {
   const hour = new Date(wallClock(now.getTime(), tz)).getUTCHours();
@@ -58514,14 +58473,14 @@ function autoWarmUpSchedule(o) {
   return { steps, readyAt: send2.toISOString() };
 }
 function warmUpPostCandidates(posts, now) {
-  const oldest = now.getTime() - WARMUP_AUTO_CAPS.postMaxAgeDays * DAY_MS11;
+  const oldest = now.getTime() - WARMUP_AUTO_CAPS.postMaxAgeDays * DAY_MS10;
   const seen = /* @__PURE__ */ new Set();
   return posts.filter((p2) => {
     if (!p2.id || p2.isRepost || seen.has(p2.id)) return false;
     seen.add(p2.id);
     if (p2.text.trim().length < 40) return false;
     const t = p2.at ? Date.parse(p2.at) : Number.NaN;
-    return !Number.isFinite(t) || t >= oldest && t <= now.getTime() + DAY_MS11;
+    return !Number.isFinite(t) || t >= oldest && t <= now.getTime() + DAY_MS10;
   }).map((p2, i) => ({ p: p2, i })).sort((a, b) => {
     const ta = a.p.at ? Date.parse(a.p.at) : Number.NaN;
     const tb = b.p.at ? Date.parse(b.p.at) : Number.NaN;
@@ -58574,16 +58533,16 @@ var MANUAL_LABELS = {
 };
 
 // packages/core/src/warmup/activity.ts
-var DAY_MS12 = 864e5;
+var DAY_MS11 = 864e5;
 var own = (p2) => !p2.isRepost || p2.ownWords === true;
 function ownRecentPosts(posts, now) {
-  const from = now.getTime() - WARMUP_ACTIVITY.windowDays * DAY_MS12;
+  const from = now.getTime() - WARMUP_ACTIVITY.windowDays * DAY_MS11;
   let count4 = 0;
   let newest = Number.NaN;
   for (const p2 of posts) {
     if (!own(p2)) continue;
     const t = p2.at ? Date.parse(p2.at) : Number.NaN;
-    if (!Number.isFinite(t) || t < from || t > now.getTime() + DAY_MS12) continue;
+    if (!Number.isFinite(t) || t < from || t > now.getTime() + DAY_MS11) continue;
     count4++;
     if (!(newest >= t)) newest = t;
   }
@@ -58592,10 +58551,10 @@ function ownRecentPosts(posts, now) {
 function warmUpWorthIt(posts, now) {
   const { count: count4, newestAt } = ownRecentPosts(posts, now);
   if (count4 < WARMUP_ACTIVITY.minPosts || !newestAt) return false;
-  return Date.parse(newestAt) >= now.getTime() - WARMUP_ACTIVITY.newestWithinDays * DAY_MS12;
+  return Date.parse(newestAt) >= now.getTime() - WARMUP_ACTIVITY.newestWithinDays * DAY_MS11;
 }
 function quietForAYear(posts, now) {
-  const from = now.getTime() - 365 * DAY_MS12;
+  const from = now.getTime() - 365 * DAY_MS11;
   return !posts.some((p2) => {
     const t = p2.at ? Date.parse(p2.at) : Number.NaN;
     return !Number.isFinite(t) || t >= from;
@@ -58614,7 +58573,7 @@ function linkedinActivityMark(posts, now) {
 function activityMarkFresh(mark, now) {
   if (!mark || mark.verdict !== "active" && mark.verdict !== "quiet") return false;
   const t = Date.parse(mark.at);
-  return Number.isFinite(t) && now.getTime() - t < WARMUP_ACTIVITY.reuseDays * DAY_MS12 && t <= now.getTime() + DAY_MS12;
+  return Number.isFinite(t) && now.getTime() - t < WARMUP_ACTIVITY.reuseDays * DAY_MS11 && t <= now.getTime() + DAY_MS11;
 }
 
 // supabase/functions/_shared/warmup/comment.ts

@@ -1,20 +1,9 @@
 /**
- * The words of a bounty (plan 52): who you want to meet, why, the company, what it is worth to you and the day it is
- * needed by, laid out as the bounty it becomes. The same rows ask for one and change one. Once someone offered on the
- * wording the ask and the company stand as they are.
+ * The words of a bounty (plan 52): who you want to meet, why, the company, what it is worth to you and how urgent it
+ * is, laid out as the bounty it becomes. The same rows ask for one and change one. Once someone offered on the wording
+ * the ask and the company stand as they are.
  */
-import {
-  ASK_MAX,
-  BOUNTY_BIO_MAX,
-  BOUNTY_MAX,
-  BOUNTY_MIN,
-  type Bounty,
-  neededByRange,
-  neededWords,
-  type User,
-  validNeededBy,
-} from '@orbit/core';
-import { CalendarDays } from 'lucide-react';
+import { ASK_MAX, BOUNTY_BIO_MAX, BOUNTY_MAX, BOUNTY_MIN, type Bounty, type User } from '@orbit/core';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Act, Grow } from '../../chat/ui/cards/outreach/parts';
 import { companiesWritten, companyNamed } from '../../data/companies';
@@ -22,107 +11,12 @@ import type { BountyWords } from '../../engine/community';
 import { Avatar, Button, cx } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
 import { CompanyField } from './CompanyField';
+import { UrgencyPicker, urgencyOf } from './Urgency';
 
 const TAP = 'pointer-coarse:min-h-11';
 
 /** What a row of the form is for, in one column. */
 const ROW_LABEL = 'w-[68px] shrink-0 text-[13px] text-ink-3';
-
-const dayKey = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-const inDays = (now: Date, n: number) =>
-  dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n));
-
-/** The two near days the form offers: the end of this week (Friday, or Sunday once Friday is here), and two weeks on. */
-export function nearDays(now: Date): { week: string; two: string } {
-  const day = now.getDay();
-  return { week: inDays(now, day < 5 ? 5 - day : (7 - day) % 7), two: inDays(now, 14) };
-}
-
-/** The day a bounty is needed by: a near one, none, or any day picked from the calendar. */
-function ByRow({ value, onChange }: { value?: string; onChange: (day: string | undefined) => void }) {
-  const [now] = useState(() => new Date());
-  // a date field counts as reached by the keyboard even when it was clicked, so the keys are listened for
-  const [keyed, setKeyed] = useState(false);
-  const { week, two } = nearDays(now);
-  const range = neededByRange(now);
-  const own =
-    value && value !== week && value !== two ? neededWords(value, now)?.label.replace(/^by /, '') : undefined;
-  const choice = (label: string, on: boolean, day: string | undefined, id: string) => (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={on}
-      onClick={() => onChange(day)}
-      className={cx(
-        'shrink-0 whitespace-nowrap text-[13px] underline-offset-4 outline-none focus-visible:underline',
-        TAP,
-        on ? 'font-medium text-accent' : 'text-ink-3 hover:text-ink',
-      )}
-      data-testid={`bounty-by-${id}`}
-    >
-      {label}
-    </button>
-  );
-  return (
-    <div
-      className="mx-4 flex h-12 items-center gap-4 border-t border-line-2"
-      role="radiogroup"
-      aria-label="Needed by"
-      data-testid="bounty-by"
-    >
-      <span className={ROW_LABEL} aria-hidden>
-        By
-      </span>
-      <span className="flex min-w-0 flex-1 items-center gap-x-4 @max-[380px]:gap-x-3">
-        {choice('This week', value === week, week, 'week')}
-        {/* a day of their own takes this place on a narrow card, so the row stays one line */}
-        <span className={cx('contents', own && '@max-[380px]:hidden')}>
-          {choice('Two weeks', value === two, two, 'two')}
-        </span>
-        {choice('No rush', !value, undefined, 'none')}
-        {/* the browser's own calendar, under words of ours; the keyboard's place is an underline, never a box */}
-        <span
-          className={cx(
-            'relative inline-flex shrink-0 items-center text-[13px] underline-offset-4',
-            keyed && 'underline',
-            TAP,
-            !own && 'pointer-coarse:min-w-8 pointer-coarse:justify-end @max-[380px]:pointer-coarse:-ml-3.5',
-            own ? 'font-medium text-accent' : 'text-ink-3 hover:text-ink',
-          )}
-        >
-          {own ? (
-            <span className="whitespace-nowrap" data-testid="bounty-by-own">
-              {own}
-            </span>
-          ) : (
-            <>
-              <span className="whitespace-nowrap @max-[380px]:hidden">Pick a day</span>
-              <CalendarDays size={16} aria-hidden className="@min-[380px]:hidden" />
-            </>
-          )}
-          <input
-            type="date"
-            value={value ?? ''}
-            min={range.min}
-            max={range.max}
-            onChange={(e) => {
-              const day = e.target.value;
-              if (!day) onChange(undefined);
-              else if (validNeededBy(day, now)) onChange(day);
-            }}
-            onKeyUp={() => setKeyed(true)}
-            onPointerDown={() => setKeyed(false)}
-            onBlur={() => setKeyed(false)}
-            aria-label="Pick a day"
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:h-full [&::-webkit-calendar-picker-indicator]:w-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
-            data-testid="bounty-by-day"
-          />
-        </span>
-      </span>
-    </div>
-  );
-}
 
 export function BountyForm({
   user,
@@ -134,7 +28,7 @@ export function BountyForm({
 }: {
   user: User;
   /** the bounty being changed; without one, a new one is asked for */
-  initial?: Pick<Bounty, 'ask' | 'company' | 'bio' | 'reward' | 'neededBy' | 'claims' | 'offerCount'>;
+  initial?: Pick<Bounty, 'ask' | 'company' | 'bio' | 'reward' | 'urgency' | 'claims' | 'offerCount'>;
   /** words refused a moment ago, to be put right */
   start?: BountyWords;
   problem?: string;
@@ -147,7 +41,7 @@ export function BountyForm({
   const [ask, setAsk] = useState(from?.ask ?? '');
   const [company, setCompany] = useState(from?.company ?? '');
   const [bio, setBio] = useState(from?.bio ?? '');
-  const [neededBy, setNeededBy] = useState(from?.neededBy);
+  const [urgency, setUrgency] = useState(urgencyOf(from ?? {}));
   /** the company chosen from a list, so its logo stands in the field (never one for half a name) */
   const [picked, setPicked] = useState<string | undefined>(from?.company);
   /** companies the ask so far points at */
@@ -183,7 +77,7 @@ export function BountyForm({
       company: company.trim() || undefined,
       bio: bio.trim() || undefined,
       reward,
-      neededBy,
+      urgency,
     });
     setBusy(false);
     setProblem(p);
@@ -207,7 +101,7 @@ export function BountyForm({
       data-testid={initial ? 'bounty-edit-form' : 'bounty-composer'}
     >
       {/* laid out as the bounty it becomes: who it is about, the ask, and the bio under it */}
-      <div className="flex items-start gap-3 p-4">
+      <div className="flex items-start gap-3.5 p-5">
         {logo ? (
           <CompanyLogo name={logo} size={40} className={cx('shrink-0', !initial && 'pop-in')} />
         ) : (
@@ -246,7 +140,7 @@ export function BountyForm({
         </div>
       </div>
       {!locked && (
-        <div className="mx-4 flex items-center gap-x-4 border-t border-line-2">
+        <div className="mx-5 flex items-center gap-x-4 border-t border-line-2">
           <span className={ROW_LABEL} aria-hidden>
             Company
           </span>
@@ -287,7 +181,7 @@ export function BountyForm({
           )}
         </div>
       )}
-      <div className="mx-4 flex h-12 items-center gap-4 border-t border-line-2">
+      <div className="mx-5 flex h-12 items-center gap-4 border-t border-line-2">
         <label htmlFor={worth} className={ROW_LABEL}>
           Worth
         </label>
@@ -313,14 +207,19 @@ export function BountyForm({
           data-testid="bounty-slider"
         />
         <span
-          className="w-9 shrink-0 text-right text-[15px] font-semibold tabular"
+          className="w-14 shrink-0 text-right text-[15px] font-semibold tabular"
           data-testid="bounty-worth"
         >
           ${reward}
         </span>
       </div>
-      <ByRow value={neededBy} onChange={setNeededBy} />
-      <div className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-2 px-4 py-3">
+      <div className="mx-5 flex h-12 items-center gap-4 border-t border-line-2">
+        <span className={ROW_LABEL} aria-hidden>
+          Urgency
+        </span>
+        <UrgencyPicker value={urgency} onChange={setUrgency} />
+      </div>
+      <div className="mx-5 flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-2 border-t border-line-2 py-3">
         <span
           className="min-w-0 flex-1 basis-[120px] text-[13px] text-warn"
           role="status"

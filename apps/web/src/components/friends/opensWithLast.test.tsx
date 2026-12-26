@@ -149,6 +149,7 @@ const bounty = (id: string, slug: 'berkeley' | 'stanford', ask: string): FakeBou
   author: member('u_priya', 'Priya Raman', 1030),
   createdAt: ago(24),
   expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString(),
+  urgency: 3,
   extended: 0,
   hidden: false,
   reporters: new Set(),

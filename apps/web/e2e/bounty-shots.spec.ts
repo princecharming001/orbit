@@ -4,7 +4,6 @@ import type { FakeOrbitApi } from '../src/test/fakeOrbitApi';
 import {
   ago,
   DANA,
-  day,
   figma,
   GRACE,
   LEO,
@@ -45,8 +44,8 @@ for (const size of ['desktop', '390'] as const) {
   test.describe(`bounty pictures, ${size}`, () => {
     test.use(
       size === '390'
-        ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }
-        : { viewport: { width: 1280, height: 900 } },
+        ? { deviceScaleFactor: 2, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }
+        : { deviceScaleFactor: 2, viewport: { width: 1280, height: 900 } },
     );
     const shot = async (page: Page, name: string, el?: Locator) => {
       if (el) await el.scrollIntoViewIfNeeded();
@@ -67,7 +66,7 @@ for (const size of ['desktop', '390'] as const) {
             reward: 50,
             author: SAM,
             createdAt: ago(100),
-            neededBy: day(1),
+            urgency: 5,
           },
           [
             {
@@ -155,7 +154,7 @@ for (const size of ['desktop', '390'] as const) {
       await shot(page, '13-mine-resolved');
     });
 
-    test('mine: none yet, the day passed, ends soon, expired, hidden', async ({ page }) => {
+    test('mine: none yet, helpers, ends soon, expired, hidden', async ({ page }) => {
       await openFriends(page, (a) => {
         seedBounty(
           world(a),
@@ -169,7 +168,7 @@ for (const size of ['desktop', '390'] as const) {
           [],
           at,
         );
-        stripe(a, { neededBy: day(-2) });
+        stripe(a);
         seedBounty(
           world(a),
           {
@@ -215,7 +214,7 @@ for (const size of ['desktop', '390'] as const) {
       await panel.getByTestId('bounties-tab-yours').click();
       const of = (t: string) => panel.getByTestId('bounty').filter({ hasText: t });
       await shot(page, '14-mine-no-helpers', of('climate'));
-      await shot(page, '15-mine-day-passed', of('Stripe').getByTestId('bounty-foot'));
+      await shot(page, '15-mine-helpers', of('Stripe').getByTestId('bounty-foot'));
       await shot(page, '16-mine-ends-soon', of('DeepMind').getByTestId('bounty-foot'));
       await shot(page, '17-mine-expired', of('Y Combinator').getByTestId('bounty-foot'));
       await shot(page, '18-mine-hidden', of('Jane Street').getByTestId('bounty-foot'));
@@ -233,8 +232,10 @@ for (const size of ['desktop', '390'] as const) {
       await panel
         .getByTestId('bounty-bio-new')
         .fill('Junior in CS. I built a checkout for our campus store.');
-      await panel.getByTestId('bounty-by-day').fill(day(20));
-      await shot(page, '22-form-day-picked');
+      await panel.getByTestId('bounty-urgency-pick').press('End');
+      await shot(page, '22-form-urgent');
+      await panel.getByTestId('bounty-urgency-pick').press('Home');
+      await shot(page, '22b-form-no-rush');
     });
 
     test('the thread, asker', async ({ page }) => {

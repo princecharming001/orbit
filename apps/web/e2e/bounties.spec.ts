@@ -4,7 +4,6 @@ import { actAs, type FakeOrbitApi } from '../src/test/fakeOrbitApi';
 import {
   ago,
   DANA,
-  day,
   figma,
   LEO,
   ME,
@@ -56,9 +55,11 @@ async function clean(page: Page) {
       text: [at?.innerText, ...labels].filter(Boolean).join('\n'),
       wide: Math.max(
         document.documentElement.scrollWidth - window.innerWidth,
-        ...[...document.querySelectorAll('[data-testid^="bounty-by-"], [data-testid^="bounty-"] button')].map(
-          (e) => e.getBoundingClientRect().right - window.innerWidth,
-        ),
+        ...[
+          ...document.querySelectorAll(
+            '[data-testid="bounty-urgency-word"], [data-testid^="bounty-"] button',
+          ),
+        ].map((e) => e.getBoundingClientRect().right - window.innerWidth),
       ),
     };
   });
@@ -229,11 +230,11 @@ for (const size of ['desktop', '390'] as const) {
       await expect(card.getByTestId('bounty-status')).toHaveText('2 helping');
     });
 
-    test('the day: chosen in the form, moved once it passed, and kept open near the end', async ({
+    test('urgency: set by a press in the form, changed later, most urgent first; and kept open near the end', async ({
       page,
     }) => {
       const api = await openFriends(page, (a) => {
-        stripe(a, { neededBy: day(-2) });
+        stripe(a);
         seedBounty(
           world(a),
           { ...stanford, ask: 'A researcher at DeepMind', author: ME, createdAt: ago(18.5 * 24) },
@@ -242,33 +243,42 @@ for (const size of ['desktop', '390'] as const) {
         );
       });
       const panel = await openDrawer(page);
-      const passed = panel.getByTestId('bounty').filter({ hasText: 'Stripe' });
-      await expect(passed.getByTestId('bounty-notice')).toContainText('The day passed');
-      await passed.getByTestId('bounty-move-day').click();
+      const stripes = panel.getByTestId('bounty').filter({ hasText: 'Stripe' });
+      await expect(stripes.getByTestId('bounty-urgency')).toHaveAttribute('data-level', '2');
+      await stripes.getByTestId('bounty-edit').click();
       // someone offered, so what is asked stays as it was
       const edit = panel.getByTestId('bounty-edit-form');
       await expect(edit.getByTestId('bounty-locked')).toBeVisible();
       await expect(edit.getByTestId('bounty-ask')).toHaveCount(0);
-      await edit.getByTestId('bounty-by-week').click();
+      /** Presses the middle of a step. */
+      const press = async (form: typeof edit, level: number) => {
+        const bar = form.getByTestId('bounty-urgency-pick');
+        const box = (await bar.boundingBox())!;
+        // a finger's worth of room, whatever the width
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.width / 5).toBeGreaterThanOrEqual(24);
+        await bar.click({ position: { x: (box.width * (level - 0.5)) / 5, y: box.height / 2 } });
+        await expect(bar).toHaveAttribute('data-level', String(level));
+      };
+      await press(edit, 4);
+      await expect(edit.getByTestId('bounty-urgency-word')).toHaveText('High');
       await edit.getByTestId('bounty-save').click();
-      await expect(passed.getByTestId('bounty-needed')).toHaveText('by Fri');
-      await expect
-        .poll(() => world(api).bounties.find((b) => b.ask.includes('Stripe'))!.neededBy)
-        .toBe(day(3));
+      await expect(stripes.getByTestId('bounty-urgency')).toHaveAttribute('data-level', '4');
+      await expect.poll(() => world(api).bounties.find((b) => b.ask.includes('Stripe'))!.urgency).toBe(4);
       const ends = panel.getByTestId('bounty').filter({ hasText: 'DeepMind' });
       await expect(ends.getByTestId('bounty-notice')).toContainText('Ends in 3 days');
       await ends.getByTestId('bounty-extend').click();
       await expect(ends.getByTestId('bounty-notice')).toHaveCount(0);
       await panel.getByTestId('bounty-new').click();
-      await panel.getByTestId('bounty-ask').fill('Anyone at Ramp');
-      await panel.getByTestId('bounty-by-day').fill(day(20));
-      await expect(panel.getByTestId('bounty-by-own')).toHaveText('Oct 26');
-      expect((await panel.getByTestId('bounty-by').boundingBox())!.height).toBeLessThan(56);
+      const form = panel.getByTestId('bounty-composer');
+      await form.getByTestId('bounty-ask').fill('Anyone at Ramp');
+      await expect(form.getByTestId('bounty-urgency-word')).toHaveText('Medium');
+      await press(form, 5);
       await clean(page);
-      await panel.getByTestId('bounty-post').click();
+      await form.getByTestId('bounty-post').click();
       await expect(
-        panel.getByTestId('bounty').filter({ hasText: 'Ramp' }).getByTestId('bounty-needed'),
-      ).toHaveText('by Oct 26');
+        panel.getByTestId('bounty').filter({ hasText: 'Ramp' }).getByTestId('bounty-urgency'),
+      ).toHaveAttribute('data-level', '5');
     });
 
     test('from a chat: a friend request, an ask for the intro, a report and a block', async ({ page }) => {

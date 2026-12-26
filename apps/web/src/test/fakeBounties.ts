@@ -15,6 +15,8 @@ import {
   BOUNTY_MESSAGES_PER_DAY,
   BOUNTY_MIN,
   BOUNTY_NOTE_MAX,
+  BOUNTY_URGENCY_DEFAULT,
+  BOUNTY_URGENCY_MAX,
   type Bounty,
   type BountyChat,
   type BountyChatWhy,
@@ -31,7 +33,6 @@ import {
   REOPEN_EXPIRED_DAYS,
   REPORTS_TO_HIDE,
   type SchoolGroupSlug,
-  validNeededBy,
 } from '@orbit/core';
 
 const DAY = 86_400_000;
@@ -68,11 +69,11 @@ export interface FakeBounty {
   company?: string;
   bio?: string;
   reward: number;
+  urgency: number;
   status: Exclude<BountyStatus, 'claimed'>;
   author: CommunityMember;
   createdAt: string;
   expiresAt: string;
-  neededBy?: string;
   endedAt?: string;
   extended: number;
   hidden: boolean;
@@ -141,6 +142,7 @@ export function seedBounty(
     slug: 'berkeley',
     id: uid(),
     reward: 20,
+    urgency: BOUNTY_URGENCY_DEFAULT,
     status: 'open',
     createdAt,
     expiresAt: new Date(Date.parse(createdAt) + BOUNTY_DAYS * DAY).toISOString(),
@@ -244,6 +246,7 @@ export function viewBounty(b: FakeBounty, viewer: string, ctx: BountyCtx): Bount
     ...(b.company ? { company: b.company } : {}),
     ...(b.bio ? { bio: b.bio } : {}),
     reward: b.reward,
+    urgency: b.urgency,
     status: b.status,
     author: b.author,
     mine,
@@ -253,7 +256,6 @@ export function viewBounty(b: FakeBounty, viewer: string, ctx: BountyCtx): Bount
     offerCount: active.length,
     offered: own?.status === 'active',
     ...(b.status === 'done' && helped[0] ? { helper: helped[0] } : {}),
-    ...(b.neededBy ? { neededBy: b.neededBy } : {}),
     claimCount: active.length,
     ...(own ? { myClaim: { id: own.id, status: own.status } } : {}),
     ...(mine
@@ -443,8 +445,7 @@ export function handleBounties(
     (!b.hidden || b.author.userId === me) && !w.blocks.has(pair(b.author.userId, me));
   const recent = (b: FakeBounty) =>
     b.status === 'open' || ctx.now.getTime() - Date.parse(b.endedAt ?? b.createdAt) < 30 * DAY;
-  const sorted = (l: FakeBounty[]) =>
-    [...l].sort((a, b) => bountyOrder(a, b, ctx.now)).map((b) => viewBounty(b, me, ctx));
+  const sorted = (l: FakeBounty[]) => [...l].sort(bountyOrder).map((b) => viewBounty(b, me, ctx));
   if (route === '/friends/bounties/mine') {
     const all = w.bounties.filter((b) => ctx.joined(b.slug) && recent(b));
     return ok({
@@ -468,12 +469,13 @@ export function handleBounties(
       standing: ctx.standing(),
     });
   const badReward = (n: unknown) => !Number.isInteger(n) || Number(n) < BOUNTY_MIN || Number(n) > BOUNTY_MAX;
+  const badUrgency = (n: unknown) => !Number.isInteger(n) || Number(n) < 1 || Number(n) > BOUNTY_URGENCY_MAX;
   const openMine = () => w.bounties.filter((x) => x.author.userId === me && x.status === 'open').length;
   if (route === '/friends/groups/bounty') {
     if (!text(body.ask)) return err(400, 'bad_request', 'Say who you want to meet.');
     if (badReward(body.reward)) return err(400, 'bad_request', 'reward is 1 to 50');
-    if (body.neededBy !== undefined && !validNeededBy(body.neededBy, ctx.now))
-      return err(400, 'bad_request', 'Pick a day in the next 60 days.');
+    if (body.urgency !== undefined && badUrgency(body.urgency))
+      return err(400, 'bad_request', 'urgency is 1 to 5');
     if (openMine() >= BOUNTIES_OPEN_MAX)
       return err(409, 'too_many', 'You have three open already. Close one first.');
     const b = seedBounty(
@@ -486,7 +488,7 @@ export function handleBounties(
         reward: Number(body.reward),
         author: viewer,
         createdAt: at,
-        ...(body.neededBy ? { neededBy: String(body.neededBy) } : {}),
+        ...(body.urgency === undefined ? {} : { urgency: Number(body.urgency) }),
       },
       [],
       ctx.now,
@@ -579,13 +581,13 @@ export function handleBounties(
     if (!ask) return err(400, 'bad_request', 'Say who you want to meet.');
     if (body.reward !== undefined && badReward(body.reward))
       return err(400, 'bad_request', 'reward is 1 to 50');
-    if (body.neededBy && body.neededBy !== b.neededBy && !validNeededBy(body.neededBy, ctx.now))
-      return err(400, 'bad_request', 'Pick a day in the next 60 days.');
+    if (body.urgency !== undefined && badUrgency(body.urgency))
+      return err(400, 'bad_request', 'urgency is 1 to 5');
     b.ask = ask;
     b.company = company || undefined;
     if (body.reward !== undefined) b.reward = Number(body.reward);
     if (body.bio !== undefined) b.bio = text(body.bio).slice(0, BOUNTY_BIO_MAX) || undefined;
-    if (body.neededBy !== undefined) b.neededBy = body.neededBy ? String(body.neededBy) : undefined;
+    if (body.urgency !== undefined) b.urgency = Number(body.urgency);
     return done();
   }
   if (move === 'pass') {

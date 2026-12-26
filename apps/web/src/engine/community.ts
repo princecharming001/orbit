@@ -173,7 +173,7 @@ export interface BountyWords {
   company?: string;
   bio?: string;
   reward: number;
-  neededBy?: string;
+  urgency: number;
 }
 export type BountyMove =
   | ({ move: 'new' } & BountyWords)

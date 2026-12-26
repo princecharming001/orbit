@@ -25,7 +25,7 @@ type Bounty = {
   id: string;
   status: string;
   reward: number;
-  neededBy?: string;
+  urgency?: number;
   claimCount: number;
   offerCount: number;
   offered: boolean;
@@ -339,30 +339,35 @@ describe('claims', () => {
     expect((await s.on('reopen', s.asker)).status).toBe(200);
   });
 
-  it('is kept open twice, and a day needed by is checked, sorted by and moved', async () => {
+  it('is kept open twice', async () => {
     const s = await scene(['Maya']);
-    const maya = s.others[0]!;
-    expect((await s.on('extend', maya)).status).toBe(403);
+    expect((await s.on('extend', s.others[0]!)).status).toBe(403);
     expect((await s.on('extend', s.asker)).body.bounty.extendsLeft).toBe(1);
     expect((await s.on('extend', s.asker)).body.bounty.extendsLeft).toBe(0);
     const third = await s.on('extend', s.asker);
     expect([third.status, third.body.error.code]).toEqual([409, 'no_more']);
-    const ask = (neededBy: unknown) =>
-      s.call<One>(G, s.asker.token, { slug, ask: 'Soon', reward: 5, neededBy });
-    for (const bad of [dayFrom(-1), dayFrom(61), '2027-02-31', 'soon', 5])
-      expect((await ask(bad)).status).toBe(400);
-    const late = (await ask(dayFrom(9))).body.bounty;
-    const soon = (await ask(dayFrom(0))).body.bounty;
-    expect(soon.neededBy).toBe(dayFrom(0));
+  });
+
+  it('is as urgent as its asker says: checked, listed by it, and changed on its own', async () => {
+    const s = await scene(['Maya']);
+    const maya = s.others[0]!;
+    const ask = (more: object) => s.call<One>(G, s.asker.token, { slug, ask: 'Soon', reward: 5, ...more });
+    for (const urgency of [0, 6, 2.5, '3', null, 'soon'])
+      expect((await ask({ urgency })).status, String(urgency)).toBe(400);
+    const low = (await ask({ urgency: 1 })).body.bounty;
+    // a browser from before urgency sends a day, which is no longer read
+    const older = (await ask({ neededBy: dayFrom(0) })).body.bounty;
+    expect([low.urgency, older.urgency]).toEqual([1, 3]);
     const order = async () =>
       (await s.call<{ bounties: Bounty[] }>('/friends/groups/bounties', maya.token, { slug })).body.bounties
         .map((b) => b.id)
-        .filter((x) => [s.id, late.id, soon.id].includes(x));
-    expect(await order()).toEqual([soon.id, late.id, s.id]);
+        .filter((x) => [s.id, low.id, older.id].includes(x));
+    expect((await order()).at(-1)).toBe(low.id);
     const edit = (id: string, more: object) => s.call<One>(`${G}/edit`, s.asker.token, { slug, id, ...more });
-    expect((await edit(soon.id, { neededBy: null })).body.bounty.neededBy).toBeUndefined();
-    expect((await edit(s.id, { neededBy: dayFrom(2) })).body.bounty.neededBy).toBe(dayFrom(2));
-    expect((await order())[0]).toBe(s.id);
+    expect((await edit(low.id, { urgency: 5 })).body.bounty).toMatchObject({ urgency: 5, reward: 5 });
+    expect((await order())[0]).toBe(low.id);
+    expect((await edit(low.id, { reward: 50 })).body.bounty).toMatchObject({ urgency: 5, reward: 50 });
+    expect((await edit(low.id, { urgency: 9 })).status).toBe(400);
   });
 
   it('the asker edits anything until someone offers, then all but the ask and the company', async () => {
@@ -1071,6 +1076,35 @@ describe('what stood before claims', () => {
     expect((await s.list(s.asker))!.claimCount).toBe(1);
     expect((await s.on('done', s.asker)).body.bounty.status).toBe('done');
   });
+
+  it('the urgency migration keeps the level an open bounty shows, and never undoes one that was set', async () => {
+    const file = '20270131_orbit_bounty_urgency.sql';
+    const old = await freshDb(migrationFiles().filter((f) => f < file));
+    try {
+      const me = await makeUser(old.db, { email: 'u@example.com' });
+      const rows = [
+        ['a', 48, 'open'],
+        ['b', 20, 'open'],
+        ['c', 1, 'open'],
+        ['d', 50, 'cancelled'],
+      ] as const;
+      for (const [ask, reward, status] of rows)
+        await old.db
+          .sql`insert into orbit.group_bounties (group_slug, user_id, ask, reward, status, expires_at)
+          values (${slug}, ${me}::uuid, ${ask}, ${reward}, ${status}, now() + interval '9 days')`;
+      const levels = async () =>
+        (await old.db.sql<{ urgency: number }>`select urgency from orbit.group_bounties order by ask`).map(
+          (r) => r.urgency,
+        );
+      await old.pg.exec(migrationSql(file));
+      expect(await levels()).toEqual([5, 2, 1, 3]);
+      await old.db.sql`update orbit.group_bounties set urgency = 1 where ask = 'a'`;
+      await old.pg.exec(migrationSql(file));
+      expect(await levels()).toEqual([1, 2, 1, 3]);
+    } finally {
+      await old.pg.close();
+    }
+  }, 120_000);
 
   it('the migration makes each old offer a claim by where its bounty stood, twice over with the same result', async () => {
     const all = migrationFiles();

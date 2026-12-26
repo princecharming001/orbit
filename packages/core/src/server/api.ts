@@ -1509,8 +1509,8 @@ export interface Bounty {
   /** the one chosen to help */
   helper?: CommunityMember;
   // plan 52: absent from a server older than claims
-  /** the day it is needed by, YYYY-MM-DD; it sorts and labels, and never closes the bounty */
-  neededBy?: string;
+  /** how urgent the asker says it is, 1 to 5 (`BOUNTY_URGENCY`) */
+  urgency?: number;
   /** members helping now (active claims) */
   claimCount?: number;
   /** the viewer's own claim, in whatever state it is */
@@ -1542,25 +1542,25 @@ export interface BountyResponse {
   bounty: Bounty;
   standing: GroupStanding;
 }
-/** POST /friends/groups/bounty: `neededBy` is YYYY-MM-DD, today to 60 days on (`validNeededBy`) */
+/** POST /friends/groups/bounty: `urgency` is 1 to 5, BOUNTY_URGENCY_DEFAULT when absent */
 export interface BountyNewRequest extends SchoolGroupRequest {
   ask: string;
   company?: string;
   bio?: string;
   reward: number;
-  neededBy?: string;
+  urgency?: number;
 }
 /** POST /friends/groups/bounty/withdraw, /reopen, /extend, /done and /cancel */
 export interface BountyIdRequest extends SchoolGroupRequest {
   id: string;
 }
 /**
- * POST /friends/groups/bounty/edit: only the fields sent change. An empty bio or company clears it, and a null
- * neededBy takes the day away. The ask and the company are refused (`has_claims`) once anyone offered.
+ * POST /friends/groups/bounty/edit: only the fields sent change. An empty bio or company clears it. The ask and the
+ * company are refused (`has_claims`) once anyone offered.
  */
 export interface BountyEditRequest extends BountyIdRequest {
   bio?: string;
-  neededBy?: string | null;
+  urgency?: number;
   reward?: number;
   ask?: string;
   company?: string;
