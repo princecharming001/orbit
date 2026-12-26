@@ -6,54 +6,6 @@
  */
 import { claudeFaqAnswer } from '../components/settings/claudeAvailability';
 
-/** The first step's line: how Orbit learns who the student knows. */
-export function connectText(google: boolean): string {
-  return google
-    ? 'Sign in to LinkedIn, and Gmail and Calendar if you like. Orbit learns who you know and how well.'
-    : 'Upload your LinkedIn connections file. Orbit learns who you know and how well.';
-}
-
-/** The line beside the privacy heading. */
-export function privacyLine(google: boolean): string {
-  return google
-    ? "The people, notes and drafts you keep in Orbit live in your browser. Gmail, Calendar and LinkedIn connect only if you choose, through each one's own sign-in."
-    : 'The people, notes and drafts you keep in Orbit are saved in this browser. Orbit does not sign in to your LinkedIn, email or calendar: you send each message yourself.';
-}
-
-export type PromiseKey = 'sent' | 'pace' | 'browser' | 'wipe';
-
-/** The four promises under the privacy heading. */
-export function promises(google: boolean): { key: PromiseKey; title: string; text: string }[] {
-  return [
-    {
-      key: 'sent',
-      title: 'Nothing is sent without you',
-      text: 'Orbit drafts; you read, edit and send. What goes out is exactly the text you approved.',
-    },
-    google
-      ? {
-          key: 'pace',
-          title: 'LinkedIn-safe limits',
-          text: 'At most 10 LinkedIn messages a day, three days between messages to one person, and a warm-up before writing to a stranger.',
-        }
-      : {
-          key: 'pace',
-          title: 'No LinkedIn login',
-          text: 'Orbit never signs in to your LinkedIn. You upload your connections file and send each message yourself.',
-        },
-    {
-      key: 'browser',
-      title: 'Kept in your browser',
-      text: 'Your people, notes and drafts are saved on this device. Orbit reads your network only to find people worth meeting.',
-    },
-    {
-      key: 'wipe',
-      title: 'Yours to take or wipe',
-      text: 'Export or delete everything from Settings, any time. Anyone can ask to be left out of research.',
-    },
-  ];
-}
-
 /** The questions students ask before starting, with answers that fit how this copy of Orbit runs. */
 export function faqItems(google: boolean): [string, string][] {
   const linkedinSafe: [string, string] = google

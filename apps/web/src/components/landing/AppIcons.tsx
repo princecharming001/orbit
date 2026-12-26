@@ -1,4 +1,4 @@
-/** LinkedIn, Gmail and Google Calendar as small app tiles, drawn inline (no image requests). */
+/** LinkedIn, Gmail, X, Messages and Google Calendar as small app tiles, drawn inline (no image requests). */
 export function LinkedInIcon() {
   return (
     <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" aria-hidden>
@@ -57,6 +57,28 @@ export function CalendarIcon() {
           d="M196.25,43.618V12.039c0-8.724-7.066-15.789-15.789-15.789h-31.579v47.368H196.25z"
         />
       </g>
+    </svg>
+  );
+}
+export function XIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" aria-hidden>
+      <path
+        fill="#000"
+        d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"
+      />
+    </svg>
+  );
+}
+/** Apple's Messages, for iMessage */
+export function MessagesIcon() {
+  return (
+    <svg viewBox="0 0 24 24" className="w-[18px] h-[18px]" aria-hidden>
+      <rect width="24" height="24" rx="5.4" fill="#34C759" />
+      <path
+        fill="#fff"
+        d="M12 5.2c-4.3 0-7.7 2.75-7.7 6.2 0 2.2 1.4 4.1 3.5 5.2-.1.9-.6 1.7-1.3 2.3 1.4-.1 2.7-.6 3.7-1.5.6.1 1.2.2 1.8.2 4.3 0 7.7-2.75 7.7-6.2S16.3 5.2 12 5.2z"
+      />
     </svg>
   );
 }

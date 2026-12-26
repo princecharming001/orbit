@@ -26,7 +26,7 @@ export function Superconnectors({ onPick }: { onPick: (company: string) => void 
           return (
             <li
               key={s.name}
-              className="group w-[208px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white sm:w-[224px]"
+              className="group isolate w-[208px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white sm:w-[224px]"
               data-testid="lp-superconnector"
             >
               <div
@@ -45,11 +45,12 @@ export function Superconnectors({ onPick }: { onPick: (company: string) => void 
                 ))}
               </div>
               <div className="flex flex-col items-center px-4 pb-4 text-center">
+                {/* a layer of its own, or the photos above, which fade in and zoom, are painted over it */}
                 <img
                   src={demoFace(first)}
                   alt=""
                   loading="lazy"
-                  className="-mt-8 h-16 w-16 rounded-full border-4 border-white bg-[#f1f0ee] object-cover"
+                  className="relative z-10 -mt-8 h-16 w-16 rounded-full border-4 border-white bg-[#f1f0ee] object-cover"
                 />
                 <p className="mt-2 w-full truncate text-[20px] leading-[23px] font-medium tracking-[-0.02em] text-ink">
                   {s.name}

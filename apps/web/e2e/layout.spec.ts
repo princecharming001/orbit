@@ -105,11 +105,7 @@ test.describe('Layout', () => {
     page,
   }) => {
     await prep(page, { clock: false });
-    const cards = [
-      '[data-testid="lp-step"]',
-      '[data-testid="lp-superconnector"]',
-      '[data-testid="lp-promise"]',
-    ].join(', ');
+    const cards = '[data-testid="lp-reel-tile"] > :not(:first-child), [data-testid="lp-superconnector"]';
     for (const size of [
       { name: 'wide', width: 1440, height: 900 },
       { name: 'small laptop', width: 1024, height: 768 },
@@ -117,7 +113,7 @@ test.describe('Layout', () => {
     ]) {
       await page.setViewportSize({ width: size.width, height: size.height });
       await page.goto('');
-      await expect(page.getByTestId('lp-step').first()).toBeAttached();
+      await expect(page.getByTestId('lp-superconnector').first()).toBeAttached();
       // every section fades in on first sight: scroll through the page so each one is laid out as a visitor sees it
       await page.evaluate(async () => {
         for (let y = 0; y < document.body.scrollHeight; y += 400) {
@@ -125,7 +121,7 @@ test.describe('Layout', () => {
           await new Promise((r) => setTimeout(r, 20));
         }
       });
-      await expect(page.getByTestId('lp-promise').first()).toBeVisible();
+      await expect(page.locator('#faq button').first()).toBeVisible();
       expect(await clippedLabels(page, cards), `Landing, ${size.name}`).toEqual([]);
       expect(
         await page.evaluate(() => document.documentElement.scrollWidth),

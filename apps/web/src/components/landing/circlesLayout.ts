@@ -1,50 +1,19 @@
 /**
- * The circles behind the landing page's headline: six rings of colored string going round it, with people riding on
+ * The circles behind the landing page's headline: up to five rings of colored string going round it, with people riding on
  * them, seen straight from above. This file is where everything stands at a moment; circlesGl.ts draws the strings
  * and Circles.tsx puts it on the page. Lengths are in units: the innermost circle is `UNITS` across from its middle.
  */
 export const UNITS = 4.6;
 
-/** From the innermost out: how far from the middle, how thick the bundle is, how many turns a second, its colors. */
+/** From the innermost out: how many turns a second, and its colors. A small screen shows only the first few. */
 const RINGS = [
-  {
-    radius: 4.6,
-    thick: 0.22,
-    pace: 0.029,
-    colors: 'b32c67 c43172 d4367c db3880 ea3c89 f64492 f769ab f79ad7',
-  },
-  {
-    radius: 5.85,
-    thick: 0.27,
-    pace: 0.0235,
-    colors: '1c652a 217130 237733 267e37 28843a 2a8a3d 2f9041 5fac6a',
-  },
-  {
-    radius: 7.15,
-    thick: 0.3,
-    pace: 0.019,
-    colors: '6c298c 7a2f9e 8132a7 8735ae 8c37b4 9139ba 9c48c6 ca84f4',
-  },
-  {
-    radius: 8.5,
-    thick: 0.32,
-    pace: 0.0155,
-    colors: 'b88917 ce991b dca41e eaaf21 f6b823 f7c125 f7d148 f7e96c',
-  },
-  {
-    radius: 9.9,
-    thick: 0.34,
-    pace: 0.0125,
-    colors: '275894 2b60a2 2f68ad 336fb9 3573c0 387acb 4a88da 86b8f7',
-  },
-  {
-    radius: 11.3,
-    thick: 0.38,
-    pace: 0.0105,
-    colors: 'aa281d bd2e21 cc3225 d63527 e4392a f54f44 f7766e f7938d',
-  },
+  { pace: 0.029, colors: 'b32c67 c43172 d4367c db3880 ea3c89 f64492 f769ab f79ad7' },
+  { pace: 0.0235, colors: '1c652a 217130 237733 267e37 28843a 2a8a3d 2f9041 5fac6a' },
+  { pace: 0.019, colors: '6c298c 7a2f9e 8132a7 8735ae 8c37b4 9139ba 9c48c6 ca84f4' },
+  { pace: 0.0155, colors: 'b88917 ce991b dca41e eaaf21 f6b823 f7c125 f7d148 f7e96c' },
+  { pace: 0.0125, colors: '275894 2b60a2 2f68ad 336fb9 3573c0 387acb 4a88da 86b8f7' },
 ];
-const STRANDS_EACH = 60;
+export const STRANDS_EACH = 60;
 
 /** Who rides which circle, and where on it they start (radians, anticlockwise from the right). Made-up people. */
 export const RIDERS: { ring: number; angle: number; name: string }[] = [
@@ -68,9 +37,6 @@ export const RIDERS: { ring: number; angle: number; name: string }[] = [
   { ring: 4, angle: 0.32, name: 'Alina' },
   { ring: 4, angle: 5.95, name: 'Tomas' },
 ];
-/** a face's width, in units */
-export const FACE = 0.84;
-
 export interface Ring {
   radius: number;
   thick: number;
@@ -137,23 +103,29 @@ const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
 
 export interface Moment {
   rings: Ring[];
+  /** how far strings stray from their circle: less when the circles stand close together */
+  loose: number;
   ripple: number;
   drawn: number;
   /** 0 to 1: how far in the faces have come */
   faces: number;
 }
 
-/** Everything at `t` seconds: the circles close in and are drawn in the first two and a half, then go round for good. */
-export function moment(t: number): Moment {
+/**
+ * Everything at `t` seconds, for `count` circles `gap` units apart: they close in and are drawn in the first two and
+ * a half, then go round for good.
+ */
+export function moment(t: number, { count, gap }: { count: number; gap: number }): Moment {
   return {
-    rings: RINGS.map(({ radius, thick, pace }, k) => {
+    rings: RINGS.slice(0, count).map(({ pace }, k) => {
       const open = settle((t - 0.08 * k - 0.1) / 1.9);
       return {
-        radius: radius * (1.35 - 0.35 * open),
-        thick: thick * (0.3 + 0.7 * open),
+        radius: (UNITS + k * gap) * (1.05 - 0.05 * open),
+        thick: 0.24 * gap * (0.3 + 0.7 * open),
         turned: t * pace - 0.22 * (1 - settle(t / 2.8)),
       };
     }),
+    loose: Math.min(1, gap / 1.3),
     ripple: t / 16,
     drawn: Math.max(0.01, settle(t / 2.4)),
     faces: smooth((t - 0.7) / 1.1),
@@ -176,21 +148,30 @@ export interface Box {
   bottom: number;
 }
 
+/** px between two circles: about what a screen gets, and the least and most there can be */
+const GAP = { about: 36, least: 22, most: 64 };
+
 /**
- * The middle of the words, and an innermost circle wide enough that no string crosses them: strings stray up to a
- * tenth of the way in. On a big screen it opens further, to the height, so the circles fill the page.
+ * Whole circles, as many as there is room for: from just outside the words to the edges of `room`. Their middle is
+ * where the most space is left between the two. The innermost clears the words by enough for the strings that stray.
  */
-export function fit(boxes: Box[], screen: { width: number; height: number }) {
-  const x = screen.width / 2;
-  const y = (Math.min(...boxes.map((b) => b.top)) + Math.max(...boxes.map((b) => b.bottom))) / 2;
-  const reach = Math.max(
-    ...boxes.map((b) =>
-      Math.hypot(Math.max(x - b.left, b.right - x), Math.max(Math.abs(b.top - y), Math.abs(b.bottom - y))),
-    ),
-  );
-  return {
-    x,
-    y,
-    radius: Math.max(reach / 0.88 + 8, Math.min(0.39 * screen.height, 0.46 * screen.width)),
-  };
+export function fit(words: Box[], room: Box) {
+  const x = (room.left + room.right) / 2;
+  let best = { y: 0, inner: 0, outer: 0, space: Number.NEGATIVE_INFINITY };
+  for (let y = Math.round(room.top); y <= room.bottom; y++) {
+    const reach = Math.max(
+      ...words.map((b) => Math.hypot(Math.max(x - b.left, b.right - x), Math.max(y - b.top, b.bottom - y))),
+    );
+    const inner = reach / 0.94 + 14;
+    const outer = Math.min(x - room.left, y - room.top, room.bottom - y);
+    if (outer - inner > best.space) best = { y, inner, outer, space: outer - inner };
+  }
+  // half a face stands outside the last circle
+  const face = (gap: number) => Math.min(52, Math.max(26, gap * 0.98));
+  // on a big screen the first circle opens further, so they stay together
+  const radius = Math.max(best.inner, best.outer * 0.64);
+  const left = best.outer - radius;
+  const count = Math.min(RINGS.length, Math.max(3, Math.round((left - 18) / GAP.about) + 1));
+  const gap = Math.min(GAP.most, Math.max(GAP.least, left / (count - 0.51)));
+  return { x, y: best.y, radius, count, gap, face: face(gap) };
 }

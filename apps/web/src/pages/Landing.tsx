@@ -1,11 +1,10 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2 } from 'lucide-react';
+import { Minus, Plus } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
-import { CalendarIcon, GmailIcon, LinkedInIcon } from '../components/landing/AppIcons';
 import { FadeImg } from '../components/landing/FadeImg';
 import { FeatureReel } from '../components/landing/FeatureReel';
 import { Hero } from '../components/landing/Hero';
@@ -23,8 +22,8 @@ import { envGoogleClientId } from '../integrations/prefs';
 import { useSession } from '../state/session';
 import { useAccount } from '../state/useAccount';
 import { isOffline } from '../state/useOnline';
-import { Avatar, Button, Chip, cx, Modal, Spinner, useToast } from '../ui';
-import { connectText, faqItems, type PromiseKey, privacyLine, promises } from './landingCopy';
+import { Button, cx, Modal, Spinner, useToast } from '../ui';
+import { faqItems } from './landingCopy';
 import { loadApp } from './lazyPages';
 import { onboardingPath } from './onboardingPath';
 
@@ -46,7 +45,6 @@ const FOOTER_FACES = ['Maya', 'Omar', 'Sofia', 'Theo'];
 
 const HEADER_LINKS: [href: string, name: string][] = [
   ['#features-reel', 'Features'],
-  ['#how', 'How it works'],
   ['#faq', 'FAQ'],
 ];
 
@@ -72,6 +70,7 @@ export function Landing() {
   const [busy, setBusy] = useState<string | undefined>();
   const wide = useWide();
   const [menu, setMenu] = useState(false);
+  const moved = useMoved();
   // what a card further down asked for, put in the hero's search box (the count makes the same words twice a new search)
   const [ask, setAsk] = useState<{ text: string; n: number } | undefined>();
   const toast = useToast();
@@ -256,9 +255,12 @@ export function Landing() {
         </div>
       </Modal>
       <header className="sticky top-0 z-40 h-[68px] lg:h-[92px]">
-        {/* the page fades out under the bar instead of being cut by a line */}
+        {/* the page fades out under the bar instead of being cut by a line; at the very top nothing is under it */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-canvas-2 from-35% to-canvas-2/0 lg:h-[168px]"
+          className={cx(
+            'pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-canvas-2 from-35% to-canvas-2/0 transition-opacity duration-200 lg:h-[168px]',
+            !moved && 'opacity-0',
+          )}
           aria-hidden
         />
         <div className="relative flex h-full items-center gap-3 px-4 text-[15px] font-medium tracking-[-0.01875em] lg:gap-5 lg:px-7">
@@ -385,46 +387,12 @@ export function Landing() {
         />
       </div>
 
-      <FeatureReel google={google} />
+      <FeatureReel />
       <PlacesToMeet onPick={search} />
       <TrustedBy />
       <Superconnectors onPick={search} />
 
       <div className="mx-auto max-w-[1440px]">
-        <HowItWorks google={google} />
-
-        <section id="privacy" className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
-          <Reveal>
-            <div className="grid lg:grid-cols-2 gap-6 lg:gap-12 items-end">
-              <div>
-                <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[560px]">
-                  You stay in charge of every word.
-                </h2>
-              </div>
-              <p className="text-[15px] md:text-[16px] leading-[1.6] text-ink-3 max-w-[520px]">
-                {privacyLine(google)}
-              </p>
-            </div>
-          </Reveal>
-          <Reveal delay={80}>
-            <div
-              className="mt-10 grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-4"
-              data-testid="lp-promises"
-            >
-              {promises(google).map(({ key, title, text }) => {
-                const Icon = PROMISE_ICONS[key];
-                return (
-                  <div key={title} className="border-t border-line pt-5" data-testid="lp-promise">
-                    <Icon size={22} strokeWidth={1.75} aria-hidden />
-                    <h3 className="mt-6 text-[20px] leading-[1.2] font-medium tracking-[-0.03em]">{title}</h3>
-                    <p className="mt-2 text-[15px] leading-[1.45] tracking-[-0.015em] text-ink-3">{text}</p>
-                  </div>
-                );
-              })}
-            </div>
-          </Reveal>
-        </section>
-
         <section
           id="faq"
           className="grid scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] lg:px-8 lg:py-32"
@@ -494,9 +462,6 @@ export function Landing() {
               <a className="hover:opacity-60" href="#features-reel">
                 Features
               </a>
-              <a className="hover:opacity-60" href="#how">
-                How it works
-              </a>
               <a className="hover:opacity-60" href="#faq">
                 FAQ
               </a>
@@ -548,6 +513,18 @@ function useWide(): boolean {
     return () => m.removeEventListener('change', on);
   }, []);
   return wide;
+}
+
+/** True once the page has been scrolled away from its top. */
+function useMoved(): boolean {
+  const [moved, setMoved] = useState(() => window.scrollY > 8);
+  useEffect(() => {
+    const on = () => setMoved(window.scrollY > 8);
+    on();
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
+  return moved;
 }
 
 /** The round button of the bar, the hero and the footer: black, or grey for the second choice. */
@@ -706,154 +683,3 @@ function Faq({ items }: { items: [string, string][] }) {
     </div>
   );
 }
-
-/** The quiet panel each step's picture sits in, all the same height so the four line up. */
-function StepPanel({ children }: { children: ReactNode }) {
-  return <div className="flex w-full flex-col justify-center">{children}</div>;
-}
-
-/** The four steps, from LinkedIn to a booked call, each with a small piece of the product. */
-function HowItWorks({ google }: { google: boolean }) {
-  const sources: { name: string; icon: ReactNode }[] = google
-    ? [
-        { name: 'LinkedIn', icon: <LinkedInIcon /> },
-        { name: 'Gmail', icon: <GmailIcon /> },
-        { name: 'Calendar', icon: <CalendarIcon /> },
-      ]
-    : [{ name: 'LinkedIn', icon: <LinkedInIcon /> }];
-  const steps: { title: string; text: string; visual: ReactNode }[] = [
-    {
-      title: 'Connect',
-      text: connectText(google),
-      visual: (
-        <StepPanel>
-          <ul className="space-y-1.5">
-            {sources.map((s) => (
-              <li key={s.name} className="flex items-center gap-2.5 text-[12.5px]">
-                <span className="w-7 h-7 rounded-[8px] border border-line bg-white inline-flex items-center justify-center shrink-0">
-                  {s.icon}
-                </span>
-                <span className="flex-1 text-ink">{s.name}</span>
-                <span className="inline-flex items-center gap-1 text-[11.5px] text-good">
-                  <Check size={12} strokeWidth={2.5} aria-hidden /> Connected
-                </span>
-              </li>
-            ))}
-          </ul>
-        </StepPanel>
-      ),
-    },
-    {
-      title: 'Find the way in',
-      text: 'See who is worth a coffee chat and the warmest route to them, scored, through people you already know.',
-      visual: (
-        <StepPanel>
-          {/* one line: you, the person who can introduce you, them; the score under it */}
-          <div className="flex items-center justify-center gap-2">
-            <span className="w-8 h-8 rounded-full bg-ink text-white inline-flex items-center justify-center text-[10.5px] font-medium shrink-0">
-              You
-            </span>
-            <span className="flow-line w-9" aria-hidden />
-            <Avatar name="Daniel Okafor" src={demoFace('Daniel')} size={32} />
-            <span className="flow-line w-9" style={{ ['--flow-delay' as string]: '1.4s' }} aria-hidden />
-            <Avatar name="Maya Chen" src={demoFace('Maya')} size={32} />
-          </div>
-          <div className="mt-5 flex items-center justify-center gap-2 text-[12px]">
-            <span className="text-ink-3">Via Daniel</span>
-            <Chip tone="good" className="h-[20px] text-[11px]">
-              Strong · 74
-            </Chip>
-          </div>
-        </StepPanel>
-      ),
-    },
-    {
-      title: 'Write and approve',
-      text: 'Every message drafted in your voice from what you know. Nothing goes out until you approve it.',
-      visual: (
-        <StepPanel>
-          <div className="flex items-center gap-2 text-[11.5px] text-ink-3">
-            <Avatar name="Maya Chen" src={demoFace('Maya')} size={18} />
-            To Maya Chen
-          </div>
-          <p className="mt-1.5 text-[12px] leading-[1.45] text-ink-2 line-clamp-2">
-            Thanks for Friday, and for the tip on telling one project story.
-          </p>
-          <div className="mt-2 flex justify-end gap-1.5">
-            <span className="h-6 px-2.5 rounded-full border border-line bg-canvas inline-flex items-center text-[11px] text-ink-2">
-              Edit
-            </span>
-            <span className="h-6 px-2.5 rounded-full bg-accent text-white inline-flex items-center text-[11px] font-medium">
-              Approve
-            </span>
-          </div>
-        </StepPanel>
-      ),
-    },
-    {
-      title: 'Prep and follow up',
-      text: 'A prep deck before each call, the thank-you after it, and a nudge when a chat goes quiet.',
-      visual: (
-        <StepPanel>
-          <ol className="relative space-y-1.5 text-[12px]">
-            <span className="absolute left-[5px] top-2 bottom-2 w-px bg-line" aria-hidden />
-            {[
-              { when: 'Tue 1:55', what: 'Prep deck ready', tone: 'var(--color-accent)' },
-              { when: 'Tue 2:00', what: 'Chat with Maya', tone: 'var(--color-ink)' },
-              { when: 'Wed', what: 'Thank-you drafted', tone: 'var(--color-good)' },
-              { when: 'Later', what: 'Check-in if quiet', tone: 'var(--color-warn)' },
-            ].map((e) => (
-              <li key={e.what} className="relative flex items-center gap-2.5">
-                <span
-                  className="glass-dot w-[12px] h-[12px] shrink-0"
-                  style={{ ['--dot' as string]: e.tone }}
-                  aria-hidden
-                />
-                <span className="w-[62px] shrink-0 text-ink-3 tabular">{e.when}</span>
-                <span className="text-ink truncate">{e.what}</span>
-              </li>
-            ))}
-          </ol>
-        </StepPanel>
-      ),
-    },
-  ];
-  return (
-    <section id="how" className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
-      <Reveal>
-        <div className="grid lg:grid-cols-2 gap-6 lg:gap-12 items-end">
-          <div>
-            <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[560px]">
-              From LinkedIn to a booked call.
-            </h2>
-          </div>
-          <p className="text-[15px] md:text-[16px] leading-[1.6] text-ink-3 max-w-[480px]">
-            Orbit does the finding, the writing and the remembering. You decide who to meet and press send.
-          </p>
-        </div>
-      </Reveal>
-      <Reveal delay={80}>
-        <ol className="mt-8 grid gap-x-6 gap-y-10 sm:grid-cols-2 xl:grid-cols-4" data-testid="lp-steps">
-          {steps.map((s) => (
-            <li key={s.title} data-testid="lp-step">
-              <div className="flex aspect-[4/3] items-center justify-center rounded-[12px] bg-canvas-2 p-5 xl:aspect-square">
-                <div className="w-full max-w-[280px]">{s.visual}</div>
-              </div>
-              <h3 className="mt-5 text-[22px] leading-[1.15] font-medium tracking-[-0.04em] sm:text-[26px]">
-                {s.title}
-              </h3>
-              <p className="mt-2 text-[16px] leading-[1.4] tracking-[-0.02em] text-ink-3">{s.text}</p>
-            </li>
-          ))}
-        </ol>
-      </Reveal>
-    </section>
-  );
-}
-
-const PROMISE_ICONS: Record<PromiseKey, typeof ShieldCheck> = {
-  sent: ShieldCheck,
-  pace: Gauge,
-  browser: HardDrive,
-  wipe: Trash2,
-};

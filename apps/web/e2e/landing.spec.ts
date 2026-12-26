@@ -41,8 +41,19 @@ test.describe('Landing page', () => {
     await expect(box).toHaveValue(/^(cofounders|mentors|recruiters|hiring managers|investors)$/);
     await expect(sheet.getByTestId('lp-peek-row').first()).toBeVisible();
     // a card's button, far down the page, searches where its person works and brings the box back
-    const card = page.getByTestId('lp-superconnector').first().getByRole('button');
+    const person = page.getByTestId('lp-superconnector').first();
+    const card = person.getByRole('button');
     await card.scrollIntoViewIfNeeded();
+    // their own picture is in front of the photos above it, at rest and with the pointer on the card
+    const own = person.locator('img').last();
+    const inFront = () =>
+      own.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return document.elementFromPoint(r.x + r.width / 2, r.y + 10) === el;
+      });
+    await expect.poll(inFront).toBe(true);
+    await person.hover();
+    await expect.poll(inFront).toBe(true);
     await expect(box).not.toBeInViewport();
     await card.click();
     await expect(box).toHaveValue('Stripe');
@@ -133,13 +144,15 @@ test.describe('Landing page', () => {
     await expect(page.getByTestId('lp-peek-row').first()).toContainText('Figma');
   });
 
-  test('the steps are followed by the promises, and every link in the bar and the footer has somewhere to go', async ({
+  test('the people are followed by the questions, and every link in the bar and the footer has somewhere to go', async ({
     page,
   }) => {
     await prep(page);
     await page.goto('');
-    const next = page.locator('#how + section');
-    await expect(next).toHaveAttribute('id', 'privacy');
+    await expect(page.locator('#how, #privacy')).toHaveCount(0);
+    const people = await page.getByTestId('lp-superconnectors').boundingBox();
+    const questions = await page.locator('#faq').boundingBox();
+    expect(Math.abs(people!.y + people!.height - questions!.y)).toBeLessThan(2);
     const missing = await page
       .locator('a[href^="#"]')
       .evaluateAll((links) =>

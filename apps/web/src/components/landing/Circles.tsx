@@ -2,13 +2,15 @@ import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { openStrings } from './circlesGl';
-import { FACE, fit, moment, place, RIDERS, STILL, strands, UNITS } from './circlesLayout';
+import { type Box, fit, moment, place, RIDERS, STILL, strands, UNITS } from './circlesLayout';
 import { FadeImg } from './FadeImg';
 import { prefersReducedMotion } from './motion';
 
 /** a frame this long (ms), on average, means the device cannot keep up */
 const TOO_SLOW = 40;
 const LOOK_AT = 40;
+/** under this width the circles go round the headline only, with the box and the button below them */
+const NARROW = 640;
 
 /**
  * Circles of colored string going round the headline, with people riding on them. Only something to look at: hidden
@@ -53,7 +55,7 @@ export function Circles({
 
     const still = gl.slow || prefersReducedMotion();
     let sharp = Math.min(2, window.devicePixelRatio || 1);
-    let where = { x: 0, y: 0, radius: 0 };
+    let where = { x: 0, y: 0, radius: 0, count: 0, gap: 0, face: 0 };
     let size = { width: 0, height: 0 };
     let lifted = up.current;
     let clock = still ? STILL : 0;
@@ -65,8 +67,9 @@ export function Circles({
     let count = 0;
 
     const paint = () => {
-      const now = moment(clock);
+      if (!where.radius) return;
       const unit = where.radius / UNITS;
+      const now = moment(clock, { count: where.count, gap: where.gap / unit });
       const y = where.y - lifted;
       gl.draw({
         width: Math.round(size.width * sharp),
@@ -76,10 +79,13 @@ export function Circles({
         unit: unit * sharp,
         ...now,
       });
-      const wide = FACE * unit;
+      const wide = where.face;
       RIDERS.forEach((r, i) => {
         const el = faces.current[i];
         if (!el) return;
+        // a circle there is no room for has nobody on it
+        el.hidden = r.ring >= where.count;
+        if (el.hidden) return;
         const [dx, dy] = place(r, now.rings);
         el.style.width = el.style.height = `${wide}px`;
         el.style.transform = `translate(${where.x + dx * unit - wide / 2}px,${y + dy * unit - wide / 2}px) scale(${0.5 + now.faces / 2})`;
@@ -120,20 +126,28 @@ export function Circles({
 
     const measure = () => {
       size = { width: box.clientWidth, height: box.clientHeight };
-      const parts = [...words.querySelectorAll<HTMLElement>('[data-around]')].filter((el) => el.offsetWidth);
+      // where each stands before any lift: offsets are not moved by a transform
+      const at = (el: HTMLElement): Box => {
+        let left = -box.offsetLeft;
+        let top = -box.offsetTop;
+        for (let e: HTMLElement | null = el; e && e !== words; e = e.offsetParent as HTMLElement | null) {
+          left += e.offsetLeft;
+          top += e.offsetTop;
+        }
+        return { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight };
+      };
+      const headline = words.querySelector('h1');
+      const narrow = size.width < NARROW;
+      const parts = [
+        ...(narrow && headline ? headline : words).querySelectorAll<HTMLElement>('[data-around]'),
+      ].filter((el) => el.offsetWidth);
       if (!size.width || !parts.length) return;
       where = fit(
-        // where each stands before any lift: offsets are not moved by a transform
-        parts.map((el) => {
-          let left = -box.offsetLeft;
-          let top = -box.offsetTop;
-          for (let e: HTMLElement | null = el; e && e !== words; e = e.offsetParent as HTMLElement | null) {
-            left += e.offsetLeft;
-            top += e.offsetTop;
-          }
-          return { left, top, right: left + el.offsetWidth, bottom: top + el.offsetHeight };
-        }),
-        { width: size.width, height: window.innerHeight },
+        parts.map(at),
+        narrow && headline
+          ? { ...at(headline), left: 6, right: size.width - 6 }
+          : // from just under the bar's words to the end of the section
+            { left: 8, right: size.width - 8, top: -box.offsetTop - 18, bottom: size.height - 12 },
       );
       paint();
     };
@@ -183,7 +197,7 @@ export function Circles({
             }}
             className="absolute top-0 left-0 overflow-hidden rounded-full border-2 border-white bg-[#eceae7] opacity-0 will-change-transform"
           >
-            <FadeImg src={demoFace(r.name)} className="h-full w-full object-cover" />
+            <FadeImg src={demoFace(r.name)} loading="lazy" className="h-full w-full object-cover" />
           </span>
         ))}
     </div>

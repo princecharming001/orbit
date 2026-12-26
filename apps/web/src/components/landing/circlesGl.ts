@@ -1,4 +1,4 @@
-import type { Ring, Strand } from './circlesLayout';
+import { type Ring, STRANDS_EACH, type Strand } from './circlesLayout';
 
 /** Points along one strand; each is drawn as a thin ribbon of twice as many corners. */
 const POINTS = 161;
@@ -9,10 +9,10 @@ const VERTEX = `#version 300 es
 precision highp float;
 layout(location=0) in vec2 q;
 layout(location=1) in vec4 A;layout(location=2) in vec4 F;layout(location=3) in vec4 G;layout(location=4) in vec4 C;
-uniform vec2 size,mid;uniform vec3 ring[6];uniform float unit,phase,drawn;
+uniform vec2 size,mid;uniform vec3 ring[5];uniform float unit,phase,drawn,loose;
 out vec4 ink;out vec2 edge;
 vec2 at(float t){
- vec3 r=ring[int(A.x)];float s=t-phase,w=1.+F.w*sin(G.w*s+F.x)+C.w*sin((G.w+2.)*s+F.y);
+ vec3 r=ring[int(A.x)];float s=t-phase,w=1.+loose*(F.w*sin(G.w*s+F.x)+C.w*sin((G.w+2.)*s+F.y));
  float a=r.x+A.y*r.y;return vec2(a*w*cos(t),-a*A.z*w*sin(t))+A.w*r.y*vec2(1.,.5);}
 void main(){
  vec3 r=ring[int(A.x)];float from=G.x+r.z,k=q.x,len=G.y*drawn,t=from+k*len,e=.012;
@@ -34,6 +34,8 @@ export interface Frame {
   /** device pixels to one unit of the layout */
   unit: number;
   rings: Ring[];
+  /** how far strings stray, 0 to 1 */
+  loose: number;
   /** how far the ripple in the strings has travelled, in turns */
   ripple: number;
   /** 0 to 1: how much of each string is drawn */
@@ -82,6 +84,7 @@ export function openStrings(
     unit: at('unit'),
     phase: at('phase'),
     drawn: at('drawn'),
+    loose: at('loose'),
   };
 
   const ribbon = new Float32Array(POINTS * 4);
@@ -123,7 +126,8 @@ export function openStrings(
     gl.uniform1f(u.unit, f.unit);
     gl.uniform1f(u.phase, f.ripple * Math.PI * 2);
     gl.uniform1f(u.drawn, f.drawn);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, POINTS * 2, strands.length);
+    gl.uniform1f(u.loose, f.loose);
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, POINTS * 2, f.rings.length * STRANDS_EACH);
   };
   const card = gl.getExtension('WEBGL_debug_renderer_info');
   const by = card ? String(gl.getParameter(card.UNMASKED_RENDERER_WEBGL)) : '';

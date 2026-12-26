@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { Logo } from '../Logo';
-import { CalendarIcon, GmailIcon, LinkedInIcon } from './AppIcons';
+import { CalendarIcon, GmailIcon, LinkedInIcon, MessagesIcon, XIcon } from './AppIcons';
 import { useBeat, usePlaying } from './motion';
 
 /**
@@ -11,7 +11,7 @@ import { useBeat, usePlaying } from './motion';
  * the sample network's made-up people. Sizes inside a tile are in em, and the tile sets the em from its own width, so
  * a picture is the same on a phone and a laptop.
  */
-export function FeatureReel({ google }: { google: boolean }) {
+export function FeatureReel() {
   const tiles: { title: string; text: string; art: (on: boolean) => ReactNode }[] = [
     {
       title: 'Find the right people',
@@ -38,17 +38,11 @@ export function FeatureReel({ google }: { google: boolean }) {
       text: 'A short prep before each call, so you know what to say.',
       art: (on) => <PrepArt on={on} />,
     },
-    google
-      ? {
-          title: 'Connect your accounts',
-          text: 'LinkedIn, Gmail and Calendar, each through its own sign-in.',
-          art: (on) => <ConnectArt on={on} google />,
-        }
-      : {
-          title: 'Start with one file',
-          text: 'Upload your LinkedIn connections and Orbit does the rest.',
-          art: (on) => <ConnectArt on={on} google={false} />,
-        },
+    {
+      title: 'Bring everyone together',
+      text: 'Orbit draws from LinkedIn, Gmail, X, iMessage and Google Calendar to see who you know.',
+      art: (on) => <SourcesArt on={on} />,
+    },
   ];
   return (
     <section id="features-reel" className="scroll-mt-10 pt-24 lg:pt-32" data-testid="lp-reel">
@@ -426,31 +420,16 @@ function PrepArt({ on }: { on: boolean }) {
   );
 }
 
-/** Orbit in the middle, and what it reads going round it. */
-function ConnectArt({ on, google }: { on: boolean; google: boolean }) {
-  const app = (icon: ReactNode) => (
-    <span className="inline-flex h-[3.6em] w-[3.6em] items-center justify-center rounded-[1em] bg-white shadow-[0_0.2em_1em_rgba(0,0,0,0.07)] [&>svg]:h-[1.9em] [&>svg]:w-[1.9em]">
-      {icon}
-    </span>
-  );
-  const face = (n: string) => <Face name={n} size={3.2} />;
-  const around: [key: string, node: ReactNode][] = google
-    ? [
-        ['linkedin', app(<LinkedInIcon />)],
-        ['maya', face('Maya')],
-        ['gmail', app(<GmailIcon />)],
-        ['omar', face('Omar')],
-        ['calendar', app(<CalendarIcon />)],
-        ['hannah', face('Hannah')],
-      ]
-    : [
-        ['linkedin', app(<LinkedInIcon />)],
-        ['maya', face('Maya')],
-        ['omar', face('Omar')],
-        ['hannah', face('Hannah')],
-        ['daniel', face('Daniel')],
-        ['zara', face('Zara')],
-      ];
+const SOURCES: [name: string, icon: ReactNode][] = [
+  ['LinkedIn', <LinkedInIcon key="i" />],
+  ['Gmail', <GmailIcon key="i" />],
+  ['X', <XIcon key="i" />],
+  ['iMessage', <MessagesIcon key="i" />],
+  ['Google Calendar', <CalendarIcon key="i" />],
+];
+
+/** Orbit in the middle, and the places it draws from going round it. */
+function SourcesArt({ on }: { on: boolean }) {
   const play = { animationPlayState: on ? 'running' : 'paused' } as const;
   return (
     <div className="absolute inset-0 grid place-items-center">
@@ -459,16 +438,20 @@ function ConnectArt({ on, google }: { on: boolean; google: boolean }) {
         <Logo size={54} />
       </span>
       <div className="lp-turn relative col-start-1 row-start-1 h-[14em] w-[14em]" style={play}>
-        {around.map(([key, node], k) => {
-          const a = (k / around.length) * Math.PI * 2 - Math.PI / 2;
+        {SOURCES.map(([name, icon], k) => {
+          const a = (k / SOURCES.length) * Math.PI * 2 - Math.PI / 2;
           return (
             <span
-              key={key}
-              className="absolute -translate-x-1/2 -translate-y-1/2"
+              key={name}
+              // its own width, or one near the right edge is squeezed into what is left of the box
+              className="absolute w-max -translate-x-1/2 -translate-y-1/2"
               style={{ left: `${50 + 50 * Math.cos(a)}%`, top: `${50 + 50 * Math.sin(a)}%` }}
             >
-              <span className="lp-turn-back block" style={play}>
-                {node}
+              <span
+                className="lp-turn-back flex h-[3.9em] w-[3.9em] items-center justify-center rounded-[1.05em] bg-white shadow-[0_0.2em_1em_rgba(0,0,0,0.07)] [&>svg]:h-[2.1em] [&>svg]:w-[2.1em]"
+                style={play}
+              >
+                {icon}
               </span>
             </span>
           );
