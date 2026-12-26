@@ -11,6 +11,7 @@ import type { StripBullet } from '../engine/careerFeed';
 import { actionTarget, dismissAction, undoDismissAction } from '../engine/nextActions';
 import { loadStepBullets } from '../engine/stepBullets';
 import { useSession } from '../state/session';
+import { useViewState } from '../state/viewState';
 import { useToast } from '../ui';
 import { ConnectDoIt } from './ConnectDoIt';
 import { type StripItem, SuggestionStrip } from './SuggestionStrip';
@@ -60,7 +61,11 @@ function useStepBullets(
   actions: readonly NextAction[],
   byId: ReadonlyMap<string, Person>,
 ): Map<string, StripBullet[]> | undefined {
-  const [bullets, setBullets] = useState<Map<string, StripBullet[]>>();
+  // kept while the page is away, so a tile comes back with its reasons and as tall as it was
+  const [bullets, setBullets] = useViewState<Map<string, StripBullet[]> | undefined>(
+    `next-steps:why:${user?.id ?? ''}`,
+    undefined,
+  );
   const now = useRef(actions);
   now.current = actions;
   const key = actions.map((a) => `${a.key}@${byId.get(a.personId)?.updatedAt ?? ''}`).join(' ');

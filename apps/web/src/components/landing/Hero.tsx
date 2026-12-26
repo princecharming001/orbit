@@ -1,13 +1,11 @@
 import { ArrowRight, ChevronDown, Search } from 'lucide-react';
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { idle } from '../../lib/afterOpen';
 import { cx } from '../../ui';
 import type { Circles } from './Circles';
 import { FadeImg } from './FadeImg';
 import { prefersReducedMotion } from './motion';
-import type { PeekPanel } from './PeekPanel';
-import { usePeek, warmPeek } from './peek';
 
 /**
  * What the headline turns through: the word, how the search box says it, and two made-up faces beside it, none of them
@@ -21,13 +19,11 @@ export const NEXT: { word: string; many: string; faces: [string, string] }[] = [
   { word: 'hiring manager', many: 'hiring managers', faces: ['Sebastian', 'Mei'] },
 ];
 const HOLD = 4000;
-/** the bar at the top, and a little air under it */
-const BAR = 92;
 
 /**
  * The top of the landing page: one line whose last word turns over every few seconds, a search box that says the same
- * word, and one button, with circles of string and people going round them (Circles.tsx). Who is within reach shows
- * under the box as the visitor types (peek.ts); Enter shows them again.
+ * word, and one button, with circles of string and people going round them (Circles.tsx). The search is what an account
+ * is for, so Enter and the arrow start one.
  */
 export function Hero({
   cta,
@@ -37,7 +33,7 @@ export function Hero({
 }: {
   cta: ReactNode;
   note?: ReactNode;
-  /** a search asked for further down the page: it goes in the box, with its answers open */
+  /** a search asked for further down the page: it goes in the box */
   ask?: { text: string; n: number };
   onJoin: () => void;
 }) {
@@ -60,31 +56,12 @@ export function Hero({
     return () => clearTimeout(t);
   }, [now.many]);
   const input = useRef<HTMLInputElement>(null);
-  const [open, setOpen] = useState(false);
-  const found = usePeek(text);
-  // the sheet draws company logos with the app's own code, too much to download with the page: fetched when the
-  // visitor goes to the box, and again the next time if that did not work
-  const [Sheet, setSheet] = useState<typeof PeekPanel>();
-  const loadSheet = () => {
-    if (!Sheet)
-      void import('./PeekPanel').then(
-        (m) => setSheet(() => m.PeekPanel),
-        () => undefined,
-      );
-  };
-  const show = (words: string) => {
-    setText(words);
-    setOpen(true);
-    loadSheet();
-    input.current?.focus({ preventScroll: true });
-  };
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for each search asked for
   useEffect(() => {
-    if (ask) show(ask.text);
+    if (!ask) return;
+    setText(ask.text);
+    input.current?.focus({ preventScroll: true });
   }, [ask]);
-  const form = useRef<HTMLFormElement>(null);
-  const rows = open && found && Sheet ? found.people.length : -1;
-  const lift = useLift(form, rows, !!ask && text === ask.text);
   const section = useRef<HTMLElement>(null);
   // the circles are only there to look at: fetched once the page is up, and never where they could not be drawn
   const [Around, setAround] = useState<typeof Circles>();
@@ -102,18 +79,14 @@ export function Hero({
       here = false;
     };
   }, []);
-  const lifted = { transform: lift ? `translateY(-${lift}px)` : undefined };
   return (
     <section
       ref={section}
       className="relative flex min-h-[calc(100svh-68px)] flex-col items-center justify-center bg-canvas-2 px-4 pt-10 pb-20 sm:min-h-[max(calc(100svh-68px),500px)] sm:pt-0 sm:pb-[17svh] lg:min-h-[max(calc(100svh-92px),500px)]"
       data-testid="lp-hero"
     >
-      {Around && <Around section={section} lift={lift} behind={rows >= 0} />}
-      <h1
-        style={lifted}
-        className="lp-enter relative w-full transition-transform duration-300 ease-out motion-reduce:transition-none text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[clamp(52px,8svh,72px)]"
-      >
+      {Around && <Around section={section} />}
+      <h1 className="lp-enter relative w-full text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[clamp(52px,8svh,72px)]">
         {/* read out once, whole, instead of a word that keeps changing */}
         <span className="sr-only">
           Find your next investor, cofounder, mentor, recruiter or hiring manager
@@ -157,22 +130,12 @@ export function Hero({
         </span>
       </h1>
       <form
-        ref={form}
         role="search"
-        style={lifted}
         data-around
-        className="lp-enter relative z-30 mt-4 flex w-full max-w-[520px] transition-transform duration-300 ease-out motion-reduce:transition-none gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)]"
+        className="lp-enter relative z-30 mt-4 flex w-full max-w-[520px] gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)]"
         onSubmit={(e) => {
           e.preventDefault();
-          show(text.trim() ? text : now.many);
-        }}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape' || !open) return;
-          setOpen(false);
-          input.current?.focus();
-        }}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+          onJoin();
         }}
       >
         <div className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-full border border-black/[0.12] bg-white pr-3 pl-4 transition-colors focus-within:border-black/40 sm:h-16 sm:pl-5">
@@ -181,16 +144,8 @@ export function Hero({
             <input
               ref={input}
               value={text}
-              onChange={(e) => {
-                setText(e.target.value);
-                setOpen(true);
-              }}
-              onFocus={() => {
-                setHeld(true);
-                setOpen(true);
-                warmPeek();
-                loadSheet();
-              }}
+              onChange={(e) => setText(e.target.value)}
+              onFocus={() => setHeld(true)}
               onBlur={() => setHeld(false)}
               aria-label="Search for people by role, company or industry"
               autoComplete="off"
@@ -222,7 +177,6 @@ export function Hero({
         >
           <ArrowRight size={22} strokeWidth={1.9} aria-hidden />
         </button>
-        {open && found && Sheet && <Sheet view={found} onJoin={onJoin} />}
       </form>
       <div className="relative mt-6 flex min-h-14 flex-wrap items-center justify-center gap-2" data-around>
         {cta}
@@ -242,35 +196,6 @@ export function Hero({
       </a>
     </section>
   );
-}
-
-/**
- * How far the headline and the box move up so the whole sheet of answers is on the screen (above a phone's keyboard
- * too), never so far that the headline goes under the bar. `rows` is how many answers show, or -1 for no sheet.
- */
-function useLift(form: RefObject<HTMLFormElement | null>, rows: number, coming: boolean): number {
-  const [lift, setLift] = useState(0);
-  useLayoutEffect(() => {
-    const el = form.current;
-    if (rows < 0 || !el) return setLift(0);
-    const measure = () => {
-      const sheet = el.querySelector<HTMLElement>('[data-testid="lp-peek"]');
-      const section = el.parentElement;
-      if (!sheet || !section) return;
-      // where things stand with no lift: offsets are not moved by a transform
-      // (a search asked for further down is measured where the page is scrolling to: its top)
-      const top = section.getBoundingClientRect().top + (coming ? window.scrollY : 0);
-      const bottom = top + el.offsetTop + sheet.offsetTop + sheet.offsetHeight;
-      const headline = section.querySelector('h1') as HTMLElement;
-      const room = top + headline.offsetTop - BAR;
-      const over = bottom + 16 - (window.visualViewport?.height ?? window.innerHeight);
-      setLift(Math.max(0, Math.round(Math.min(over, room))));
-    };
-    measure();
-    window.visualViewport?.addEventListener('resize', measure);
-    return () => window.visualViewport?.removeEventListener('resize', measure);
-  }, [form, rows, coming]);
-  return lift;
 }
 
 /** The word at the end of the box's hint, which opens out from the left as it changes. */

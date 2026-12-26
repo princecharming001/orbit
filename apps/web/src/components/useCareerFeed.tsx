@@ -7,7 +7,7 @@
  */
 import type { User } from '@orbit/core';
 import { Bookmark, MessageSquare, UserPlus } from 'lucide-react';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { startWarmUpOrOutreach } from '../engine/brief';
 import { endNote, FEED_STEP, feedPool, reasonBullets } from '../engine/careerFeed';
@@ -30,6 +30,7 @@ import {
   type RecommendationDismissReason,
   restoreRecommendation,
 } from '../engine/recommend';
+import { useViewState } from '../state/viewState';
 import { useToast } from '../ui';
 import type { StripItem, StripMore } from './SuggestionStrip';
 
@@ -54,15 +55,30 @@ function lineOf(c: DiscoverCard): string | undefined {
 export function useCareerFeed(user: User | undefined): { items: StripItem[]; more?: StripMore } {
   const nav = useNavigate();
   const toast = useToast();
-  const [view, setView] = useState<DiscoverView>();
-  const [shown, setShown] = useState(0);
-  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  // kept while the page is away: coming back shows the same people at once, so the strip is as tall as it was and the
+  // page opens where it was left
+  const kept = `next-steps:people:${user?.id ?? ''}`;
+  const [view, setView] = useViewState<DiscoverView | undefined>(`${kept}:view`, undefined);
+  const [shown, setShown] = useViewState(`${kept}:shown`, 0);
+  const [gone, setGone] = useViewState<ReadonlySet<string>>(`${kept}:gone`, () => new Set());
+  const [note, setNote] = useViewState<string | undefined>(`${kept}:note`, undefined);
   const [loading, setLoading] = useState(false);
-  const [note, setNote] = useState<string>();
   const [busy, setBusy] = useState<string>();
   // what the async steps read after an await: the latest of each, never the render they began in
   const now = useRef({ view, shown, gone, loading, note });
   now.current = { view, shown, gone, loading, note };
+
+  // what was kept is read again once, in the background: someone written to meanwhile leaves the strip
+  useEffect(() => {
+    if (!user || !now.current.view) return;
+    let live = true;
+    void discoverView(user, new Date())
+      .then((v) => live && setView(v))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [user, setView]);
 
   const onMore = useCallback(async () => {
     if (!user || now.current.loading || now.current.note) return;
@@ -93,7 +109,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
     } finally {
       setLoading(false);
     }
-  }, [user]);
+  }, [user, setView, setShown, setNote]);
 
   const items = useMemo<StripItem[]>(() => {
     if (!user || !view) return [];
@@ -228,7 +244,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
           },
         };
       });
-  }, [user, view, gone, shown, busy, nav, toast]);
+  }, [user, view, gone, shown, busy, nav, toast, setGone]);
 
   // one function for as long as the user is the same: the strip asks again only when something it shows changes
   const more = useCallback(() => {

@@ -20,7 +20,7 @@ export function faqItems(google: boolean): [string, string][] {
   const linkedinData: [string, string] = google
     ? [
         'What happens to my LinkedIn data?',
-        "You connect your LinkedIn account. Your connections are only used to find people worth meeting. If you turn on public search, Orbit's home page can also show the job titles and companies of people you know, never a name.",
+        'You connect your LinkedIn account. Your connections are only used to find people worth meeting.',
       ]
     : [
         'What happens to my LinkedIn data?',
@@ -43,10 +43,6 @@ export function faqItems(google: boolean): [string, string][] {
     ],
     linkedinSafe,
     linkedinData,
-    [
-      'Can I look around before connecting anything?',
-      "Yes. Try the demo opens Orbit on a made-up student's season: their network, drafts, board and prep, with nothing real in it.",
-    ],
     ['Do I need an AI key?', claudeFaqAnswer()],
     vsClaude,
   ];

@@ -111,6 +111,12 @@ test.describe('Back returns to where you were', () => {
     // "Next steps" is worked out after the drafts and lands above them (up to 3 s later on a busy machine): a click made
     // as it lands meets another card, and the retry scrolls the list away from the place just set
     await expect(page.getByTestId('drafts-to-write')).toBeVisible({ timeout: 30_000 });
+    // it has its full height while its people are still being found, so nothing below it moves when they land
+    const strip = page.getByTestId('drafts-to-write');
+    const height = () => strip.evaluate((s) => (s as HTMLElement).offsetHeight);
+    const before = await height();
+    await expect(strip.getByTestId('strip-card').first()).toBeVisible({ timeout: 30_000 });
+    expect(await height()).toBe(before);
     await scrollMainTo(page, 500);
     const left = await openVisiblePerson(page, '[data-testid="card-person"]');
     expect(left).toBeGreaterThanOrEqual(500);
@@ -118,6 +124,7 @@ test.describe('Back returns to where you were', () => {
     await page.getByTestId('back-link').click();
     await expect(page).toHaveURL(/\/inbox$/);
     await expect.poll(() => scrollTop(page)).toBe(left);
+    expect(await height()).toBe(before);
 
     await page.goto('discover');
     // Discover works out its suggestions first, which takes a while on a busy machine

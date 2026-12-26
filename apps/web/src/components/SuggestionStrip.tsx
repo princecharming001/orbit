@@ -145,7 +145,12 @@ export function SuggestionStrip({
         {more && (
           <div
             ref={endRef}
-            className="flex w-full shrink-0 items-center justify-center rounded-[12px] border border-dashed border-line p-3 text-center text-[12.5px] leading-snug text-ink-3 md:w-[200px] md:snap-start"
+            className={cx(
+              'flex w-full shrink-0 items-center justify-center rounded-[12px] border border-dashed border-line p-3 text-center text-[12.5px] leading-snug text-ink-3 md:w-[200px] md:snap-start',
+              // while people are being found it is as tall as a tile with its three reasons: when they land the strip
+              // keeps its height, so it never pushes what is under it down (nor a place kept for Back)
+              !more.note && 'md:min-h-[146px]',
+            )}
             data-testid="strip-end"
             aria-live="polite"
           >

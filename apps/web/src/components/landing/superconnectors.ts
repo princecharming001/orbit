@@ -1,7 +1,7 @@
 /**
  * The sample network's best-connected people, for the landing page's row of cards: who they are, where they work, how
  * many connections they have, and the color behind the company's name on the card. The card's logo and its two
- * photos are named after the company. Written out here so the page does not load the whole sample network to draw six
+ * photos are named after the company. Written out here so the page does not load the whole sample network to draw seven
  * cards; a test holds it to that network.
  */
 export const SUPERCONNECTORS: {
@@ -39,13 +39,19 @@ export const SUPERCONNECTORS: {
   {
     name: 'Jonah Reyes',
     at: 'Notion',
-    connections: 19.7,
+    connections: 24.3,
     plate: 'bg-[#f1f0ee] text-ink',
   },
   {
     name: 'Lena Novak',
     at: 'Linear',
-    connections: 11.2,
+    connections: 16.8,
     plate: 'bg-[#5e6ad2] text-white',
+  },
+  {
+    name: 'Daniel Okafor',
+    at: 'Ramp',
+    connections: 11.2,
+    plate: 'bg-[#e4f222] text-ink',
   },
 ];

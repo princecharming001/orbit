@@ -105,7 +105,7 @@ export function LogInPage() {
           <p className="mt-8 text-[13.5px] text-ink-3">
             New to Orbit?{' '}
             <Link to="/welcome" className="text-ink underline underline-offset-4">
-              Get started or try the demo
+              Get started
             </Link>
           </p>
         )}

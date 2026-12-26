@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { prep } from './helpers';
+import { prep, pressDemo } from './helpers';
 
 /**
  * A photo gallery of real chat answers for review: the real model answers in the real thread on the demo account, one
@@ -220,10 +220,7 @@ async function loadDemo(page: Page) {
     delete w.__ORBIT_DEMO_HANDOFF__;
   });
   await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
+  await pressDemo(page);
   await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
   await expect(page.getByTestId('composer-mode')).not.toHaveText(/AI off/);
 }

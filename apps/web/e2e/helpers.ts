@@ -35,7 +35,7 @@ const REAL_LOAD_ALLOWANCE = 60_000;
  * By default the demo is not built again: the copy saved by the first test that needed it is put into this page's
  * browser and the app opens on it, as it does after a reload (demoSnapshot.ts). The saved copy belongs to the pinned
  * Tuesday morning, so a test without the fake clock (`clock: false`) always builds its own. `fresh: true` asks for the
- * real load through the landing page's "Try the demo": for a test about that load itself, or about anything the app
+ * real load through the landing page's own hook for these tests (`pressDemo`): for a test about that load itself, or about anything the app
  * only does in the page that built the demo. `query` is added to the first address (`?fakeEngine=1`).
  */
 export async function loadDemo(
@@ -44,6 +44,17 @@ export async function loadDemo(
 ) {
   await prep(page, opts);
   await openDemo(page, { ...opts, fresh: opts.fresh || opts.clock === false });
+}
+
+/** Start the demo from the landing page. No visitor is offered it, so the page hands it to automation only. */
+export async function pressDemo(page: Page) {
+  await page.waitForFunction(() => '__orbitOpenDemo' in window && !!window.__orbitOpenDemo, undefined, {
+    timeout: 60_000,
+  });
+  // not waited for: the page moves on to the app when it is ready
+  await page.evaluate(() => {
+    void (window as unknown as { __orbitOpenDemo: () => Promise<void> }).__orbitOpenDemo();
+  });
 }
 
 /**
@@ -59,23 +70,9 @@ export async function openDemo(page: Page, opts: { timeout?: number; fresh?: boo
     if (info.timeout) info.setTimeout(info.timeout + REAL_LOAD_ALLOWANCE);
     await page.goto(opts.query ?? '');
     const timeout = opts.timeout ?? 90_000;
-    // on a busy machine a click can land before the page answers to it: while the landing page is still there, the
-    // button is pressed again
-    const until = Date.now() + timeout;
-    for (;;) {
-      const button = page.getByRole('button', { name: /^try the demo$/i }).first();
-      if (await button.isVisible().catch(() => false))
-        await button.click({ timeout: 10_000 }).catch(() => undefined);
-      const left = until - Date.now();
-      if (left <= 0) break;
-      const shown = await expect(greeting)
-        .toContainText(/^Hey /, { timeout: Math.min(left, 30_000) })
-        .then(() => true)
-        .catch(() => false);
-      if (shown) break;
-    }
+    await pressDemo(page);
+    await expect(greeting).toContainText(/^Hey /, { timeout });
     // the demo lands on the chat, its home
-    await expect(greeting).toContainText(/^Hey /, { timeout: 1_000 });
     // it is written to disk behind the page, and a test may go to another address at once
     await page.evaluate(() => (window as unknown as { __orbitDemoSaved?: Promise<void> }).__orbitDemoSaved);
   } else {

@@ -29,9 +29,7 @@ const spots = (page: Page) =>
     .evaluateAll((all) => all.map((el) => (el.parentElement as HTMLElement).style.transform).join('|'));
 
 test.describe('The circles round the headline', () => {
-  test('people go round the words, never over them, and step back when the answers open', async ({
-    page,
-  }) => {
+  test('people go round the words, never over them, and a press goes through them', async ({ page }) => {
     await prep(page, { clock: false });
     await drawing(page, 'fast');
     await page.goto('');
@@ -60,13 +58,8 @@ test.describe('The circles round the headline', () => {
         }).length;
     });
     expect(over).toBe(0);
-    // a press goes through them, and the answers stand in front
     await page.getByTestId('lp-search').click();
-    await page.getByTestId('lp-search').fill('investors in fintech');
-    await expect(page.getByTestId('lp-peek-row').first()).toBeVisible();
-    await expect(circles).toHaveCSS('opacity', '0.4');
-    await page.getByTestId('lp-search').press('Escape');
-    await expect(circles).toHaveCSS('opacity', '1');
+    await expect(page.getByTestId('lp-search')).toBeFocused();
   });
 
   for (const [name, can, reducedMotion] of [
@@ -95,8 +88,6 @@ test.describe('The circles round the headline', () => {
     await page.goto('');
     await expect(page.getByTestId('lp-circles')).toBeHidden();
     await expect(page.getByTestId('lp-next-word')).toContainText('investor');
-    await page.getByTestId('lp-search').fill('designers at figma');
-    await expect(page.getByTestId('lp-peek-row').first()).toContainText('Figma');
     await expect(page.getByTestId('lp-circles').locator('img')).toHaveCount(0);
     expect(errors).toEqual([]);
   });

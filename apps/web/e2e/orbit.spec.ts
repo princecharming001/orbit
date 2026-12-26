@@ -938,7 +938,7 @@ test.describe('Manual onboarding', () => {
     await expect(page.getByTestId('greeting')).toBeVisible();
   });
 
-  test('landing during setup continues it and asks before loading the demo over it', async ({ page }) => {
+  test('landing during setup continues it', async ({ page }) => {
     await prep(page);
     await startSetup(page);
     await fillYou(page, 'Real Person', 'real@umich.edu');
@@ -947,22 +947,6 @@ test.describe('Manual onboarding', () => {
     for (const state of await landingHeaderStates(page))
       expect(state).not.toMatch(/try the demo|get started|sign up|log in/i);
     await page.goto('welcome');
-    // the question is the app's own dialog, never a browser's
-    const native: string[] = [];
-    page.on('dialog', (d) => {
-      native.push(d.message());
-      d.dismiss();
-    });
-    await page
-      .getByRole('button', { name: /^try the demo$/i })
-      .first()
-      .click();
-    const ask = page.getByTestId('landing-demo-ask');
-    await expect(ask).toContainText(/discards the setup you started for Real Person/);
-    expect(native).toEqual([]);
-    // leaving the dialog changes nothing
-    await ask.getByRole('button', { name: /continue setup/i }).click();
-    await expect(ask).toHaveCount(0);
     await page
       .getByRole('button', { name: /continue setup/i })
       .first()
@@ -1365,7 +1349,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await loadDemo(page);
     await expect(page.getByTestId('demo-banner')).toContainText(/made-up student/);
     await page.goto('welcome');
-    await expect(page.getByRole('button', { name: /set up orbit for me/i }).first()).toBeVisible();
+    await expect(page.getByTestId('landing-actions').getByRole('button', { name: 'Sign up' })).toBeVisible();
     await page.goto('inbox');
     await page.getByTestId('demo-start-own').click();
     await page.getByTestId('demo-start-confirm').click();

@@ -287,10 +287,12 @@ async function buildDemo(page: Page, time: string): Promise<string> {
     const until = Date.now() + BUILD_TIMEOUT;
     let got: Awaited<ReturnType<typeof saved>>;
     for (;;) {
-      // on a busy machine a click can land before the page answers to it: while the button is there, it is pressed
-      const button = p.getByRole('button', { name: /^try the demo$/i }).first();
-      if (await button.isVisible().catch(() => false))
-        await button.click({ timeout: 10_000 }).catch(() => undefined);
+      // the landing page hands the demo to automation once it has read the session, and takes it back when it is asked
+      await p
+        .evaluate(
+          () => void (window as unknown as { __orbitOpenDemo?: () => Promise<void> }).__orbitOpenDemo?.(),
+        )
+        .catch(() => undefined);
       got = await saved();
       if (got) break;
       if (Date.now() > until)

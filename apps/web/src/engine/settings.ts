@@ -361,12 +361,6 @@ export async function setBountyEmails(userId: string, on: boolean): Promise<bool
   return !isServerUser(userId) || (await pushProfileSettings(userId, { bountyEmails: on }));
 }
 
-/** "Count my network in public search": off unless turned on. The server holds the list, and empties it on the way off. */
-export async function setPublicSearch(userId: string, on: boolean): Promise<boolean> {
-  await db.settings.update(userId, { publicSearch: on });
-  return !isServerUser(userId) || (await pushProfileSettings(userId, { publicSearch: on }));
-}
-
 /** "Only people active on LinkedIn": a search leaves out anyone with no post in a year. Off unless turned on. */
 export async function setOnlyActiveOnLinkedIn(userId: string, on: boolean): Promise<void> {
   await db.settings.update(userId, { onlyActiveOnLinkedIn: on });

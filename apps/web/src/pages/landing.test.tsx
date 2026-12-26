@@ -53,7 +53,7 @@ describe('Landing header for a returning user (L26)', () => {
     await setCurrentUserId(u.id);
     const seen = await headerStates();
     expect(seen.at(-1)).toBe('Open Orbit');
-    for (const s of seen) expect(s).not.toMatch(/Try the demo|Get started/);
+    for (const s of seen) expect(s).not.toMatch(/demo|Get started/i);
   });
 
   it('never shows the first-visit buttons to someone mid-setup', async () => {
@@ -61,7 +61,7 @@ describe('Landing header for a returning user (L26)', () => {
     await setCurrentUserId(u.id);
     const seen = await headerStates();
     expect(seen.at(-1)).toBe('Continue setup');
-    for (const s of seen) expect(s).not.toMatch(/Try the demo|Get started/);
+    for (const s of seen) expect(s).not.toMatch(/demo|Get started/i);
   });
 
   it('shows the first-visit buttons when there is no profile', async () => {

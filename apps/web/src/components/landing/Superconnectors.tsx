@@ -28,7 +28,7 @@ export function Superconnectors({ onFollow }: { onFollow: () => void }) {
           return (
             <li
               key={s.name}
-              className="group isolate w-[224px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white"
+              className="group isolate w-[224px] shrink-0 grow overflow-hidden rounded-[16px] border border-black/[0.08] bg-white"
               data-testid="lp-superconnector"
             >
               <div

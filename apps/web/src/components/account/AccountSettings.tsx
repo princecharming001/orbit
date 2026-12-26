@@ -10,7 +10,6 @@ import {
   dismissResumeProposal,
   resumeProposal,
 } from '../../engine/resume';
-import { setPublicSearch } from '../../engine/settings';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
 import { Button, Input, Modal, Spinner, Switch, Textarea, useToast, useWorking } from '../../ui';
@@ -49,45 +48,6 @@ function PostalAddressCard({ userId, initial }: { userId: string; initial?: stri
           data-testid="settings-postal"
         />
       </div>
-    </SettingsCard>
-  );
-}
-
-/** Whether the search on Orbit's home page may count the people this student knows. Off until they say so. */
-function PublicSearch() {
-  const { user } = useAccount();
-  const settings = useLiveQuery(() => (user ? db.settings.get(user.id) : undefined), [user?.id]);
-  const [failed, setFailed] = useState(false);
-  if (!user || !settings) return null;
-  // the switch turns on the press; a save that did not go puts it back
-  const save = async (on: boolean) => {
-    setFailed(false);
-    if (await setPublicSearch(user.id, on)) return;
-    await db.settings.update(user.id, { publicSearch: !on });
-    setFailed(true);
-  };
-  return (
-    <SettingsCard>
-      <SettingsRow
-        label="Show my network in Orbit's public search"
-        description={
-          failed ? (
-            <span className="text-bad" role="alert">
-              That did not save. Try again.
-            </span>
-          ) : (
-            'Visitors see job titles and companies only. Never a name, and never yours.'
-          )
-        }
-        control={
-          <Switch
-            checked={settings.publicSearch === true}
-            label="Show my network in Orbit's public search"
-            onChange={(on) => void save(on)}
-            data-testid="settings-public-search"
-          />
-        }
-      />
     </SettingsCard>
   );
 }
@@ -173,7 +133,6 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
             }
           />
         </SettingsCard>
-        <PublicSearch />
         <PostalAddress />
         {more}
         {error && !deleting ? (

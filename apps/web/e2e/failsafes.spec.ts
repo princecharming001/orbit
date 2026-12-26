@@ -462,7 +462,7 @@ test.describe('another site frames Orbit', () => {
       // the link leaves the frame: Orbit opens as the whole tab, and works
       await link.click();
       await expect(page).toHaveURL(baseURL!);
-      await expect(page.getByRole('button', { name: /^try the demo$/i }).first()).toBeVisible({
+      await expect(page.getByRole('button', { name: /^get started$/i }).first()).toBeVisible({
         timeout: 30_000,
       });
     } finally {

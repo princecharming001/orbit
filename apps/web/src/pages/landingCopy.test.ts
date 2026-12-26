@@ -39,6 +39,6 @@ describe('both stories use plain words', () => {
 
   it('answer the same questions in the same order', () => {
     expect(faqItems(false).map(([q]) => q)).toEqual(faqItems(true).map(([q]) => q));
-    expect(faqItems(false)).toHaveLength(7);
+    expect(faqItems(false)).toHaveLength(6);
   });
 });

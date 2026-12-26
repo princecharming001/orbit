@@ -15,29 +15,14 @@ const LOOK_AT = 40;
  * from screen readers, never in the way of a press, and not there at all when this browser cannot draw it. It stands
  * still for anyone who asked for less motion and on a device that would struggle, and stops while off the screen.
  *
- * `section` holds the words; each part marked `data-around` is kept clear of the strings. `lift` is how far the words
- * have moved up to make room for the answers, which the circles follow, and `behind` steps them back under the sheet.
+ * `section` holds the words; each part marked `data-around` is kept clear of the strings.
  */
-export function Circles({
-  section,
-  lift,
-  behind,
-}: {
-  section: RefObject<HTMLElement | null>;
-  lift: number;
-  behind: boolean;
-}) {
+export function Circles({ section }: { section: RefObject<HTMLElement | null> }) {
   const layer = useRef<HTMLDivElement>(null);
   const faces = useRef<(HTMLSpanElement | null)[]>([]);
   const [on, setOn] = useState(false);
-  const up = useRef(lift);
   const again = useRef<() => void>(undefined);
   const strings = useMemo(strands, []);
-
-  useEffect(() => {
-    up.current = lift;
-    again.current?.();
-  }, [lift]);
 
   useEffect(() => {
     const box = layer.current;
@@ -55,7 +40,6 @@ export function Circles({
     let sharp = Math.min(2, window.devicePixelRatio || 1);
     let where = { x: 0, y: 0, radius: 0, face: 0, tall: [] as number[] };
     let size = { width: 0, height: 0 };
-    let lifted = up.current;
     let clock = still ? STILL : 0;
     let frame = 0;
     let last = 0;
@@ -68,12 +52,11 @@ export function Circles({
       if (!where.radius) return;
       const now = moment(clock, where.tall);
       const unit = where.radius / UNITS;
-      const y = where.y - lifted;
       gl.draw({
         width: Math.round(size.width * sharp),
         height: Math.round(size.height * sharp),
         x: where.x * sharp,
-        y: y * sharp,
+        y: where.y * sharp,
         unit: unit * sharp,
         ...now,
       });
@@ -83,7 +66,7 @@ export function Circles({
         if (!el) return;
         const [dx, dy] = place(r, now.rings);
         el.style.width = el.style.height = `${wide}px`;
-        el.style.transform = `translate(${where.x + dx * unit - wide / 2}px,${y + dy * unit - wide / 2}px) scale(${0.5 + now.faces / 2})`;
+        el.style.transform = `translate(${where.x + dx * unit - wide / 2}px,${where.y + dy * unit - wide / 2}px) scale(${0.5 + now.faces / 2})`;
         el.style.opacity = `${Math.min(1, now.faces * 3)}`;
       });
     };
@@ -91,7 +74,6 @@ export function Circles({
       const took = last ? at - last : 16;
       last = at;
       clock += Math.min(50, took) / 1000;
-      lifted += (up.current - lifted) * (1 - Math.exp(-took / 80));
       paint();
       // once it has settled: a device that cannot keep up draws it less sharply, and after that stands still
       if (clock > 3 && took < 250) {
@@ -114,7 +96,6 @@ export function Circles({
     // standing still, it is drawn again only when something moved
     const repaint = () => {
       if (moving) return go();
-      lifted = up.current;
       paint();
     };
     again.current = repaint;
@@ -124,7 +105,6 @@ export function Circles({
       const parts = [...words.querySelectorAll<HTMLElement>('[data-around]')].filter((el) => el.offsetWidth);
       if (!size.width || !parts.length) return;
       where = fit(
-        // where each stands before any lift: offsets are not moved by a transform
         parts.map((el) => {
           let left = -box.offsetLeft;
           let top = -box.offsetTop;
@@ -169,8 +149,7 @@ export function Circles({
     <div
       ref={layer}
       className={cx(
-        'pointer-events-none absolute inset-x-0 -top-[68px] bottom-0 overflow-hidden transition-opacity duration-300 motion-reduce:transition-none lg:-top-[92px]',
-        behind && 'opacity-40',
+        'pointer-events-none absolute inset-x-0 -top-[68px] bottom-0 overflow-hidden lg:-top-[92px]',
         !on && 'invisible',
       )}
       data-testid="lp-circles"

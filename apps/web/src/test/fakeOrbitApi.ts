@@ -162,8 +162,6 @@ export interface FakeState {
   serverRows?: Set<string>;
   /** the reports the browser sent to POST /client-error (errorReport.ts), kept apart from `calls` */
   clientErrors: Record<string, unknown>[];
-  /** who the landing page's search finds; none given, no student has turned it on */
-  peek?: { title: string; company: string; domain: string | null; ways: number }[];
   /**
    * A server from before it kept the student's own LinkedIn messages: `write` on /drafts/approve is ignored, so a
    * draft made in the browser is not found.
@@ -2499,18 +2497,6 @@ export function createFakeOrbitApi(
     if (route === '/client-error') {
       state.clientErrors.push(body);
       return new Response(null, { status: 204 });
-    }
-    // the landing page's search box, with no session: off unless a test gives it people (state.peek)
-    if (route === '/peek') {
-      const hits = (state.peek ?? []).filter((p) =>
-        `${p.title} ${p.company}`.toLowerCase().includes(
-          String(body.q ?? '')
-            .trim()
-            .toLowerCase(),
-        ),
-      );
-      const people = body.q ? hits : [];
-      return json(200, { on: !!state.peek, exact: true, total: people.length, more: false, people });
     }
     calls.push({ route, body, auth: req.headers.get('authorization') ?? undefined });
     return handle(route, body, req);

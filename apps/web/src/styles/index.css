@@ -737,12 +737,15 @@ button.underline:focus-visible {
   }
 }
 
-/* Landing, the companies students aim for: one line going by for ever, fading at both ends */
+/* Landing, the companies: two rows going by for ever, one each way, fading at both ends */
 .trusted-line {
   mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
 }
 .trusted-climb {
-  animation: trusted-climb 80s linear infinite;
+  animation: trusted-climb 56s linear infinite;
+}
+.trusted-back {
+  animation-direction: reverse;
 }
 .trusted-line:hover .trusted-climb {
   animation-play-state: paused;
@@ -755,7 +758,7 @@ button.underline:focus-visible {
     opacity 0.2s,
     filter 0.2s;
 }
-.trusted-climb:has(.trusted-mark:hover) .trusted-mark:not(:hover) {
+.trusted-line:has(.trusted-mark:hover) .trusted-mark:not(:hover) {
   opacity: 0.3;
 }
 .trusted-climb .trusted-mark:hover {
@@ -775,18 +778,18 @@ button.underline:focus-visible {
     overflow-x: auto;
   }
 }
-/* the faint strings behind the questions' heading */
-.lp-faint-turn {
-  animation: lp-faint-turn 240s linear infinite;
+/* the small atom over the questions' heading */
+.lp-atom-turn {
+  animation: lp-atom-turn 120s linear infinite;
   will-change: transform;
 }
-@keyframes lp-faint-turn {
+@keyframes lp-atom-turn {
   to {
     transform: rotate(360deg);
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .lp-faint-turn {
+  .lp-atom-turn {
     animation: none;
   }
 }
@@ -825,16 +828,6 @@ button.underline:focus-visible {
 @keyframes lp-enter {
   from {
     transform: scale(0.95);
-  }
-}
-/* the hero's answers come down from under the box */
-.lp-peek {
-  animation: lp-peek 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-}
-@keyframes lp-peek {
-  from {
-    opacity: 0;
-    transform: translateY(-8px);
   }
 }
 .lp-said {
@@ -892,7 +885,6 @@ button.underline:focus-visible {
   .lp-word-in,
   .lp-word-out,
   .lp-enter,
-  .lp-peek,
   .lp-said,
   .lp-turn,
   .lp-turn-back {

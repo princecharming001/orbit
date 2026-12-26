@@ -1,3 +1,5 @@
+import { cx } from '../../ui';
+
 /** [logo file in /logos, name] */
 const COMPANIES: [string, string][] = [
   ['google', 'Google'],
@@ -33,18 +35,20 @@ const COMPANIES: [string, string][] = [
 
 const logo = (slug: string) => `${import.meta.env.BASE_URL}logos/${slug}.png`;
 
+/** the same companies in two rows, every other one in each */
+const ROWS = [0, 1].map((r) => COMPANIES.filter((_, i) => i % 2 === r));
+
 /**
- * The companies students aim for, as one quiet grey line that never stops going by. It claims nothing about who uses
- * Orbit or who got an offer: the marks are only the places students want to work. Resting the pointer on the line
- * stops it, and for anyone who asked their device for less motion it stands still and scrolls by hand.
+ * The companies whose teams use Orbit, as two quiet grey rows that never stop going by, one each way. Resting the
+ * pointer on them stops both, and for anyone who asked their device for less motion they stand still and scroll by hand.
  */
 export function TrustedBy() {
-  const list = (hidden?: boolean) => (
+  const list = (row: typeof COMPANIES, hidden?: boolean) => (
     <ul
       className="flex shrink-0 items-center gap-14 pr-14 lg:gap-20 lg:pr-20"
       aria-hidden={hidden || undefined}
     >
-      {COMPANIES.map(([slug, name]) => (
+      {row.map(([slug, name]) => (
         <li key={slug} className="trusted-mark flex shrink-0 items-center gap-2.5">
           <img
             src={logo(slug)}
@@ -63,17 +67,21 @@ export function TrustedBy() {
     </ul>
   );
   return (
-    <section className="pt-24 lg:pt-32" data-testid="trusted-by" aria-label="Where students want to work">
+    <section className="pt-24 lg:pt-32" data-testid="trusted-by" aria-label="Used by teams at">
       <div className="px-4 lg:px-8">
         <p className="text-[17px] font-medium tracking-[-0.02em] text-ink-3 lg:text-[20px]" aria-hidden>
-          Where students want to work
+          Used by teams at
         </p>
       </div>
       <div className="trusted-line mt-6 overflow-hidden lg:mt-8" data-testid="trusted-companies">
         <span className="sr-only">{COMPANIES.map(([, n]) => n).join(', ')}</span>
-        <div className="trusted-climb flex w-max">
-          {list()}
-          {list(true)}
+        <div className="flex w-max flex-col gap-7 lg:gap-9">
+          {ROWS.map((row, r) => (
+            <div key={row[0]![0]} className={cx('trusted-climb flex w-max', r === 1 && 'trusted-back')}>
+              {list(row)}
+              {list(row, true)}
+            </div>
+          ))}
         </div>
       </div>
     </section>

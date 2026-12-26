@@ -45,7 +45,7 @@ test.describe('Log out and log in', () => {
     await expect(page.getByTestId('account-menu')).toBeVisible();
     await page.getByTestId('log-out').click();
     await expect(page.getByText(/^Logged out\./)).toBeVisible();
-    await expect(page.getByRole('button', { name: /^try the demo$/i }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /^get started$/i }).first()).toBeVisible();
     // the landing page offers Log in, which lists the saved profile (never the demo)
     await page.getByTestId('landing-login').click();
     await expect(page).toHaveURL(/\/login$/);
@@ -72,7 +72,9 @@ test.describe('Log out and log in', () => {
     await bar.first().click();
     await expect(page.getByTestId('login-none')).toBeVisible();
     await page.getByTestId('login-start').click();
-    await page.getByRole('button', { name: 'Back to the demo' }).click();
+    // the page offers no demo, and the one in this browser is still there
+    await expect(page.getByRole('button', { name: /demo/i })).toHaveCount(0);
+    await page.goto('');
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });
   });
 

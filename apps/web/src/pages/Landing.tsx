@@ -5,8 +5,8 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
+import { Atom } from '../components/landing/Atom';
 import { FadeImg } from '../components/landing/FadeImg';
-import { FaintStrings } from '../components/landing/FaintStrings';
 import { FeatureReel } from '../components/landing/FeatureReel';
 import { Hero } from '../components/landing/Hero';
 import { prefersReducedMotion } from '../components/landing/motion';
@@ -16,7 +16,7 @@ import { TrustedBy } from '../components/landing/TrustedBy';
 import { db } from '../db/schema';
 import { noteStorageError } from '../db/storageHealth';
 import { demoFace } from '../engine/demoFaces';
-import { DEMO_USER_ID, demoResetPrompt } from '../engine/demoUser';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { savedProfiles } from '../engine/savedProfiles';
 import { startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId } from '../integrations/prefs';
@@ -28,16 +28,14 @@ import { faqItems } from './landingCopy';
 import { loadApp } from './lazyPages';
 import { onboardingPath } from './onboardingPath';
 
-// Nothing the demo, setup or the app itself need is downloaded with this page (a visitor who only reads it never pays
+// Nothing setup or the app itself need is downloaded with this page (a visitor who only reads it never pays
 // for the engine): each is fetched by `import()` the first time it is wanted, and on a good connection a little
 // ahead of that (`warm`, below)
-const loadDemoEngine = () => import('../engine/demo');
 const loadAccountEngine = () => import('../engine/account');
 
-/** Fetch the code the demo and setup will ask for, so pressing the button finds it already here. Safe to call often. */
+/** Fetch the code setup will ask for, so pressing the button finds it already here. Safe to call often. */
 function warm(): void {
   void loadApp().catch(() => undefined);
-  void loadDemoEngine().catch(() => undefined);
   void loadAccountEngine().catch(() => undefined);
 }
 
@@ -54,7 +52,7 @@ export function Landing() {
   const account = useAccount();
   const { loading, userId, setUserId } = useSession();
   // The stored profile for the current session (null when there is none). Until it is known the page shows no
-  // buttons: a click in that window would load the demo over real data without asking. The answer carries the id it
+  // buttons: a click in that window would start a second profile over a real one. The answer carries the id it
   // was read for, because a live query keeps returning its previous answer (the "no user" read made while the session
   // was loading) for a render after its key changes.
   const stored = useLiveQuery<{ for: string | undefined; user: User | null }>(
@@ -66,8 +64,6 @@ export function Landing() {
   const resolving = loading || !stored || stored.for !== userId || saved === undefined;
   const user = resolving ? undefined : (stored?.user ?? undefined);
   const [askingNew, setAskingNew] = useState(false);
-  // what loading the demo would discard, asked in the app's own dialog before it goes ahead
-  const [askingDemo, setAskingDemo] = useState<string | undefined>();
   const [busy, setBusy] = useState<string | undefined>();
   const wide = useWide();
   const [menu, setMenu] = useState(false);
@@ -75,7 +71,7 @@ export function Landing() {
   const [ask, setAsk] = useState<{ text: string; n: number } | undefined>();
   const toast = useToast();
   // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
-  // the code behind the buttons downloaded in the background, once the browser is idle, so the demo and setup open
+  // the code behind the buttons downloaded in the background, once the browser is idle, so setup opens
   // quickly; otherwise it waits for a press (or the pointer arriving on a button).
   useEffect(() => {
     if (!import.meta.env.PROD) return;
@@ -90,7 +86,7 @@ export function Landing() {
   }, []);
   /**
    * Run a press's first step, the download of the engine. If it cannot be had (no connection, or a deploy replaced the
-   * file since this page opened) the pill clears at once and the student is told, never left on "Preparing demo": a
+   * file since this page opened) the pill clears at once and the student is told, never left on "Creating your space": a
    * deploy loads the new page once.
    */
   const withEngine = async <T,>(load: () => Promise<T>): Promise<T | undefined> => {
@@ -113,41 +109,36 @@ export function Landing() {
   const onboarded = !!(userId && user?.onboardingCompletedAt);
   const midSetup = !!(userId && user && !user.onboardingCompletedAt);
   const isDemo = user?.id === DEMO_USER_ID;
-  const demo = async (opts: { confirmed?: boolean } = {}) => {
-    if (resolving) return;
-    if (isDemo && onboarded) return nav('/');
-    // Never wipe what someone has already set up without saying so.
-    const prompt = demoResetPrompt(user);
-    if (prompt && !opts.confirmed) return setAskingDemo(prompt);
-    setAskingDemo(undefined);
-    setBusy('Preparing demo…');
-    // the app's own code downloads while the demo is built, so it is here when the demo opens
-    void loadApp().catch(() => undefined);
-    const engine = await withEngine(loadDemoEngine);
-    if (!engine) return;
-    let saved: Promise<void> | undefined;
-    const u = await engine.loadDemo({
-      reset: true,
-      onProgress: (m) => setBusy(`${m}…`),
-      onSaving: (write) => {
-        // no room on this device: said once in plain words (db/storageHealth.ts), and the demo works until it is closed
-        saved = write.catch((e) => void noteStorageError(e));
-      },
-    });
-    // The end-to-end tests save the demo here, as it was just built and before the app opens on it, and put that copy
-    // back in later tests instead of building it again (e2e/demoSnapshot.ts). Only under automation.
-    if (navigator.webdriver) {
-      const w = window as unknown as {
-        __orbitDemoBuilt?: () => Promise<void>;
-        __orbitDemoSaved?: Promise<void>;
-      };
+  // No visitor is offered the demo. The end-to-end tests still open it, from here, and save it as it was just built and
+  // before the app opens on it, to put that copy back in later tests (e2e/demoSnapshot.ts). Only under automation.
+  useEffect(() => {
+    if (resolving || !navigator.webdriver) return;
+    const w = window as unknown as {
+      __orbitOpenDemo?: () => Promise<void>;
+      __orbitDemoBuilt?: () => Promise<void>;
+      __orbitDemoSaved?: Promise<void>;
+    };
+    w.__orbitOpenDemo = async () => {
+      w.__orbitOpenDemo = undefined;
+      void loadApp().catch(() => undefined);
+      const { loadDemo } = await import('../engine/demo');
+      let saved: Promise<void> | undefined;
+      const u = await loadDemo({
+        reset: true,
+        onSaving: (write) => {
+          saved = write.catch((e) => void noteStorageError(e));
+        },
+      });
       w.__orbitDemoSaved = saved;
       if (w.__orbitDemoBuilt) await saved;
       await w.__orbitDemoBuilt?.();
-    }
-    await setUserId(u.id);
-    nav('/');
-  };
+      await setUserId(u.id);
+      nav('/');
+    };
+    return () => {
+      w.__orbitOpenDemo = undefined;
+    };
+  }, [resolving, setUserId, nav]);
   const start = async (opts: { fresh?: boolean } = {}) => {
     if (resolving) return;
     // the demo holds nothing of the student's: their own setup replaces it
@@ -226,30 +217,6 @@ export function Landing() {
               data-testid="landing-saved-new"
             >
               Start a new profile
-            </Button>
-          </div>
-        </div>
-      </Modal>
-      {/* Try the demo over a profile with something in it: said in the app's own dialog, never a browser's */}
-      <Modal
-        open={!!askingDemo}
-        onClose={() => setAskingDemo(undefined)}
-        title={
-          user?.onboardingCompletedAt ? 'Replace your data with the demo?' : 'Leave your setup for the demo?'
-        }
-      >
-        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="landing-demo-ask">
-          <p>{askingDemo?.replace(/ Continue\?$/, '')}</p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Button
-              variant="danger"
-              onClick={() => void demo({ confirmed: true })}
-              data-testid="landing-demo-confirm"
-            >
-              Load the demo
-            </Button>
-            <Button onClick={() => setAskingDemo(undefined)} data-testid="landing-demo-cancel">
-              {midSetup ? 'Continue setup' : 'Keep my data'}
             </Button>
           </div>
         </div>
@@ -345,26 +312,15 @@ export function Landing() {
             resolving ? (
               <Spinner />
             ) : (
-              <>
-                <PillButton big onClick={() => void start()} onWarm={warm} disabled={!!busy}>
-                  {startLabel}
-                </PillButton>
-                {isDemo && onboarded ? (
-                  <QuietButton onClick={() => nav('/')}>Back to the demo</QuietButton>
-                ) : onboarded ? null : (
-                  <QuietButton onClick={() => void demo()} disabled={!!busy}>
-                    Try the demo
-                  </QuietButton>
-                )}
-              </>
+              <PillButton big onClick={() => void start()} onWarm={warm} disabled={!!busy}>
+                {startLabel}
+              </PillButton>
             )
           }
           note={
-            isDemo && onboarded
-              ? "You are in the demo, with a made-up student's data. Setting up your own clears it."
-              : onboarded
-                ? `Your data on this browser belongs to ${user?.fullName || 'your profile'}. To try the demo instead, use Reset to demo in Settings under Data & privacy.`
-                : undefined
+            onboarded && !isDemo
+              ? `Your data on this browser belongs to ${user?.fullName || 'your profile'}.`
+              : undefined
           }
         />
       </div>
@@ -376,10 +332,10 @@ export function Landing() {
 
       <section
         id="faq"
-        className="mx-auto grid max-w-[1240px] scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] lg:gap-14 md:items-center lg:px-8 lg:py-32"
+        className="mx-auto grid max-w-[1240px] scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] md:gap-16 lg:gap-28 md:items-center lg:px-8 lg:py-32"
       >
-        <Reveal className="relative mx-auto grid aspect-square w-full max-w-[540px] place-items-center">
-          <FaintStrings className="absolute inset-0 opacity-40" />
+        <Reveal className="flex flex-col items-center gap-8 lg:gap-10">
+          <Atom className="h-[190px] w-[190px] lg:h-[240px] lg:w-[240px]" />
           <h2 className="text-center whitespace-nowrap text-[30px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[44px] md:text-[28px] lg:text-[36px] xl:text-[44px]">
             What students
             <br /> ask before
@@ -430,11 +386,7 @@ export function Landing() {
                     <PillButton big wide grey onClick={logInAction} disabled={!!busy}>
                       Log in
                     </PillButton>
-                  ) : onboarded ? null : (
-                    <PillButton big wide grey onClick={() => void demo()} disabled={!!busy}>
-                      Try the demo
-                    </PillButton>
-                  )}
+                  ) : null}
                 </>
               )}
             </div>

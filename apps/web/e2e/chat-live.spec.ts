@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { expect, type Page, test } from '@playwright/test';
-import { prep } from './helpers';
+import { prep, pressDemo } from './helpers';
 
 /**
  * The chat quality bench in the real UI (plan 28 §2b): the real model answers in the real thread, on the demo account,
@@ -58,10 +58,7 @@ async function loadDemo(page: Page) {
     (window as unknown as { __ORBIT_ANTHROPIC_KEY__?: string }).__ORBIT_ANTHROPIC_KEY__ = key;
   }, KEY!);
   await page.goto('');
-  await page
-    .getByRole('button', { name: /^try the demo$/i })
-    .first()
-    .click();
+  await pressDemo(page);
   await expect(page.getByTestId('greeting')).toContainText(/^Hey /, { timeout: 90_000 });
   // with a key saved the composer offers Smart and Quick, not AI off: the real model is on
   await expect(page.getByTestId('composer-mode')).not.toHaveText(/AI off/);

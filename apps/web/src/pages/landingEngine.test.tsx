@@ -8,13 +8,13 @@ import { ToastProvider } from '../ui';
 import { Landing } from './Landing';
 
 /**
- * The landing page does not carry the engine: the demo's and setup's code is downloaded the first time a button asks
+ * The landing page does not carry the engine: setup's code is downloaded the first time a button asks
  * for it (SH-02). When that download fails (no connection, or a deploy replaced the file since the page opened) the
- * student must not be left looking at "Preparing demo" for good.
+ * student must not be left looking at "Creating your space" for good.
  */
 
-// the file that holds the demo's engine cannot be downloaded
-vi.mock('../engine/demo', () => {
+// the file that holds setup's engine cannot be downloaded
+vi.mock('../engine/account', () => {
   throw new Error('the file could not be downloaded');
 });
 // what the error looks like (a missing file after a deploy, or anything else) is the error boundary's own test
@@ -62,7 +62,7 @@ const press = async (host: HTMLElement, name: RegExp) => {
   for (let i = 0; i < 10; i++) await act(() => new Promise((r) => setTimeout(r, 5)));
 };
 
-describe('the demo button when the engine cannot be downloaded', () => {
+describe('Get started when the engine cannot be downloaded', () => {
   beforeEach(async () => {
     await Promise.all(db.tables.map((t) => t.clear()));
     reload.reloadOnce.mockClear();
@@ -72,12 +72,12 @@ describe('the demo button when the engine cannot be downloaded', () => {
 
   it('clears the progress pill, says so, and builds and wipes nothing', async () => {
     const { host, close } = await open();
-    await press(host, /^Try the demo$/);
+    await press(host, /^Get started$/);
     expect(document.querySelector('[data-testid="landing-progress"]')).toBeNull();
     expect(document.querySelector('[data-testid="toasts"]')?.textContent).toMatch(/didn't load|offline/i);
     // the button is back: it can be pressed again
     expect(
-      Array.from(host.querySelectorAll('button')).some((b) => /^Try the demo$/.test(b.textContent ?? '')),
+      Array.from(host.querySelectorAll('button')).some((b) => /^Get started$/.test(b.textContent ?? '')),
     ).toBe(true);
     expect(await db.users.count()).toBe(0);
     close();
@@ -86,7 +86,7 @@ describe('the demo button when the engine cannot be downloaded', () => {
   it('loads the new version once when a deploy replaced the file (and says nothing else)', async () => {
     reload.reloadOnce.mockReturnValue(true);
     const { host, close } = await open();
-    await press(host, /^Try the demo$/);
+    await press(host, /^Get started$/);
     expect(reload.reloadOnce).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[data-testid="landing-progress"]')).toBeNull();
     expect(document.querySelector('[data-testid="toasts"]')?.textContent ?? '').not.toMatch(/didn't load/i);
@@ -96,7 +96,7 @@ describe('the demo button when the engine cannot be downloaded', () => {
   it('does not reload for an error that is not a missing file', async () => {
     reload.stale = false;
     const { host, close } = await open();
-    await press(host, /^Try the demo$/);
+    await press(host, /^Get started$/);
     expect(reload.reloadOnce).not.toHaveBeenCalled();
     expect(document.querySelector('[data-testid="toasts"]')?.textContent).toMatch(/didn't load|offline/i);
     close();
