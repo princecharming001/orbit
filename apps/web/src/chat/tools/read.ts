@@ -2553,6 +2553,10 @@ const PAGES = {
   // plan 44: roles that fit (only while Roles is on for the student)
   roles: '/roles',
   drafts: '/inbox',
+  scheduled: '/inbox?tab=scheduled',
+  // the calls and coffee chats with people
+  conversations: '/chats',
+  send_many: '/send',
   add_note: '/notes/new',
   settings: '/settings',
   settings_profile: '/settings/profile',
@@ -2601,9 +2605,11 @@ export const openPage = defineTool({
   name: 'open_page',
   kind: 'read',
   description:
-    'Call this when the student wants to change, add, connect or find a setting (pass `setting`), or asks to go to, open or show a page of the app (People with its board, list and companies views, a person, a company, the Map, reach mode, Discover, Roles, Drafts, Add note, a Settings section, the landing page), or to change a view the page itself holds (a People view, a Map filter). Returns the in-app link the UI offers as "Open in app"; nothing else changes.',
+    'Call this when the student wants to change, add, connect or find a setting (pass `setting`), or asks to go to, open or show a page of the app (People with its board, list and companies views, a person, a company, the Map, reach mode, Discover, Roles, Drafts, Add note, a Settings section, the landing page), or to change a view the page itself holds (a People view, a Map filter). Returns the "Open in app" link; nothing else changes.',
   input: z.object({
-    page: z.enum(Object.keys(PAGES) as [keyof typeof PAGES, ...(keyof typeof PAGES)[]]).describe('The page.'),
+    page: z
+      .enum(Object.keys(PAGES) as [keyof typeof PAGES, ...(keyof typeof PAGES)[]])
+      .describe('Which page.'),
     id: z.string().optional().describe('The person or organization id for a person or company page.'),
     tab: z.enum(['timeline', 'facts', 'connections', 'prep']).optional().describe('A person page tab.'),
     view: z

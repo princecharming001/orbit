@@ -51,6 +51,7 @@ import { DemoBanner } from './DemoBanner';
 import { ErrorBoundary } from './ErrorBoundary';
 import { Logo } from './Logo';
 import { MorningDock } from './MorningDock';
+import { openMascot } from './mascot/openMascot';
 import { OfflineBanner } from './OfflineBanner';
 import { ReadinessChip } from './sync/ReadinessChip';
 import { UnsavedNotice } from './sync/UnsavedNotice';
@@ -106,6 +107,8 @@ const AddPersonDialog = soon(() => loadAdd().then((m) => ({ default: m.AddPerson
 // pressed), what opens over a page, and the quiet work behind it all
 const loadPalette = arrives(() => import('./CommandPalette'), 'CommandPalette');
 const CommandPalette = soon(() => loadPalette().then((m) => ({ default: m.CommandPalette })));
+const loadMascot = arrives(() => import('./mascot/Mascot'), 'Mascot');
+const Mascot = soon(loadMascot);
 const loadHosts = arrives(() => import('./ShellHosts'), 'ShellHosts');
 const ShellHosts = soon(loadHosts);
 const loadWatchers = arrives(() => import('./ShellWatchers'), 'ShellWatchers');
@@ -167,6 +170,8 @@ export function AppShell() {
   const [palette, setPalette] = useState(false);
   const roles = useFeature('roles', userId);
   const comments = useFeature('comments', userId);
+  // the mascot: search, what is waiting and the morning line all live in it, so their own places go
+  const mascot = useFeature('mascot', userId);
   const navMore = [...NAV_MORE, ...(roles ? [NAV_ROLES] : []), ...(comments ? [NAV_COMMENTS] : [])];
   // Friends needs an Orbit account: with none (everything kept in this browser) it is not in the nav at all
   const hasFriends = isServerUser(user?.id);
@@ -364,18 +369,20 @@ export function AppShell() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setPalette((p) => !p);
+        if (mascot) openMascot();
+        else setPalette((p) => !p);
         return;
       }
       // "/" opens the search from anywhere the student is not typing (PL-21)
       if (e.key === '/' && opensSearch(e)) {
         e.preventDefault();
-        setPalette(true);
+        if (mascot) openMascot();
+        else setPalette(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [mascot]);
   // What the first page does not need comes after it, in this order and never two at once (lib/afterOpen.ts): what
   // answers in the chat, the day's upkeep, the search, the foot of the sidebar, the watchers, then every other page's
   // code, so moving between them never waits on the network (and never while an answer is being worked out: the first
@@ -591,7 +598,7 @@ export function AppShell() {
         <nav className="flex flex-col gap-0.5" aria-label="Main">
           {!expanded && railButton('Expand sidebar', PanelLeft, toggleSidebar, 'sidebar-toggle')}
           {/* the search is a button with its shortcut on it, so it is found without knowing the keys (PL-21) */}
-          {expanded ? (
+          {mascot ? null : expanded ? (
             <button
               type="button"
               onClick={() => setPalette(true)}
@@ -645,21 +652,26 @@ export function AppShell() {
           <NavLink to="/" className="inline-flex items-center gap-1.5" aria-label="Orbit home">
             <Logo /> <span className="font-medium tracking-[-0.01em]">Orbit</span>
           </NavLink>
-          <button
-            type="button"
-            onClick={() => setPalette(true)}
-            className="ml-auto w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
-            aria-label="Search"
-            title="Search"
-            aria-haspopup="dialog"
-            data-testid="mobile-search"
-          >
-            <Search size={18} aria-hidden />
-          </button>
+          {!mascot && (
+            <button
+              type="button"
+              onClick={() => setPalette(true)}
+              className="ml-auto w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
+              aria-label="Search"
+              title="Search"
+              aria-haspopup="dialog"
+              data-testid="mobile-search"
+            >
+              <Search size={18} aria-hidden />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setHistory(true)}
-            className="w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2"
+            className={cx(
+              'w-11 h-11 rounded-md inline-flex items-center justify-center hover:bg-canvas-2',
+              mascot && 'ml-auto',
+            )}
             aria-label="History"
             title="History"
             aria-haspopup="dialog"
@@ -700,7 +712,7 @@ export function AppShell() {
         {/* a change Orbit's server would not take: said once, with Try again and Discard, never dropped quietly */}
         <UnsavedNotice />
         {/* the way back to the morning brief: a glass island floating at the bottom of this column, above the message box */}
-        <MorningDock />
+        {!mascot && <MorningDock />}
         <main
           ref={mainRef}
           className={cx(
@@ -725,7 +737,9 @@ export function AppShell() {
                 fillsScreen
                   ? '@container pb-24 md:pb-0'
                   : cx(
-                      '@container mx-auto px-4 md:px-8 xl:px-10 py-6 md:py-9 pb-24 md:pb-10',
+                      '@container mx-auto px-4 md:px-8 xl:px-10 py-6 md:py-9 pb-24',
+                      // room to scroll the last row clear of the mascot
+                      mascot ? 'md:pb-24' : 'md:pb-10',
                       reading ? 'max-w-[1120px]' : focused ? 'max-w-[1320px]' : 'max-w-[1800px]',
                     ),
                 // on a wide screen the map fills exactly the room under the header and the demo banner, so the page
@@ -871,6 +885,7 @@ export function AppShell() {
           onAddPerson={() => setAdding(true)}
         />
       )}
+      {mascot && hosts && <Mascot account={hasFriends} onAddPerson={() => setAdding(true)} />}
       {adding && <AddPersonDialog onClose={() => setAdding(false)} />}
     </div>
   );

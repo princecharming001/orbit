@@ -39,7 +39,7 @@ export function publishMorningLine(line: MorningLine | null): void {
   for (const l of listeners) l();
 }
 
-function useMorningLine(): MorningLine | null {
+export function useMorningLine(): MorningLine | null {
   return useSyncExternalStore(
     (cb) => {
       listeners.add(cb);
