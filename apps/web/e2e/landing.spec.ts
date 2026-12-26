@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { withFakeApi } from './fakeApi';
 import { prep } from './helpers';
 
 test.describe('Landing page', () => {
@@ -125,5 +126,29 @@ test.describe('Landing page', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
     // the hero still offers the demo
     await expect(page.getByRole('button', { name: /try the demo/i }).first()).toBeVisible();
+  });
+
+  test('a phone has Log in in the bar itself, whole beside Get started and the menu', async ({ page }) => {
+    await withFakeApi(page);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      await page.goto('');
+      const login = page.getByTestId('landing-login');
+      await expect(login).toBeVisible();
+      const [a, b, c] = [
+        await login.boundingBox(),
+        await page
+          .getByTestId('landing-actions')
+          .getByRole('button', { name: /get started/i })
+          .boundingBox(),
+        await page.getByTestId('landing-menu').boundingBox(),
+      ];
+      expect(a!.x + a!.width).toBeLessThanOrEqual(b!.x + 1);
+      expect(b!.x + b!.width).toBeLessThanOrEqual(c!.x + 1);
+      expect(c!.x + c!.width).toBeLessThanOrEqual(width);
+      const word = await page.getByRole('link', { name: 'ORBIT', exact: true }).first().boundingBox();
+      expect(word!.x + word!.width).toBeLessThanOrEqual(a!.x + 1);
+      if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/bar-${width}.png` });
+    }
   });
 });

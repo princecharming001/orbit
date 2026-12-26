@@ -294,7 +294,7 @@ export function Landing() {
           >
             ORBIT
           </a>
-          {/* a phone's bar keeps only the next step: the rest is in the hero and the menu */}
+          {/* a phone's bar keeps logging in and the next step: the rest is in the hero and the menu */}
           <div className="ml-auto flex items-center lg:gap-1" data-testid="landing-actions">
             {resolving ? null : isDemo && onboarded ? (
               <>
@@ -308,7 +308,7 @@ export function Landing() {
               <PillButton onClick={() => nav('/')}>Open Orbit</PillButton>
             ) : (
               <>
-                {wide && logIn}
+                {logIn}
                 {wide && !midSetup && (
                   <QuietButton onClick={() => void demo()} disabled={!!busy}>
                     Try the demo
@@ -354,7 +354,7 @@ export function Landing() {
                 {name}
               </a>
             ))}
-            {!resolving && !(onboarded && !isDemo) && logIn}
+            {!resolving && onboarded && isDemo && logIn}
           </nav>
         )}
       </header>
