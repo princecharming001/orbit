@@ -9,17 +9,31 @@ import { useSteady } from '../ui/useSteady';
  */
 export function useResizableWidth(
   storageKey: string,
-  opts: { initial: number; min: number; reserve: number },
+  /** `fit`: until the student drags it, the width gives way down to `floor` so the rest keeps `keep` px */
+  opts: { initial: number; min: number; reserve: number; fit?: { keep: number; floor: number } },
   container: RefObject<HTMLElement | null>,
 ) {
+  const stored = useRef(false);
   const [width, setWidth] = useState(() => {
     try {
       const v = Number(localStorage.getItem(storageKey));
-      return Number.isFinite(v) && v >= opts.min ? v : opts.initial;
+      if (Number.isFinite(v) && v >= opts.min) {
+        stored.current = true;
+        return v;
+      }
+      return opts.initial;
     } catch {
       return opts.initial;
     }
   });
+  // the student's own width (dragged, remembered) is kept as it is; the starting one fits the window
+  const own = useRef<boolean>(stored.current);
+  const fit = opts.fit;
+  const start = useCallback(() => {
+    const room = container.current?.clientWidth;
+    if (!fit || !room) return opts.initial;
+    return Math.min(opts.initial, Math.max(fit.floor, room - fit.keep));
+  }, [container, opts.initial, fit?.keep, fit?.floor]);
   const clamp = useCallback(
     (w: number) => {
       const room = container.current?.clientWidth;
@@ -32,16 +46,17 @@ export function useResizableWidth(
   useEffect(() => {
     const el = container.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setWidth((w) => clamp(w)));
+    const ro = new ResizeObserver(() => setWidth((w) => clamp(own.current ? w : start())));
     ro.observe(el);
     return () => ro.disconnect();
-  }, [container, clamp]);
+  }, [container, clamp, start]);
   // the width is written down once it rests: storage is written in line with the drag, and a drag moves many times a
   // second
   const resting = useRef<{ timer: number; save: () => void } | null>(null);
   const set = useCallback(
     (w: number) => {
       const next = clamp(w);
+      own.current = true;
       setWidth(next);
       if (resting.current) clearTimeout(resting.current.timer);
       const save = () => {
@@ -70,11 +85,12 @@ export function useResizableWidth(
   const reset = useCallback(() => {
     if (resting.current) clearTimeout(resting.current.timer);
     resting.current = null;
-    setWidth(clamp(opts.initial));
+    own.current = false;
+    setWidth(clamp(start()));
     try {
       localStorage.removeItem(storageKey);
     } catch {}
-  }, [clamp, opts.initial, storageKey]);
+  }, [clamp, start, storageKey]);
   return { width, set, reset, min: opts.min };
 }
 
