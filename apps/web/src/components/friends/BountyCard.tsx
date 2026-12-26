@@ -6,6 +6,7 @@
  */
 import {
   BOUNTY_CLAIMS_MAX,
+  BOUNTY_MAX,
   BOUNTY_NOTE_MAX,
   type Bounty,
   type BountyChat,
@@ -38,6 +39,36 @@ export function namesOf(people: readonly string[]): string {
     : `${people.slice(0, -1).join(', ')} and ${people[people.length - 1]}`;
 }
 
+/** The steps of the urgency meter, each its own color: Orbit's green first, red last. */
+const URGENCY = ['var(--color-accent)', '#6b8a2f', '#dba514', '#e4701b', 'var(--color-bad)'] as const;
+/** How many of the five steps a price fills: one for every $10, and always at least one. */
+export const urgencyOf = (reward: number) =>
+  Math.min(URGENCY.length, Math.max(1, Math.ceil((reward / BOUNTY_MAX) * URGENCY.length)));
+
+/** How urgent a bounty is, under its price: the steps fill from green to red. */
+function UrgencySteps({ reward }: { reward: number }) {
+  const n = urgencyOf(reward);
+  const words = `Urgency ${n} of ${URGENCY.length}`;
+  return (
+    <span
+      className="mt-2 flex justify-end gap-[3px]"
+      role="img"
+      aria-label={words}
+      title={words}
+      data-testid="bounty-urgency"
+      data-level={n}
+    >
+      {URGENCY.map((color, i) => (
+        <span
+          key={color}
+          className="h-1 w-[9px] rounded-[2px] bg-line"
+          style={i < n ? { background: color } : undefined}
+        />
+      ))}
+    </span>
+  );
+}
+
 const Row = ({ children, testId }: { children: ReactNode; testId?: string }) => (
   <div
     className="flex min-h-[52px] flex-wrap items-center gap-x-4 gap-y-1 border-t border-line-2 py-2.5"
@@ -53,6 +84,7 @@ export function BountyCard({
   lines,
   people,
   openChat,
+  onOpen,
 }: {
   user: User;
   b: Bounty;
@@ -61,6 +93,8 @@ export function BountyCard({
   people: BountyPeople;
   /** a chat to open with, from a link */
   openChat?: string;
+  /** in a list: a press on the head opens the bounty on its own, the one place its bio is read. Without it, this is it */
+  onOpen?: () => void;
 }) {
   const toast = useToast();
   const [openClaim, setOpenClaim] = useState(openChat);
@@ -468,7 +502,7 @@ export function BountyCard({
       data-status={b.status}
       data-bounty={b.id}
     >
-      <div className="flex items-start gap-3 py-4">
+      <div className={cx('flex items-start gap-3 py-4', onOpen && 'group relative')}>
         {company ? (
           <CompanyLogo name={company} size={40} className="shrink-0" />
         ) : (
@@ -484,7 +518,19 @@ export function BountyCard({
             className="text-[15px] font-semibold leading-snug [overflow-wrap:anywhere]"
             data-testid="bounty-text"
           >
-            {b.ask}
+            {onOpen ? (
+              // the whole head is the press; what is under it keeps its own buttons
+              <button
+                type="button"
+                onClick={onOpen}
+                className="cursor-pointer text-left underline-offset-4 outline-none after:absolute after:inset-0 after:rounded-[8px] group-hover:underline focus-visible:after:ring-2 focus-visible:after:ring-ink/25"
+                data-testid="bounty-open"
+              >
+                {b.ask}
+              </button>
+            ) : (
+              b.ask
+            )}
           </p>
           <p className="mt-1 text-[12.5px] leading-snug text-ink-3" data-testid="bounty-meta">
             {meta.map((part, i) => (
@@ -500,21 +546,28 @@ export function BountyCard({
               </Fragment>
             ))}
           </p>
-          {b.bio && (
+          {!onOpen && (
             <p
-              className="mt-2.5 whitespace-pre-line text-[13.5px] leading-relaxed text-ink-2 [overflow-wrap:anywhere]"
+              className={cx(
+                'mt-2.5 whitespace-pre-line text-[13.5px] leading-relaxed [overflow-wrap:anywhere]',
+                b.bio ? 'text-ink-2' : 'text-ink-3',
+              )}
               data-testid="bounty-bio"
             >
-              {b.bio}
+              {b.bio || (b.mine ? 'No bio. Edit adds one.' : 'No bio')}
             </p>
           )}
         </div>
-        <span
-          className={cx('shrink-0 text-[17px] font-semibold leading-none tabular', !open && 'text-ink-3')}
-          title={`Worth $${b.reward}`}
-          data-testid="bounty-reward"
-        >
-          ${b.reward}
+        <span className="shrink-0 text-right">
+          <span
+            className={cx('block text-[17px] font-semibold leading-none tabular', !open && 'text-ink-3')}
+            title={`Worth $${b.reward}`}
+            data-testid="bounty-reward"
+          >
+            ${b.reward}
+          </span>
+          {/* what is over is not urgent */}
+          {open && <UrgencySteps reward={b.reward} />}
         </span>
       </div>
       {mode === 'resolve' ? (

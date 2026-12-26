@@ -250,7 +250,15 @@ test.describe('group community (fake orbit-api)', () => {
     await expect(panel.getByTestId('bounty-new')).toBeVisible();
     await expect(panel.getByTestId('bounty')).toHaveCount(1);
     await expect(panel.getByTestId('bounty-reward')).toHaveText('$35');
+    // the list never shows a bio: a press on the bounty opens it on its own, and back keeps the place
+    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    await expect(panel).not.toContainText('Junior in CS.');
+    await panel.getByTestId('bounty-open').click();
     await expect(panel.getByTestId('bounty-bio')).toHaveText('Junior in CS.');
+    await panel.getByTestId('bounty-back').click();
+    await expect(panel.getByTestId('bounty-open')).toBeFocused();
+    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    await panel.getByTestId('bounty-open').click();
     // Escape drops the words and leaves the panel open; saved, the card has them at once
     await panel.getByTestId('bounty-edit').click();
     await panel.getByTestId('bounty-bio-new').fill('Not this');
@@ -259,7 +267,7 @@ test.describe('group community (fake orbit-api)', () => {
     await panel.getByTestId('bounty-edit').click();
     await panel.getByTestId('bounty-bio-new').fill('');
     await panel.getByTestId('bounty-save').click();
-    await expect(panel.getByTestId('bounty-bio')).toHaveCount(0);
+    await expect(panel.getByTestId('bounty-bio')).toHaveText('No bio. Edit adds one.');
     // deleting takes two presses, and a double press on the first one deletes nothing
     await panel.getByTestId('bounty-delete').dblclick();
     await expect(panel.getByTestId('bounty-delete')).toBeVisible();

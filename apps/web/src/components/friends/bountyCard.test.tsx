@@ -17,7 +17,7 @@ import { seedBounty } from '../../test/fakeBounties';
 import { ME, member } from '../../test/fakeCommunity';
 import { type FakeOrbitApi, withSchoolGroup } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { BountyCard, namesOf } from './BountyCard';
+import { BountyCard, namesOf, urgencyOf } from './BountyCard';
 import { readOnlyLine } from './BountyThread';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -152,6 +152,37 @@ describe('someone else’s bounty', () => {
       />,
     );
     expect(q('bounty-status')!.textContent).toBe('Dana helped');
+  });
+});
+
+it('shows the bio only on its own, never in a list', async () => {
+  const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: LEO, bio: 'Junior in CS' }, []);
+  await show(b.id);
+  expect(q('bounty-bio')!.textContent).toBe('Junior in CS');
+  const shown = bountyState.get().byId[b.id]!;
+  let opened = 0;
+  await mount(
+    <BountyCard user={user} b={shown} lines={new Map()} people={people} onOpen={() => void opened++} />,
+  );
+  expect(host.textContent).not.toContain('Junior in CS');
+  await click(q('bounty-open'));
+  expect(opened).toBe(1);
+});
+
+describe('urgency', () => {
+  it('fills one step for every $10, at least one, and is gone once the bounty is over', async () => {
+    expect([1, 5, 10, 11, 20, 35, 40, 41, 50].map(urgencyOf)).toEqual([1, 1, 1, 2, 2, 4, 4, 5, 5]);
+    const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: LEO, reward: 50 }, []);
+    await show(b.id);
+    expect(q('bounty-urgency')!.dataset.level).toBe('5');
+    expect(q('bounty-urgency')!.getAttribute('aria-label')).toBe('Urgency 5 of 5');
+    const done = seedBounty(
+      world(),
+      { slug, ask: 'A PM at Ramp', author: ME, reward: 50, status: 'done' },
+      [],
+    );
+    await show(done.id);
+    expect(q('bounty-urgency')).toBeNull();
   });
 });
 
