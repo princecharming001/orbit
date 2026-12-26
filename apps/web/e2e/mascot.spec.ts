@@ -290,7 +290,6 @@ test('says what is new once, and the list opens on a phone', async ({ page }) =>
   expect(overlap(await box(page.getByTestId('mascot-button')), await box(page.getByTestId('tab-bar')))).toBe(
     0,
   );
-
 });
 
 test('with less motion asked for, it is simply there', async ({ page }) => {
@@ -314,4 +313,17 @@ test('dragged to another corner, it stays there', async ({ page }) => {
   await expect(page.getByTestId('mascot-panel')).toHaveCount(0);
   const at = await box(page.getByTestId('mascot-button'));
   expect(at.x).toBeLessThan(300);
+});
+
+test('with no mailbox joined, never says sent before it is', async ({ page }) => {
+  await open(page);
+  await ask(page, 'write to Caleb Weber');
+  await page.getByTestId('mascot-yes').click({ timeout: 20_000 });
+  const line = page.getByTestId('mascot-line');
+  // the demo has no mailbox, so the message opens in the mail app for the student to send
+  await expect(line).toContainText('Send it there', { timeout: 10_000 });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/mascot-sent.png' });
+  await line.getByRole('button', { name: 'I sent it' }).click();
+  await expect(line).toContainText('Marked as sent', { timeout: 10_000 });
 });

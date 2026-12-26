@@ -37,7 +37,7 @@ import { RESTARTS, threadActions } from '../../chat/ui/threadStore';
 import { usePeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { featureOn } from '../../engine/features';
-import { undoQueued } from '../../engine/send';
+import { confirmHandoff, revertHandoff, undoQueued } from '../../engine/send';
 import { useSession } from '../../state/session';
 import { Avatar } from '../../ui';
 import { paletteActions } from '../commandActions';
@@ -58,7 +58,7 @@ import {
   readLocally,
   settingLooks,
 } from './readLocally';
-import { listen, type Reply, replyOf } from './reply';
+import { listen, type Reply, replyOf, sentWords } from './reply';
 import { reduced, useMotion } from './useMotion';
 import './mascot.css';
 
@@ -481,31 +481,60 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       return;
     }
     const sent = c.draftId ? await db.outbound.get(c.draftId) : undefined;
-    const waiting = sent && (sent.status === 'queued' || sent.status === 'approved');
-    const next = replyOf([{ id: c.id, tool: c.tool, envelope: env }], '');
-    if (!sent) return showReply(next, '', cid, id);
-    setMood('happy');
-    say('line' in next ? next.line : 'Done.', {
-      ...(c.to ? { person: c.to } : {}),
-      acts:
-        waiting && user
-          ? [
-              {
-                label: 'Undo',
-                run: () => {
-                  const again = begin();
-                  void undoQueued(user, sent.id).then((back) => {
-                    if (turn.current !== again) return;
-                    setMood(back ? 'happy' : 'stuck');
-                    say(back ? 'Not sent. It is back in Drafts.' : 'Too late, it already went out.');
-                    void settle(again, 5000);
-                  });
-                },
-              },
-            ]
-          : [],
+    if (!sent || !user)
+      return showReply(replyOf([{ id: c.id, tool: c.tool, envelope: env }], ''), '', cid, id);
+    const told = sentWords(sent, c.to?.firstName || c.to?.displayName || 'them');
+    const person = c.to ? { person: c.to } : {};
+    /** One press that changes where the message stands, and what to say when it did or could not. */
+    const press = (label: string, run: () => Promise<boolean>, did: string, not: string): Act => ({
+      label,
+      run: () => {
+        const again = begin();
+        void run()
+          .catch(() => false)
+          .then((ok) => {
+            if (turn.current !== again) return;
+            setMood(ok ? 'happy' : 'stuck');
+            say(ok ? did : not, person);
+            void settle(again, 5000);
+          });
+      },
     });
-    void settle(id, 9000);
+    setMood(told.state === 'by_hand' ? 'ask' : 'happy');
+    say(told.text, {
+      ...person,
+      acts:
+        told.state === 'waiting'
+          ? [
+              press(
+                'Undo',
+                () => undoQueued(user, sent.id),
+                'Not sent. It is back in Drafts.',
+                'Too late, it already went out.',
+              ),
+            ]
+          : told.state === 'by_hand'
+            ? [
+                press(
+                  'I sent it',
+                  async () => (await confirmHandoff(user, sent.id)).ok,
+                  'Marked as sent.',
+                  'That one is not waiting to be marked.',
+                ),
+                {
+                  ...press(
+                    'Not sent',
+                    () => revertHandoff(user, sent.id),
+                    'It is back in Drafts.',
+                    'That one is not waiting any more.',
+                  ),
+                  quiet: true,
+                },
+              ]
+            : [],
+    });
+    // one the student has to send stays until they say so; it also waits in Drafts
+    if (told.state !== 'by_hand') void settle(id, 9000);
   };
 
   // ---- what is waiting ----------------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import { find, matchName, telling } from './find';
 import { bestStand, freeSpot, nearestCorner, outline, placeNear, shared, standsBy } from './geometry';
 import { type Notice, newsLine, quietHours } from './notices';
 import { elsewhere, matchesFor, readLocally } from './readLocally';
-import { listen, short } from './reply';
+import { listen, sentWords, short } from './reply';
 
 const actions = paletteActions({ roles: false, account: true });
 const person = (id: string, displayName: string) =>
@@ -152,6 +152,21 @@ describe('what the assistant said', () => {
     expect(long.cut).toBe(true);
     expect(long.line.startsWith('One sentence here.')).toBe(true);
     expect(long.line.length).toBeLessThanOrEqual(151);
+  });
+});
+
+describe('after a yes', () => {
+  const at = (ms: number) => new Date(1_000_000 + ms).toISOString();
+  it.each([
+    [{ status: 'sent', channel: 'linkedin' }, 'sent', 'Sent to Priya.'],
+    [{ status: 'queued', channel: 'gmail', sendAt: at(10_000) }, 'waiting', 'Sending to Priya.'],
+    [{ status: 'approved', channel: 'gmail', sendAt: at(9e7) }, 'waiting', /^It goes to Priya on /],
+    [{ status: 'handed_off', channel: 'gmail', handoffVia: 'mailto' }, 'by_hand', /Send it there/],
+    [{ status: 'failed', channel: 'gmail' }, 'other', /not sent/],
+  ] as const)('says where the message really is: %o', (m, state, text) => {
+    const told = sentWords(m as never, 'Priya', 1_000_000);
+    expect(told.state).toBe(state);
+    expect(told.text).toMatch(text);
   });
 });
 

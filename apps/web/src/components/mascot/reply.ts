@@ -3,6 +3,7 @@
  * choice, or say a line. The assistant is the chat's own, with all of its tools; this only reads its results.
  */
 
+import type { OutboundMessage } from '@orbit/core';
 import { pickMessage, readClarify } from '../../chat/clarify';
 import type { ClarifyData, ResultEnvelope, TurnEvent } from '../../chat/types';
 import {
@@ -210,4 +211,33 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
     ...(env.href ? { href: env.href } : {}),
     ...(undo ? { undo, from: last.id } : {}),
   };
+}
+
+/**
+ * What became of a message after the student's yes, told from the message itself: it left, it leaves in a moment (and
+ * can be stopped), or it opened somewhere else and they still have to send it there. Never "sent" when it was not.
+ */
+export function sentWords(
+  m: Pick<OutboundMessage, 'status' | 'channel' | 'handoffVia' | 'sendAt'>,
+  name: string,
+  now = Date.now(),
+): { text: string; state: 'sent' | 'waiting' | 'by_hand' | 'other' } {
+  if (m.status === 'sent' || m.status === 'sending') return { text: `Sent to ${name}.`, state: 'sent' };
+  if (m.status === 'queued' || m.status === 'approved') {
+    const at = m.sendAt ? Date.parse(m.sendAt) : now;
+    if (at - now <= 60_000) return { text: `Sending to ${name}.`, state: 'waiting' };
+    const when = new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+    return { text: `It goes to ${name} on ${when}.`, state: 'waiting' };
+  }
+  if (m.status === 'handed_off')
+    return {
+      text:
+        m.handoffVia === 'copy'
+          ? 'Copied. Paste it and send it yourself.'
+          : m.channel === 'gmail'
+            ? 'It is open in your mail app. Send it there.'
+            : 'Copied, and LinkedIn is open. Paste it and send it there.',
+      state: 'by_hand',
+    };
+  return { text: 'It is not sent. It is in Drafts.', state: 'other' };
 }
