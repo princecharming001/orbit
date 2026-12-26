@@ -1,9 +1,11 @@
 import { ArrowRight, ChevronDown, Search } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
 import { FadeImg } from './FadeImg';
 import { prefersReducedMotion } from './motion';
+import { PeekPanel } from './PeekPanel';
+import { usePeek, warmPeek } from './peek';
 
 /** What the headline turns through: the word, how the search box says it, and two made-up faces beside it. */
 const NEXT: { word: string; many: string; faces: [string, string] }[] = [
@@ -14,19 +16,24 @@ const NEXT: { word: string; many: string; faces: [string, string] }[] = [
   { word: 'hiring manager', many: 'hiring managers', faces: ['Ruth', 'Amara'] },
 ];
 const HOLD = 4000;
+/** the bar at the top, and a little air under it */
+const BAR = 92;
 
 /**
  * The top of the landing page: one line whose last word turns over every few seconds, a search box that says the same
- * word, and one button, on an empty ground. A search runs on the page's sample network (the map further down).
+ * word, and one button, on an empty ground. Who is within reach shows under the box as the visitor types (peek.ts);
+ * Enter runs the search on the page's sample map further down, or stays with the answers when they are real ones.
  */
 export function Hero({
   cta,
   note,
   onSearch,
+  onJoin,
 }: {
   cta: ReactNode;
   note?: ReactNode;
   onSearch: (text: string) => void;
+  onJoin: () => void;
 }) {
   const [turn, setTurn] = useState({ at: 0, was: -1 });
   const [text, setText] = useState('');
@@ -47,12 +54,21 @@ export function Hero({
     return () => clearTimeout(t);
   }, [now.many]);
   const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const found = usePeek(text);
+  const form = useRef<HTMLFormElement>(null);
+  const rows = open && found ? found.people.length : -1;
+  const lift = useLift(form, rows);
+  const lifted = { transform: lift ? `translateY(-${lift}px)` : undefined };
   return (
     <section
       className="relative flex min-h-[calc(100svh-68px)] flex-col items-center justify-center bg-canvas-2 px-4 pt-10 pb-20 lg:min-h-[calc(100svh-92px)]"
       data-testid="lp-hero"
     >
-      <h1 className="lp-enter w-full text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[72px]">
+      <h1
+        style={lifted}
+        className="lp-enter w-full transition-transform duration-300 ease-out motion-reduce:transition-none text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[72px]"
+      >
         {/* read out once, whole, instead of a word that keeps changing */}
         <span className="sr-only">
           Find your next investor, cofounder, mentor, recruiter or hiring manager
@@ -94,12 +110,24 @@ export function Hero({
         </span>
       </h1>
       <form
+        ref={form}
         role="search"
-        className="lp-enter mt-6 flex w-full max-w-[640px] gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)] sm:mt-4"
+        style={lifted}
+        className="lp-enter relative z-30 mt-6 flex w-full max-w-[640px] transition-transform duration-300 ease-out motion-reduce:transition-none gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)] sm:mt-4"
         onSubmit={(e) => {
           e.preventDefault();
+          if (found && !found.sample) return setOpen(true);
+          setOpen(false);
           input.current?.blur();
           onSearch(text.trim() || now.word);
+        }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape' || !open) return;
+          setOpen(false);
+          input.current?.focus();
+        }}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
         }}
       >
         <div className="flex h-12 min-w-0 flex-1 items-center gap-3 rounded-full border border-black/[0.12] bg-white pr-3 pl-4 transition-colors focus-within:border-black/40 sm:h-16 sm:pl-5">
@@ -108,10 +136,17 @@ export function Hero({
             <input
               ref={input}
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              onFocus={() => setHeld(true)}
+              onChange={(e) => {
+                setText(e.target.value);
+                setOpen(true);
+              }}
+              onFocus={() => {
+                setHeld(true);
+                setOpen(true);
+                warmPeek();
+              }}
               onBlur={() => setHeld(false)}
-              aria-label="Search a sample network by company, role or name"
+              aria-label="Search for people by role, company or industry"
               autoComplete="off"
               enterKeyHint="search"
               // the box around it shows the focus
@@ -141,6 +176,7 @@ export function Hero({
         >
           <ArrowRight size={22} strokeWidth={1.9} aria-hidden />
         </button>
+        {open && found && <PeekPanel view={found} onJoin={onJoin} />}
       </form>
       <div className="mt-6 flex min-h-14 flex-wrap items-center justify-center gap-2 sm:mt-10">{cta}</div>
       {note && <p className="mt-4 max-w-[520px] text-center text-[13px] text-ink-2">{note}</p>}
@@ -153,6 +189,33 @@ export function Hero({
       </a>
     </section>
   );
+}
+
+/**
+ * How far the headline and the box move up so the whole sheet of answers is on the screen (above a phone's keyboard
+ * too), never so far that the headline goes under the bar. `rows` is how many answers show, or -1 for no sheet.
+ */
+function useLift(form: RefObject<HTMLFormElement | null>, rows: number): number {
+  const [lift, setLift] = useState(0);
+  useLayoutEffect(() => {
+    const el = form.current;
+    if (rows < 0 || !el) return setLift(0);
+    const measure = () => {
+      const sheet = el.querySelector<HTMLElement>('[data-testid="lp-peek"]');
+      const section = el.parentElement;
+      if (!sheet || !section) return;
+      // where things stand with no lift: offsets are not moved by a transform
+      const top = section.getBoundingClientRect().top;
+      const bottom = top + el.offsetTop + sheet.offsetTop + sheet.offsetHeight;
+      const room = top + (section.firstElementChild as HTMLElement).offsetTop - BAR;
+      const over = bottom + 16 - (window.visualViewport?.height ?? window.innerHeight);
+      setLift(Math.max(0, Math.round(Math.min(over, room))));
+    };
+    measure();
+    window.visualViewport?.addEventListener('resize', measure);
+    return () => window.visualViewport?.removeEventListener('resize', measure);
+  }, [form, rows]);
+  return lift;
 }
 
 /** The word at the end of the box's hint, which opens out from the left as it changes. */

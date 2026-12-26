@@ -34,7 +34,7 @@ export const PLACES_TO_MEET: Place[] = [
     people: [
       ['Isabel Duarte', 'Founder', 1],
       ['Tomas Vega', 'Investor', 1],
-      ['Alina Petrov', 'Investor', 1],
+      ['Alina Petrov', 'Fintech Investor', 1],
     ],
   },
   {

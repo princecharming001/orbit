@@ -80,7 +80,7 @@ const ROWS: Row[] = [
   ['Freya Holm', 'Vercel', 'Product Manager', 0.12],
   ['Isabel Duarte', 'Y Combinator', 'Founder, looking for a cofounder', 0.34, 'alumni'],
   ['Kenji Arai', 'Y Combinator', 'Founder, looking for a cofounder', 0.16],
-  ['Alina Petrov', 'Y Combinator', 'Investor', 0.14],
+  ['Alina Petrov', 'Y Combinator', 'Fintech Investor', 0.14],
   ['Tomas Vega', 'Y Combinator', 'Investor', 0.11],
 ];
 

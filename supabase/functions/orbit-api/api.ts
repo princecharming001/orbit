@@ -69,6 +69,7 @@ import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
 import { outreachRoutes } from './routes/outreach.ts';
 import { pathRoutes } from './routes/paths.ts';
+import { peekRoutes } from './routes/peek.ts';
 import { replyRoutes } from './routes/replies.ts';
 import { researchRoutes } from './routes/research.ts';
 import { rolesRoutes } from './routes/roles.ts';
@@ -266,6 +267,8 @@ const ROUTES: Record<string, Route> = {
   ...commentsRoutes,
   ...membershipRoutes,
   ...warmupRoutes,
+  // the landing page's live search: no session
+  ...peekRoutes,
 };
 
 /**

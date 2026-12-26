@@ -362,6 +362,7 @@ export function Landing() {
       <div id="top" className="-mt-[68px] bg-canvas-2 pt-[68px] lg:-mt-[92px] lg:pt-[92px]">
         <Hero
           onSearch={search}
+          onJoin={() => void start()}
           cta={
             resolving ? (
               <Spinner />

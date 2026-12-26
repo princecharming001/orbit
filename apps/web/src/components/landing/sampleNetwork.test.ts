@@ -39,7 +39,7 @@ describe('the landing page sample network', () => {
       expect(suggest(q).length, q).toBeGreaterThan(0);
       expect(titles(`${q}s`), q).toEqual(titles(q));
     }
-    expect(titles('investor')).toEqual(['Investor', 'Investor']);
+    expect(titles('investor')).toEqual(['Fintech Investor', 'Investor']);
     // an investment banker is not an investor
     expect(titles('investors').join()).not.toContain('Banking');
     expect(titles('zzzz')).toEqual([]);

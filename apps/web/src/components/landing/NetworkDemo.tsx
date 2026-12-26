@@ -4,6 +4,7 @@ import { Avatar, cx } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
 import { type CardPlace, OrbitMap } from '../OrbitMap';
 import type { FocusSpec } from '../orbitScene';
+import { sampleBest } from './peekSample';
 import {
   type CompanyResult,
   companyResult,
@@ -112,7 +113,8 @@ export default function NetworkDemo({ ask }: { ask?: { text: string; n: number }
   useEffect(() => {
     if (!ask) return;
     setAuto(false);
-    const hit = suggest(ask.text)[0];
+    // a whole question ("designers at figma") goes to the person who fits it best
+    const hit = suggest(ask.text)[0] ?? suggest(sampleBest(ask.text) ?? '')[0];
     if (hit) return show(hit);
     setShown(undefined);
     setDraftFor(undefined);

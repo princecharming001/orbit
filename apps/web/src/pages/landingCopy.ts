@@ -68,7 +68,7 @@ export function faqItems(google: boolean): [string, string][] {
   const linkedinData: [string, string] = google
     ? [
         'What happens to my LinkedIn data?',
-        'You connect your LinkedIn account. Your connections are kept in your browser and only used to find people worth meeting.',
+        "You connect your LinkedIn account. Your connections are only used to find people worth meeting. If you turn on public search, Orbit's home page can also show the job titles and companies of people you know, never a name.",
       ]
     : [
         'What happens to my LinkedIn data?',

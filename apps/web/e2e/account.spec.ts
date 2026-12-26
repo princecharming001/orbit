@@ -1036,6 +1036,14 @@ test.describe('account mode (mocked orbit-api)', () => {
       await page.goto('settings/privacy');
       await expect(page.getByTestId('settings-account-email')).toBeVisible();
       await expect(page.getByTestId('settings-postal')).toHaveCount(0);
+      // the home page's search counts nobody this student knows until they say so
+      const open = page.getByTestId('settings-public-search');
+      await expect(open).toHaveAttribute('aria-checked', 'false');
+      await open.click();
+      await expect(open).toHaveAttribute('aria-checked', 'true');
+      await expect.poll(() => api.state.profile.publicSearch).toBe(true);
+      await open.click();
+      await expect.poll(() => api.state.profile.publicSearch).toBeUndefined();
       // the booking link is a setting in its own panel; a link to it opens the panel
       await page.goto('settings/integrations#booking-link');
       await page.locator('#lim-sched').fill('https://cal.com/maya/20min');

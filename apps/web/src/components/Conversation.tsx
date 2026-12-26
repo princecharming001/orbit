@@ -45,6 +45,11 @@ export const composesHere = (s: Pick<Suggestion, 'kind' | 'status'>) =>
   s.kind !== 'warm_up_engage' &&
   isMessageSuggestion(s.kind);
 
+/** The one reply shown for someone when several wait: the newest, everywhere it is named. */
+export const newestReply = <T extends Pick<Suggestion, 'kind' | 'status' | 'createdAt'>>(
+  waiting: readonly T[],
+) => waiting.filter(composesHere).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+
 const bareSubject = (s: string | undefined) => (s ?? '').replace(/^\s*((re|fwd?)\s*:\s*)+/i, '').trim();
 
 const when = (iso: string) =>
@@ -119,13 +124,13 @@ export function Conversation({ person }: { person: Person }) {
   // the newest message card waiting on the student for them, and its draft (written now if it has none yet)
   const waiting = useLiveQuery(
     async () =>
-      (
+      newestReply(
         await db.suggestions
           .where('personId')
           .equals(person.id)
-          .filter((s) => s.status === 'pending' && composesHere(s))
-          .toArray()
-      ).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null,
+          .filter((s) => s.status === 'pending')
+          .toArray(),
+      ) ?? null,
     [person.id],
   );
   const suggested = useLiveQuery(

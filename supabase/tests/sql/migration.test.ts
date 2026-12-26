@@ -66,6 +66,8 @@ describe('orbit core migration', () => {
       'friend_share_settings',
       'friend_shares',
       'friend_intro_asks',
+      // the landing page's live search
+      'peek_people',
       // school groups
       'group_members',
       'group_threads',

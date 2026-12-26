@@ -45,6 +45,7 @@ import {
 import type { ClaudeDep } from '../_shared/research/deps';
 import { norm, normOrg } from '../_shared/research/guards';
 import { identityCard, slugOf } from '../_shared/research/identity';
+import { suppressionKeys } from '../_shared/research/suppress.ts';
 import { claudeWeb, exaWeb, GATHER_MODEL, type SharedCache, type WebSource } from '../_shared/research/web';
 
 export { clientIp, defaultOrigins };
@@ -169,6 +170,8 @@ function json(status: number, body: unknown, headers: Record<string, string>): R
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers },
   });
 }
+
+export { suppressionKeys };
 
 async function sha256(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -309,23 +312,6 @@ export function readBriefRequest(
       ? { org: str(obj(body.chosen)!.org, 160), url: str(obj(body.chosen)!.url, 300) }
       : undefined,
   };
-}
-
-/** The removal-list keys one person matches: their LinkedIn name, an email, or name with a company. */
-export async function suppressionKeys(p: {
-  name?: string;
-  linkedinUrl?: string;
-  slug?: string;
-  emails?: string[];
-  orgs?: string[];
-}): Promise<string[]> {
-  const raw: string[] = [];
-  const slug = p.slug ?? slugOf(p.linkedinUrl);
-  if (slug) raw.push(`slug:${slug.toLowerCase()}`);
-  for (const e of p.emails ?? []) raw.push(`email:${e.trim().toLowerCase()}`);
-  const name = norm(p.name);
-  if (name) for (const o of p.orgs ?? []) if (normOrg(o)) raw.push(`name_org:${name}|${normOrg(o)}`);
-  return Promise.all([...new Set(raw)].map((k) => sha256(`orbit-research-suppression:${k}`)));
 }
 
 /** The person as the allowance and the cost log know them: their LinkedIn name, else name and company, hashed. */

@@ -10,6 +10,7 @@ export * from './doc';
 export * from './fields';
 export * from './headline';
 export * from './lint';
+export * from './peek';
 export * from './peopleQuery';
 export * from './places';
 export * from './predicates';

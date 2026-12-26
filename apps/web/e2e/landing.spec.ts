@@ -97,6 +97,63 @@ test.describe('Landing page', () => {
     await expect.poll(() => row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
   });
 
+  test('the search box answers as you type, says it is a sample, and a press starts setup', async ({
+    page,
+  }) => {
+    await prep(page);
+    await page.goto('');
+    const box = page.getByTestId('lp-search');
+    const sheet = page.getByTestId('lp-peek');
+    await box.click();
+    await expect(sheet).toHaveCount(0);
+    await box.pressSequentially('investors in fint');
+    await expect(sheet).toBeVisible();
+    await expect(sheet).toContainText('Sample network');
+    await expect(page.getByTestId('lp-peek-row').first()).toContainText('Fintech Investor');
+    // the whole sheet is on the screen
+    const bottom = await page.evaluate(() => window.innerHeight);
+    await expect
+      .poll(async () => {
+        const b = await sheet.boundingBox();
+        return b ? b.y + b.height : 9999;
+      })
+      .toBeLessThanOrEqual(bottom);
+    await box.fill('designers at figma');
+    await expect(page.getByTestId('lp-peek-row').first()).toContainText('Figma');
+    await expect(page.getByTestId('lp-peek-row').first()).toContainText(/\d ways? in/);
+    // made-up people too are never named here
+    await expect(sheet).not.toContainText(/Priya|Omar|Ava/);
+    await box.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    // a whole question goes to the person on the map who fits it
+    await box.press('Enter');
+    await expect(page.getByTestId('landing-map-result')).toContainText('Route 1');
+    await box.fill('recruiters');
+    await page.getByTestId('lp-peek-row').first().click();
+    await expect(page).toHaveURL(/onboarding/);
+  });
+
+  test('with a server, the answers are the real ones and Enter stays with them', async ({ page }) => {
+    const api = await withFakeApi(page);
+    api.state.peek = [
+      { title: 'Partner', company: 'Ribbit Capital', domain: 'ribbitcap.com', ways: 2 },
+      { title: 'Software Engineer', company: 'Stripe', domain: 'stripe.com', ways: 1 },
+    ];
+    await page.goto('');
+    const box = page.getByTestId('lp-search');
+    await box.click();
+    await box.fill('partner');
+    const sheet = page.getByTestId('lp-peek');
+    await expect(sheet).toContainText('Ribbit Capital');
+    await expect(sheet).toContainText('1 person within reach');
+    await expect(sheet).toContainText('2 ways in');
+    await expect(sheet).not.toContainText('Sample network');
+    await box.press('Enter');
+    await expect(sheet).toBeVisible();
+    await box.fill('zzz');
+    await expect(sheet).toContainText('Nobody like that yet');
+  });
+
   test('the places list lights a name under the pointer, shows its people, and a press searches the map', async ({
     page,
   }) => {

@@ -37,7 +37,7 @@ import { runApproval } from '../components/approve';
 import { BackLink } from '../components/BackLink';
 import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { ConnectButton } from '../components/ConnectComposer';
-import { Conversation, composesHere } from '../components/Conversation';
+import { Conversation, composesHere, newestReply } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
 import { MutualConnections } from '../components/MutualConnections';
 import { NeedWayToReach } from '../components/NeedWayToReach';
@@ -318,7 +318,7 @@ export function PersonPage() {
     ) ?? [];
   const tab = askedTab ?? 'timeline';
   // a reply Orbit drafted for them waits in the Messages tab's box; elsewhere on the page one line points to it
-  const replyWaiting = waiting.find(composesHere);
+  const replyWaiting = newestReply(waiting);
   const edgesQ = useLiveQuery(
     // living in the same city is no reason to list someone here: an old same-city row is left out
     async () =>

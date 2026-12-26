@@ -14,7 +14,8 @@
  *          meetingLink (meet, zoom or none) as users.settings.meeting_link, the call link on invites Orbit books
  *          (Google Meet when unset); and hideEmptyProfiles as users.settings.hide_empty_profiles (false only) and
  *          onlyActiveOnLinkedIn as users.settings.only_active_linkedin (true only), plan 49; and bountyEmails as
- *          users.settings.bounty_emails (false only), plan 52.
+ *          users.settings.bounty_emails (false only), plan 52; and publicSearch as users.settings.public_search (true
+ *          only): the student lets the landing page's search count the people they know (routes/peek.ts).
  *   The autopilot settings an older browser may still send (autoKinds, autoReplies, autopilotMode,
  *   autopilotPausedUntil) are ignored: Orbit never sends on its own, so there is nothing for them to change.
  */
@@ -23,6 +24,8 @@ import { parseFunnels } from '@orbit/core/email/funnel';
 import { cleanAnswer, cleanCurrentJob, OWN_WORDS_KEYS, type OwnWords } from '@orbit/core/ownWords';
 import { SEND_CAPS } from '@orbit/core/safety/rules';
 import type { ProfileSettingsResponse } from '@orbit/core/server/api';
+import { dropPeekPeople } from '../../_shared/friends/peek.ts';
+import { shareRefreshKey } from '../../_shared/friends/shares.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { bringEmptyBack, setAsideEmptyProfiles } from '../../_shared/ingest/emptyProfiles.ts';
 import { bringMarketersBack, setAsideMarketers } from '../../_shared/ingest/marketers.ts';
@@ -185,6 +188,9 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (b.bountyEmails !== undefined && typeof b.bountyEmails !== 'boolean')
     throw badRequest('bountyEmails must be true or false');
   const bountyEmails = b.bountyEmails as boolean | undefined;
+  if (b.publicSearch !== undefined && typeof b.publicSearch !== 'boolean')
+    throw badRequest('publicSearch must be true or false');
+  const publicSearch = b.publicSearch as boolean | undefined;
   if (b.onlyActiveOnLinkedIn !== undefined && typeof b.onlyActiveOnLinkedIn !== 'boolean')
     throw badRequest('onlyActiveOnLinkedIn must be true or false');
   const onlyActive = b.onlyActiveOnLinkedIn as boolean | undefined;
@@ -226,6 +232,8 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (bountyEmails !== undefined) given.bounty_emails = bountyEmails ? null : false;
   // off is the default for this one, so only "on" is stored
   if (onlyActive !== undefined) given.only_active_linkedin = onlyActive ? true : null;
+  // the student's yes to the landing page's search; nothing stored is a no
+  if (publicSearch !== undefined) given.public_search = publicSearch ? true : null;
   // and here: only "off" is stored
   if (warmUpAuto !== undefined) given.warmup_auto = warmUpAuto ? null : false;
   if (funnels !== undefined) given.reply_funnels = funnels.length ? funnels : null;
@@ -291,6 +299,15 @@ async function profile(ctx: Ctx): Promise<Response> {
   // the same for people with nothing on their LinkedIn profile (ingest/emptyProfiles.ts)
   if (hideEmpty === false) await bringEmptyBack(ctx.db, userId);
   else if (hideEmpty === true) await setAsideEmptyProfiles(ctx.db, userId, ctx.now()).catch(() => undefined);
+  // the landing page's search: off takes everyone they know out of it now, on builds the list in the background
+  if (publicSearch === false) await dropPeekPeople(ctx.db, userId);
+  else if (publicSearch === true)
+    await sqlQueue(ctx.db).enqueue({
+      kind: 'friend_shares_refresh',
+      userId,
+      payload: {},
+      dedupeKey: shareRefreshKey(userId, ctx.now(), 'public_search'),
+    });
   // the tone reading on or off changes every score: rescore now rather than tonight
   if (tone !== undefined)
     await sqlQueue(ctx.db).enqueue({

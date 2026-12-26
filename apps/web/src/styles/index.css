@@ -853,6 +853,16 @@ button.underline:focus-visible {
     transform: scale(0.95);
   }
 }
+/* the hero's answers come down from under the box */
+.lp-peek {
+  animation: lp-peek 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes lp-peek {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
 .lp-said {
   animation: lp-said 0.25s ease-out;
 }
@@ -908,6 +918,7 @@ button.underline:focus-visible {
   .lp-word-in,
   .lp-word-out,
   .lp-enter,
+  .lp-peek,
   .lp-said,
   .lp-turn,
   .lp-turn-back {
