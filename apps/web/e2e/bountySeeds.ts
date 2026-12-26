@@ -10,11 +10,6 @@ import { DEMO_TIME } from './helpers';
 export const NOW = new Date(DEMO_TIME).getTime();
 export const DAY = 86_400_000;
 export const ago = (hours: number) => new Date(NOW - hours * 3_600_000).toISOString();
-/** A YYYY-MM-DD day, from the page's today. */
-export const day = (n: number) => {
-  const d = new Date(NOW + n * DAY);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
 
 const MEMBERS = [
   { name: 'Priya Raman', gradYear: 2026, shares: 41 },
@@ -84,7 +79,7 @@ export const figma = (api: FakeOrbitApi, over: Partial<Parameters<typeof seedBou
       reward: 35,
       author: PRIYA,
       createdAt: ago(70),
-      neededBy: day(10),
+      urgency: 4,
       ...over,
     },
     [
@@ -106,7 +101,7 @@ export const stripe = (api: FakeOrbitApi, over: Partial<Parameters<typeof seedBo
       reward: 20,
       author: ME,
       createdAt: ago(50),
-      neededBy: day(3),
+      urgency: 2,
       ...over,
     },
     [

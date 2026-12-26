@@ -541,7 +541,7 @@ button.underline:focus-visible {
   }
 }
 /* setup (plan 24): a step slides in from the side it comes from and fades; its title reveals word by word, each
-   word rising out of a soft blur; what follows rises in after; the progress fill eases forward */
+   word rising out of a soft blur; what follows rises in after; the ring of the mark fills */
 @keyframes ob-in-next {
   from {
     opacity: 0;
@@ -599,8 +599,8 @@ button.underline:focus-visible {
   animation: ob-rise 0.5s var(--ease-out-expo) both;
   animation-delay: var(--d, 0ms);
 }
-.ob-progress-fill {
-  transition: width 0.7s var(--ease-out-expo);
+.ob-progress-ring {
+  transition: stroke-dasharray 0.9s var(--ease-out-expo);
 }
 /* a starter phrase tapped into an answer settles in */
 @keyframes chip-on {
@@ -622,7 +622,7 @@ button.underline:focus-visible {
   .chip-on {
     animation: none;
   }
-  .ob-progress-fill {
+  .ob-progress-ring {
     transition: none;
   }
 }

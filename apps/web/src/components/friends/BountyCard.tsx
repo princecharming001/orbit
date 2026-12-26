@@ -6,13 +6,11 @@
  */
 import {
   BOUNTY_CLAIMS_MAX,
-  BOUNTY_MAX,
   BOUNTY_NOTE_MAX,
   type Bounty,
   type BountyChat,
   type BountyClaim,
   type CommunityMember,
-  neededWords,
   type User,
 } from '@orbit/core';
 import { Check, Flag } from 'lucide-react';
@@ -26,6 +24,7 @@ import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { BountyForm } from './BountyForm';
 import { BountyChatRow, type BountyPeople, readOnlyLine } from './BountyThread';
+import { UrgencySteps, urgencyOf } from './Urgency';
 
 const TAP = 'pointer-coarse:min-h-11';
 const DAY = 86_400_000;
@@ -37,36 +36,6 @@ export function namesOf(people: readonly string[]): string {
   return people.length < 2
     ? (people[0] ?? '')
     : `${people.slice(0, -1).join(', ')} and ${people[people.length - 1]}`;
-}
-
-/** The color of each urgency level, lowest first: Orbit's green up to red. */
-const URGENCY = ['var(--color-accent)', '#6b8a2f', '#dba514', '#e4701b', 'var(--color-bad)'] as const;
-/** How many of the five steps a price fills: one for every $10, and always at least one. */
-export const urgencyOf = (reward: number) =>
-  Math.min(URGENCY.length, Math.max(1, Math.ceil((reward / BOUNTY_MAX) * URGENCY.length)));
-
-/** How urgent a bounty is, under its price: as many steps as its level, all in that level's color. */
-function UrgencySteps({ reward }: { reward: number }) {
-  const n = urgencyOf(reward);
-  const words = `Urgency ${n} of ${URGENCY.length}`;
-  return (
-    <span
-      className="mt-2 flex justify-end gap-[3px]"
-      role="img"
-      aria-label={words}
-      title={words}
-      data-testid="bounty-urgency"
-      data-level={n}
-    >
-      {URGENCY.map((color, i) => (
-        <span
-          key={color}
-          className="h-1 w-[9px] rounded-[2px] bg-line"
-          style={i < n ? { background: URGENCY[n - 1] } : undefined}
-        />
-      ))}
-    </span>
-  );
 }
 
 const Row = ({ children, testId }: { children: ReactNode; testId?: string }) => (
@@ -129,7 +98,6 @@ export function BountyCard({
   const myName = [user.firstName, user.lastName].filter(Boolean).join(' ') || 'You';
   // the company picked, else the one the ask names: "PM @ Stripe" needs no second field
   const company = b.company || companyNamed(b.ask);
-  const needed = open ? neededWords(b.neededBy, now) : undefined;
 
   /** One move: `mode` closes on the press and comes back, with what was in it, when the move was refused. */
   const press = async (m: Exclude<BountyMove, { move: 'new' }>, back?: typeof mode) => {
@@ -166,7 +134,7 @@ export function BountyCard({
               ...((v.company ?? '') === (b.company ?? '') ? {} : { company: v.company ?? '' }),
               ...((v.bio ?? '') === (b.bio ?? '') ? {} : { bio: v.bio ?? '' }),
               ...(v.reward === b.reward ? {} : { reward: v.reward }),
-              ...(v.neededBy === b.neededBy ? {} : { neededBy: v.neededBy ?? null }),
+              ...(v.urgency === urgencyOf(b) ? {} : { urgency: v.urgency }),
             };
             if (!Object.keys(change).length) setMode(undefined);
             else if (!(await press({ move: 'edit', id: b.id, change }, 'edit'))) return undefined;
@@ -251,11 +219,9 @@ export function BountyCard({
                 ? {}
                 : { act: 'Keep it open', id: 'extend', run: () => void press({ move: 'extend', id: b.id }) }),
             }
-          : needed?.passed
-            ? { text: 'The day passed', act: 'Move the day', id: 'move-day', run: () => setMode('edit') }
-            : undefined;
-  // who, where, when: nothing the rest of the card says already (a chat's line has the name, "The day passed" the day)
-  const meta: { key: string; text: string; title?: string; warn?: boolean; testId?: string }[] = [
+          : undefined;
+  // who, where, when: nothing the rest of the card says already (a chat's line has the name)
+  const meta: { key: string; text: string; title?: string }[] = [
     ...(b.mine
       ? [{ key: 'who', text: 'You' }]
       : rows.length
@@ -265,9 +231,6 @@ export function BountyCard({
       ? [{ key: 'company', text: b.company }]
       : []),
     { key: 'when', text: relDate(b.createdAt) },
-    ...(needed && notice?.id !== 'move-day'
-      ? [{ key: 'needed', text: needed.label, warn: needed.soon, testId: 'bounty-needed' }]
-      : []),
   ];
   const count = helping ? `${helping} helping` : 'No one yet';
   const said = (text: ReactNode, strong?: boolean) => (
@@ -497,12 +460,12 @@ export function BountyCard({
   return (
     <li
       ref={card}
-      className="rounded-[14px] border border-line bg-canvas px-4"
+      className="rounded-[14px] border border-line bg-canvas px-5"
       data-testid="bounty"
       data-status={b.status}
       data-bounty={b.id}
     >
-      <div className={cx('flex items-start gap-3 py-4', onOpen && 'group relative')}>
+      <div className={cx('flex items-start gap-3.5 py-5', onOpen && 'group relative')}>
         {company ? (
           <CompanyLogo name={company} size={40} className="shrink-0" />
         ) : (
@@ -536,11 +499,7 @@ export function BountyCard({
             {meta.map((part, i) => (
               <Fragment key={part.key}>
                 {i > 0 && ' · '}
-                <span
-                  className={cx('whitespace-nowrap', part.warn && 'text-warn')}
-                  title={part.title}
-                  data-testid={part.testId}
-                >
+                <span className="whitespace-nowrap" title={part.title}>
                   {part.text}
                 </span>
               </Fragment>
@@ -558,16 +517,17 @@ export function BountyCard({
             </p>
           )}
         </div>
+        {/* two lines on the two beside them: the price with the ask, the steps with who and when */}
         <span className="shrink-0 text-right">
           <span
-            className={cx('block text-[17px] font-semibold leading-none tabular', !open && 'text-ink-3')}
+            className={cx('block text-[17px] font-semibold leading-[21px] tabular', !open && 'text-ink-3')}
             title={`Worth $${b.reward}`}
             data-testid="bounty-reward"
           >
             ${b.reward}
           </span>
           {/* what is over is not urgent */}
-          {open && <UrgencySteps reward={b.reward} />}
+          {open && <UrgencySteps level={urgencyOf(b)} />}
         </span>
       </div>
       {mode === 'resolve' ? (

@@ -20,7 +20,7 @@
 6. Chat is writable while claim is `active` or `helped` and both are still members and not blocked; otherwise read-only with one line saying why.
 7. Resolve: asker presses "Found it", ticks who helped (none, one, several), optional thanks. Ticked -> `helped`, other active -> `closed/resolved`.
 8. Edit while open: bio, needed-by date, worth always; ask and company only before the first claim (409 `has_claims`).
-9. Urgency is an optional needed-by date. It sorts and labels only; it never closes a bounty or adds notifications.
+9. Urgency is a level the asker sets, 1 to 5 (see the note below; it was a needed-by date). It sorts and colors only; it never closes a bounty or adds notifications.
 10. Visibility: everyone in the group sees the bounty, the count helping, and whether they claimed. Only the asker sees who claimed and their notes. A chat is seen only by its two people. After resolve, the names of those thanked are public on the bounty ("Maya helped").
 
 ## 2. Migration `supabase/migrations/20270129_orbit_bounty_claims.sql`
@@ -248,7 +248,9 @@ Email rules: only if `mailer.configured`, the app has been closed 4 hours (`last
 
 Same components in the 480px drawer and on the phone (390): rows are full width, the foot wraps actions under the note, every action is 44px on touch. One outline per card, hairlines between rows, a thread opens under its row with the `SentChats` fold and `bubbleClass`.
 
-> Changed Dec 26 2026, on the owner's word: bounties live in their group only. The Friends page has no Bounties block (`YourBounties` is gone; `useMyBounties` feeds the drawer's Yours tab). `?chat=` opens the group's drawer on that chat, and a dot on the group's card and on its Bounties tab says where the unread one is. The asker's Cancel is now Delete, and always asks again first. A bio is never shown in a list: pressing a bounty opens it on its own in the drawer, and it is read there. Five steps under the price show how urgent it is, one for every $10, all in the color of the level reached, green at 1 to red at 5.
+> Changed Dec 26 2026, on the owner's word: the asker sets the urgency directly, 1 to 5 (`BOUNTY_URGENCY`: No rush, Low, Medium, High, Urgent; Medium until set), instead of picking a day, and it no longer follows the price. `group_bounties.urgency` (`20270131_orbit_bounty_urgency.sql`); `needed_by` stays in the table, unread, and everything about `neededBy` below is history. The list is most urgent first, then newest. The form's row is the card's own five steps made large enough to press or slide across (`Urgency.tsx`).
+
+> Changed Dec 26 2026, on the owner's word: bounties live in their group only. The Friends page has no Bounties block (`YourBounties` is gone; `useMyBounties` feeds the drawer's Yours tab). `?chat=` opens the group's drawer on that chat, and a dot on the group's card and on its Bounties tab says where the unread one is. The asker's Cancel is now Delete, and always asks again first. A bio is never shown in a list: pressing a bounty opens it on its own in the drawer, and it is read there. Five steps under the price show how urgent it is, all in the color of the level reached, green at 1 to red at 5.
 
 **A. Friends page, first block of the main column: `YourBounties`** (shown when the student is in a group). `Tabs flush`: "Helping 2", "You asked 1". Friends nav item carries the unread count badge (rail and phone More sheet).
 
@@ -352,7 +354,7 @@ Browser (fake API, desktop and 390px): claim with a note reads as offered at onc
 ## 9. Decisions made for the owner
 
 - No pick step: a claim opens a chat at once. Fewer states, and "multiple people can claim" reads literally.
-- Urgency is a needed-by date, not levels: honest, no inflation, sorts by itself. It never changes notifications.
+- Urgency is a level the asker sets, on the owner’s word (first built as a needed-by date). It never changes notifications.
 - Names of helpers are private until the asker thanks them; then public as credit.
 - In-app notice is the unread line plus a Friends badge; no bell is invented (none exists). Email only when away, without the other person's words, as the reply nudge does.
 - Unread and the list ride one new pulled table, so there is no polling and it works across devices and offline.

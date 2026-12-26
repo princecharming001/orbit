@@ -3,9 +3,8 @@
  * shows at once and is put back when it is refused, and a chat whose messages are kept, sent once and marked when they
  * did not go. Everything runs against the fake orbit-api, which keeps the server's rules.
  */
-import { BOUNTY_CLAIMS_MAX, type Bounty, bountyOrder, neededWords, type User } from '@orbit/core';
+import { BOUNTY_CLAIMS_MAX, type Bounty, type User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { nearDays } from '../components/friends/BountyForm';
 import { db, wipeDatabase } from '../db/schema';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { seedBounty } from '../test/fakeBounties';
@@ -163,10 +162,10 @@ describe('a press on a bounty', () => {
       extendsLeft: x.extendsLeft,
       bio: x.bio,
       reward: x.reward,
-      neededBy: x.neededBy,
+      urgency: x.urgency,
     });
     for (const m of [
-      { move: 'edit', id: b.id, change: { bio: 'Why', reward: 33 } },
+      { move: 'edit', id: b.id, change: { bio: 'Why', reward: 33, urgency: 5 } },
       { move: 'extend', id: b.id },
       { move: 'pass', id: b.id, helperUserId: LEO.userId },
       { move: 'pass', id: b.id, helperUserId: LEO.userId, undo: true },
@@ -212,7 +211,7 @@ describe('a press on a bounty', () => {
 
   it('a new one is on top of both lists', async () => {
     await Promise.all([loadGroupBounties(user, slug), loadMyBounties(user)]);
-    expect(await postBounty(user, slug, { ask: 'Anyone at Ramp', reward: 5 })).toBeUndefined();
+    expect(await postBounty(user, slug, { ask: 'Anyone at Ramp', reward: 5, urgency: 3 })).toBeUndefined();
     const s = bountyState.get();
     expect(listed(s, s.asked)[0]!.ask).toBe('Anyone at Ramp');
     expect(s.groups[slug]).toEqual(s.asked);
@@ -349,46 +348,5 @@ describe('a chat', () => {
     expect(await bountyDraft(user, 'b')).toBe('');
     await keepBountyDraft(user, 'a', ' ');
     expect(await bountyDraft(user, 'a')).toBe('');
-  });
-});
-
-describe('the needed-by day', () => {
-  it('turns at midnight, not a day after', () => {
-    const late = new Date(2026, 9, 6, 23, 59);
-    const next = new Date(2026, 9, 7, 0, 1);
-    expect(neededWords('2026-10-06', late)).toEqual({ label: 'today', soon: true, passed: false });
-    expect(neededWords('2026-10-06', next)).toEqual({ label: 'was by Oct 6', soon: false, passed: true });
-    expect(neededWords('2026-10-09', late)?.soon).toBe(false);
-    expect(neededWords('2026-10-09', next)?.label).toBe('2 days left');
-  });
-
-  it('sorts open ones by the day, a passed day as none, done last', () => {
-    const now = new Date(2026, 9, 6, 12);
-    const row = (id: string, neededBy?: string, status = 'open', h = 1) => ({
-      id,
-      status,
-      neededBy,
-      createdAt: new Date(now.getTime() - h * 3_600_000).toISOString(),
-    });
-    const list = [
-      row('done', undefined, 'done', 0),
-      row('passed', '2026-10-01', 'open', 9),
-      row('none'),
-      row('far', '2026-10-20'),
-      row('near', '2026-10-08'),
-    ];
-    expect(list.sort((a, b) => bountyOrder(a, b, now)).map((x) => x.id)).toEqual([
-      'near',
-      'far',
-      'none',
-      'passed',
-      'done',
-    ]);
-  });
-
-  it('This week is its Friday, and its Sunday once Friday is here', () => {
-    expect(nearDays(new Date(2026, 9, 6, 12))).toEqual({ week: '2026-10-09', two: '2026-10-20' });
-    expect(nearDays(new Date(2026, 9, 9, 12)).week).toBe('2026-10-11');
-    expect(nearDays(new Date(2026, 9, 11, 12)).week).toBe('2026-10-16');
   });
 });

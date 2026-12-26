@@ -12,9 +12,9 @@
  *   POST /friends/groups/forum/delete {slug, postId}           → the author takes a post down
  *   POST /friends/groups/forum/report {slug, postId, reason?}  → a flag; three hide the post
  *   POST /friends/groups/bounties {slug}                       → the open and recent bounties
- *   POST /friends/groups/bounty {slug, ask, company?, bio?, reward, neededBy?}  → asks for an intro; reward is 1 to 50
- *                                                                play dollars, neededBy a day in the next 60
- *   POST /friends/groups/bounty/edit {slug, id, bio?, neededBy?, reward?, ask?, company?}  → the asker changes it; the
+ *   POST /friends/groups/bounty {slug, ask, company?, bio?, reward, urgency?}  → asks for an intro; reward is 1 to 50
+ *                                                                play dollars, urgency 1 to 5
+ *   POST /friends/groups/bounty/edit {slug, id, bio?, urgency?, reward?, ask?, company?}  → the asker changes it; the
  *                                                                ask and the company only until someone offers
  *   POST /friends/groups/bounty/claim {slug, id, note?}        → "I can help": opens a private chat with the asker
  *   POST /friends/groups/bounty/withdraw {slug, id}            → the helper steps back
@@ -64,6 +64,8 @@ import {
   BOUNTY_MESSAGES_PER_DAY,
   BOUNTY_MIN,
   BOUNTY_NOTE_MAX,
+  BOUNTY_URGENCY_DEFAULT,
+  BOUNTY_URGENCY_MAX,
   bountyOrder,
   CLAIMS_PER_DAY,
   ELO_HELPFUL,
@@ -74,21 +76,18 @@ import {
   FORUM_TRACK_IDS,
   FORUM_TRACKS,
   type ForumSort,
-  neededByRange,
   POST_MAX,
   POSTS_PER_DAY,
   REOPEN_DONE_DAYS,
   REOPEN_EXPIRED_DAYS,
   REPORTS_TO_HIDE,
   sortThreads,
-  validNeededBy,
 } from '@orbit/core/text/groupCommunity';
 import { normalizeCompany } from '@orbit/core/text/normalize';
 import { type SchoolGroupDef, type SchoolGroupSlug, schoolGroup } from '@orbit/core/text/schoolGroups';
 import { started } from '../../_shared/behind.ts';
 import type { Db } from '../../_shared/db.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
-import { validZone } from '../../_shared/zones.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, optWords, text, UUID, uuid } from './body.ts';
 import {
@@ -646,8 +645,7 @@ export type BountyRow = {
   bio: string | null;
   reward: number;
   status: BountyStatus;
-  /** YYYY-MM-DD, read as text: a date has no zone to be wrong about */
-  needed_by: string | null;
+  urgency: number;
   extended: number;
   hidden_at: Date | string | null;
   done_at: Date | string | null;
@@ -655,19 +653,12 @@ export type BountyRow = {
   expires_at: Date | string;
 };
 
-export const BOUNTY_COLUMNS = `b.id, b.group_slug, b.user_id, b.ask, b.company, b.bio, b.reward, b.status,
-  to_char(b.needed_by, 'YYYY-MM-DD') as needed_by, b.extended, b.hidden_at, b.done_at, b.created_at, b.expires_at`;
+export const BOUNTY_COLUMNS = `b.id, b.group_slug, b.user_id, b.ask, b.company, b.bio, b.reward, b.urgency,
+  b.status, b.extended, b.hidden_at, b.done_at, b.created_at, b.expires_at`;
 
 /** Not a bounty of someone the viewer ($1) has a block with, either way. */
 const NOT_BLOCKED = `not exists (select 1 from orbit.friendships x where x.status = 'blocked'
   and ((x.a = b.user_id and x.b = $1::uuid) or (x.b = b.user_id and x.a = $1::uuid)))`;
-
-/** The student's own zone: their evening is already tomorrow in UTC, and "today" has to be their day. */
-export async function zoneOf(db: Db, me: string): Promise<string | undefined> {
-  const [u] = await db.sql<{ timezone: string | null }>`
-    select timezone from orbit.users where id = ${me}::uuid`;
-  return validZone(u?.timezone);
-}
 
 /** Whether a bounty still stored as open has run out. */
 const ranOut = (r: Pick<BountyRow, 'status' | 'expires_at'>, now: Date) =>
@@ -754,6 +745,7 @@ export async function bountyViews(db: Db, me: string, rows: BountyRow[], now: Da
       ...(r.company ? { company: r.company } : {}),
       ...(r.bio ? { bio: r.bio } : {}),
       reward: r.reward,
+      urgency: r.urgency,
       status: open ? (picked ? 'claimed' : 'open') : r.status,
       author: member(r.user_id),
       mine,
@@ -764,7 +756,6 @@ export async function bountyViews(db: Db, me: string, rows: BountyRow[], now: Da
       offerCount: standing.length,
       offered: standing.some((c) => c.user_id === me),
       ...(helper ? { helper: member(helper.user_id) } : {}),
-      ...(r.needed_by ? { neededBy: r.needed_by } : {}),
       claimCount: active.length,
       ...(my ? { myClaim: { id: my.id, status: my.status } } : {}),
       ...(mine
@@ -924,20 +915,16 @@ function rewardOf(b: Record<string, unknown>): number {
   return reward;
 }
 
-/** The day it is needed by, or null for none. `kept` is the day it already has, which may have passed since. */
-async function neededByOf(
-  ctx: Ctx,
-  me: string,
-  b: Record<string, unknown>,
-  kept: string | null = null,
-): Promise<string | null> {
-  if (b.neededBy === undefined || b.neededBy === null) return null;
-  if (b.neededBy === kept) return kept;
-  const now = ctx.now();
-  const tz = await zoneOf(ctx.db, me);
-  if (validNeededBy(b.neededBy, now, tz)) return b.neededBy;
-  const { min, max } = neededByRange(now, tz);
-  throw badRequest(`Pick a day from ${min} to ${max}.`);
+function urgencyOf(b: Record<string, unknown>): number {
+  const urgency = b.urgency;
+  if (
+    typeof urgency !== 'number' ||
+    !Number.isInteger(urgency) ||
+    urgency < 1 ||
+    urgency > BOUNTY_URGENCY_MAX
+  )
+    throw badRequest(`urgency is a whole number from 1 to ${BOUNTY_URGENCY_MAX}`);
+  return urgency;
 }
 
 const notOpen = (status = 409) => new HttpError(status, 'not_open', 'This bounty is no longer open.');
@@ -1011,22 +998,19 @@ async function bounties(ctx: Ctx): Promise<Response> {
   const { def, me } = await memberOnly(ctx);
   const now = ctx.now();
   const since = new Date(now.getTime() - 30 * DAY_MS);
-  const [rows, tz] = await Promise.all([
-    // one that ran out is not listed, closed yet or not
-    ctx.db.query<BountyRow>(
-      `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
+  // one that ran out is not listed, closed yet or not
+  const rows = await ctx.db.query<BountyRow>(
+    `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
         where b.group_slug = $2
           and ((b.status in ('open', 'claimed') and b.expires_at >= $4) or (b.status = 'done' and b.done_at > $3))
           and (b.hidden_at is null or b.user_id = $1::uuid) and ${NOT_BLOCKED}
         order by (b.status in ('open', 'claimed')) desc, b.created_at desc limit 100`,
-      [me, def.slug, since, now],
-    ),
-    zoneOf(ctx.db, me),
-  ]);
+    [me, def.slug, since, now],
+  );
   const [views, standing] = await Promise.all([bountyViews(ctx.db, me, rows, now), standingOf(ctx.db, me)]);
   const out: BountiesResponse = {
     slug: def.slug,
-    bounties: views.sort((a, b) => bountyOrder(a, b, now, tz)),
+    bounties: views.sort(bountyOrder),
     standing,
   };
   return json(200, out);
@@ -1040,10 +1024,9 @@ export async function myBounties(ctx: Ctx): Promise<Response> {
     await ctx.db.sql<{ group_slug: string }>`
       select group_slug from orbit.group_members where user_id = ${me}::uuid and status = 'member'`
   ).map((g) => g.group_slug);
-  const [rows, tz] = await Promise.all([
-    // one they stepped back from is not one they are helping with; one the asker passed on stays, with its last word
-    ctx.db.query<BountyRow>(
-      `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
+  // one they stepped back from is not one they are helping with; one the asker passed on stays, with its last word
+  const rows = await ctx.db.query<BountyRow>(
+    `select ${BOUNTY_COLUMNS} from orbit.group_bounties b
         where b.group_slug = any($2::text[])
           and ((b.status in ('open', 'claimed') and b.expires_at > $3)
                or coalesce(b.closed_at, b.done_at, b.updated_at) > $3)
@@ -1051,12 +1034,10 @@ export async function myBounties(ctx: Ctx): Promise<Response> {
                 select 1 from orbit.group_bounty_claims c
                  where c.bounty_id = b.id and c.user_id = $1::uuid and c.status <> 'withdrawn')))
         order by (b.status in ('open', 'claimed')) desc, b.created_at desc limit 200`,
-      [me, slugs, new Date(now.getTime() - 30 * DAY_MS)],
-    ),
-    zoneOf(ctx.db, me),
-  ]);
+    [me, slugs, new Date(now.getTime() - 30 * DAY_MS)],
+  );
   const [views, standing] = await Promise.all([bountyViews(ctx.db, me, rows, now), standingOf(ctx.db, me)]);
-  views.sort((a, b) => bountyOrder(a, b, now, tz));
+  views.sort(bountyOrder);
   const out: BountiesMineResponse = {
     asked: views.filter((v) => v.mine),
     helping: views.filter((v) => !v.mine),
@@ -1071,13 +1052,13 @@ async function newBounty(ctx: Ctx): Promise<Response> {
   const company = companyOf(b);
   const bio = bioOf(b);
   const reward = rewardOf(b);
-  const neededBy = await neededByOf(ctx, me, b);
+  const urgency = b.urgency === undefined ? BOUNTY_URGENCY_DEFAULT : urgencyOf(b);
   const now = ctx.now();
   const id = await ctx.db.begin(async (tx) => {
     await underOpenLimit(tx, me, now);
     const [r] = await tx.sql<{ id: string }>`
-      insert into orbit.group_bounties (group_slug, user_id, ask, company, bio, reward, needed_by, expires_at, created_at)
-      values (${def.slug}, ${me}::uuid, ${ask}, ${company}, ${bio}, ${reward}, ${neededBy}::text::date,
+      insert into orbit.group_bounties (group_slug, user_id, ask, company, bio, reward, urgency, expires_at, created_at)
+      values (${def.slug}, ${me}::uuid, ${ask}, ${company}, ${bio}, ${reward}, ${urgency},
               ${new Date(now.getTime() + BOUNTY_DAYS * DAY_MS)}::timestamptz, ${now}::timestamptz)
       returning id`;
     return r!.id;
@@ -1093,13 +1074,12 @@ const setBio = move(async (tx, { r, b, me }) => {
 });
 
 /** Only what was sent changes; the ask and the company are locked once anyone offered on that wording. */
-const editBounty = move(async (tx, { r, b, me }, ctx) => {
+const editBounty = move(async (tx, { r, b, me }) => {
   askerOnly(r, me, 'change it');
   const next = {
     bio: b.bio === undefined ? r.bio : bioOf(b),
     reward: b.reward === undefined ? r.reward : rewardOf(b),
-    neededBy:
-      b.neededBy === undefined ? r.needed_by : await neededByOf({ ...ctx, db: tx }, me, b, r.needed_by),
+    urgency: b.urgency === undefined ? r.urgency : urgencyOf(b),
     ask: b.ask === undefined ? r.ask : text(b, 'ask', ASK_MAX),
     company: b.company === undefined ? r.company : companyOf(b),
   };
@@ -1110,7 +1090,7 @@ const editBounty = move(async (tx, { r, b, me }, ctx) => {
     if (any) throw new HttpError(409, 'has_claims', 'People already offered on this wording.');
   }
   await tx.sql`
-    update orbit.group_bounties set bio = ${next.bio}, reward = ${next.reward}, needed_by = ${next.neededBy}::text::date,
+    update orbit.group_bounties set bio = ${next.bio}, reward = ${next.reward}, urgency = ${next.urgency},
            ask = ${next.ask}, company = ${next.company}
      where id = ${r.id}::uuid`;
 });

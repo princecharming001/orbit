@@ -3,7 +3,7 @@
  * answered, and that a refusal comes back in place with what was typed. An answer from an older server still reads.
  */
 import type { Bounty, User } from '@orbit/core';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -17,8 +17,9 @@ import { seedBounty } from '../../test/fakeBounties';
 import { ME, member } from '../../test/fakeCommunity';
 import { type FakeOrbitApi, withSchoolGroup } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { BountyCard, namesOf, urgencyOf } from './BountyCard';
+import { BountyCard, namesOf } from './BountyCard';
 import { readOnlyLine } from './BountyThread';
+import { UrgencyPicker } from './Urgency';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -170,26 +171,59 @@ it('shows the bio only on its own, never in a list', async () => {
 });
 
 describe('urgency', () => {
-  it('fills one step for every $10, at least one, and is gone once the bounty is over', async () => {
-    expect([1, 5, 10, 11, 20, 35, 40, 41, 50].map(urgencyOf)).toEqual([1, 1, 1, 2, 2, 4, 4, 5, 5]);
-    const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: LEO, reward: 50 }, []);
+  it('is the level the asker set, whatever the price, and is gone once the bounty is over', async () => {
+    const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: LEO, reward: 5, urgency: 5 }, []);
     await show(b.id);
     expect(q('bounty-urgency')!.dataset.level).toBe('5');
-    expect(q('bounty-urgency')!.getAttribute('aria-label')).toBe('Urgency 5 of 5');
+    expect(q('bounty-urgency')!.getAttribute('aria-label')).toBe('Urgency: Urgent');
     // the steps reached are all in the color of the level: red at the top
     const colors = () => [...q('bounty-urgency')!.children].map((e) => (e as HTMLElement).style.background);
     expect(colors()).toEqual(Array(5).fill('var(--color-bad)'));
-    const low = seedBounty(world(), { slug, ask: 'A PM at Notion', author: LEO, reward: 20 }, []);
+    const low = seedBounty(world(), { slug, ask: 'A PM at Notion', author: LEO, reward: 50, urgency: 2 }, []);
     await show(low.id);
     expect(new Set(colors().slice(0, 2)).size).toBe(1);
     expect(colors().slice(2)).toEqual(['', '', '']);
     const done = seedBounty(
       world(),
-      { slug, ask: 'A PM at Ramp', author: ME, reward: 50, status: 'done' },
+      { slug, ask: 'A PM at Ramp', author: ME, urgency: 5, status: 'done' },
       [],
     );
     await show(done.id);
     expect(q('bounty-urgency')).toBeNull();
+  });
+
+  it('is set by a press, a slide or the arrow keys, and stops at both ends', async () => {
+    const set: number[] = [];
+    function Picker() {
+      const [level, setLevel] = useState(3);
+      return (
+        <UrgencyPicker
+          value={level}
+          onChange={(n) => {
+            set.push(n);
+            setLevel(n);
+          }}
+        />
+      );
+    }
+    await mount(<Picker />);
+    const bar = q('bounty-urgency-pick')!;
+    bar.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+    const point = (type: string, clientX: number, buttons = 1) =>
+      act(async () => void bar.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, buttons })));
+    const key = (k: string) =>
+      act(async () => void bar.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: k })));
+    expect(q('bounty-urgency-word')!.textContent).toBe('Medium');
+    await point('pointerdown', 95);
+    expect(bar.getAttribute('aria-valuetext')).toBe('Urgent');
+    await point('pointermove', 30);
+    await point('pointermove', -20);
+    // passing over without pressing changes nothing
+    await point('pointermove', 90, 0);
+    expect(set).toEqual([5, 2, 1]);
+    for (const k of ['ArrowLeft', 'ArrowRight', 'End', 'ArrowUp', 'Home']) await key(k);
+    expect(set).toEqual([5, 2, 1, 2, 5, 1]);
+    expect(q('bounty-urgency-word')!.textContent).toBe('No rush');
   });
 });
 

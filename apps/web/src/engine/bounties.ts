@@ -163,13 +163,12 @@ export function expected(b: Bounty, m: BountyMove, now = new Date()): Bounty {
         claims: claims((c) => (c.status === 'active' ? 'closed' : c.status)),
       };
     case 'edit': {
-      const { neededBy, ...rest } = m.change;
+      const rest = m.change;
       return {
         ...b,
         ...rest,
         ...(rest.company === undefined ? {} : { company: rest.company || undefined }),
         ...(rest.bio === undefined ? {} : { bio: rest.bio || undefined }),
-        ...(neededBy === undefined ? {} : { neededBy: neededBy ?? undefined }),
       };
     }
     default:

@@ -1,19 +1,21 @@
 /**
- * The setup steps, by the number stored in `user.onboardingStep`. Setup is three steps (about you, what you want, add
- * people) between a welcome and a last screen. The numbers were chosen over the older, longer setups, so a student part
+ * The setup steps, by the number stored in `user.onboardingStep`. Setup asks one thing a screen (about you,
+ * the work you want, companies, add people) between a welcome and a last screen. The numbers were chosen over the older, longer setups, so a student part
  * way through one of them lands on the step that comes next for them: 2 was About you, 3 Goals, 3.2 to 3.9 the written
  * questions (now part of Goals and of Settings), 4 LinkedIn (once Resume), 4.2 to 4.4 three optional sources Orbit no
  * longer offers, 5 Gmail (also Settings), and 6 Ready. A stored number whose step is gone moves forward to the first step
  * still shown, never back.
  *
- * The address of a step is its number minus one (Welcome is /onboarding/0, LinkedIn /onboarding/3), except Phone
- * (/onboarding/phone). The addresses the older setup had for its written questions (/onboarding/aim) still open, and move
+ * The address of a step is its number minus one (Welcome is /onboarding/0, LinkedIn /onboarding/3), except the ones
+ * with a word (/onboarding/companies, /pay, /phone). The addresses the older setup had for its written questions (/onboarding/aim) still open, and move
  * forward to the next step shown.
  */
 export const STEP = {
   welcome: 1,
   you: 2,
   goals: 3,
+  /** companies to work at: a screen of its own since the setup with the star */
+  companies: 3.3,
   /** add people: the LinkedIn connections file (or the live connection, with an Orbit server) */
   linkedin: 4,
   /** the $30 membership (or a code): only with an Orbit account, whose server knows who paid */
@@ -28,6 +30,7 @@ export const STEP_TITLES: Record<number, string> = {
   [STEP.welcome]: 'Welcome',
   [STEP.you]: 'About you',
   [STEP.goals]: 'What you want',
+  [STEP.companies]: 'Companies',
   [STEP.pay]: 'Membership',
   [STEP.linkedin]: 'Add people',
   [STEP.phone]: 'Phone',
@@ -62,6 +65,7 @@ export function visibleSteps(account = false): number[] {
     STEP.welcome,
     STEP.you,
     STEP.goals,
+    STEP.companies,
     ...(account ? [STEP.pay] : []),
     STEP.linkedin,
     ...(account ? [STEP.phone] : []),
@@ -84,18 +88,19 @@ export function resolveStep(stored: number, account = false): number {
   return steps.find((s) => s >= n) ?? steps[steps.length - 1]!;
 }
 
+/** The steps with a word for an address (their numbers are fractions). */
+const WORDS: Record<string, number> = { phone: STEP.phone, pay: STEP.pay, companies: STEP.companies };
+
 /** The address part of a step: "0" for Welcome, "3" for adding people, "phone" for the Phone step. */
 export function stepAddress(step: number): string {
-  return step === STEP.phone ? 'phone' : step === STEP.pay ? 'pay' : String(step - 1);
+  return Object.keys(WORDS).find((w) => WORDS[w] === step) ?? String(step - 1);
 }
 
 /** The step an address part opens ("2", "4.5", or an older step's word); NaN for anything else. */
 export function stepFromAddress(part: string | undefined): number {
   if (part === undefined) return STEP.welcome;
   const word = part.toLowerCase();
-  if (word === 'phone') return STEP.phone;
-  if (word === 'pay') return STEP.pay;
-  const old = OLD_ADDRESS[word];
+  const old = WORDS[word] ?? OLD_ADDRESS[word];
   if (old !== undefined) return old;
   return /^\d+(\.\d+)?$/.test(part) ? Number(part) + 1 : Number.NaN;
 }
@@ -114,4 +119,13 @@ export function stepStatuses(steps: number[], current: number, did: Record<numbe
   return steps.map((s) =>
     s === current ? 'current' : s > current ? 'todo' : OPTIONAL_STEPS.has(s) && !did[s] ? 'skipped' : 'done',
   );
+}
+
+/**
+ * What the star beside the form looks like on a step: one more colour each step, and on the last one it opens into
+ * rings. A colour belongs to its step, so a setup without some steps still ends with the whole star.
+ */
+export function starFor(step: number): { colors: number; finale: boolean } {
+  const order = [STEP.you, STEP.goals, STEP.companies, STEP.pay, STEP.linkedin, STEP.phone];
+  return { colors: order.filter((s) => s <= step).length, finale: step === STEP.ready };
 }
