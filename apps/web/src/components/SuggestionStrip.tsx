@@ -99,13 +99,16 @@ export function SuggestionStrip({
   const touched = () => {
     moved.current = true;
   };
+  // Only when tiles land: a scroll made for the student in between (Orbi showing a tile further on) is kept.
+  const landed = items.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the number of tiles changes
   useLayoutEffect(() => {
     const el = track.current;
     // its first tile snaps to the track's 2px inner edge, which is the start
     if (!el || moved.current || el.scrollLeft <= 2) return;
     el.scrollLeft = 0;
     measure();
-  });
+  }, [landed, !more || !!more.note]);
   const page = (dir: 1 | -1) => {
     const el = track.current;
     touched();
