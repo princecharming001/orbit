@@ -170,7 +170,7 @@ describe('after a yes', () => {
   const at = (ms: number) => new Date(1_000_000 + ms).toISOString();
   it.each([
     [{ status: 'sent', channel: 'linkedin' }, 'sent', 'Sent to Priya.'],
-    [{ status: 'queued', channel: 'gmail', sendAt: at(10_000) }, 'waiting', 'Sending to Priya.'],
+    [{ status: 'queued', channel: 'gmail', sendAt: at(10_000) }, 'waiting', 'Sent to Priya.'],
     [{ status: 'approved', channel: 'gmail', sendAt: at(9e7) }, 'waiting', /^It goes to Priya on /],
     [{ status: 'handed_off', channel: 'gmail', handoffVia: 'mailto' }, 'by_hand', /Send it there/],
     [{ status: 'failed', channel: 'gmail' }, 'other', /not sent/],

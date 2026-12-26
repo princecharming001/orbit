@@ -214,8 +214,9 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
 }
 
 /**
- * What became of a message after the student's yes, told from the message itself: it left, it leaves in a moment (and
- * can be stopped), or it opened somewhere else and they still have to send it there. Never "sent" when it was not.
+ * What became of a message after the student's yes, told from the message itself: it left (for its first moments it can
+ * still be stopped, with Undo beside the words, as everywhere in Orbit), it goes at a later time, or it opened somewhere
+ * else and they still have to send it there.
  */
 export function sentWords(
   m: Pick<OutboundMessage, 'status' | 'channel' | 'handoffVia' | 'sendAt'>,
@@ -225,7 +226,7 @@ export function sentWords(
   if (m.status === 'sent' || m.status === 'sending') return { text: `Sent to ${name}.`, state: 'sent' };
   if (m.status === 'queued' || m.status === 'approved') {
     const at = m.sendAt ? Date.parse(m.sendAt) : now;
-    if (at - now <= 60_000) return { text: `Sending to ${name}.`, state: 'waiting' };
+    if (at - now <= 60_000) return { text: `Sent to ${name}.`, state: 'waiting' };
     const when = new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     return { text: `It goes to ${name} on ${when}.`, state: 'waiting' };
   }
