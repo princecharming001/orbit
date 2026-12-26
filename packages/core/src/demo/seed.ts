@@ -1,5 +1,6 @@
 import { article } from '../drafts/phrasing';
 import { isFixedHolidayKey } from '../suggestions/calendar';
+import { THANK_YOU_WINDOW_DAYS } from '../suggestions/rules';
 import { linkedInSlug, normalizeCompany, normalizeEmail } from '../text/normalize';
 import type {
   Affiliation,
@@ -76,6 +77,28 @@ function businessDayNear(now: Date, days: number, hour: number, minute = 0): Dat
   while (isWeekend(d) || isHoliday(d)) d.setDate(d.getDate() - 1);
   d.setHours(hour, minute, 0, 0);
   return d;
+}
+
+/**
+ * When the demo's chat "that just happened" started: today at 10:00 once it is over, otherwise the previous business
+ * day at 16:00. Two fixed days off before a weekend (Christmas Eve and Day, or New Year's Eve and Day, on a Thursday
+ * and Friday) put that business day past the thank-you window by Saturday afternoon and until Monday at 11:00; then
+ * the chat was this morning, or on the latest day before today that is not a fixed holiday, a weekend day when it has
+ * to be. Either way it ended under THANK_YOU_WINDOW_DAYS ago, so its thank-you is due.
+ */
+export function recentChatStart(now: Date): Date {
+  const usual = !isWeekend(now) && now.getHours() >= 11 ? businessDay(now, 0, 10) : businessDay(now, -1, 16);
+  // two hours inside the window: the half hour the chat lasts, and room for a demo that stays open a while
+  if (now.getTime() - usual.getTime() < THANK_YOU_WINDOW_DAYS * 86_400_000 - 2 * 3_600_000) return usual;
+  const at = (back: number, hour: number): Date => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - back);
+    d.setHours(hour, 0, 0, 0);
+    return d;
+  };
+  if (now.getHours() >= 11 && !isHoliday(now)) return at(0, 10);
+  for (let back = 1; back < THANK_YOU_WINDOW_DAYS; back++) if (!isHoliday(at(back, 16))) return at(back, 16);
+  return at(1, 16);
 }
 
 /** `d`, moved later when needed so a message sent then can name `slot` by its weekday alone (under a week ahead). */
@@ -1533,15 +1556,8 @@ export function buildDemoDataset(
   }
   // 5. A chat that just happened, with a Granola note -> a thank-you that uses the note (15 §2.8).
   {
-    // today at 10:00 once it is over, otherwise the previous business day at 16:00. Days off beside a weekend put that
-    // past the three days a thank-you has (Christmas on a Friday), so then it is the last weekday, day off or not
-    let C = !isWeekend(now) && now.getHours() >= 11 ? businessDay(now, 0, 10) : businessDay(now, -1, 16);
-    if (now.getTime() - C.getTime() >= 3 * 86_400_000) {
-      C = new Date(now);
-      do C.setDate(C.getDate() - 1);
-      while (isWeekend(C));
-      C.setHours(16, 0, 0, 0);
-    }
+    // today at 10:00 once it is over, otherwise the previous business day at 16:00; always under three days ago
+    const C = recentChatStart(now);
     const sent = businessDay(C, -6, 9, 35);
     const reply = sameWeekAs(businessDay(C, -4, 12, 10), C);
     const th = addThread([lena], `${schoolShort} ${standingAt(sent)}, your bill matching post`, [

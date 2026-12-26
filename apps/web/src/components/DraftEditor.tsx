@@ -11,6 +11,7 @@ import {
   LINKEDIN_NOTE_MAX,
   LINKEDIN_NOTE_TARGET,
   MESSAGE_KIND_LABELS,
+  offPipeline,
   placeholderIn,
   plainWhyThem,
   promisesNote,
@@ -625,8 +626,12 @@ export function DraftEditor({
     }
   };
   // the line that says where a kept message stands, or why the request with no note is offered
+  // taken off the pipeline: nothing goes to them on its own, so the kept message says it waits for a tap
+  const off = offPipeline(chats ?? []);
   const requestLine: ReactNode | undefined =
-    afterAccept === 'waiting' && afterAcceptApproved({ ...draft, bodyFinal: body }) ? (
+    afterAccept === 'waiting' && off ? (
+      <>{firstLink} is off your pipeline, so this waits for your tap once they accept.</>
+    ) : afterAccept === 'waiting' && afterAcceptApproved({ ...draft, bodyFinal: body }) ? (
       <>Request sent. This sends on its own about 5 minutes after {firstLink} accepts.</>
     ) : afterAccept === 'waiting' && afterAcceptEdited({ ...draft, bodyFinal: body }) ? (
       <>
@@ -652,8 +657,9 @@ export function DraftEditor({
       </>
     ) : undefined;
   // the card's way to say the same for a kept follow-up: one choice, on its own or your tap, instead of a sentence
-  const keptApproved = afterAccept === 'waiting' && afterAcceptApproved({ ...draft, bodyFinal: body });
-  const keptEdited = afterAccept === 'waiting' && afterAcceptEdited({ ...draft, bodyFinal: body });
+  const keptApproved =
+    afterAccept === 'waiting' && !off && afterAcceptApproved({ ...draft, bodyFinal: body });
+  const keptEdited = afterAccept === 'waiting' && !off && afterAcceptEdited({ ...draft, bodyFinal: body });
   const waitChoice =
     card && (keptApproved || keptEdited) ? (
       <div

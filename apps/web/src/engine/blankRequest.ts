@@ -25,6 +25,7 @@ import {
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   joinNoteAndFollowUp,
+  offPipeline,
   sha256Hex,
 } from '@orbit/core';
 import { audit, notify } from '../db/repo';
@@ -352,9 +353,13 @@ export async function noticeAcceptedRequests(
   return n;
 }
 
-/** Why an approved follow-up does not go on its own after all: hidden, do-not-contact, or they wrote first since. */
+/**
+ * Why an approved follow-up does not go on its own after all: hidden, do-not-contact, taken off the pipeline, or they
+ * wrote first since.
+ */
 async function stopsAfterAccept(person: Person, approvedAt: string): Promise<boolean> {
   if (person.hiddenAt || person.doNotContact) return true;
   const chats = await db.chats.where('personId').equals(person.id).toArray();
+  if (offPipeline(chats)) return true;
   return chats.some((c) => !!c.lastInboundAt && c.lastInboundAt > approvedAt);
 }

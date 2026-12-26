@@ -1,17 +1,17 @@
 import type { Person, ReachPath } from '@orbit/core';
-import { RELATIONSHIP_LABELS, STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
+import { STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Link } from 'react-router-dom';
 import { lastTouch } from '../../engine/search';
 import { Avatar, Chip, cx } from '../../ui';
 import { LogoText } from '../CompanyLogo';
-import { StrengthDots } from '../people/shared';
+import { strengthSteps } from '../people/shared';
 
-/** A tie's last word is old after this many days: the card says so beside the tie's own word. */
+/** A tie's last word is old after this many days. */
 export const QUIET_AFTER_DAYS = 90;
 
 /**
- * A recency word for the tie, said beside "Close" or "Warm" when the last real exchange is old: "quiet 7 months", so a
- * tie that was close is not read as one the student is keeping up. Nothing when they were in touch lately, or never
+ * A recency word for a tie whose last real exchange is old: "quiet 7 months", so one that was close is not read as one
+ * the student is keeping up. Nothing when they were in touch lately, or never
  * recorded.
  */
 export function quietWord(iso: string | undefined, now = Date.now()): string | undefined {
@@ -36,6 +36,25 @@ export function routeRole(
   if (k < 0) return undefined;
   const nextHop = route.hops[k + 1];
   return { into: route.hops[k]!.text || undefined, next: nextHop ? nameOf(nextHop.toId) : undefined };
+}
+
+/** How close the student is to them, as one bar in four steps. The word is there for a screen reader and on hover. */
+function ClosenessBar({ v, word }: { v: number; word: string }) {
+  const n = strengthSteps(v);
+  return (
+    <span
+      className="inline-flex w-28 gap-1"
+      role="img"
+      aria-label={`How well you know them: ${word}`}
+      title={word}
+      data-testid="map-card-closeness"
+      data-steps={n}
+    >
+      {[0, 1, 2, 3].map((i) => (
+        <span key={i} className={cx('h-1.5 flex-1 rounded-full', i < n ? 'bg-accent' : 'bg-line')} />
+      ))}
+    </span>
+  );
 }
 
 /**
@@ -67,12 +86,6 @@ export function MapPersonCard({
     !(person.currentTitle && person.headline.toLowerCase().startsWith(person.currentTitle.toLowerCase()))
       ? person.headline
       : undefined;
-  const how = [
-    person.isAlumni ? `${person.school ?? 'Your school'} alum` : undefined,
-    person.relationshipType !== 'unknown' && person.relationshipType !== 'alumni'
-      ? RELATIONSHIP_LABELS[person.relationshipType]
-      : undefined,
-  ].filter(Boolean);
   const role = routeRole(person.id, route, nameOf);
   return (
     <div data-testid="map-person-card">
@@ -110,17 +123,12 @@ export function MapPersonCard({
         </p>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-ink-3">
-        <span className="inline-flex items-center gap-1.5" data-testid="map-card-closeness">
-          <StrengthDots v={person.strength} />
-          <span className="text-ink-2">{TIE_BAND_LABELS[band]}</span>
-          {quiet && <span data-testid="map-card-quiet">· {quiet}</span>}
-        </span>
-        {/* "Staying in touch" of someone not heard from for months is not true: the quiet word says it instead */}
+        <ClosenessBar v={person.strength} word={TIE_BAND_LABELS[band]} />
+        {/* "Staying in touch" of someone not heard from for months is not true, so it is left out */}
         {stage && !(quiet && stage === 'nurturing') ? (
           <Chip>{STAGE_LABELS[stage as keyof typeof STAGE_LABELS] ?? stage}</Chip>
         ) : null}
       </div>
-      {how.length > 0 && <div className="mt-1 text-[12px] text-ink-3 line-clamp-2">{how.join(' · ')}</div>}
       {role && (
         <div className="mt-2 pt-2 border-t border-line text-[12px] text-ink-2" data-testid="map-card-route">
           {role.into && <div className="line-clamp-2">{role.into}</div>}

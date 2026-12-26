@@ -20,7 +20,7 @@
  */
 import { article, roleNoun, schoolShort, shortOrg } from '../drafts/phrasing';
 import { messageHash } from '../safety/rules';
-import type { OutboundMessage, Person } from '../types';
+import type { CoffeeChat, OutboundMessage, Person } from '../types';
 
 export const DRAFT_AFTER_ACCEPT = 'linkedin_after_accept';
 export const DRAFT_ACCEPTED = 'linkedin_accepted';
@@ -51,6 +51,17 @@ export function afterAcceptState(
   if (draft.error === DRAFT_ACCEPTED) return 'accepted';
   if (draft.error !== DRAFT_AFTER_ACCEPT) return undefined;
   return person?.linkedinConnectedOn ? 'accepted' : 'waiting';
+}
+
+/**
+ * Taken off the pipeline and not put back: they had a card, and every card of theirs is archived (only the student
+ * archives one: Remove from pipeline, or "not networking"). Nothing of Orbit's goes to them on its own and nothing
+ * lists them as under way: a message kept for after their connection request keeps its words but waits for the
+ * student's own tap, and Coming up no longer names them. The server holds the same rule where it sends
+ * (sending/requests.ts). Putting the card back (Undo, or adding them again) lifts it.
+ */
+export function offPipeline(chats: readonly Pick<CoffeeChat, 'stage'>[]): boolean {
+  return chats.length > 0 && chats.every((c) => c.stage === 'archived');
 }
 
 /** The reason line on a message that became ready: "Jane accepted your request". */

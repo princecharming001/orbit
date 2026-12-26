@@ -9,6 +9,7 @@ import {
   demoRolesFor,
   inWinterBreak,
   isWeekend,
+  recentChatStart,
 } from '../demo/seed';
 import { titleFunction } from '../drafts/phrasing';
 import { extractProposedTimes, heuristicSignal, heuristicTriage } from '../email/triage';
@@ -179,17 +180,21 @@ function check(now: Date, ds: DemoDataset) {
   }
   for (const m of ds.messages.filter((x) => x.isAutomated))
     expect(isAutomatedSender(m.fromEmail, m.headers)).toBe(true);
-  // calendar: weekdays, inside working hours, and only one meeting ahead
+  // calendar: weekdays, inside working hours, and only one meeting ahead. The one exception is the chat that just
+  // happened, on a weekend that follows two fixed days off: the last business day is past the thank-you window then,
+  // so that chat was on the weekend (recentChatStart, checked on its own below)
+  const weekendChat = isWeekend(recentChatStart(now)) ? 'ev_recent' : undefined;
   for (const e of ds.events) {
     const s = new Date(e.startAt);
-    expect(isWeekend(s)).toBe(false);
+    if (e.id !== weekendChat) expect(isWeekend(s), `${e.title} on a weekend`).toBe(false);
     // earlier conversations stay out of the winter break (this week's follow whenever the demo is loaded)
     if (now.getTime() - s.getTime() > 10 * 86_400_000)
       expect(inWinterBreak(s), `coffee chat over the winter break: ${s.toDateString()}`).toBe(false);
     expect(s.getHours()).toBeGreaterThanOrEqual(9);
     expect(s.getHours()).toBeLessThan(18);
   }
-  for (const c of ds.calendarChanges) expect(isWeekend(new Date(c.startAt))).toBe(false);
+  for (const c of ds.calendarChanges)
+    if (c.externalEventId !== `gcal-${weekendChat}`) expect(isWeekend(new Date(c.startAt))).toBe(false);
   expect(ds.events.filter((e) => new Date(e.startAt) > now)).toHaveLength(1);
   // the warm-up is the two-day one, on its second day: the profile was looked at yesterday, and it ends with the
   // connection request (calendar days: a step can fall on a weekend)
@@ -219,6 +224,63 @@ function check(now: Date, ds: DemoDataset) {
   const proposal = ds.messages.filter((m) => m.threadId === scheduling.threadId).pop()!;
   expect(new Date(proposal.extraction!.proposedTimes[0]!.startIso) > now).toBe(true);
 }
+
+describe('the chat that just happened', () => {
+  const HOUR = 3_600_000;
+  const md = (d: Date) =>
+    `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const ago = (now: string) => (new Date(now).getTime() - recentChatStart(new Date(now)).getTime()) / HOUR;
+
+  it('is this morning on a working day after 11, otherwise the last business day at 16:00', () => {
+    expect(recentChatStart(new Date('2026-10-07T15:00:00'))).toEqual(new Date('2026-10-07T10:00:00'));
+    expect(recentChatStart(new Date('2026-10-07T09:00:00'))).toEqual(new Date('2026-10-06T16:00:00'));
+    // a weekend: Friday
+    expect(recentChatStart(new Date('2026-10-11T23:00:00'))).toEqual(new Date('2026-10-09T16:00:00'));
+    // Christmas Eve and Day are off: on Saturday morning Wednesday is still under three days back
+    expect(recentChatStart(new Date('2026-12-26T09:00:00'))).toEqual(new Date('2026-12-23T16:00:00'));
+  });
+
+  it('is never three days back, every hour across the two weeks around Christmas and New Year', () => {
+    for (
+      let t = new Date('2026-12-21T00:00:00').getTime();
+      t < new Date('2027-01-06T00:00:00').getTime();
+      t += HOUR
+    ) {
+      const now = new Date(t);
+      const h = (t - recentChatStart(now).getTime()) / HOUR;
+      // it has ended (half an hour long), and its thank-you is due for at least two hours more
+      expect(h, now.toString()).toBeGreaterThanOrEqual(1);
+      expect(h, now.toString()).toBeLessThan(70);
+    }
+    // the long weekend: this morning, or the latest day that is not a fixed holiday
+    expect(recentChatStart(new Date('2026-12-26T20:12:00'))).toEqual(new Date('2026-12-26T10:00:00'));
+    expect(recentChatStart(new Date('2026-12-27T09:00:00'))).toEqual(new Date('2026-12-26T16:00:00'));
+    expect(recentChatStart(new Date('2026-12-28T07:00:00'))).toEqual(new Date('2026-12-27T16:00:00'));
+    expect(ago('2027-01-02T17:00:00')).toBe(7);
+  });
+
+  it('is on a weekend or a holiday only when the last business day is too far back, every hour of a year', () => {
+    let off = 0;
+    for (
+      let t = new Date('2026-10-01T00:00:00').getTime();
+      t < new Date('2027-10-01T00:00:00').getTime();
+      t += HOUR
+    ) {
+      const now = new Date(t);
+      const c = recentChatStart(now);
+      expect((t - c.getTime()) / HOUR, now.toString()).toBeLessThan(70);
+      const dayOff = isWeekend(c) || ['12-24', '12-25', '12-31', '01-01', '07-04'].includes(md(c));
+      if (!dayOff) continue;
+      // the usual choice on a holiday that is a weekday: this morning (it has always been so)
+      if (c.toDateString() === now.toDateString() && !isWeekend(now)) continue;
+      off++;
+      expect((t - businessDay(now, -1, 16).getTime()) / HOUR, now.toString()).toBeGreaterThanOrEqual(70);
+    }
+    // the two long weekends of the year, and no more
+    expect(off).toBeGreaterThan(0);
+    expect(off).toBeLessThan(120);
+  });
+});
 
 describe('demo seed', () => {
   for (const now of NOWS)

@@ -4,6 +4,7 @@ import {
   draftKindLabel,
   isColdPitch,
   keptOutOfSuggestions,
+  offPipeline,
   warmUpProgress,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -406,10 +407,14 @@ export function InboxPage() {
   // messages kept for after a connection request: they wait here, not under To send, until the person accepts
   // (someone whose warm-up is listed just below is said once, there: its line says the request is out, and it opens
   // the plan with the follow-up)
+  // someone taken off the pipeline is not coming up: their kept message waits on their own page, for a tap
   const warmingPeople = new Set(warming.map((w) => w.chat.personId));
+  const cardsOf = new Map<string, CoffeeChat[]>();
+  for (const c of chats) cardsOf.set(c.personId, [...(cardsOf.get(c.personId) ?? []), c]);
   const asked = new Set<string>();
   const requests = outbound
     .filter((o) => afterAcceptState(o, byId.get(o.personId)) === 'waiting' && byId.get(o.personId))
+    .filter((o) => !offPipeline(cardsOf.get(o.personId) ?? []))
     .filter((o) => !warmingPeople.has(o.personId))
     .filter((o) => !asked.has(o.personId) && asked.add(o.personId));
   // without Google, Orbit cannot see replies: the student tells it, so the words say so

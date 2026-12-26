@@ -11,7 +11,9 @@
  *                      request (core linkedin/afterAccept.ts) is approved instead for 5 to 15 minutes after the accept
  *                      and its send job queued (sending/send.ts checks everything again at that time), unless the
  *                      words changed since, the approval is too old, they are do-not-contact, they wrote first, or
- *                      the accept was noticed too late: then it is a ready draft like any other.
+ *                      the accept was noticed too late: then it is a ready draft like any other. Someone the
+ *                      student took off the pipeline (every card of theirs archived) gets nothing on its own and
+ *                      no notification: the words wait on their page.
  */
 import {
   AFTER_ACCEPT_APPROVAL_DAYS,
@@ -116,8 +118,16 @@ export async function readyAfterAccept(
     display_name: string;
     first_name: string | null;
     do_not_contact: boolean;
+    off_pipeline: boolean;
   }>`
-    select id, display_name, first_name, do_not_contact from orbit.people where id = any(${people}::uuid[])`;
+    select p.id, p.display_name, p.first_name, p.do_not_contact,
+           -- taken off the pipeline and not put back (core linkedin/afterAccept.ts offPipeline): they had a card and
+           -- every card of theirs is archived
+           (exists (select 1 from orbit.chats c where c.user_id = ${userId}::uuid and c.person_id = p.id)
+            and not exists (select 1 from orbit.chats c
+                             where c.user_id = ${userId}::uuid and c.person_id = p.id and c.stage <> 'archived'))
+             as off_pipeline
+      from orbit.people p where p.id = any(${people}::uuid[])`;
   const byId = new Map(names.map((p) => [p.id, p]));
   const [u] = await db.sql<{ timezone: string | null }>`
     select timezone from orbit.users where id = ${userId}::uuid`;
@@ -163,7 +173,8 @@ export async function readyAfterAccept(
   }
   for (const id of people) {
     const p = byId.get(id);
-    if (!p) continue;
+    // someone the student took off the pipeline: the message is ready on their page, and nothing is said about it
+    if (!p || p.off_pipeline) continue;
     const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || 'They';
     const at = goes.get(id);
     const body = at
@@ -180,19 +191,21 @@ export async function readyAfterAccept(
 /**
  * When a follow-up the student approved with the request goes, or undefined when it waits for their tap: the words
  * are the ones approved (hash) and the approval is theirs in the audit log within AFTER_ACCEPT_APPROVAL_DAYS, they are
- * not do-not-contact, they did not write first since the approval, and the accept was not noticed too late.
+ * not do-not-contact and were not taken off the pipeline since, they did not write first since the approval, and the
+ * accept was not noticed too late.
  */
 async function sendsOnItsOwn(
   db: Db,
   userId: string,
   r: { id: string; person_id: string; body: string; ask: { after_accept?: { hash?: string } } | null },
-  person: { do_not_contact: boolean } | undefined,
+  person: { do_not_contact: boolean; off_pipeline: boolean } | undefined,
   acceptedAt: Date,
   now: Date,
   random?: () => number,
 ): Promise<Date | undefined> {
   const hash = r.ask?.after_accept?.hash;
-  if (!hash || !person || person.do_not_contact || hash !== afterAcceptHash(r.body)) return undefined;
+  if (!hash || !person || person.do_not_contact || person.off_pipeline || hash !== afterAcceptHash(r.body))
+    return undefined;
   const [a] = await db.sql<{ created_at: Date }>`
     select created_at from orbit.audit_log
      where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${r.id}

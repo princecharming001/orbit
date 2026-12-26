@@ -14,11 +14,16 @@ const LOADS = [
   ['Monday before work', '2026-10-05T07:00:00'],
 ] as const;
 
-/** Days off beside a weekend: the last business day is more than three days back, and a thank-you is due for three. */
-const HOLIDAYS = [
-  ['the Saturday after Christmas', '2026-12-26T20:00:00'],
-  ['the Sunday after Christmas', '2026-12-27T15:00:00'],
-  ['the Monday after Christmas, early', '2026-12-28T08:00:00'],
+/**
+ * Christmas Eve and Day, then New Year's Eve and Day, on a Thursday and Friday: by Saturday afternoon the last
+ * business day is over three days back. The chat that just happened is dated inside the thank-you window all the
+ * same (core demo/seed.ts recentChatStart). Nudges rest over the winter break, so the bump is not asked for here.
+ */
+const LONG_WEEKENDS = [
+  ['Saturday evening after Christmas', '2026-12-26T20:12:00'],
+  ['Sunday morning after Christmas', '2026-12-27T09:00:00'],
+  ['Monday before work after Christmas', '2026-12-28T07:00:00'],
+  ["Saturday afternoon after New Year's Day", '2027-01-02T17:00:00'],
 ] as const;
 
 /** Cards the demo seeds a chat for: a scheduled chat, an unanswered outreach, a finished chat, two replies about times. */
@@ -41,12 +46,18 @@ describe('demo loaded from the clock on any day of the week', () => {
       );
       for (const k of EXPECTED) expect(kinds, `${k} on a ${label}`).toContain(k);
     }, 60_000);
-  for (const [label, at] of HOLIDAYS)
-    it(`still has a thank-you to send on ${label}`, async () => {
+
+  for (const [label, at] of LONG_WEEKENDS)
+    it(`still has the thank-you for the chat that just happened on a ${label}`, async () => {
       vi.useFakeTimers({ toFake: ['Date'], shouldAdvanceTime: true });
       vi.setSystemTime(new Date(at));
-      await loadDemo({ reset: true });
-      const kinds = (await db.suggestions.toArray()).filter((s) => s.status === 'pending').map((s) => s.kind);
-      expect(kinds).toContain('thank_you');
+      const user = await loadDemo({ reset: true });
+      const pending = (await db.suggestions.where('userId').equals(user.id).toArray()).filter(
+        (s) => s.status === 'pending',
+      );
+      expect(
+        pending.map((s) => s.kind),
+        label,
+      ).toContain('thank_you');
     }, 60_000);
 });

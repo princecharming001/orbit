@@ -6880,7 +6880,14 @@ async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
   if (!ready.length) return [];
   const people = [...new Set(ready.map((r) => r.person_id))];
   const names = await db2.sql`
-    select id, display_name, first_name, do_not_contact from orbit.people where id = any(${people}::uuid[])`;
+    select p.id, p.display_name, p.first_name, p.do_not_contact,
+           -- taken off the pipeline and not put back (core linkedin/afterAccept.ts offPipeline): they had a card and
+           -- every card of theirs is archived
+           (exists (select 1 from orbit.chats c where c.user_id = ${userId}::uuid and c.person_id = p.id)
+            and not exists (select 1 from orbit.chats c
+                             where c.user_id = ${userId}::uuid and c.person_id = p.id and c.stage <> 'archived'))
+             as off_pipeline
+      from orbit.people p where p.id = any(${people}::uuid[])`;
   const byId = new Map(names.map((p) => [p.id, p]));
   const [u2] = await db2.sql`
     select timezone from orbit.users where id = ${userId}::uuid`;
@@ -6925,7 +6932,7 @@ async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
   }
   for (const id of people) {
     const p = byId.get(id);
-    if (!p) continue;
+    if (!p || p.off_pipeline) continue;
     const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
     const at2 = goes.get(id);
     const body2 = at2 ? `Your follow up sends about ${clockWords(at2, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
@@ -6938,7 +6945,8 @@ async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
 }
 async function sendsOnItsOwn(db2, userId, r, person, acceptedAt, now, random) {
   const hash = r.ask?.after_accept?.hash;
-  if (!hash || !person || person.do_not_contact || hash !== afterAcceptHash(r.body)) return void 0;
+  if (!hash || !person || person.do_not_contact || person.off_pipeline || hash !== afterAcceptHash(r.body))
+    return void 0;
   const [a] = await db2.sql`
     select created_at from orbit.audit_log
      where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${r.id}

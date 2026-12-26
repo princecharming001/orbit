@@ -31,6 +31,10 @@ export function NoCompany({ className }: { className?: string }) {
   );
 }
 
+/** How many of the four steps of closeness a strength (0 to 1) fills. */
+export const strengthSteps = (v: number): number =>
+  v >= 0.6 ? 4 : v >= 0.4 ? 3 : v >= 0.2 ? 2 : v > 0.02 ? 1 : 0;
+
 export function StrengthDots({
   v,
   label = 'How well you know them',
@@ -41,7 +45,7 @@ export function StrengthDots({
   /** also print the number (out of 100), so two people with four dots can still be told apart */
   showValue?: boolean;
 }) {
-  const n = v >= 0.6 ? 4 : v >= 0.4 ? 3 : v >= 0.2 ? 2 : v > 0.02 ? 1 : 0;
+  const n = strengthSteps(v);
   const text = `${label} ${Math.round(v * 100)} of 100`;
   return (
     <span className="inline-flex items-center gap-1.5 whitespace-nowrap" title={text}>
