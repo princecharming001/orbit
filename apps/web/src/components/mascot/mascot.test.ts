@@ -2,7 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TurnEvent } from '../../chat/types';
 import { paletteActions } from '../commandActions';
 import { find, matchName, telling } from './find';
-import { bestStand, freeSpot, nearestCorner, outline, placeNear, shared, standsBy } from './geometry';
+import { type Body, bodyAt, plan, spotOf, still } from './flight';
+import {
+  bestStand,
+  far,
+  freeSpot,
+  nearestCorner,
+  outline,
+  placeNear,
+  type Spot,
+  shared,
+  standsBy,
+} from './geometry';
 import { type Notice, newsLine, quietHours } from './notices';
 import { elsewhere, matchesFor, readLocally } from './readLocally';
 import { listen, sentWords, short } from './reply';
@@ -189,5 +200,71 @@ describe('speaking up', () => {
   it('is quiet at night', () => {
     expect(quietHours(new Date(2026, 0, 1, 23))).toBe(true);
     expect(quietHours(new Date(2026, 0, 1, 12))).toBe(false);
+  });
+});
+
+describe('how it moves', () => {
+  const mid = { x: 640, y: 400 };
+  const goes: [Spot, Spot][] = [
+    [
+      { x: 1200, y: 740 },
+      { x: 300, y: 120 },
+    ],
+    [
+      { x: 200, y: 700 },
+      { x: 200, y: 90 },
+    ],
+    [
+      { x: 90, y: 300 },
+      { x: 1180, y: 300 },
+    ],
+    [
+      { x: 500, y: 400 },
+      { x: 560, y: 430 },
+    ],
+  ];
+  /** the biggest change of speed from one frame to the next, in px a second */
+  const jolt = (frames: Body[]) =>
+    Math.max(
+      ...frames.slice(1).map((b, i) => Math.hypot(b.x[1] - frames[i]!.x[1], b.y[1] - frames[i]!.y[1])),
+    );
+
+  it('gets there in a moment, however far, and never jumps', () => {
+    for (const [a, b] of goes) {
+      const f = plan(still(a, 0.8), b, 0.9, mid);
+      const end = f.frames.at(-1)!;
+      expect(far(spotOf(end), b)).toBeLessThan(2);
+      expect(end.scale[0]).toBeCloseTo(0.9, 1);
+      expect(f.arrives / 60).toBeGreaterThan(0.5);
+      expect(f.arrives / 60).toBeLessThan(1.6);
+      const d = far(a, b);
+      f.frames.slice(1).forEach((x, i) => {
+        expect(far(spotOf(x), spotOf(f.frames[i]!))).toBeLessThan(d * 0.06 + 3);
+      });
+      expect(jolt(f.frames)).toBeLessThan(d * 0.9 + 170);
+    }
+  });
+
+  it('takes a curved way, leans, stretches, and its ring is a beat behind', () => {
+    const f = plan(still({ x: 1200, y: 740 }, 0.8), { x: 300, y: 740 }, 0.8, mid);
+    expect(Math.min(...f.frames.map((b) => b.y[0]))).toBeLessThan(690);
+    expect(Math.min(...f.frames.map((b) => b.lean[0]))).toBeLessThan(-8);
+    expect(Math.max(...f.frames.map((b) => b.p[0]))).toBeGreaterThan(0.06);
+    const peak = (of: (b: Body) => number) =>
+      f.frames.reduce((m, b, i) => (of(b) > of(f.frames[m]!) ? i : m), 0);
+    expect(peak((b) => Math.abs(b.ring[0]))).toBeGreaterThan(peak((b) => Math.hypot(b.x[1], b.y[1])));
+    // and it is still again at the end
+    expect(Math.abs(f.frames.at(-1)!.lean[0])).toBeLessThan(0.3);
+  });
+
+  it('turns in the air when it is sent somewhere else part way, keeping its speed', () => {
+    const f = plan(still({ x: 100, y: 700 }, 0.8), { x: 1100, y: 200 }, 0.8, mid);
+    const now = bodyAt(f, 0.4);
+    const g = plan(now, { x: 150, y: 100 }, 0.8, mid);
+    expect(g.frames[0]).toEqual(now);
+    expect(far({ x: g.frames[1]!.x[1], y: g.frames[1]!.y[1] }, { x: now.x[1], y: now.y[1] })).toBeLessThan(
+      400,
+    );
+    expect(far(spotOf(g.frames.at(-1)!), { x: 150, y: 100 })).toBeLessThan(2);
   });
 });

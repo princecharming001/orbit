@@ -241,6 +241,18 @@ export const takenAt = (b: Box): boolean => touchedAt(b, pinned);
 export const controlsAt = (b: Box, el: Element): boolean =>
   touchedAt(b, (x) => !x.contains(el) && !el.contains(x));
 
+/** Whether any words on the page but `el`'s are in this box: something that only keeps company never hides them. */
+export function wordsAt(b: Box, el: Element): boolean {
+  for (const x of document.querySelectorAll<HTMLElement>('main :is(p,label,li,legend,h1,h2,h3)')) {
+    if (x === el || x.contains(el) || el.contains(x) || !visible(x)) continue;
+    const r = document.createRange();
+    r.selectNodeContents(x);
+    for (const line of r.getClientRects?.() ?? [])
+      if (shared(b, { x: line.left, y: line.top, w: line.width, h: line.height }) > 0) return true;
+  }
+  return false;
+}
+
 function touchedAt(b: Box, counts: (el: Element) => boolean): boolean {
   if (typeof document.elementsFromPoint !== 'function') return false;
   const seen = new Set<Element>();

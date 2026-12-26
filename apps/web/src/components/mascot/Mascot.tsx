@@ -26,6 +26,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -46,6 +47,7 @@ import { useOpenPrep } from '../people/PrepHost';
 import { startTour } from '../tour/startTour';
 import { Face, type Mood } from './Face';
 import { find, inSight, type Look, OWN, waitFor } from './find';
+import { isGuiding, useGuiding } from './guiding';
 import { type Notice, newsLine, studentBusy, useNews, useNotices } from './notices';
 import { onOpenMascot } from './openMascot';
 import {
@@ -59,7 +61,7 @@ import {
   settingLooks,
 } from './readLocally';
 import { listen, type Reply, replyOf, sentWords } from './reply';
-import { reduced, useMotion } from './useMotion';
+import { lastSeen, reduced, useMotion } from './useMotion';
 import './mascot.css';
 
 const NOBODY: Person[] = [];
@@ -139,6 +141,20 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const before = useRef<HTMLElement | null>(null);
 
   useEffect(() => motion.setAwake(awake), [awake, motion]);
+  // out showing the student round: there is one of it, and it comes back to where the walk left it
+  const guiding = useGuiding();
+  const wasGuiding = useRef(false);
+  useLayoutEffect(() => {
+    if (guiding) {
+      wasGuiding.current = true;
+      void restRef.current();
+    } else if (wasGuiding.current) {
+      wasGuiding.current = false;
+      const at = lastSeen();
+      if (at) motion.from(at);
+      motion.run();
+    }
+  }, [guiding, motion]);
   // something floating was drawn or changed: put it in its place before it is seen
   useEffect(() => motion.run(), [motion, open, line, check, q]);
 
@@ -172,6 +188,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     await motion.home();
     if (turn.current === id) setMood('sleep');
   }, [begin, motion]);
+
+  const restRef = useRef(rest);
+  restRef.current = rest;
 
   const say = useCallback((text: string, extra: Partial<Omit<Line, 'id' | 'text'>> = {}) => {
     const id = ++lineId.current;
@@ -556,7 +575,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   useNews(
     userId ?? undefined,
     notices,
-    () => awake || !!motion.pointing() || studentBusy(lastKey.current),
+    () => isGuiding() || awake || !!motion.pointing() || studentBusy(lastKey.current),
     (news) => {
       const l = newsLine(news);
       if (!l) return;
@@ -586,6 +605,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   useEffect(
     () =>
       onOpenMascot(() => {
+        if (isGuiding()) return;
         const o = openNow.current;
         if (o.open) o.close();
         else o.wake();
@@ -627,9 +647,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       const dx = e.clientX - at.x;
       const dy = e.clientY - at.y;
       const d = Math.hypot(dx, dy) || 1;
-      const k = Math.min(1, d / 160);
-      el.style.setProperty('--gx', `${(dx / d) * 38 * k}px`);
-      el.style.setProperty('--gy', `${(dy / d) * 24 * k}px`);
+      motion.look({ x: dx / d, y: dy / d }, Math.min(1, d / 160));
     };
     window.addEventListener('pointermove', look, { passive: true });
     return () => {
@@ -685,10 +703,16 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     else request(q);
   };
   const waiting = notices.length;
-  const label = `Orbit assistant${waiting ? `, ${waiting} ${waiting === 1 ? 'thing' : 'things'} waiting for you` : ''}`;
+  const label = `Orbi${waiting ? `, ${waiting} ${waiting === 1 ? 'thing' : 'things'} waiting for you` : ''}`;
 
   return (
-    <div className="mascot-root" data-mascot data-up={awake} data-testid="mascot">
+    <div
+      className="mascot-root"
+      data-mascot
+      data-up={awake}
+      data-testid="mascot"
+      style={guiding ? { visibility: 'hidden' } : undefined}
+    >
       <svg ref={lines} className="mascot-lines" aria-hidden />
       <div ref={float}>
         {check ? (
@@ -804,7 +828,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         }}
       >
         <span className="mascot-breath">
-          <Face mood={face} />
+          <span className="mascot-body" data-part="body">
+            <Face mood={face} />
+          </span>
         </span>
       </button>
       <span className="sr-only" role="status">

@@ -1,5 +1,5 @@
 /**
- * The guided tour: what each stop says and where the card goes (pure), and the flow in the real shell: it opens from the
+ * The guided tour: what each stop says (pure), and the flow in the real shell: it opens from the
  * account menu, walks the tabs, writes down that it was seen, and gives the student their page back. The "Get started"
  * checklist ticks from the student's own data.
  */
@@ -19,13 +19,13 @@ import { ToastProvider } from '../../ui';
 import { AppShell } from '../AppShell';
 import { startedProgress } from './GetStarted';
 import { startTour } from './startTour';
-import { placeCard, tourSteps } from './steps';
+import { tourSteps } from './steps';
 // the app downloads this after the first page; here it is there from the start
 import '../ShellHosts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const opts = { account: false, roles: false, shortcut: 'Ctrl K' };
+const opts = { account: false, roles: false, stays: false, shortcut: 'Ctrl K' };
 
 describe('the stops', () => {
   it('start with a welcome and end with how it works, with every tab between', () => {
@@ -62,7 +62,7 @@ describe('the stops', () => {
   });
 
   it('points every tab stop at its tab, and opens the page it describes', () => {
-    for (const s of tourSteps({ account: true, roles: true, shortcut: 'Ctrl K' })) {
+    for (const s of tourSteps({ account: true, roles: true, stays: true, shortcut: 'Ctrl K' })) {
       if (s.kind) continue;
       expect(s.anchor, s.id).toBeTruthy();
       if (s.anchor?.startsWith('/')) expect(s.route, s.id).toBe(s.anchor);
@@ -71,45 +71,27 @@ describe('the stops', () => {
     }
   });
 
-  it('uses plain words: no em dashes, no exclamation marks, a short title and body', () => {
-    for (const s of tourSteps({ account: true, roles: true, shortcut: 'Ctrl K' })) {
-      const text = `${s.eyebrow} ${s.title} ${s.body}`;
-      expect(text, s.id).not.toMatch(/[—!]/);
-      expect(s.title.length, s.id).toBeLessThan(40);
-      expect(s.body.length, s.id).toBeLessThan(180);
+  it('uses plain words: no em dashes, no exclamation marks, one short thing at a time', () => {
+    for (const s of tourSteps({
+      account: true,
+      roles: true,
+      stays: true,
+      shortcut: 'Ctrl K',
+      name: 'Alex',
+    })) {
+      expect(`${s.title ?? ''} ${s.say}`, s.id).not.toMatch(/[—!]/);
+      expect((s.title ?? '').length, s.id).toBeLessThan(40);
+      expect(s.say.length, s.id).toBeLessThan(110);
     }
   });
 
-  it('names the key to press for Search', () => {
-    const search = tourSteps({ ...opts, shortcut: '⌘ K' }).find((s) => s.id === 'search');
-    expect(search?.body).toContain('⌘ K');
-  });
-});
-
-describe('where the card goes', () => {
-  const view = { width: 1280, height: 800 };
-  const card = { width: 328, height: 220 };
-
-  it('sits to the right of a sidebar item, and the pointer follows the item', () => {
-    const p = placeCard({ left: 12, top: 300, width: 240, height: 40 }, card, view);
-    expect(p.side).toBe('right');
-    expect(p.left).toBeGreaterThan(252);
-    expect(p.nub).toBeCloseTo(320 - p.top, 5);
-  });
-
-  it('flips to the side with room and stays inside the window', () => {
-    const p = placeCard({ left: 1100, top: 780, width: 160, height: 40 }, card, view);
-    expect(p.side).not.toBe('right');
-    expect(p.left).toBeGreaterThanOrEqual(12);
-    expect(p.left + card.width).toBeLessThanOrEqual(view.width - 12);
-    expect(p.top + card.height).toBeLessThanOrEqual(view.height - 12);
-  });
-
-  it('goes above a tab on a phone', () => {
-    const phone = { width: 390, height: 844 };
-    const p = placeCard({ left: 100, top: 790, width: 70, height: 50 }, card, phone, 'top');
-    expect(p.side).toBe('top');
-    expect(p.top + card.height).toBeLessThan(790);
+  it('says hello by name, and names the key to press', () => {
+    const says = (o: object, id: string) => tourSteps({ ...opts, ...o }).find((s) => s.id === id);
+    expect(says({ name: 'Alex' }, 'welcome')?.title).toBe("Hi Alex, I'm Orbi");
+    expect(says({}, 'welcome')?.title).toBe("Hi, I'm Orbi");
+    expect(says({ shortcut: '⌘ K' }, 'search')?.say).toContain('⌘ K');
+    // where Orbi stays afterwards, that stop is about Orbi itself
+    expect(says({ stays: true }, 'search')?.say).toContain('nap');
   });
 });
 
@@ -136,6 +118,11 @@ describe('the tour in the app', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
     });
     await settle();
+  };
+  /** it says goodbye, then flies off: the words go at once, the rest a moment later */
+  const gone = async () => {
+    for (let i = 0; i < 40 && $('[data-testid="tour"]'); i++) await settle(10);
+    expect($('[data-testid="tour"]')).toBeNull();
   };
   const stepId = () => $('[data-testid="tour-card"]')?.getAttribute('data-step');
 
@@ -209,9 +196,10 @@ describe('the tour in the app', () => {
     );
     await click('[data-testid="tour-next"]');
     expect($('[data-testid="tour-card"]')).toBeNull();
+    await gone();
     const saved = await db.kv.get(`tour:${userId}`);
     expect((saved?.value as { how: string } | undefined)?.how).toBe('done');
-  });
+  }, 20_000);
 
   it('Back goes a stop back, the arrow keys move, and Escape puts it away for good', async () => {
     await mount();
@@ -224,6 +212,7 @@ describe('the tour in the app', () => {
     expect(stepId()).toBe('chat');
     await key('Escape');
     expect($('[data-testid="tour-card"]')).toBeNull();
+    await gone();
     const saved = await db.kv.get(`tour:${userId}`);
     expect((saved?.value as { how: string } | undefined)?.how).toBe('skipped');
   });
@@ -242,6 +231,7 @@ describe('the tour in the app', () => {
     await settle();
     expect($('[data-testid="tour-card"]')).not.toBeNull(); // a replay always opens
     await key('Escape');
+    await gone();
     expect($('[data-testid="get-started"]')).toBeNull();
   });
 });

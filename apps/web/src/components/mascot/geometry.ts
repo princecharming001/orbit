@@ -78,20 +78,35 @@ export function standsBy(target: Box, me: { w: number; h: number }, view: Box, g
   ].map((s) => middle(inside(around(s, me.w, me.h), view)));
 }
 
-/** Which of those is best: off the thing, off other buttons (`taken`), and the nearest to where it is. */
+/** How far apart two boxes are; 0 when they touch. */
+export const apart = (a: Box, b: Box) =>
+  Math.hypot(
+    Math.max(a.x - (b.x + b.w), b.x - (a.x + a.w), 0),
+    Math.max(a.y - (b.y + b.h), b.y - (a.y + a.h), 0),
+  );
+
+/**
+ * Which of those is best: off the thing, off other buttons (`taken`), and the nearest to where it is. With `words`,
+ * also where what it says fits right beside it.
+ */
 export function bestStand(
   target: Box,
   me: { w: number; h: number },
   view: Box,
   from: Spot,
   taken: (b: Box) => boolean = () => false,
+  words?: { w: number; h: number },
 ): number {
   const t = onScreen(target, view);
   let best = 0;
   let least = Number.POSITIVE_INFINITY;
   for (const [i, s] of standsBy(target, me, view).entries()) {
     const b = around(s, me.w, me.h);
-    const cost = shared(b, t) * 10 + (taken(b) ? 600 : 0) + far(s, from) * 0.25;
+    let cost = shared(b, t) * 10 + (taken(b) ? 600 : 0) + far(s, from) * 0.25;
+    if (words) {
+      const at = placeNear(b, words, view, [t], 10);
+      cost += apart(at, b) * 14 + shared(at, t) * 0.5;
+    }
     if (cost < least) {
       least = cost;
       best = i;
@@ -179,21 +194,4 @@ export function freeSpot(
     if (!taken(around(at, me.w, me.h))) return at;
   }
   return corner;
-}
-
-/** The top of the arc it flies along. */
-export function arc(from: Spot, to: Spot, view: Box): Spot {
-  const d = far(from, to);
-  return {
-    x: (from.x + to.x) / 2,
-    y: Math.max(view.y - 20, Math.min(from.y, to.y) - Math.min(130, d * 0.22)),
-  };
-}
-export const flightMs = (d: number) => Math.min(1050, 420 + d * 0.55);
-export function along(from: Spot, top: Spot, to: Spot, e: number): Spot {
-  const q = 1 - e;
-  return {
-    x: q * q * from.x + 2 * q * e * top.x + e * e * to.x,
-    y: q * q * from.y + 2 * q * e * top.y + e * e * to.y,
-  };
 }
