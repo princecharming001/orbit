@@ -44,6 +44,17 @@ const walking = () => {
 };
 
 export default function ShellHosts({ shortcut }: { shortcut: string }) {
+  // during the walkthrough nothing opens over the page by itself (the morning brief, the week's review, the old tour, the
+  // rating ask): it would cover the step and leave nothing to press. Prep stays, a lesson opens it
+  if (Walk && walking())
+    return (
+      <>
+        <Suspense fallback={null}>
+          <Walk />
+        </Suspense>
+        <OneByOne>{[<PrepHost key="prep" />, <OutboxScheduler key="outbox" />]}</OneByOne>
+      </>
+    );
   return (
     <>
       {Walk && walking() && (
