@@ -1387,14 +1387,17 @@ describe('the membership step', () => {
   it('offers the plans the server names, the cheaper a month picked, and the button follows the pick', async () => {
     const { q, done } = await open({
       plans: [
-        { id: 'half', months: 6, cents: 3000, payUrl: 'https://buy.stripe.com/a' },
-        { id: 'year', months: 12, cents: 5000, payUrl: 'https://buy.stripe.com/b' },
+        { id: 'half', months: 6, cents: 15000, payUrl: 'https://buy.stripe.com/a' },
+        { id: 'month', months: 1, cents: 3000, payUrl: 'https://buy.stripe.com/b' },
       ],
     });
-    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $50');
-    expect(q('ob-pay-plan-year')?.textContent).toContain('Save 16%');
-    await act(async () => q('ob-pay-plan-half')!.querySelector('input')!.click());
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $150');
+    expect(q('ob-pay-plan-half')?.textContent).toContain('Save 16%');
+    // what renews, and how often, is said where they pay
+    expect(q('ob-pay')?.textContent).toContain('$150 every 6 months, until you cancel');
+    await act(async () => q('ob-pay-plan-month')!.querySelector('input')!.click());
     expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    expect(q('ob-pay')?.textContent).toContain('$30 a month, until you cancel');
     done();
   });
 });

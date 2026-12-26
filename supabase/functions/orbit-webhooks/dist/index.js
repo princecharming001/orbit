@@ -10746,27 +10746,56 @@ async function paymentEvent(db2, event) {
   await queueFirstImport(db2, rows[0].user_id);
   return { userId: rows[0].user_id, result: "restored" };
 }
+async function subscriptionEvent(db2, event) {
+  const { id, status } = event.data?.object ?? {};
+  if (!id) return { userId: null, result: "not_orbit" };
+  const over = event.type === "customer.subscription.deleted" || status === "canceled";
+  if (over || status === "unpaid" || status === "incomplete_expired" || status === "paused") {
+    const reason = over ? "ended" : "unpaid";
+    const rows2 = await db2.sql`
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = ${reason}
+       where stripe_subscription = ${id} and (revoked_at is null or revoked_reason = 'unpaid')
+      returning user_id::text`;
+    return rows2[0] ? { userId: rows2[0].user_id, result: "revoked" } : { userId: null, result: "unchanged" };
+  }
+  if (status !== "active" && status !== "trialing") return { userId: null, result: "unchanged" };
+  const rows = await db2.sql`
+    update orbit.memberships set revoked_at = null, revoked_reason = null
+     where stripe_subscription = ${id} and revoked_reason = 'unpaid' returning user_id::text`;
+  if (!rows[0]) return { userId: null, result: "unchanged" };
+  await queueFirstImport(db2, rows[0].user_id);
+  return { userId: rows[0].user_id, result: "restored" };
+}
 async function stripeEvent(db2, event) {
   if (event.type === "charge.refunded" || event.type === "charge.dispute.created" || event.type === "charge.dispute.closed")
     return paymentEvent(db2, event);
+  if (event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted")
+    return subscriptionEvent(db2, event);
   if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded")
     return { userId: null, result: "ignored" };
   const s = event.data?.object ?? {};
-  if (s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: "not_orbit" };
+  const [plan] = s.payment_link ? await db2.sql`select id from orbit.membership_plans where payment_link = ${s.payment_link}` : [];
+  if (!plan && s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: "not_orbit" };
   const userId = s.client_reference_id && UUID.test(s.client_reference_id) ? s.client_reference_id : null;
   if (!userId) return { userId: null, result: "no_user" };
   if (s.payment_status !== "paid" && s.payment_status !== "no_payment_required")
     return { userId, result: "unpaid" };
   const known = await db2.sql`select id from orbit.users where id = ${userId}::uuid`;
   if (!known.length) return { userId: null, result: "unknown_user" };
+  const subscription = (typeof s.subscription === "string" ? s.subscription : s.subscription?.id) || null;
   await db2.sql`
-    insert into orbit.memberships (user_id, status, stripe_session, stripe_payment_intent, amount_cents)
-    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null})
+    insert into orbit.memberships
+      (user_id, status, stripe_session, stripe_payment_intent, amount_cents, stripe_subscription, plan)
+    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null},
+            ${subscription}, ${plan?.id ?? null})
     on conflict (user_id) do update
       set status = 'paid', stripe_session = excluded.stripe_session,
           stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
+          stripe_subscription = excluded.stripe_subscription, plan = excluded.plan,
           revoked_at = null, revoked_reason = null
-      where orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null`;
+      where orbit.memberships.stripe_session is distinct from excluded.stripe_session
+        and (orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null
+             or excluded.stripe_subscription is not null)`;
   await queueFirstImport(db2, userId);
   return { userId, result: "member" };
 }

@@ -192,6 +192,95 @@ describe('a refund or a dispute takes the membership back', () => {
   });
 });
 
+// ---- plans that renew: a Stripe subscription ------------------------------------------------------------------------
+
+describe('a plan paid by the month', () => {
+  beforeAll(async () => {
+    await t.db
+      .sql`insert into orbit.membership_plans (id, months, cents, pay_url, payment_link, manage_url) values
+      ('month', 1, 3000, 'https://buy.stripe.com/m', 'plink_m', 'https://billing.stripe.com/p/login/x'),
+      ('half', 6, 15000, 'https://buy.stripe.com/h', 'plink_h', 'https://billing.stripe.com/p/login/x')`;
+  });
+  afterAll(async () => {
+    await t.db.sql`update orbit.memberships set plan = null`;
+    await t.db.sql`delete from orbit.membership_plans`;
+  });
+  const sub = (type: 'updated' | 'deleted', id: string, status: string) =>
+    send(paymentEvent(`customer.subscription.${type}`, { id, object: 'subscription', status }));
+  let n = 0;
+  async function subscriber() {
+    const userId = await makeUser(t.db);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    const id = `sub_test_${++n}`;
+    const raw = event(userId, { payment_link: 'plink_h', subscription: id, amount_total: 15000 });
+    expect(await send(raw)).toMatchObject({ result: 'member' });
+    return { userId, id, raw };
+  }
+
+  it('makes a member, and stays while Stripe is still trying the card', async () => {
+    const { userId, id } = await subscriber();
+    expect(
+      (
+        await t.db.sql`select plan, stripe_subscription as sub, amount_cents as cents from orbit.memberships
+                        where user_id = ${userId}::uuid`
+      )[0],
+    ).toEqual({ plan: 'half', sub: id, cents: 15000 });
+    await sub('updated', id, 'past_due');
+    await sub('updated', id, 'active');
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+  });
+
+  it('ends with the subscription, and an older event or the same checkout told again does not bring it back', async () => {
+    const { userId, id, raw } = await subscriber();
+    expect(await sub('deleted', id, 'canceled')).toMatchObject({ result: 'revoked' });
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'ended' });
+    expect(await sub('updated', id, 'active')).toMatchObject({ result: 'unchanged' });
+    await send(raw);
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'ended' });
+    // a new checkout starts it again, and the old subscription no longer has a say
+    await send(event(userId, { payment_link: 'plink_m', subscription: `${id}_again` }));
+    await sub('deleted', id, 'canceled');
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+  });
+
+  it('stops when a payment is given up on, and comes back when it is paid after all', async () => {
+    const { userId, id } = await subscriber();
+    expect(await sub('updated', id, 'unpaid')).toMatchObject({ result: 'revoked' });
+    expect(await revoked(userId)).toEqual({ revoked: true, reason: 'unpaid' });
+    expect(await sub('updated', id, 'active')).toMatchObject({ result: 'restored' });
+    expect(await revoked(userId)).toEqual({ revoked: false, reason: null });
+  });
+
+  it('leaves alone a subscription to something else the account sells', async () => {
+    expect(await sub('deleted', 'sub_other', 'canceled')).toMatchObject({ result: 'unchanged' });
+  });
+
+  it('offers the plans with the student on each link, and tells a member which one they pay for', async () => {
+    const api = apiWith({});
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    type Status = {
+      member: boolean;
+      payUrl: string;
+      plans: { id: string; months: number; cents: number; payUrl: string }[];
+      plan?: { months: number; cents: number; manageUrl?: string };
+    };
+    const before = (await api<Status>('/membership', token)).body;
+    expect(before.member).toBe(false);
+    expect(before.plan).toBeUndefined();
+    expect(before.plans.map((p) => [p.id, p.months, p.cents])).toEqual([
+      ['half', 6, 15000],
+      ['month', 1, 3000],
+    ]);
+    for (const p of before.plans) expect(p.payUrl).toContain(`client_reference_id=${userId}`);
+    await send(event(userId, { payment_link: 'plink_m', subscription: 'sub_mine' }));
+    expect((await api<Status>('/membership', token)).body).toMatchObject({
+      member: true,
+      plan: { months: 1, cents: 3000, manageUrl: 'https://billing.stripe.com/p/login/x' },
+    });
+  });
+});
+
 // ---- membership on the server (trust T1) and the waiver code (trust T5) -------------------------------------------
 
 /** orbit-api over the test database, with `env` added to its environment. */

@@ -54,7 +54,7 @@ import {
 } from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { type MembershipState, membershipStatus, redeemMembershipCode } from '../engine/membership';
-import { bestPlan, dollars, perMonth, planLength, savedPercent } from '../engine/membershipPlans';
+import { bestPlan, dollars, perMonth, planLength, planPrice, savedPercent } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
 import { saveOwnWords } from '../engine/ownWords';
 import { pullNow } from '../engine/serverSync';
@@ -1285,7 +1285,7 @@ function StepPay({ onNext }: { onNext: () => void }) {
       </ObPrimary>
       <p className="mt-3 flex items-center justify-center gap-1.5 text-[12.5px] text-ink-3">
         <Lock size={12} aria-hidden />
-        {plans.length > 1 ? 'One payment through Stripe. It does not renew.' : 'Secure checkout with Stripe'}
+        {plan ? `${planPrice(plan)}, until you cancel` : 'Secure checkout with Stripe'}
       </p>
       {codeOpen ? (
         <form

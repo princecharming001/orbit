@@ -434,7 +434,15 @@ export interface ApiRoutes {
   // the feed reached its end: the next few posts drafted now, or a look started when none are left
   '/comments/more': [Record<string, never>, CommentsMoreResponse];
   // membership: $30 once on Stripe's page, or a code (both post)
-  '/membership': [Record<string, never>, { member: boolean; payUrl: string; plans?: MembershipPlan[] }];
+  '/membership': [
+    Record<string, never>,
+    {
+      member: boolean;
+      payUrl: string;
+      plans?: MembershipPlan[];
+      plan?: { months: number; cents: number; manageUrl?: string };
+    },
+  ];
   '/membership/code': [{ code: string }, { member: true }];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];

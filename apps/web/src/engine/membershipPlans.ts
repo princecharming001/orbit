@@ -4,7 +4,7 @@
  */
 export interface MembershipPlan {
   id: string;
-  /** how long one payment covers */
+  /** how long one payment covers, before the plan renews */
   months: number;
   cents: number;
   payUrl: string;
@@ -19,6 +19,11 @@ export function dollars(cents: number): string {
 export function planLength(months: number): string {
   if (months % 12 === 0) return months === 12 ? '1 year' : `${months / 12} years`;
   return `${months} ${months === 1 ? 'month' : 'months'}`;
+}
+
+/** What a plan costs and how often: "$30 a month", "$150 every 6 months". */
+export function planPrice(p: { months: number; cents: number }): string {
+  return p.months === 1 ? `${dollars(p.cents)} a month` : `${dollars(p.cents)} every ${planLength(p.months)}`;
 }
 
 export const perMonth = (p: MembershipPlan) => p.cents / p.months;
