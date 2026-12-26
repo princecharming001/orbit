@@ -21,6 +21,8 @@ type StepState = 'done' | 'now' | 'next';
 export function keptSteps(
   d: OutboundMessage,
   person: Pick<Person, 'firstName' | 'linkedinConnectedOn'>,
+  /** they were taken off the pipeline (core `offPipeline`): nothing goes to them on its own */
+  off = false,
 ): { steps: { label: string; state: StepState }[]; caption: string; tone: 'calm' | 'tap' } | undefined {
   const state = afterAcceptState(d, person);
   if (!state) return undefined;
@@ -35,8 +37,8 @@ export function keptSteps(
       caption: `${acceptedLine(person.firstName)}. Your message is ready.`,
       tone: 'tap',
     };
-  const approved = afterAcceptApproved(d);
-  const edited = afterAcceptEdited(d);
+  const approved = !off && afterAcceptApproved(d);
+  const edited = !off && afterAcceptEdited(d);
   return {
     steps: [
       { label: 'Request sent', state: 'done' },
@@ -47,7 +49,9 @@ export function keptSteps(
       ? `Goes on its own about 5 minutes after ${first} accepts.`
       : edited
         ? `Edited, so you send it once ${first} accepts.`
-        : `Waits until ${first} accepts.`,
+        : off
+          ? `Off your pipeline, so you send it once ${first} accepts.`
+          : `Waits until ${first} accepts.`,
     tone: approved ? 'calm' : 'tap',
   };
 }
@@ -78,6 +82,7 @@ export function DraftWaitCard({
   draft,
   person,
   plainLine,
+  off,
   onOpen,
   onDiscard,
   openLabel,
@@ -89,8 +94,10 @@ export function DraftWaitCard({
   onOpen: () => void;
   onDiscard: () => void;
   openLabel: string;
+  /** they were taken off the pipeline: a kept follow-up waits for a tap */
+  off?: boolean;
 }) {
-  const kept = keptSteps(draft, person);
+  const kept = keptSteps(draft, person, off);
   const words = (draft.bodyFinal ?? draft.bodyDraft).replace(/\s+/g, ' ').trim();
   return (
     <div

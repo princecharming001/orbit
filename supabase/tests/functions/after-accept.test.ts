@@ -326,6 +326,35 @@ describe('what stops it', () => {
     expect(s2.messages()).toHaveLength(0);
   });
 
+  it('taken off the pipeline: a ready draft with no notification; put back, it goes on its own', async () => {
+    const notes = (userId: string) =>
+      t.db.sql<{ title: string }>`select title from orbit.notifications where user_id = ${userId}::uuid`;
+    const s = await requested();
+    await t.db
+      .sql`update orbit.chats set stage = 'archived', archived_at = now() where person_id = ${s.personId}::uuid`;
+    const [r] = await s.accept(new Date());
+    expect(r!.sendAt).toBeUndefined();
+    // the words wait on their page, ready for a tap; nothing is queued and the student is not told
+    expect(await draft(s.draftId)).toMatchObject({
+      status: 'draft',
+      error: 'linkedin_accepted',
+      send_at: null,
+    });
+    expect(await jobs(s.draftId)).toHaveLength(0);
+    expect(await notes(s.userId)).toHaveLength(0);
+    expect(s.messages()).toHaveLength(0);
+
+    // the card put back before they accept (Undo): as if it was never removed
+    const s2 = await requested();
+    await t.db
+      .sql`update orbit.chats set stage = 'archived', archived_at = now() where person_id = ${s2.personId}::uuid`;
+    await t.db
+      .sql`update orbit.chats set stage = 'warming', archived_at = null where person_id = ${s2.personId}::uuid`;
+    const [r2] = await s2.accept(new Date());
+    expect(r2!.sendAt).toBeDefined();
+    expect(await notes(s2.userId)).toHaveLength(1);
+  });
+
   it('a cold pitch or hidden since: cancelled at send time', async () => {
     const s = await requested();
     const at = new Date();

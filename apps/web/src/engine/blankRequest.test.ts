@@ -27,6 +27,7 @@ import {
   sendRequestWithoutNote,
 } from './blankRequest';
 import { linkedinSendError, requestTrouble } from './linkedinSendWords';
+import { takeOffPipeline } from './pipelineRemove';
 import { cancelSend } from './queue';
 import { AFTER_ACCEPT_MISSED_MS, approveAndSend, sendDueQueued } from './send';
 import { waitingFrom } from './waiting';
@@ -299,6 +300,18 @@ describe('when they accept', () => {
     const outbound = await db.outbound.toArray();
     const people = new Map([[jane.id, { ...jane, linkedinConnectedOn: '2026-12-04' }]]);
     expect(waitingFrom({ suggestions: [], outbound, people, now: NOW }).count).toBe(1);
+  });
+
+  it('Jane was taken off the pipeline before she accepted: nothing goes on its own, it is a ready draft', async () => {
+    await sendRequestWithoutNote(user, note.id, NOTE, NOW);
+    expect(await noticeAcceptedRequests(user, later(10))).toBe(0);
+    const removed = await takeOffPipeline(user, chat.id, later(12));
+    // the removal says the kept follow-up is held
+    expect(removed).toMatchObject({ ok: true, held: 1 });
+    await db.people.update(jane.id, { linkedinConnectedOn: '2026-12-04' });
+    expect(await noticeAcceptedRequests(user, later(20))).toBe(1);
+    expect(await db.outbound.get(note.id)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    expect(live.sends).toHaveLength(1);
   });
 
   it('Jane wrote first after accepting: it stays a draft', async () => {

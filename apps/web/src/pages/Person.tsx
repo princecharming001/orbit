@@ -11,6 +11,7 @@ import {
   MESSAGE_KIND_LABELS,
   type MessageKind,
   NOTE_SOURCE_LABELS,
+  offPipeline,
   type Person,
   promiseText,
   relTime,
@@ -956,6 +957,7 @@ export function PersonPage() {
                 key={d.id}
                 draft={d}
                 person={person}
+                off={offPipeline(chats)}
                 plainLine={`${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
                 openLabel={`Open the ${MESSAGE_KIND_LABELS[d.kind].toLowerCase()} you started to ${person.firstName}`}
                 onOpen={() => {

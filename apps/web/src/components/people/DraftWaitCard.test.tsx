@@ -63,6 +63,16 @@ describe('keptSteps', () => {
     expect(k.caption).toBe('Goes on its own about 5 minutes after Stella accepts.');
   });
 
+  it('taken off the pipeline: approved or not, it waits for the student, and says why', () => {
+    const d = draft({
+      afterAccept: { hash: afterAcceptHash(BODY), approvedAt: new Date().toISOString() },
+    } as Partial<OutboundMessage>);
+    const k = keptSteps(d, stella, true)!;
+    expect(k.steps[2]).toEqual({ label: 'You send it', state: 'next' });
+    expect(k.caption).toBe('Off your pipeline, so you send it once Stella accepts.');
+    expect(k.tone).toBe('tap');
+  });
+
   it('never approved: it waits for the student after they accept', () => {
     const k = keptSteps(draft(), stella)!;
     expect(k.steps[2]).toEqual({ label: 'You send it', state: 'next' });

@@ -292,5 +292,21 @@ test.describe('a free LinkedIn account out of notes', () => {
       'Request sent · waiting',
     );
     await expect(page.getByTestId('outbox-item').filter({ hasText: 'Jane Rhee' })).toHaveCount(0);
+
+    // taken off the pipeline, she is not coming up any more: the removal says her message will not send, and her
+    // page says it waits for a tap
+    await page.goto('people');
+    const jane = page.locator('[data-testid^="chat-card-"]').filter({ hasText: 'Jane Rhee' });
+    await jane.getByTestId('chat-card-move').selectOption('remove');
+    await expect(
+      page.getByText('Removed Jane from your pipeline. The waiting message will not send.'),
+    ).toBeVisible();
+    await page.goto('inbox');
+    await expect(page.getByTestId('coming-up')).toBeVisible();
+    await expect(page.getByTestId('upcoming-request')).toHaveCount(0);
+    await page.goto(`people/${JANE}`);
+    await expect(page.getByTestId('person-started-draft')).toContainText(
+      'Off your pipeline, so you send it once Jane accepts.',
+    );
   });
 });

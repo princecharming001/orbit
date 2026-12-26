@@ -1,13 +1,20 @@
 /**
  * "Remove from pipeline" on a board card, at any stage. The card goes and the person stays in People with everything
  * Orbit knows about them. Nothing more happens to them on Orbit's side: a warm-up under way is stopped, a message
- * waiting for its time (a follow-up held until they accept) is held back, and what Orbit reads later in the calendar
+ * waiting for its time is held back, a follow-up kept until they accept a connection request no longer goes on its
+ * own (core linkedin/afterAccept.ts `offPipeline`), and what Orbit reads later in the calendar
  * or that thread does not open a card for them again. Adding them by hand still does (engine/pipelineAdd.ts).
  *
  * Underneath the chat is archived rather than deleted, so its history stays, "Show closed" still finds it, and Undo
  * puts the card back where it was.
  */
-import type { ChatStage, CoffeeChat, User } from '@orbit/core';
+import {
+  afterAcceptApproved,
+  afterAcceptState,
+  type ChatStage,
+  type CoffeeChat,
+  type User,
+} from '@orbit/core';
 import { db } from '../db/schema';
 import { allowDetection, blockDetection } from './notNetworking';
 import { undoStageMove } from './pipeline';
@@ -57,6 +64,12 @@ export async function holdWaiting(
         };
     }
   }
+  // a follow-up approved to go on its own once they accept a connection request: off the pipeline it keeps its words
+  // and waits for a tap instead (core `offPipeline`, and the server's sending/requests.ts), so it is said as held
+  const person = await db.people.get(personId);
+  held += (await db.outbound.where('personId').equals(personId).toArray()).filter(
+    (o) => afterAcceptState(o, person) === 'waiting' && afterAcceptApproved(o, now),
+  ).length;
   return { ok: true, held };
 }
 

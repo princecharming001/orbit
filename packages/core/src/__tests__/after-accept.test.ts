@@ -19,9 +19,22 @@ import {
   afterAcceptWaitLine,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
+  offPipeline,
 } from '../linkedin/afterAccept';
 
 /** A LinkedIn message kept for after a request: waiting until they accept, then a ready message. */
+describe('offPipeline', () => {
+  it('every card of theirs archived: off; one live card, or no card at all: not', () => {
+    expect(offPipeline([{ stage: 'archived' }])).toBe(true);
+    expect(offPipeline([{ stage: 'archived' }, { stage: 'archived' }])).toBe(true);
+    // put back, or added again beside the old card
+    expect(offPipeline([{ stage: 'archived' }, { stage: 'identified' }])).toBe(false);
+    expect(offPipeline([{ stage: 'warming' }])).toBe(false);
+    // a request sent to someone who never had a card
+    expect(offPipeline([])).toBe(false);
+  });
+});
+
 describe('afterAcceptState', () => {
   const draft = (error?: string, status = 'draft', channel = 'linkedin') =>
     ({ error, status, channel }) as Parameters<typeof afterAcceptState>[0];
