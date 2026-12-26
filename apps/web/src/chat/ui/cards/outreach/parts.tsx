@@ -101,6 +101,7 @@ export function Act({
   children,
   disabled,
   quiet,
+  bad,
   label,
   testId,
 }: {
@@ -109,6 +110,8 @@ export function Act({
   disabled?: boolean;
   /** grey: a smaller matter than what is beside it */
   quiet?: boolean;
+  /** red: what it does cannot be undone */
+  bad?: boolean;
   label?: string;
   testId?: string;
 }) {
@@ -122,7 +125,11 @@ export function Act({
       aria-label={label}
       className={cx(
         'shrink-0 whitespace-nowrap rounded-[4px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-2 disabled:opacity-40 pointer-coarse:min-h-11',
-        quiet ? 'text-[12.5px] text-ink-3 hover:text-ink' : 'text-[13px] text-accent hover:text-accent-2',
+        quiet
+          ? 'text-[12.5px] text-ink-3 hover:text-ink'
+          : bad
+            ? 'text-[13px] text-bad hover:underline hover:underline-offset-4'
+            : 'text-[13px] text-accent hover:text-accent-2',
       )}
       data-testid={testId}
     >

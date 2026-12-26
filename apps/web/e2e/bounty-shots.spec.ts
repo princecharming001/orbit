@@ -12,6 +12,7 @@ import {
   NOW,
   openDrawer,
   openFriends,
+  openYours,
   PRIYA,
   SAM,
   stanford,
@@ -140,9 +141,9 @@ for (const size of ['desktop', '390'] as const) {
       await card.getByTestId('bounty-edit').click();
       await shot(page, '09-mine-edit-locked');
       await card.getByTestId('bounty-edit-cancel').click();
-      await card.getByTestId('bounty-cancel').click();
-      await shot(page, '10-mine-cancel-question');
-      await card.getByTestId('bounty-cancel-no').click();
+      await card.getByTestId('bounty-delete').click();
+      await shot(page, '10-mine-delete-question');
+      await card.getByTestId('bounty-delete-no').click();
       await card.getByTestId('bounty-found').click();
       await shot(page, '11-resolve-nobody-ticked');
       await card.getByTestId('bounty-tick').nth(0).check({ force: true });
@@ -350,12 +351,8 @@ for (const size of ['desktop', '390'] as const) {
         }
         world(a).former.add(DANA.userId);
       });
-      const block = page.getByTestId('your-bounties');
-      await block.getByTestId('your-bounties-helping').click();
-      const all = block.getByTestId('your-bounties-all');
-      if (await all.isVisible()) await all.click();
+      const block = await openYours(page);
       for (const why of reasons) {
-        if (why === 'withdrawn') await block.getByTestId('your-bounties-asked').click();
         const card = block.getByTestId('bounty').filter({ hasText: ASKS[why] });
         await card.getByTestId('bounty-chat-toggle').click();
         await expect(card.getByTestId('bounty-chat-closed')).toBeVisible();
@@ -364,7 +361,7 @@ for (const size of ['desktop', '390'] as const) {
       }
     });
 
-    test('the Friends page block, the badge and the system line', async ({ page }) => {
+    test('the Friends page, the badge and the system line', async ({ page }) => {
       await openFriends(page, (a) => {
         stripe(a);
         const b = figma(a);
@@ -396,28 +393,21 @@ for (const size of ['desktop', '390'] as const) {
           ).claims,
         );
       });
-      const block = page.getByTestId('your-bounties');
-      await expect(block.getByTestId('bounty')).toHaveCount(1);
       if (size === '390') {
         await page.getByTestId('tab-more').click();
         await shot(page, '31-friends-badge');
         await page.getByTestId('more-sheet').getByRole('button', { name: 'Close' }).click();
       }
-      await shot(page, '32-friends-block-helping', block);
-      await block.getByTestId('bounty-chat-toggle').click();
+      await shot(page, '32-friends-page');
+      const block = await openYours(page);
+      await shot(page, '34-yours');
+      await block
+        .getByTestId('bounty-chat-row')
+        .filter({ hasText: 'Priya' })
+        .getByTestId('bounty-chat-toggle')
+        .click();
       await expect(block.getByTestId('bounty-open-ask')).toBeVisible();
-      await shot(page, '33-thread-helper-system-line', block.getByTestId('bounty-foot'));
-      await block.getByTestId('your-bounties-asked').click();
-      await shot(page, '34-friends-block-you-asked', block);
-    });
-
-    test('empty on the Friends page', async ({ page }) => {
-      await openFriends(page);
-      const block = page.getByTestId('your-bounties');
-      await expect(block.getByTestId('your-bounties-empty')).toBeVisible();
-      await shot(page, '35-friends-block-helping-empty', block);
-      await block.getByTestId('your-bounties-asked').click();
-      await shot(page, '36-friends-block-asked-empty', block);
+      await shot(page, '33-thread-helper-system-line', block.getByTestId('bounty-open-ask'));
     });
 
     test('the settings switch', async ({ page }) => {

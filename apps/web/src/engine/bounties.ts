@@ -1,7 +1,7 @@
 /**
  * The student's bounties as the screens show them (plan 52): one copy of each, whichever list it stands in, so a press
- * in the group's drawer is already true on the Friends page behind it. A move shows at once (`expected`), the server's
- * answer replaces it, and a refusal puts the bounty back and hands the reason to the card that was pressed.
+ * under Yours is already true under Open. A move shows at once (`expected`), the server's answer replaces it, and a
+ * refusal puts the bounty back and hands the reason to the card that was pressed.
  */
 
 import {
@@ -13,7 +13,7 @@ import {
   type SchoolGroupSlug,
   type User,
 } from '@orbit/core';
-import { rememberChat } from './bountyChats';
+import { bountyLines, reachable, rememberChat } from './bountyChats';
 import { type BountyMove, type BountyWords, moveBounty, readBounties, readMyBounties } from './community';
 import { GENERIC_FAILURE, liveValue, whyFailed } from './instant';
 
@@ -71,6 +71,18 @@ export async function loadMyBounties(user: Who): Promise<string | undefined> {
 
 export const listed = (s: BountyState, ids: readonly string[] | undefined): Bounty[] =>
   (ids ?? []).flatMap((id) => s.byId[id] ?? []);
+
+/** The group a chat is in, for a link to it: undefined when no list of the student's shows that chat. */
+export async function groupOfChat(user: Who, claimId: string): Promise<SchoolGroupSlug | undefined> {
+  const line = (await bountyLines(user.id)).get(claimId);
+  if (line) return reachable(line) ? line.groupSlug : undefined;
+  // a line the pull has not brought yet
+  await loadMyBounties(user);
+  const s = bountyState.get();
+  return [...listed(s, s.asked), ...listed(s, s.helping)].find(
+    (b) => b.myClaim?.id === claimId || b.claims?.some((c) => c.id === claimId),
+  )?.groupSlug;
+}
 
 const isOpen = (b: Bounty) => b.status === 'open' || b.status === 'claimed';
 

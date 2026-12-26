@@ -1,8 +1,8 @@
 /**
- * One bounty (plan 52), the same card in the group's drawer and on the Friends page: what is asked and what it is worth,
- * a line for each person helping that opens into their private chat, and a foot with the one next step. Someone else's
- * offers "I can help"; the student's own has Edit, Cancel and Found it. A press is true on the card at once; a refusal
- * puts the card back as it was and says why on the foot.
+ * One bounty (plan 52), in the group's drawer: what is asked and what it is worth, a line for each person helping that
+ * opens into their private chat, and a foot with the one next step. Someone else's offers "I can help"; the student's
+ * own has Edit, Delete (always asked again first) and Found it. A press is true on the card at once; a refusal puts the
+ * card back as it was and says why on the foot.
  */
 import {
   BOUNTY_CLAIMS_MAX,
@@ -12,7 +12,6 @@ import {
   type BountyClaim,
   type CommunityMember,
   neededWords,
-  schoolGroup,
   type User,
 } from '@orbit/core';
 import { Check, Flag } from 'lucide-react';
@@ -53,7 +52,6 @@ export function BountyCard({
   b,
   lines,
   people,
-  across,
   openChat,
 }: {
   user: User;
@@ -61,8 +59,6 @@ export function BountyCard({
   /** the student's own lines, by claim: newer than the list when something was just written */
   lines: ReadonlyMap<string, BountyChat>;
   people: BountyPeople;
-  /** in a list across groups: the card says which one */
-  across?: boolean;
   /** a chat to open with, from a link */
   openChat?: string;
 }) {
@@ -70,7 +66,7 @@ export function BountyCard({
   const [openClaim, setOpenClaim] = useState(openChat);
   /** chats opened here stay on the card, whatever became of them */
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set(openChat ? [openChat] : []));
-  const [mode, setMode] = useState<'offer' | 'edit' | 'resolve' | 'cancel'>();
+  const [mode, setMode] = useState<'offer' | 'edit' | 'resolve' | 'delete'>();
   const [problem, setProblem] = useState<string>();
   const [note, setNote] = useState('');
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
@@ -227,17 +223,14 @@ export function BountyCard({
   // who, where, when: nothing the rest of the card says already (a chat's line has the name, "The day passed" the day)
   const meta: { key: string; text: string; title?: string; warn?: boolean; testId?: string }[] = [
     ...(b.mine
-      ? across
-        ? []
-        : [{ key: 'who', text: 'You' }]
+      ? [{ key: 'who', text: 'You' }]
       : rows.length
         ? []
         : [{ key: 'who', text: b.author.name, title: `${b.author.name}, ${b.author.level}` }]),
-    ...(across ? [{ key: 'group', text: schoolGroup(b.groupSlug)?.name ?? '' }] : []),
     ...(b.company && !b.ask.toLowerCase().includes(b.company.toLowerCase())
       ? [{ key: 'company', text: b.company }]
       : []),
-    ...(across ? [] : [{ key: 'when', text: relDate(b.createdAt) }]),
+    { key: 'when', text: relDate(b.createdAt) },
     ...(needed && notice?.id !== 'move-day'
       ? [{ key: 'needed', text: needed.label, warn: needed.soon, testId: 'bounty-needed' }]
       : []),
@@ -332,17 +325,23 @@ export function BountyCard({
           </Row>
         );
       if (!open) return <Row testId="bounty-foot">{said('Cancelled')}</Row>;
-      if (mode === 'cancel')
+      // "Keep it" takes the place Delete had, so pressing twice there keeps the bounty
+      if (mode === 'delete')
         return (
           <Row testId="bounty-foot">
-            <span className="min-w-0 flex-1 text-[13px] text-ink-2">
-              Cancel this one? {helping === 1 ? 'The chat closes.' : 'The chats close.'}
+            <span className="min-w-0 flex-1 text-[13px] text-ink-2" role="status">
+              Delete this bounty?{' '}
+              {helping > 1
+                ? 'Its chats close too.'
+                : helping
+                  ? 'Its chat closes too.'
+                  : 'You can’t get it back.'}
             </span>
-            <Act quiet onClick={() => setMode(undefined)} testId="bounty-cancel-no">
-              Keep it
+            <Act bad onClick={() => void remove()} testId="bounty-delete-yes">
+              Delete
             </Act>
-            <Act onClick={() => void cancel()} testId="bounty-cancel-yes">
-              Cancel it
+            <Act quiet onClick={() => setMode(undefined)} testId="bounty-delete-no">
+              Keep it
             </Act>
           </Row>
         );
@@ -352,8 +351,15 @@ export function BountyCard({
           <Act quiet onClick={() => setMode('edit')} testId="bounty-edit">
             Edit
           </Act>
-          <Act quiet onClick={() => (helping ? setMode('cancel') : void cancel())} testId="bounty-cancel">
-            Cancel
+          <Act
+            quiet
+            onClick={() => {
+              setProblem(undefined);
+              setMode('delete');
+            }}
+            testId="bounty-delete"
+          >
+            Delete
           </Act>
           {helping > 0 && (
             <Button
@@ -446,7 +452,7 @@ export function BountyCard({
       </Row>
     );
   };
-  const cancel = async () => {
+  const remove = async () => {
     setMode(undefined);
     setProblem(undefined);
     // the card leaves the list on the press, so a refusal is said where it can still be read

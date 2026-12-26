@@ -773,7 +773,13 @@ export function Tabs<T extends string>({
 }: {
   value: T;
   onChange: (v: T) => void;
-  items: { value: T; label: string; count?: number }[];
+  items: {
+    value: T;
+    label: string;
+    count?: number;
+    /** a dot after the word (line tabs) */
+    mark?: ReactNode;
+  }[];
   /** a control that sits at the end of the row, after the last tab (a round icon button) */
   trailing?: ReactNode;
   /** 'line': words on a hairline, the open one underlined (settings); 'pill' (default): filled buttons */
@@ -800,6 +806,7 @@ export function Tabs<T extends string>({
             {it.count !== undefined && (
               <span className="ml-1.5 text-[12px] tabular text-ink-3">{it.count}</span>
             )}
+            {it.mark}
           </button>
         ))}
         {trailing}

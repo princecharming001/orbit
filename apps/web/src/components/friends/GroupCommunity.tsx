@@ -13,7 +13,7 @@ import { Button, cx, Skeleton } from '../../ui';
 import { BountyCard } from './BountyCard';
 import { BountyForm } from './BountyForm';
 import type { BountyPeople } from './BountyThread';
-import { useMyBounties } from './YourBounties';
+import { useMyBounties } from './useMyBounties';
 
 const TAP = 'pointer-coarse:min-h-11';
 
@@ -45,20 +45,23 @@ export function BountiesTab({
   group,
   people,
   openBounty,
+  openChat,
 }: {
   user: User;
   group: SchoolGroup;
   people: BountyPeople;
   /** a bounty to show first, from a link */
   openBounty?: string;
+  /** a chat to open, from a link: its claim */
+  openChat?: string;
 }) {
   const s = useLive(bountyState);
   const slug = group.slug;
   const ids = s.userId === user.id ? s.groups[slug] : undefined;
-  const { asked, helping, lines } = useMyBounties(user);
+  const { asked, helping, lines, failed: yoursFailed } = useMyBounties(user);
   const [failed, setFailed] = useState<string>();
   const [composing, setComposing] = useState(false);
-  const [tab, setTab] = useState<Tab>('open');
+  const [tab, setTab] = useState<Tab>(openChat ? 'yours' : 'open');
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     void loadGroupBounties(user, slug).then(setFailed);
@@ -130,12 +133,25 @@ export function BountiesTab({
           }}
         />
       )}
-      {!list ? (
+      {tab === 'yours' && !list && yoursFailed ? (
+        <Problem text={`Your bounties could not be read just now. ${yoursFailed}`} />
+      ) : !list ? (
         <Skeleton className="h-28 rounded-[14px]" />
       ) : list.length ? (
         <ul className="space-y-3">
           {list.map((b) => (
-            <BountyCard key={b.id} user={user} b={b} lines={lines} people={people} />
+            <BountyCard
+              key={b.id}
+              user={user}
+              b={b}
+              lines={lines}
+              people={people}
+              openChat={
+                openChat && (b.myClaim?.id === openChat || b.claims?.some((c) => c.id === openChat))
+                  ? openChat
+                  : undefined
+              }
+            />
           ))}
         </ul>
       ) : (

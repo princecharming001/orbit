@@ -156,20 +156,28 @@ describe('someone else’s bounty', () => {
 });
 
 describe('the student’s own', () => {
-  it('asks before closing chats, and asks nothing when nobody helps', async () => {
+  it('asks before it is deleted, whether or not anyone helps', async () => {
     const b = seedBounty(world(), { slug, ask: 'A PM at Stripe', author: ME }, [
       { helper: LEO, note: 'I can ask' },
     ]);
     await show(b.id);
-    await click(q('bounty-cancel'));
-    expect(q('bounty-foot')!.textContent).toContain('Cancel this one? The chat closes.');
+    await click(q('bounty-delete'));
+    expect(q('bounty-foot')!.textContent).toContain('Delete this bounty? Its chat closes too.');
     expect(b.status).toBe('open');
-    await click(q('bounty-cancel-yes'));
+    await click(q('bounty-delete-yes'));
     await until(() => b.status === 'cancelled');
     const alone = seedBounty(world(), { slug, ask: 'Anyone at Ramp', author: ME }, []);
     await show(alone.id);
     expect(q('bounty-found')).toBeNull();
-    await click(q('bounty-cancel'));
+    await click(q('bounty-delete'));
+    expect(q('bounty-foot')!.textContent).toContain('You can’t get it back.');
+    // what is last on the foot now keeps it: a double press on Delete deletes nothing
+    expect([...q('bounty-foot')!.querySelectorAll('button')].pop()!.dataset.testid).toBe('bounty-delete-no');
+    await click(q('bounty-delete-no'));
+    expect(q('bounty-delete')).not.toBeNull();
+    expect(alone.status).toBe('open');
+    await click(q('bounty-delete'));
+    await click(q('bounty-delete-yes'));
     await until(() => alone.status === 'cancelled');
   });
 
