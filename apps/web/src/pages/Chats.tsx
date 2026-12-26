@@ -6,6 +6,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CalendarClock, ChevronDown, Video } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   type CalView,
   calendarOffsetKey,
@@ -205,46 +206,33 @@ function Row({ row, tz, past }: { row: ChatRow; tz: string; past?: boolean }) {
       <span data-testid="chats-when">{when}</span>
     );
   const button = 'pointer-coarse:min-h-11';
-  // the thank-you Orbit drafted for this chat: it opens here, over Chats, and closes when it is sent
-  const thanks = useLiveQuery(
-    async () =>
-      past && after?.kind === 'notes_in' && after.thankYou
-        ? (await db.suggestions.where('personId').equals(p.id).toArray()).find(
-            (s) => s.kind === 'thank_you' && s.status === 'pending',
-          )
-        : undefined,
-    [p.id, past, after?.kind],
-  );
   const openStep = useOpenNextStep();
+  const navigate = useNavigate();
+  // The thank-you Orbit drafted for this chat opens here, over Chats, and closes when it is sent. Its card is looked up
+  // on the press, so the button does the same thing however soon after the page opens it is pressed.
+  const openThanks = async () => {
+    const card = (await db.suggestions.where('personId').equals(p.id).toArray()).find(
+      (s) => s.kind === 'thank_you' && s.status === 'pending',
+    );
+    if (card) openStep(card.id);
+    // the card belongs to the chat, not the person: Drafts shows it, with this person's cards outlined
+    else navigate(`/inbox?person=${p.id}`);
+  };
   const { user } = useSession();
   const working = useWorking();
   const { write } = useWriteHere(user, working);
   const actions = past ? (
     after?.kind === 'notes_in' ? (
       after.thankYou ? (
-        thanks ? (
-          <Button
-            size="sm"
-            variant="primary"
-            className={button}
-            onClick={() => openStep(thanks.id)}
-            data-testid="chats-thank-you"
-          >
-            Thank-you
-          </Button>
-        ) : (
-          // the card belongs to the chat, not the person: Drafts shows it, with this person's cards outlined
-          // (a link that looks like a button, never a button inside a link: one tab stop, one name)
-          <ButtonLink
-            to={`/inbox?person=${p.id}`}
-            size="sm"
-            variant="primary"
-            className={button}
-            data-testid="chats-thank-you"
-          >
-            Thank-you
-          </ButtonLink>
-        )
+        <Button
+          size="sm"
+          variant="primary"
+          className={button}
+          onClick={() => void openThanks()}
+          data-testid="chats-thank-you"
+        >
+          Thank-you
+        </Button>
       ) : null
     ) : (
       <ButtonLink

@@ -113,6 +113,22 @@ test.describe('Drafts open over the page you are on', () => {
     await expect(page.getByTestId('chats-page')).toBeVisible();
   });
 
+  test('Chats: the thank-you opens over Chats even when pressed the moment it shows', async ({ page }) => {
+    await demo(page);
+    await page.addInitScript(() => {
+      const watch = new MutationObserver(() => {
+        const thanks = document.querySelector<HTMLElement>('[data-testid="chats-thank-you"]');
+        if (!thanks) return;
+        watch.disconnect();
+        thanks.click();
+      });
+      watch.observe(document, { childList: true, subtree: true });
+    });
+    await page.goto('chats');
+    await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/chats\?next=/);
+  });
+
   test('Discover and the People list: the first message opens over the list', async ({ page }) => {
     await demo(page);
     await page.goto('discover');
