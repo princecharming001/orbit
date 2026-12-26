@@ -3,7 +3,7 @@ import { withFakeApi } from './fakeApi';
 import { prep } from './helpers';
 
 test.describe('Landing page', () => {
-  test('the company line says only what is true: no Live, no student count, no placeholder, and it can be stopped', async ({
+  test('the company line says only what is true: no Live, no student count, no placeholder, and no button', async ({
     page,
   }) => {
     await prep(page);
@@ -20,11 +20,9 @@ test.describe('Landing page', () => {
     await expect(page.getByTestId('photo-credit')).toHaveCount(0);
     // the people on the cards are the sample network's, and the page says so
     await expect(page.getByTestId('lp-superconnectors')).toContainText('sample people');
-    // the moving logos can be stopped
-    const pause = line.getByTestId('trusted-pause');
-    await expect(pause).toHaveAttribute('aria-pressed', 'false');
-    await pause.click();
-    await expect(pause).toHaveAttribute('aria-pressed', 'true');
+    // the logos move with nothing to press; resting the pointer on them stops them
+    await expect(line.getByRole('button')).toHaveCount(0);
+    await line.getByTestId('trusted-companies').hover();
     await expect(line.locator('.trusted-climb').first()).toHaveCSS('animation-play-state', 'paused');
   });
 
@@ -40,7 +38,7 @@ test.describe('Landing page', () => {
     await page.getByTestId('lp-search-go').click();
     await expect(box).toHaveValue(/^(cofounders|mentors|recruiters|hiring managers|investors)$/);
     await expect(sheet.getByTestId('lp-peek-row').first()).toBeVisible();
-    // a card's button, far down the page, searches where its person works and brings the box back
+    // a person's card, far down the page, says Follow and has photos of the work across its top
     const person = page.getByTestId('lp-superconnector').first();
     const card = person.getByRole('button');
     await card.scrollIntoViewIfNeeded();
@@ -54,17 +52,20 @@ test.describe('Landing page', () => {
     await expect.poll(inFront).toBe(true);
     await person.hover();
     await expect.poll(inFront).toBe(true);
-    await expect(box).not.toBeInViewport();
+    await expect(card).toHaveText('Follow');
+    await expect(card).toHaveAccessibleName('Follow Maya Chen');
+    const covers = await person.locator('img[src*="covers/"]').evaluateAll((all) =>
+      Promise.all(
+        all.map(async (i) => {
+          await (i as HTMLImageElement).decode();
+          return (i as HTMLImageElement).naturalWidth;
+        }),
+      ),
+    );
+    expect(covers).toEqual([220, 220]);
+    // following someone needs an account, so it starts one
     await card.click();
-    await expect(box).toHaveValue('Stripe');
-    await expect(box).toBeInViewport();
-    await expect(sheet.getByTestId('lp-peek-row').first()).toContainText('Stripe');
-    // with every answer on the screen
-    await expect(sheet.getByTestId('lp-peek-join')).toBeInViewport({ ratio: 1 });
-    // the feature row moves with its arrows
-    const row = page.getByTestId('lp-reel-row');
-    await page.getByTestId('lp-reel').getByRole('button', { name: 'More' }).click();
-    await expect.poll(() => row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
+    await expect(page).toHaveURL(/onboarding/);
   });
 
   test('the search box answers as you type, says it is a sample, and a press starts setup', async ({
@@ -124,20 +125,32 @@ test.describe('Landing page', () => {
     await expect(sheet).toContainText('Nobody like that yet');
   });
 
-  test('the places list lights a name under the pointer, shows its people, and a press searches there', async ({
+  test('scrolling goes through the companies one by one, the list staying put, and a press searches there', async ({
     page,
   }) => {
     await prep(page);
     await page.goto('');
     const places = page.getByTestId('lp-places');
-    await places.scrollIntoViewIfNeeded();
+    const heading = places.getByRole('heading');
+    const { top, all } = await places.evaluate((el) => ({
+      top: el.getBoundingClientRect().top + window.scrollY,
+      all: el.clientHeight - window.innerHeight,
+    }));
+    const names = (await places.getByRole('button').allInnerTexts()).map((n) => n.trim());
+    const seen: string[] = [];
+    const heights = new Set<number>();
+    for (const [i] of names.entries()) {
+      await page.evaluate((y) => window.scrollTo(0, y), top + (all * (i + 0.5)) / names.length);
+      await expect(places.locator('[data-lit]')).toHaveText(names[i]!);
+      seen.push((await places.locator('[data-lit]').innerText()).trim());
+      heights.add(Math.round((await heading.boundingBox())!.y));
+    }
+    expect(seen).toEqual(names);
+    expect(heights.size).toBe(1);
     const figma = places.getByRole('button', { name: /Figma/ });
     await figma.hover();
     await expect(figma).toHaveAttribute('data-lit', 'true');
     await expect(places.getByTestId('lp-places-people')).toContainText('Hannah Brooks');
-    // the pointer holds the name: the list does not move on while it rests there
-    await page.waitForTimeout(2600);
-    await expect(figma).toHaveAttribute('data-lit', 'true');
     await figma.click();
     await expect(page.getByTestId('lp-search')).toHaveValue('Figma');
     await expect(page.getByTestId('lp-search')).toBeInViewport();

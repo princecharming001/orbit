@@ -9,6 +9,13 @@ export interface Place {
   people: [name: string, title: string, nth: number][];
 }
 
+/** Which name the scroll has reached: `gone` px into the section, of the `all` px the list stays put for. */
+export function placeAt(gone: number, all: number): number {
+  if (all <= 0) return 0;
+  const n = PLACES_TO_MEET.length;
+  return Math.min(n - 1, Math.max(0, Math.floor((gone / all) * n)));
+}
+
 export const PLACES_TO_MEET: Place[] = [
   {
     name: 'Stripe',

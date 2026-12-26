@@ -1,72 +1,50 @@
 /**
  * The sample network's best-connected people, for the landing page's row of cards: who they are, where they work, how
- * many people in the network they know, and three of those people (first name, and which face of that name). Written
- * out here so the page does not load the whole sample network to draw six cards; a test holds it to that network.
+ * many people in the network they know, and the color behind the company's name on the card. The card's logo and its two
+ * photos are named after the company. Written out here so the page does not load the whole sample network to draw six
+ * cards; a test holds it to that network.
  */
 export const SUPERCONNECTORS: {
   name: string;
   at: string;
   knows: number;
-  faces: [first: string, nth: number][];
+  /** tailwind classes of the panel that carries the name */
+  plate: string;
 }[] = [
   {
     name: 'Maya Chen',
     at: 'Stripe',
     knows: 5,
-    faces: [
-      ['Felix', 1],
-      ['Isabel', 1],
-      ['Amara', 1],
-    ],
+    plate: 'bg-[#635bff] text-white',
   },
   {
     name: 'Sofia Bennett',
     at: 'Datadog',
     knows: 4,
-    faces: [
-      ['Ethan', 1],
-      ['Alina', 1],
-      ['Tom', 1],
-    ],
+    plate: 'bg-[#632ca6] text-white',
   },
   {
     name: 'Hannah Brooks',
     at: 'Figma',
     knows: 4,
-    faces: [
-      ['Lucas', 1],
-      ['Priya', 2],
-      ['Omar', 1],
-    ],
+    plate: 'bg-[#1e1e1e] text-white',
   },
   {
     name: 'Theo Lindqvist',
     at: 'Vercel',
     knows: 3,
-    faces: [
-      ['Freya', 1],
-      ['Priya', 2],
-      ['Ava', 1],
-    ],
+    plate: 'bg-black text-white',
   },
   {
     name: 'Jonah Reyes',
     at: 'Notion',
     knows: 3,
-    faces: [
-      ['Ruth', 1],
-      ['Kai', 1],
-      ['Kenji', 1],
-    ],
+    plate: 'bg-[#f1f0ee] text-ink',
   },
   {
     name: 'Lena Novak',
     at: 'Linear',
     knows: 3,
-    faces: [
-      ['Sam', 1],
-      ['Lila', 1],
-      ['Tomas', 1],
-    ],
+    plate: 'bg-[#5e6ad2] text-white',
   },
 ];

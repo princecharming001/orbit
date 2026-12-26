@@ -775,6 +775,21 @@ button.underline:focus-visible {
     overflow-x: auto;
   }
 }
+/* the faint strings behind the questions' heading */
+.lp-faint-turn {
+  animation: lp-faint-turn 240s linear infinite;
+  will-change: transform;
+}
+@keyframes lp-faint-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-faint-turn {
+    animation: none;
+  }
+}
 /* the landing headline's last word: the new one turns down into place as the old one turns away under it */
 .lp-word-in {
   animation: lp-word-in 0.9s cubic-bezier(0.3, 1.25, 0.5, 1) both;

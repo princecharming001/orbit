@@ -1,23 +1,19 @@
+import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { demoFace } from '../../engine/demoFaces';
 import { SAMPLE_BY_ID, SAMPLE_CONNECTIONS, SAMPLE_PEOPLE, sampleId } from './sampleNetwork';
 import { SUPERCONNECTORS } from './superconnectors';
 
 describe('the landing page superconnectors', () => {
-  it('says of each only what the sample network holds: where they work, how many they know, and whose faces', () => {
+  it('says of each only what the sample network holds: where they work and how many they know, with pictures that exist', () => {
     for (const s of SUPERCONNECTORS) {
       const person = SAMPLE_BY_ID.get(sampleId(s.name));
       expect(person?.currentOrganizationRaw, s.name).toBe(s.at);
       const known = (SAMPLE_CONNECTIONS.get(person!.id) ?? []).map((id) => SAMPLE_BY_ID.get(id)!);
       expect(known.length, s.name).toBe(s.knows);
-      for (const [first, nth] of s.faces) {
-        const face = demoFace(first, nth);
-        expect(face, `${s.name}: ${first}`).toBeTruthy();
-        expect(
-          known.map((k) => k.photoUrl),
-          `${s.name}: ${first}`,
-        ).toContain(face);
-      }
+      const at = s.at.toLowerCase();
+      for (const file of [`logos/${at}.png`, `covers/${at}-1.webp`, `covers/${at}-2.webp`])
+        expect(existsSync(`public/${file}`), file).toBe(true);
     }
   });
 

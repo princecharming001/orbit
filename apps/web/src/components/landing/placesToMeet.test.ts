@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { demoFace } from '../../engine/demoFaces';
-import { PLACES_TO_MEET } from './placesToMeet';
+import { PLACES_TO_MEET, placeAt } from './placesToMeet';
 import { SAMPLE_BY_ID, sampleId } from './sampleNetwork';
 
 describe('the landing page list of places', () => {
+  it('goes through every name in turn as the page scrolls, and stays on the ends beyond them', () => {
+    const seen = Array.from({ length: 701 }, (_, y) => placeAt(y, 700));
+    expect([...new Set(seen)]).toEqual(PLACES_TO_MEET.map((_, i) => i));
+    expect(seen).toEqual([...seen].sort((a, b) => a - b));
+    expect(placeAt(-400, 700)).toBe(0);
+    expect(placeAt(5000, 700)).toBe(PLACES_TO_MEET.length - 1);
+    expect(placeAt(10, 0)).toBe(0);
+  });
+
   it('shows three people at each, as the sample network has them: where, what they do, and whose face', () => {
     for (const place of PLACES_TO_MEET) {
       expect(place.people, place.name).toHaveLength(3);

@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
 import { FadeImg } from '../components/landing/FadeImg';
+import { FaintStrings } from '../components/landing/FaintStrings';
 import { FeatureReel } from '../components/landing/FeatureReel';
 import { Hero } from '../components/landing/Hero';
 import { prefersReducedMotion } from '../components/landing/motion';
@@ -70,7 +71,6 @@ export function Landing() {
   const [busy, setBusy] = useState<string | undefined>();
   const wide = useWide();
   const [menu, setMenu] = useState(false);
-  const moved = useMoved();
   // what a card further down asked for, put in the hero's search box (the count makes the same words twice a new search)
   const [ask, setAsk] = useState<{ text: string; n: number } | undefined>();
   const toast = useToast();
@@ -255,12 +255,9 @@ export function Landing() {
         </div>
       </Modal>
       <header className="sticky top-0 z-40 h-[68px] lg:h-[92px]">
-        {/* the page fades out under the bar instead of being cut by a line; at the very top nothing is under it */}
+        {/* the page fades out under the bar instead of being cut by a line */}
         <div
-          className={cx(
-            'pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-canvas-2 from-35% to-canvas-2/0 transition-opacity duration-200 lg:h-[168px]',
-            !moved && 'opacity-0',
-          )}
+          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-canvas-2 from-35% to-canvas-2/0 lg:h-[168px]"
           aria-hidden
         />
         <div className="relative flex h-full items-center gap-3 px-4 text-[15px] font-medium tracking-[-0.01875em] lg:gap-5 lg:px-7">
@@ -390,15 +387,19 @@ export function Landing() {
       <FeatureReel />
       <PlacesToMeet onPick={search} />
       <TrustedBy />
-      <Superconnectors onPick={search} />
+      <Superconnectors onFollow={() => void start()} />
 
-      <div className="mx-auto max-w-[1440px]">
+      <div className="overflow-clip">
         <section
           id="faq"
-          className="grid scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] lg:px-8 lg:py-32"
+          className="mx-auto grid max-w-[1440px] scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] md:items-center lg:px-8 lg:py-32"
         >
-          <Reveal>
-            <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[420px]">
+          <Reveal className="relative isolate py-12 md:py-0">
+            {/* round the heading, and gone before the questions begin */}
+            <div className="absolute -top-24 -right-4 -bottom-10 -left-[50vw] -z-10 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_60%,transparent)] md:top-1/2 md:bottom-auto md:h-[900px] md:-translate-y-1/2 md:[mask-image:linear-gradient(to_right,#000_calc(100%-200px),transparent)]">
+              <FaintStrings className="absolute top-[calc(50%+28px)] left-[calc(50vw+(100%-50vw-16px)/2)] h-[min(900px,170vw)] w-[min(900px,170vw)] -translate-x-1/2 -translate-y-1/2 opacity-30 md:top-1/2" />
+            </div>
+            <h2 className="mx-auto max-w-[420px] text-center text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[40px] lg:text-[48px]">
               What students ask before starting.
             </h2>
           </Reveal>
@@ -513,18 +514,6 @@ function useWide(): boolean {
     return () => m.removeEventListener('change', on);
   }, []);
   return wide;
-}
-
-/** True once the page has been scrolled away from its top. */
-function useMoved(): boolean {
-  const [moved, setMoved] = useState(() => window.scrollY > 8);
-  useEffect(() => {
-    const on = () => setMoved(window.scrollY > 8);
-    on();
-    window.addEventListener('scroll', on, { passive: true });
-    return () => window.removeEventListener('scroll', on);
-  }, []);
-  return moved;
 }
 
 /** The round button of the bar, the hero and the footer: black, or grey for the second choice. */

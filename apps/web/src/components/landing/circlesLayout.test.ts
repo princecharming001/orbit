@@ -3,99 +3,91 @@ import { demoFace } from '../../engine/demoFaces';
 import { type Box, fit, moment, place, RIDERS, STILL, strands, UNITS } from './circlesLayout';
 import { NEXT } from './Hero';
 
-/** The words of the hero, and the space the circles have, as they stand on five screens. */
+/** The words of the hero, as they stand on six screens. The circles' layer is as tall as the screen. */
 const box = (middle: number, top: number, width: number, height: number): Box => ({
   left: middle - width / 2,
   right: middle + width / 2,
   top,
   bottom: top + height,
 });
-const wide = (width: number, height: number) => {
-  const line = Math.min(72, Math.max(40, height * 0.063));
-  const form = Math.min(480, Math.max(380, height * 0.52));
-  const tall = line * 2.222 + 16 + 74 + 24 + 56;
-  const y = (height + 60) / 2 - tall / 2;
+const screen = (width: number, height: number, line: number, form = 520, high = 82) => {
+  const tall = line * 2.222 + 24 + high + 32 + 56;
+  const y = height * 0.47 - tall / 2;
   const x = width / 2;
   return {
     name: `${width} by ${height}`,
+    width,
+    height,
     words: [
       box(x, y, line * 6.42, line),
-      box(x, y + line, line * 8.75, line * 1.222),
-      box(x, y + line * 2.222 + 16, form, 74),
-      box(x, y + line * 2.222 + 114, width < 1024 ? 250 : 140, 56),
+      box(x, y + line, line * 6.5, line * 1.222),
+      box(x, y + line * 2.222 + 24, form, high),
+      box(x, y + line * 2.222 + 56 + high, width < 1024 ? 250 : 140, 56),
     ],
-    room: { left: 8, right: width - 8, top: 74, bottom: height - 12 },
   };
 };
 const SCREENS = [
-  wide(1440, 790),
-  wide(1440, 900),
-  wide(1920, 1080),
-  wide(720, 900),
-  {
-    // a phone: round the headline only
-    name: 'phone',
-    words: [box(195, 200, 180, 28), box(195, 228, 196, 70)],
-    room: { left: 6, right: 384, top: 60, bottom: 438 },
-  },
+  screen(1440, 790, 63),
+  screen(1440, 900, 72),
+  screen(1920, 1080, 72),
+  screen(1280, 640, 52),
+  screen(720, 900, 56),
+  screen(390, 760, 32, 358, 66),
 ];
 
 describe('the circles round the headline', () => {
-  it('every circle is whole on the screen, and no string ever crosses the words', () => {
+  it('every circle closes above the end of the first screen, and no string ever crosses the words', () => {
     for (const s of SCREENS) {
-      const f = fit(s.words, s.room);
+      const bottom = s.height - 8;
+      const f = fit(s.words, s, bottom);
       const unit = f.radius / UNITS;
-      const reach = Math.max(
-        ...s.words.flatMap((b) => [b.top, b.bottom].map((v) => Math.hypot(b.right - f.x, v - f.y))),
-      );
-      const edge = Math.min(f.x - s.room.left, f.y - s.room.top, s.room.bottom - f.y);
-      expect(f.count, s.name).toBeGreaterThanOrEqual(3);
-      // people included, and nobody bumps into the next circle
-      expect(f.radius + (f.count - 1) * f.gap + f.face / 2, s.name).toBeLessThanOrEqual(edge + 4);
-      expect(f.face, s.name).toBeLessThanOrEqual(f.gap + 5);
+      // as big as the true circles they were, and never taller than wide
+      expect(f.radius, s.name).toBeGreaterThanOrEqual(Math.min(0.39 * s.height, 0.46 * s.width));
+      expect(
+        [...f.tall].sort((p, q) => p - q),
+        s.name,
+      ).toEqual(f.tall);
       for (const t of [0.01, 1, STILL, 57, 400]) {
-        const { rings, ripple, loose } = moment(t, { count: f.count, gap: f.gap / unit });
-        expect(rings).toHaveLength(f.count);
-        let nearest = Number.POSITIVE_INFINITY;
-        let farthest = 0;
+        const { rings, ripple } = moment(t, f.tall);
+        for (const r of rings) expect(r.flat).toBeLessThanOrEqual(1);
+        let lowest = 0;
+        let crossed = 0;
         for (const st of strands()) {
-          const r = rings[st.ring];
-          if (!r) continue;
-          for (let a = 0; a < 6.28; a += 0.05) {
+          const r = rings[st.ring]!;
+          for (let a = 0; a < 6.28; a += 0.02) {
             const at = a - ripple * Math.PI * 2;
             const w =
               1 +
-              loose *
-                (st.wave * Math.sin(st.waves * at + st.at[0]) +
-                  st.wave2 * Math.sin((st.waves + 2) * at + st.at[1]));
+              st.wave * Math.sin(st.waves * at + st.at[0]) +
+              st.wave2 * Math.sin((st.waves + 2) * at + st.at[1]);
             const out = (r.radius + st.off * r.thick) * w;
-            const dx = out * Math.cos(a) + st.aside * r.thick;
-            const dy = out * st.oval * Math.sin(a) + (st.aside * r.thick) / 2;
-            const far = Math.hypot(dx, dy) * unit;
-            nearest = Math.min(nearest, far);
-            farthest = Math.max(farthest, far);
+            const x = f.x + (out * Math.cos(a) + st.aside * r.thick) * unit;
+            const y = f.y + (out * st.oval * r.flat * Math.sin(a) + (st.aside * r.thick) / 2) * unit;
+            lowest = Math.max(lowest, y);
+            if (s.words.some((b) => x > b.left && x < b.right && y > b.top && y < b.bottom)) crossed++;
           }
         }
-        expect(nearest, s.name).toBeGreaterThan(reach);
-        if (t >= STILL) expect(farthest, s.name).toBeLessThanOrEqual(edge + 6);
+        expect(crossed, `${s.name} at ${t}`).toBe(0);
+        expect(lowest, `${s.name} at ${t}`).toBeLessThanOrEqual(bottom + 4);
+        // the people on them too
+        for (const p of RIDERS)
+          expect(f.y + place(p, rings)[1] * unit + f.face / 2, s.name).toBeLessThanOrEqual(bottom + 1);
       }
     }
   });
 
-  it('a bigger screen has more circles', () => {
-    const count = SCREENS.slice(0, 3).map((s) => fit(s.words, s.room).count);
-    expect([...count].sort()).toEqual(count);
-    expect(count[2]).toBeGreaterThan(count[0]!);
-  });
-
   it('goes round, the inner circles faster, and people stay on their circle', () => {
-    const five = { count: 5, gap: 0.6 };
-    const a = moment(STILL, five);
-    const b = moment(STILL + 10, five);
+    const tall = [4, 4.4, 4.8, 5.2, 5.6];
+    const a = moment(STILL, tall);
+    const b = moment(STILL + 10, tall);
     const went = b.rings.map((r, i) => r.turned - a.rings[i]!.turned);
     expect(went.every((w) => w > 0)).toBe(true);
     expect([...went].sort((p, q) => q - p)).toEqual(went);
-    for (const r of RIDERS) expect(Math.hypot(...place(r, b.rings))).toBeCloseTo(b.rings[r.ring]!.radius);
+    for (const r of RIDERS) {
+      const [x, y] = place(r, b.rings);
+      const on = b.rings[r.ring]!;
+      expect(Math.hypot(x, y / on.flat)).toBeCloseTo(on.radius);
+    }
     // all in by the time it is a still picture
     expect(a.faces).toBe(1);
     expect(a.drawn).toBe(1);
