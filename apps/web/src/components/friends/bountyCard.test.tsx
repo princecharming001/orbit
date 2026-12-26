@@ -176,6 +176,13 @@ describe('urgency', () => {
     await show(b.id);
     expect(q('bounty-urgency')!.dataset.level).toBe('5');
     expect(q('bounty-urgency')!.getAttribute('aria-label')).toBe('Urgency 5 of 5');
+    // the steps reached are all in the color of the level: red at the top
+    const colors = () => [...q('bounty-urgency')!.children].map((e) => (e as HTMLElement).style.background);
+    expect(colors()).toEqual(Array(5).fill('var(--color-bad)'));
+    const low = seedBounty(world(), { slug, ask: 'A PM at Notion', author: LEO, reward: 20 }, []);
+    await show(low.id);
+    expect(new Set(colors().slice(0, 2)).size).toBe(1);
+    expect(colors().slice(2)).toEqual(['', '', '']);
     const done = seedBounty(
       world(),
       { slug, ask: 'A PM at Ramp', author: ME, reward: 50, status: 'done' },

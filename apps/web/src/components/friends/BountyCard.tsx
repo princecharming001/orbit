@@ -39,13 +39,13 @@ export function namesOf(people: readonly string[]): string {
     : `${people.slice(0, -1).join(', ')} and ${people[people.length - 1]}`;
 }
 
-/** The steps of the urgency meter, each its own color: Orbit's green first, red last. */
+/** The color of each urgency level, lowest first: Orbit's green up to red. */
 const URGENCY = ['var(--color-accent)', '#6b8a2f', '#dba514', '#e4701b', 'var(--color-bad)'] as const;
 /** How many of the five steps a price fills: one for every $10, and always at least one. */
 export const urgencyOf = (reward: number) =>
   Math.min(URGENCY.length, Math.max(1, Math.ceil((reward / BOUNTY_MAX) * URGENCY.length)));
 
-/** How urgent a bounty is, under its price: the steps fill from green to red. */
+/** How urgent a bounty is, under its price: as many steps as its level, all in that level's color. */
 function UrgencySteps({ reward }: { reward: number }) {
   const n = urgencyOf(reward);
   const words = `Urgency ${n} of ${URGENCY.length}`;
@@ -62,7 +62,7 @@ function UrgencySteps({ reward }: { reward: number }) {
         <span
           key={color}
           className="h-1 w-[9px] rounded-[2px] bg-line"
-          style={i < n ? { background: color } : undefined}
+          style={i < n ? { background: URGENCY[n - 1] } : undefined}
         />
       ))}
     </span>
