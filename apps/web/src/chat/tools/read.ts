@@ -2553,6 +2553,10 @@ const PAGES = {
   // plan 44: roles that fit (only while Roles is on for the student)
   roles: '/roles',
   drafts: '/inbox',
+  scheduled: '/inbox?tab=scheduled',
+  // the calls and coffee chats with people
+  conversations: '/chats',
+  send_many: '/send',
   add_note: '/notes/new',
   settings: '/settings',
   settings_profile: '/settings/profile',

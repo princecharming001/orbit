@@ -1,0 +1,490 @@
+/* The mascot (components/mascot): a small glass character that flies to things, and the glass its words are in. */
+.mascot-root {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+/* awake, it works over open panels too: what it points at may be in one */
+.mascot-root[data-up="true"] {
+  z-index: 58;
+}
+.mascot-root > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.mascot-lines {
+  width: 100%;
+  height: 100%;
+}
+.mascot-lines path,
+.mascot-lines rect {
+  fill: none;
+  stroke: var(--color-ink);
+  stroke-linecap: round;
+}
+.mascot-lines path {
+  stroke-width: 1.2;
+  opacity: 0.5;
+}
+.mascot-lines rect {
+  stroke-width: 1.8;
+}
+.mascot-lines rect[data-new] {
+  animation: mascot-draw 0.62s cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+@keyframes mascot-draw {
+  from {
+    stroke-dasharray: 0 1;
+  }
+  to {
+    stroke-dasharray: 1 0;
+  }
+}
+.mascot-bot {
+  width: 86px;
+  height: 66px;
+  margin: -33px 0 0 -43px;
+  border-radius: 34px;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  will-change: transform;
+  -webkit-tap-highlight-color: transparent;
+}
+.mascot-bot:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.mascot-breath {
+  display: block;
+  transform-origin: 50% 90%;
+  animation: mascot-breath 4.4s ease-in-out infinite;
+}
+.mascot-bot[data-awake="true"] .mascot-breath {
+  animation-duration: 2.8s;
+}
+.mascot-bot[data-landed] .mascot-breath {
+  animation: mascot-land 0.42s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+@keyframes mascot-breath {
+  50% {
+    transform: translateY(-2px) scale(1.012, 0.988);
+  }
+}
+@keyframes mascot-land {
+  0% {
+    transform: scale(1.1, 0.86);
+  }
+  55% {
+    transform: scale(0.96, 1.05);
+  }
+}
+.mascot-face {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.mascot-face .k {
+  fill: #0a0a0a;
+}
+.mascot-face .s {
+  fill: none;
+  stroke: #0a0a0a;
+  stroke-width: 17;
+  stroke-linecap: round;
+}
+.mascot-face .gaze {
+  transform: translate(var(--gx, 0), var(--gy, 0));
+  transition: transform 0.16s ease-out;
+}
+.mascot-face .gaze > * {
+  opacity: 0;
+  transition: opacity 0.13s;
+}
+.m-sleep .e-sleep,
+.m-sleep .m-tiny,
+.m-peek .e-peek,
+.m-peek .m-tiny,
+.m-idle .e-open,
+.m-idle .m-smile,
+.m-look .e-open,
+.m-look .m-tiny,
+.m-nudge .e-open,
+.m-nudge .brow,
+.m-nudge .m-open,
+.m-think .e-up,
+.m-think .m-flat,
+.m-happy .e-happy,
+.m-happy .m-big,
+.m-stuck .e-open,
+.m-stuck .worry,
+.m-stuck .m-wob,
+.m-ask .e-open,
+.m-ask .brow,
+.m-ask .m-tiny,
+.m-talk .e-open,
+.m-talk .m-say {
+  opacity: 1 !important;
+}
+.mascot-face .eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-blink 4.7s linear infinite;
+}
+@keyframes mascot-blink {
+  0%,
+  95.5%,
+  100% {
+    transform: none;
+  }
+  97.2%,
+  98.4% {
+    transform: scaleY(0.08);
+  }
+}
+.mascot-face .m-say {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mascot-talk 0.28s ease-in-out infinite alternate;
+}
+@keyframes mascot-talk {
+  from {
+    transform: scaleY(0.45);
+  }
+  to {
+    transform: scaleY(1.25);
+  }
+}
+
+/* glass: only what floats over the page */
+.mascot-glass {
+  pointer-events: auto;
+  color: var(--color-ink);
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(255 255 255 / 0.84));
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  backdrop-filter: blur(20px) saturate(1.8);
+  box-shadow:
+    inset 0 1px 0 #fff,
+    inset 0 0 0 1px rgb(255 255 255 / 0.7),
+    0 0 0 1px rgb(10 10 10 / 0.07),
+    0 12px 32px -8px rgb(15 30 20 / 0.19);
+}
+.mascot-say {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  width: max-content;
+  max-width: min(600px, calc(100vw - 24px));
+  min-height: 44px;
+  padding: 6px 7px 6px 16px;
+  border-radius: 22px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.mascot-say[data-face="true"] {
+  padding-left: 8px;
+}
+.mascot-say .words {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 400px;
+  padding: 3px 0;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+}
+.mascot-say .words:last-child {
+  padding-right: 9px;
+}
+.mascot-say .quote {
+  font-weight: 400;
+  color: var(--color-ink-3);
+}
+.mascot-say .acts {
+  display: flex;
+  flex-wrap: wrap;
+}
+.mascot-say .w {
+  display: inline-block;
+  white-space: pre;
+  animation: mascot-word 0.3s ease-out both;
+  animation-delay: calc(120ms + var(--i) * 34ms);
+}
+@keyframes mascot-word {
+  from {
+    opacity: 0;
+    filter: blur(5px);
+    transform: translateY(4px);
+  }
+}
+.mascot-say[data-side="left"] {
+  animation: mascot-from-right 0.42s var(--ease-out-expo);
+}
+.mascot-say[data-side="right"] {
+  animation: mascot-from-left 0.42s var(--ease-out-expo);
+}
+.mascot-say[data-side="up"],
+.mascot-say[data-side="down"],
+.mascot-sheet {
+  animation: mascot-rise 0.36s var(--ease-out-expo);
+}
+@keyframes mascot-from-right {
+  from {
+    opacity: 0;
+    clip-path: inset(-40px -40px -40px 100% round 22px);
+  }
+  to {
+    clip-path: inset(-40px round 22px);
+  }
+}
+@keyframes mascot-from-left {
+  from {
+    opacity: 0;
+    clip-path: inset(-40px 100% -40px -40px round 22px);
+  }
+  to {
+    clip-path: inset(-40px round 22px);
+  }
+}
+@keyframes mascot-rise {
+  from {
+    opacity: 0;
+    scale: 0.965;
+    translate: 0 8px;
+  }
+}
+.mascot-act {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-accent);
+  text-align: left;
+  transition: background 0.15s;
+}
+.mascot-act:hover {
+  background: rgb(15 61 46 / 0.08);
+}
+.mascot-act[data-quiet="true"] {
+  font-weight: 500;
+  color: var(--color-ink-3);
+}
+.mascot-act:disabled {
+  opacity: 0.5;
+}
+.mascot-root :is(button, input, textarea):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+/* open: the list, and the line to ask in */
+.mascot-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(348px, calc(100vw - 24px));
+}
+.mascot-sheet {
+  max-height: min(460px, calc(100dvh - 190px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border-radius: 22px;
+}
+.mascot-sheet h2 {
+  margin: 7px 12px 6px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink-3);
+}
+.mascot-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  min-height: 48px;
+  padding: 7px 12px;
+  border-radius: 15px;
+  text-align: left;
+  transition: background 0.12s;
+}
+.mascot-row:hover,
+.mascot-row[data-on="true"] {
+  background: rgb(10 10 10 / 0.045);
+}
+.mascot-row .mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgb(10 10 10 / 0.05);
+  color: var(--color-ink-2);
+}
+.mascot-row .what {
+  flex: 1;
+  min-width: 0;
+}
+.mascot-row .what > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mascot-row b {
+  font-size: 14px;
+  font-weight: 500;
+}
+.mascot-row small {
+  font-size: 13px;
+  color: var(--color-ink-3);
+}
+.mascot-row em {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  font-style: normal;
+  color: var(--color-accent);
+}
+.mascot-try {
+  margin: 6px 12px 2px;
+  padding-top: 6px;
+  border-top: 1px solid rgb(10 10 10 / 0.07);
+}
+.mascot-try button {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--color-ink-2);
+}
+.mascot-try button:hover {
+  color: var(--color-ink);
+}
+.mascot-bar {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 8px 0 18px;
+  border-radius: 24px;
+}
+.mascot-bar input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  background: none;
+  font-size: 14.5px;
+  outline: none !important;
+}
+.mascot-bar:focus-within {
+  box-shadow:
+    inset 0 1px 0 #fff,
+    0 0 0 1.5px rgb(15 61 46 / 0.45),
+    0 12px 32px -8px rgb(15 30 20 / 0.19);
+}
+.mascot-bar input::placeholder {
+  color: #6b655e;
+}
+
+/* something to check before it happens */
+.mascot-check {
+  width: min(400px, calc(100vw - 24px));
+}
+.mascot-check .title {
+  margin: 0 12px 6px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.mascot-check .note {
+  margin: 0 12px 6px;
+  font-size: 13px;
+  color: var(--color-ink-3);
+}
+.mascot-check .text {
+  max-height: min(260px, 36dvh);
+  overflow-y: auto;
+  margin: 0 12px 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--color-ink-2);
+}
+.mascot-check textarea,
+.mascot-check input {
+  display: block;
+  width: calc(100% - 24px);
+  margin: 0 12px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-canvas);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.mascot-check textarea {
+  min-height: 150px;
+  resize: vertical;
+}
+.mascot-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 6px;
+}
+.mascot-go {
+  min-height: 34px;
+  padding: 0 17px;
+  border-radius: 17px;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.mascot-go:hover {
+  filter: brightness(0.86);
+}
+.mascot-go:disabled {
+  opacity: 0.5;
+}
+
+@media (pointer: coarse) {
+  .mascot-act,
+  .mascot-go,
+  .mascot-try button {
+    min-height: 44px;
+    border-radius: 22px;
+  }
+  /* under 16px a phone zooms the page when a field takes the cursor */
+  .mascot-bar input,
+  .mascot-check textarea,
+  .mascot-check input {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mascot-root *,
+  .mascot-root {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mascot-glass {
+    background: var(--color-canvas);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .mascot-glass {
+    background: var(--color-canvas);
+    outline: 2px solid currentColor;
+  }
+}

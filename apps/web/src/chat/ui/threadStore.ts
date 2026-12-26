@@ -854,7 +854,7 @@ export function threadActions(engine: ChatEngine) {
 }
 
 /** Approving one of these wipes or swaps the local data, so the page reloads on the result's route. */
-const RESTARTS = new Set(['load_demo', 'leave_demo', 'delete_all_data']);
+export const RESTARTS = new Set(['load_demo', 'leave_demo', 'delete_all_data']);
 
 function findTool(toolUseId: string): ToolBlock | undefined {
   for (const t of state.turns)

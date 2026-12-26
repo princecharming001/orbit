@@ -21,7 +21,7 @@ import {
 /** engine/demo DEMO_USER_ID (not imported: demo.ts imports most of the engine) */
 const DEMO_ID = 'demo-user';
 
-export const FEATURES = ['roles', 'comments'] as const;
+export const FEATURES = ['roles', 'comments', 'mascot'] as const;
 export type Feature = (typeof FEATURES)[number];
 
 /** What a visitor trying the demo sees: none while a feature waits on the owner's account. */
@@ -67,6 +67,8 @@ export function featureOn(feature: Feature, userId: string | undefined): boolean
   if (!isServerUser(userId)) return false;
   // put away: off here too, unless a test keeps it on by hand so the code behind it stays tested
   if (SHELVED_FEATURES.includes(feature) && !byHand().includes(feature)) return false;
+  // the mascot starts on the owner's account alone; the server's switch list does not know it yet
+  if (feature === 'mascot' && accountUser()?.isOwner) return true;
   return (accountUser()?.features ?? []).includes(feature);
 }
 

@@ -1,0 +1,1005 @@
+/**
+ * Orbit's mascot: it sleeps in a corner, holds what is waiting on the student, and takes them anywhere or does
+ * anything in the app when asked. It replaces the sidebar's search and the floating morning brief line.
+ *
+ * - Finding: `find.ts` looks at the page as it is (names, links, selectors); `useMotion.ts` keeps it beside what it
+ *   found, wherever that is on screen. Neither holds a list of places.
+ * - Doing: `readLocally.ts` answers "take me to", "open" and "where is" at once; everything else is a turn of the
+ *   chat's own assistant, with every tool it has, read by `reply.ts`.
+ * - Nothing goes out, and nothing the chat would ask about happens, before the student has seen it and said yes.
+ */
+import type { OutboundMessage, Person } from '@orbit/core';
+import {
+  ArrowRight,
+  CalendarClock,
+  CircleAlert,
+  CornerDownLeft,
+  Inbox,
+  MessageSquare,
+  SlidersHorizontal,
+  Sun,
+  Users,
+} from 'lucide-react';
+import {
+  type FormEvent,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { useChatEngine } from '../../chat/engineContext';
+import { settingById } from '../../chat/settingsMap';
+import { RESTARTS, threadActions } from '../../chat/ui/threadStore';
+import { usePeople } from '../../db/rows';
+import { db } from '../../db/schema';
+import { featureOn } from '../../engine/features';
+import { undoQueued } from '../../engine/send';
+import { useSession } from '../../state/session';
+import { Avatar } from '../../ui';
+import { paletteActions } from '../commandActions';
+import { openMorningBrief } from '../morningAsk';
+import { useOpenPrep } from '../people/PrepHost';
+import { startTour } from '../tour/startTour';
+import { Face, type Mood } from './Face';
+import { find, inSight, type Look, OWN, waitFor } from './find';
+import { type Notice, newsLine, studentBusy, useNews, useNotices } from './notices';
+import { onOpenMascot } from './openMascot';
+import {
+  elsewhere,
+  hrefOf,
+  type Local,
+  type Match,
+  matchesFor,
+  placeName,
+  readLocally,
+  settingLooks,
+} from './readLocally';
+import { listen, type Reply, replyOf } from './reply';
+import { reduced, useMotion } from './useMotion';
+import './mascot.css';
+
+const NOBODY: Person[] = [];
+const LINE_MS = 8000;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface Act {
+  label: string;
+  sub?: string;
+  quiet?: boolean;
+  run: () => void;
+}
+interface Line {
+  id: number;
+  text: string;
+  quote?: string;
+  person?: Person;
+  acts: Act[];
+  /** the acts are answers to choose from, drawn one to a row */
+  list?: boolean;
+}
+type Check = Extract<Reply, { kind: 'check' }> & { draft?: OutboundMessage; to?: Person };
+
+/** Two things worth asking for on the page that is up. */
+function ideasFor(path: string): string[] {
+  if (path.startsWith('/people/')) return ['Write to them', 'Prep me for a call with them'];
+  if (path.startsWith('/people')) return ['Who went quiet?', 'Add a person'];
+  if (path.startsWith('/inbox')) return ['Who should I message today?', 'Take me to sending limits'];
+  if (path.startsWith('/chats')) return ['Prep me for my next call', 'Who do I owe a thank you?'];
+  if (path.startsWith('/settings')) return ['Where do I add my resume?', 'Change my writing style'];
+  return ['Who should I message today?', 'Show me my conversations'];
+}
+
+const ICONS: Record<Notice['kind'], typeof Sun> = {
+  morning: Sun,
+  call: CalendarClock,
+  failed: CircleAlert,
+  reply: MessageSquare,
+  question: MessageSquare,
+  drafts: Inbox,
+  ready: Users,
+};
+
+export default function Mascot({ account, onAddPerson }: { account: boolean; onAddPerson: () => void }) {
+  const { user, userId } = useSession();
+  const engine = useChatEngine();
+  const chat = useMemo(() => threadActions(engine), [engine]);
+  const nav = useNavigate();
+  const loc = useLocation();
+  const here = useRef(loc);
+  here.current = loc;
+  const openPrep = useOpenPrep();
+  const people = usePeople(userId ?? undefined)?.list ?? NOBODY;
+  const notices = useNotices(userId ?? undefined);
+
+  const bot = useRef<HTMLButtonElement>(null);
+  const lines = useRef<SVGSVGElement>(null);
+  const float = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const motion = useMotion({ bot, lines, float });
+
+  const [open, setOpen] = useState(false);
+  const [mood, setMood] = useState<Mood>('sleep');
+  const [line, setLine] = useState<Line>();
+  const [check, setCheck] = useState<Check>();
+  const [working, setWorking] = useState(false);
+  const [q, setQ] = useState('');
+  const [pick, setPick] = useState<number>();
+  const awake = open || !!line || !!check || working || (mood !== 'sleep' && mood !== 'peek');
+
+  // one thing at a time: anything new the student starts ends what it was doing
+  const turn = useRef(0);
+  const abort = useRef<AbortController | undefined>(undefined);
+  const talk = useRef<{ id: string; at: number } | undefined>(undefined);
+  const lineId = useRef(0);
+  const lastKey = useRef(0);
+  const before = useRef<HTMLElement | null>(null);
+
+  useEffect(() => motion.setAwake(awake), [awake, motion]);
+  // something floating was drawn or changed: put it in its place before it is seen
+  useEffect(() => motion.run(), [motion, open, line, check, q]);
+
+  const actions = useMemo(
+    () =>
+      paletteActions({
+        roles: featureOn('roles', userId),
+        comments: featureOn('comments', userId),
+        account,
+      }),
+    [userId, account],
+  );
+
+  // ---- resting, waking, speaking ------------------------------------------------------------------------
+
+  const begin = useCallback(() => {
+    abort.current?.abort();
+    abort.current = undefined;
+    setWorking(false);
+    return ++turn.current;
+  }, []);
+
+  const rest = useCallback(async () => {
+    const id = begin();
+    setOpen(false);
+    setLine(undefined);
+    setCheck(undefined);
+    setQ('');
+    setPick(undefined);
+    setMood('look');
+    await motion.home();
+    if (turn.current === id) setMood('sleep');
+  }, [begin, motion]);
+
+  const say = useCallback((text: string, extra: Partial<Omit<Line, 'id' | 'text'>> = {}) => {
+    const id = ++lineId.current;
+    setOpen(false);
+    setCheck(undefined);
+    setLine({ id, text, acts: [], ...extra });
+    return id;
+  }, []);
+
+  /** After a line has been up long enough, it goes back to its corner; a line being read or used stays. */
+  const settle = useCallback(
+    async (id: number, ms = LINE_MS) => {
+      const said = lineId.current;
+      let left = ms;
+      while (left > 0) {
+        await wait(250);
+        if (turn.current !== id || lineId.current !== said) return;
+        const f = float.current;
+        if (!f?.matches(':hover') && !f?.contains(document.activeElement)) left -= 250;
+      }
+      if (turn.current === id && lineId.current === said) void rest();
+    },
+    [rest],
+  );
+
+  const wake = useCallback(() => {
+    begin();
+    if (!before.current)
+      before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setLine(undefined);
+    setCheck(undefined);
+    setQ('');
+    setPick(undefined);
+    setMood('idle');
+    setOpen(true);
+    void motion.home();
+    setTimeout(() => input.current?.focus({ preventScroll: true }), 30);
+  }, [begin, motion]);
+
+  const close = useCallback(() => {
+    const back = before.current;
+    before.current = null;
+    void rest();
+    if (back?.isConnected && back !== document.body) back.focus({ preventScroll: true });
+  }, [rest]);
+
+  // ---- going and pointing -------------------------------------------------------------------------------
+
+  /** Stands beside a thing on the page and draws a line around it. */
+  const point = useCallback(
+    async (el: HTMLElement, looks: Look[], id: number) => {
+      if (!inSight(el))
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: reduced() ? 'auto' : 'smooth' });
+      await motion.to(el, looks, true);
+      return turn.current === id;
+    },
+    [motion],
+  );
+
+  /** Takes the student to an address: past the link to it, when there is one, then to the thing itself. */
+  const travel = useCallback(
+    async (href: string, text: string, looks: Look[], id: number, extra: Partial<Line> = {}) => {
+      setOpen(false);
+      setCheck(undefined);
+      setLine(undefined);
+      setMood('look');
+      const now = `${here.current.pathname}${here.current.search}${here.current.hash}`;
+      if (now !== href) {
+        const link = find({ href }) ?? find({ href: href.split(/[?#]/)[0]! });
+        if (link && !link.closest('main')) {
+          if (!(await point(link, [{ href }], id))) return;
+          await wait(reduced() ? 0 : 260);
+          if (turn.current !== id) return;
+        }
+        nav(href);
+        motion.unring();
+        await wait(80);
+      }
+      const el = await waitFor([...looks, { title: true }], 5000, () => turn.current !== id);
+      if (turn.current !== id) return;
+      setMood('happy');
+      if (el) {
+        if (!(await point(el, looks, id))) return;
+      } else await motion.home();
+      if (turn.current !== id) return;
+      say(text, extra);
+      setMood('idle');
+      void settle(id, 5000);
+    },
+    [motion, nav, point, say, settle],
+  );
+
+  const doLocal = useCallback(
+    async (go: Local, asked?: string): Promise<void> => {
+      const id = begin();
+      if (go.kind === 'action') {
+        const run = go.action.run;
+        if (run) {
+          await rest();
+          if (run === 'morning') openMorningBrief();
+          else if (run === 'tour') startTour();
+          else onAddPerson();
+          return;
+        }
+        const name = placeName(go.action.label);
+        return travel(go.action.to!, `Here's ${name === 'Ask Orbit' ? 'the chat' : name}.`, [], id);
+      }
+      if (go.kind === 'person')
+        return travel(
+          hrefOf(go)!,
+          `Here's ${go.person.firstName || go.person.displayName}.`,
+          [{ words: go.person.displayName }],
+          id,
+          { person: go.person },
+        );
+      if (go.kind === 'setting') return travel(hrefOf(go)!, go.spot.what, settingLooks(go.spot), id);
+      // something on this page, by its words
+      setOpen(false);
+      setMood('look');
+      const el = find({ words: go.words });
+      if (el) {
+        if (!(await point(el, [{ words: go.words }], id))) return;
+        const opens = el.matches('a[href],summary,[role="tab"],[aria-haspopup],[aria-expanded="false"]');
+        if (go.press && opens) {
+          await wait(reduced() ? 0 : 320);
+          if (turn.current !== id) return;
+          el.click();
+          say('Open.');
+        } else say('Right here.');
+        setMood('happy');
+        void settle(id, 5000);
+        return;
+      }
+      const other = elsewhere(go.words, actions);
+      if (other) return doLocalRef.current(other);
+      return askRef.current(asked ?? go.words);
+    },
+    [actions, begin, motion, onAddPerson, point, rest, say, settle, travel],
+  );
+  const doLocalRef = useRef(doLocal);
+  doLocalRef.current = doLocal;
+
+  // ---- asking the assistant -----------------------------------------------------------------------------
+
+  const inChat = useCallback(
+    (id: string) => {
+      void rest();
+      void chat.open(id).then(() => nav('/'));
+    },
+    [chat, nav, rest],
+  );
+
+  const showReply = useCallback(
+    async (r: Reply, asked: string, cid: string, id: number) => {
+      if (turn.current !== id) return;
+      const full: Act = { label: 'See it all', run: () => inChat(cid) };
+      if (r.kind === 'go') return travel(r.href, r.line, looksFor(r.href, r.names), id);
+      if (r.kind === 'check') {
+        const draft = r.draftId ? await db.outbound.get(r.draftId) : undefined;
+        const to = draft ? await db.people.get(draft.personId) : undefined;
+        if (turn.current !== id) return;
+        setLine(undefined);
+        setOpen(false);
+        setMood('ask');
+        setCheck({ ...r, ...(draft ? { draft } : {}), ...(to ? { to } : {}) });
+        void motion.home();
+        return;
+      }
+      if (r.kind === 'pick') {
+        setMood('ask');
+        say(r.line, {
+          list: true,
+          acts: [
+            ...r.options.map((o) => ({
+              label: o.label,
+              sub: o.sub,
+              run: () => void askRef.current(o.message),
+            })),
+            { label: 'Never mind', quiet: true, run: () => void rest() },
+          ],
+        });
+        return;
+      }
+      if (r.kind === 'stuck') {
+        setMood('stuck');
+        say(r.line, {
+          acts: [
+            ...(r.retry ? [{ label: 'Try again', run: () => void askRef.current(asked) }] : []),
+            ...(r.href ? [{ label: 'Fix it', run: () => void travel(r.href!, 'Here.', [], begin()) }] : []),
+            { label: 'Open in chat', quiet: r.retry, run: () => inChat(cid) },
+          ],
+        });
+        void settle(id, 14_000);
+        return;
+      }
+      // what changed, when it is on the page that is up
+      const el = r.names[0] ? find({ words: r.names[0] }) : undefined;
+      if (el && !(await point(el, [{ words: r.names[0]! }], id))) return;
+      setMood('happy');
+      const acts: Act[] = [];
+      if (r.undo) {
+        const undo = r.undo;
+        acts.push({
+          label: 'Undo',
+          run: () => {
+            const next = begin();
+            setMood('think');
+            void engine
+              .runStep(cid, r.from!, { label: 'Undo', run: { ...undo, done: 'Put back' } })
+              .then((env) => {
+                if (turn.current !== next) return;
+                setMood(env.kind === 'error' ? 'stuck' : 'happy');
+                say(env.kind === 'error' ? env.summary : 'Put back.');
+                void settle(next, 4000);
+              });
+          },
+        });
+      }
+      if (r.more) acts.push(full);
+      else if (r.href && !r.undo)
+        acts.push({
+          label: 'Take me there',
+          run: () => void travel(r.href!, 'Here it is.', looksFor(r.href!, r.names), begin()),
+        });
+      say(r.line, { acts });
+      void settle(id, 6000 + r.line.length * 60);
+    },
+    [begin, engine, inChat, motion, point, rest, say, settle, travel],
+  );
+
+  const ask = useCallback(
+    async (text: string) => {
+      const id = begin();
+      const stop = new AbortController();
+      abort.current = stop;
+      setWorking(true);
+      setMood('think');
+      const saying = (words: string) =>
+        turn.current === id &&
+        say(`${words.replace(/[.…]+$/, '')}…`, {
+          acts: [{ label: 'Stop', quiet: true, run: () => void rest() }],
+        });
+      saying('On it');
+      void motion.home();
+      let cid = '';
+      let r: Reply;
+      try {
+        // a follow-up soon after belongs to the same talk ("and tell her Thursday works")
+        if (!talk.current || Date.now() - talk.current.at > 10 * 60_000)
+          talk.current = { id: (await engine.startConversation({ temporary: false })).id, at: 0 };
+        cid = talk.current.id;
+        const heard = listen(saying);
+        await engine.send(cid, text, heard.on, stop.signal);
+        r = heard.reply();
+      } catch {
+        talk.current = undefined;
+        r = replyOf([], '', { kind: 'other', message: "That didn't go through." });
+      }
+      if (turn.current !== id) return;
+      if (talk.current) talk.current.at = Date.now();
+      setWorking(false);
+      await showReply(r, text, cid, id);
+    },
+    [begin, engine, motion, rest, say, showReply],
+  );
+  const askRef = useRef(ask);
+  askRef.current = ask;
+
+  const request = (text: string) => {
+    const t = text.trim();
+    if (!t) return;
+    // "write to them" on a person's page means that person
+    const on = /^\/people\/([^/?]+)$/.exec(here.current.pathname)?.[1];
+    const who = on ? people.find((p) => p.id === on) : undefined;
+    const said = who ? t.replace(/\b(?:them|this person|him|her)\b/i, who.displayName) : t;
+    const local = readLocally(said, { actions, people });
+    if (local) void doLocal(local, said);
+    else void ask(said);
+  };
+
+  const decide = async (yes: boolean, edited?: { body: string; subject?: string }) => {
+    const c = check;
+    const cid = talk.current?.id;
+    if (!c || !cid) return;
+    if (!yes) {
+      // a draft that is not sent stays in Drafts; an action that is not wanted is dropped
+      if (c.id.startsWith('conf_') || c.tool !== 'send_draft') await engine.cancel(c.id);
+      return rest();
+    }
+    const id = begin();
+    setWorking(true);
+    setMood('think');
+    const env = await engine
+      .approve(c.id, edited, c.draftId && !c.id.startsWith('conf_') ? { draftId: c.draftId } : undefined)
+      .catch(() => ({ kind: 'error' as const, data: undefined, summary: "That didn't go through." }));
+    if (env.kind !== 'error' && RESTARTS.has(c.tool)) {
+      window.location.assign(
+        `${import.meta.env.BASE_URL}${('href' in env && env.href ? env.href : '/').replace(/^\//, '')}`,
+      );
+      return;
+    }
+    if (turn.current !== id) return;
+    setWorking(false);
+    if (env.kind === 'error') {
+      setMood('stuck');
+      setCheck({ ...c, blocked: env.summary });
+      return;
+    }
+    const sent = c.draftId ? await db.outbound.get(c.draftId) : undefined;
+    const waiting = sent && (sent.status === 'queued' || sent.status === 'approved');
+    const next = replyOf([{ id: c.id, tool: c.tool, envelope: env }], '');
+    if (!sent) return showReply(next, '', cid, id);
+    setMood('happy');
+    say('line' in next ? next.line : 'Done.', {
+      ...(c.to ? { person: c.to } : {}),
+      acts:
+        waiting && user
+          ? [
+              {
+                label: 'Undo',
+                run: () => {
+                  const again = begin();
+                  void undoQueued(user, sent.id).then((back) => {
+                    if (turn.current !== again) return;
+                    setMood(back ? 'happy' : 'stuck');
+                    say(back ? 'Not sent. It is back in Drafts.' : 'Too late, it already went out.');
+                    void settle(again, 5000);
+                  });
+                },
+              },
+            ]
+          : [],
+    });
+    void settle(id, 9000);
+  };
+
+  // ---- what is waiting ----------------------------------------------------------------------------------
+
+  const openNotice = (n: Notice) => {
+    const id = begin();
+    if (n.run || n.prep) {
+      void rest();
+      n.run?.();
+      if (n.prep) openPrep(n.prep);
+      return;
+    }
+    const line = n.kind === 'reply' || n.kind === 'question' ? 'Here is what they said.' : 'Here it is.';
+    void travel(n.href!, line, looksFor(n.href!, n.person ? [n.person.displayName] : []), id, {
+      ...(n.person ? { person: n.person } : {}),
+    });
+  };
+
+  useNews(
+    userId ?? undefined,
+    notices,
+    () => awake || !!motion.pointing() || studentBusy(lastKey.current),
+    (news) => {
+      const l = newsLine(news);
+      if (!l) return;
+      const id = begin();
+      setMood('nudge');
+      void motion.home();
+      say(l.text, {
+        ...(l.quote ? { quote: l.quote } : {}),
+        ...(l.one?.person ? { person: l.one.person } : {}),
+        acts: [
+          { label: l.act, run: () => (l.one ? openNotice(l.one) : wake()) },
+          { label: 'Later', quiet: true, run: () => void rest() },
+        ],
+      });
+      void settle(id);
+    },
+  );
+
+  // at rest its face says whether something is waiting: one eye open
+  const resting: Mood = notices.length ? 'peek' : 'sleep';
+  const face = mood === 'sleep' ? resting : mood;
+
+  // ---- keys, pointer ------------------------------------------------------------------------------------
+
+  const openNow = useRef({ open, awake, wake, close });
+  openNow.current = { open, awake, wake, close };
+  useEffect(
+    () =>
+      onOpenMascot(() => {
+        const o = openNow.current;
+        if (o.open) o.close();
+        else o.wake();
+      }),
+    [],
+  );
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      lastKey.current = Date.now();
+      const o = openNow.current;
+      if (e.key !== 'Escape' || !o.awake || e.defaultPrevented) return;
+      // a window open over the page closes first, unless the student is in the mascot's own
+      const inside = (e.target as Element | null)?.closest?.(OWN);
+      if (!inside && document.querySelector('[role="dialog"]:not([data-mascot] *)')) return;
+      e.preventDefault();
+      o.close();
+    };
+    const press = (e: PointerEvent) => {
+      if (openNow.current.open && !(e.target as Element | null)?.closest?.(OWN)) {
+        before.current = null;
+        openNow.current.close();
+      }
+    };
+    window.addEventListener('keydown', key);
+    window.addEventListener('pointerdown', press);
+    return () => {
+      window.removeEventListener('keydown', key);
+      window.removeEventListener('pointerdown', press);
+    };
+  }, []);
+  useEffect(() => () => abort.current?.abort(), []);
+
+  // its eyes follow the pointer while it is awake
+  useEffect(() => {
+    const el = bot.current;
+    if (!awake || !el || reduced()) return;
+    const look = (e: PointerEvent) => {
+      const at = motion.at();
+      const dx = e.clientX - at.x;
+      const dy = e.clientY - at.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const k = Math.min(1, d / 160);
+      el.style.setProperty('--gx', `${(dx / d) * 38 * k}px`);
+      el.style.setProperty('--gy', `${(dy / d) * 24 * k}px`);
+    };
+    window.addEventListener('pointermove', look, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', look);
+      el.style.removeProperty('--gx');
+      el.style.removeProperty('--gy');
+    };
+  }, [awake, motion]);
+
+  const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
+  const wasDragged = useRef(false);
+  const onDown = (e: ReactPointerEvent) => {
+    if (e.button) return;
+    drag.current = { x: e.clientX, y: e.clientY, moved: false };
+    wasDragged.current = false;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+  const onMove = (e: ReactPointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 7) return;
+    if (!d.moved) {
+      d.moved = true;
+      begin();
+      setOpen(false);
+      setLine(undefined);
+      setMood('nudge');
+    }
+    motion.hold({ x: e.clientX, y: e.clientY });
+  };
+  const onUp = (e: ReactPointerEvent) => {
+    const d = drag.current;
+    drag.current = undefined;
+    if (!d?.moved) return;
+    wasDragged.current = true;
+    void motion.drop({ x: e.clientX, y: e.clientY }).then(() => setMood('sleep'));
+  };
+
+  // ---- the box ------------------------------------------------------------------------------------------
+
+  const { rows, sure } = useMemo(
+    () => (open ? matchesFor(q, { actions, people }) : { rows: [], sure: false }),
+    [open, q, actions, people],
+  );
+  // the last row is always "ask"; the first is chosen only when it is plainly what was meant
+  const count = q.trim() ? rows.length + 1 : 0;
+  const asksPlace = !!q.trim() && !!readLocally(q, { actions, people });
+  const chosen = Math.min(pick ?? (sure && !asksPlace ? 0 : rows.length), Math.max(0, count - 1));
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!q.trim()) return;
+    if (chosen < rows.length) void doLocal(rows[chosen]!.go);
+    else request(q);
+  };
+  const waiting = notices.length;
+  const label = `Orbit assistant${waiting ? `, ${waiting} ${waiting === 1 ? 'thing' : 'things'} waiting for you` : ''}`;
+
+  return (
+    <div className="mascot-root" data-mascot data-up={awake} data-testid="mascot">
+      <svg ref={lines} className="mascot-lines" aria-hidden />
+      <div ref={float}>
+        {check ? (
+          <CheckCard key={check.id} c={check} busy={working} onDecide={decide} />
+        ) : line ? (
+          <SayLine key={line.id} line={line} />
+        ) : open ? (
+          <div className="mascot-panel" data-testid="mascot-panel">
+            <div className="mascot-glass mascot-sheet" id="mascot-list">
+              {q.trim() ? (
+                <div role="listbox" aria-label="Matches">
+                  {rows.map((r, i) => (
+                    <MatchRow
+                      key={r.id}
+                      row={r}
+                      id={`mascot-row-${i}`}
+                      on={i === chosen}
+                      onOver={() => setPick(i)}
+                      onPick={() => void doLocal(r.go)}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={chosen === rows.length}
+                    id={`mascot-row-${rows.length}`}
+                    className="mascot-row"
+                    data-on={chosen === rows.length}
+                    data-testid="mascot-ask"
+                    onMouseMove={() => setPick(rows.length)}
+                    onClick={() => request(q)}
+                  >
+                    <span className="mark">
+                      <CornerDownLeft size={15} aria-hidden />
+                    </span>
+                    <span className="what">
+                      <b>{q.trim()}</b>
+                      <small>Ask Orbit to do it</small>
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <h2>{waiting ? 'Waiting for you' : 'Nothing is waiting for you'}</h2>
+                  {notices.map((n) => (
+                    <NoticeRow key={n.id} n={n} onOpen={() => openNotice(n)} />
+                  ))}
+                  <div className="mascot-try">
+                    {ideasFor(loc.pathname).map((t) => (
+                      <button key={t} type="button" onClick={() => request(t)}>
+                        {t}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <form className="mascot-glass mascot-bar" onSubmit={submit}>
+              <input
+                ref={input}
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setPick(undefined);
+                }}
+                onKeyDown={(e) => {
+                  if (!count || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+                  e.preventDefault();
+                  setPick((chosen + (e.key === 'ArrowDown' ? 1 : count - 1)) % count);
+                }}
+                role="combobox"
+                aria-expanded={count > 0}
+                aria-controls="mascot-list"
+                aria-activedescendant={count ? `mascot-row-${chosen}` : undefined}
+                aria-label="Go anywhere or do anything"
+                placeholder="Go anywhere, do anything"
+                autoComplete="off"
+                enterKeyHint="go"
+                data-testid="mascot-input"
+              />
+              {q.trim() && (
+                <button type="submit" className="mascot-act" aria-label="Go">
+                  <ArrowRight size={17} aria-hidden />
+                </button>
+              )}
+            </form>
+          </div>
+        ) : null}
+      </div>
+      <button
+        ref={bot}
+        type="button"
+        className="mascot-bot"
+        data-awake={awake}
+        data-mood={face}
+        data-testid="mascot-button"
+        data-tour="search-button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-keyshortcuts="Control+K Meta+K /"
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+        onClick={() => {
+          if (wasDragged.current) {
+            wasDragged.current = false;
+            return;
+          }
+          // while it is saying something, a press asks for more; its list or a check open, it puts them away
+          if (open || check) close();
+          else wake();
+        }}
+      >
+        <span className="mascot-breath">
+          <Face mood={face} />
+        </span>
+      </button>
+      <span className="sr-only" role="status">
+        {line
+          ? `${line.text}${line.quote ? ` ${line.quote}` : ''}`
+          : check
+            ? `Check this first. ${check.title}`
+            : ''}
+      </span>
+    </div>
+  );
+}
+
+/** What to circle on a page it was sent to: the setting the address names, else who it is about. */
+function looksFor(href: string, names: string[]): Look[] {
+  const spot = settingById(href.split('#')[1]);
+  return [...(spot ? settingLooks(spot).filter((l) => !l.title) : []), ...names.map((words) => ({ words }))];
+}
+
+const Words = ({ text, from = 0 }: { text: string; from?: number }) => (
+  <>
+    {text.split(' ').map((w, i) => (
+      <span key={i} className="w" style={{ '--i': i + from } as React.CSSProperties}>
+        {w}{' '}
+      </span>
+    ))}
+  </>
+);
+
+function SayLine({ line }: { line: Line }) {
+  if (line.list)
+    return (
+      <div className="mascot-glass mascot-sheet mascot-panel" style={{ gap: 0 }} data-testid="mascot-line">
+        <h2>{line.text}</h2>
+        {line.acts.map((a) => (
+          <button key={a.label + (a.sub ?? '')} type="button" className="mascot-row" onClick={a.run}>
+            <span className="what">
+              <b style={a.quiet ? { color: 'var(--color-ink-3)' } : undefined}>{a.label}</b>
+              {a.sub && <small>{a.sub}</small>}
+            </span>
+          </button>
+        ))}
+      </div>
+    );
+  return (
+    <div className="mascot-glass mascot-say" data-face={!!line.person} data-testid="mascot-line">
+      {line.person && (
+        <Avatar name={line.person.displayName} src={line.person.photoUrl} id={line.person.id} size={28} />
+      )}
+      <span className="words">
+        <Words text={line.text} />
+        {line.quote && (
+          <span className="quote">
+            <Words text={line.quote} from={line.text.split(' ').length} />
+          </span>
+        )}
+      </span>
+      {line.acts.length > 0 && (
+        <span className="acts">
+          {line.acts.map((a) => (
+            <button key={a.label} type="button" className="mascot-act" data-quiet={!!a.quiet} onClick={a.run}>
+              {a.label}
+            </button>
+          ))}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
+  const Icon = ICONS[n.kind];
+  return (
+    <div className="flex items-center">
+      <button
+        type="button"
+        className="mascot-row"
+        onClick={onOpen}
+        data-testid={n.kind === 'morning' ? 'morning-resume' : 'mascot-notice'}
+      >
+        {n.person ? (
+          <Avatar name={n.person.displayName} src={n.person.photoUrl} id={n.person.id} size={32} />
+        ) : (
+          <span className="mark">
+            <Icon size={16} strokeWidth={1.75} aria-hidden />
+          </span>
+        )}
+        <span className="what">
+          <b>{n.title}</b>
+          <small>{n.sub}</small>
+        </span>
+        <em>{n.act}</em>
+      </button>
+      {n.dismiss && (
+        <button type="button" className="mascot-act" data-quiet onClick={n.dismiss}>
+          Not now
+        </button>
+      )}
+    </div>
+  );
+}
+
+function MatchRow({
+  row,
+  id,
+  on,
+  onOver,
+  onPick,
+}: {
+  row: Match;
+  id: string;
+  on: boolean;
+  onOver: () => void;
+  onPick: () => void;
+}) {
+  let mark: ReactNode;
+  if (row.person) mark = <Avatar name={row.label} src={row.person.photoUrl} id={row.person.id} size={32} />;
+  else
+    mark = (
+      <span className="mark">
+        {row.go.kind === 'setting' ? (
+          <SlidersHorizontal size={15} aria-hidden />
+        ) : (
+          <ArrowRight size={15} aria-hidden />
+        )}
+      </span>
+    );
+  return (
+    <button
+      type="button"
+      role="option"
+      aria-selected={on}
+      id={id}
+      className="mascot-row"
+      data-on={on}
+      data-testid="mascot-match"
+      onMouseMove={onOver}
+      onClick={onPick}
+    >
+      {mark}
+      <span className="what">
+        <b>{row.label}</b>
+        {row.sub && <small>{row.sub}</small>}
+      </span>
+    </button>
+  );
+}
+
+/** The whole of what is about to happen, before it does. */
+function CheckCard({
+  c,
+  busy,
+  onDecide,
+}: {
+  c: Check;
+  busy: boolean;
+  onDecide: (yes: boolean, edited?: { body: string; subject?: string }) => void;
+}) {
+  const [body, setBody] = useState(c.draft ? (c.draft.bodyFinal ?? c.draft.bodyDraft) : '');
+  const [subject, setSubject] = useState(c.draft?.subject ?? '');
+  const [editing, setEditing] = useState(false);
+  const first = useRef<HTMLDivElement>(null);
+  useEffect(() => first.current?.focus({ preventScroll: true }), []);
+  const how = c.draft ? (c.draft.channel === 'linkedin' ? 'LinkedIn message' : 'Email') : '';
+  return (
+    <div
+      ref={first}
+      tabIndex={-1}
+      role="dialog"
+      aria-label="Check this first"
+      className="mascot-glass mascot-sheet mascot-check"
+      data-testid="mascot-check"
+      style={{ outline: 'none' }}
+    >
+      <h2>Check this first</h2>
+      <p className="title">{c.to && c.draft ? `${how} to ${c.to.displayName}` : c.title}</p>
+      {c.draft &&
+        (editing ? (
+          <>
+            {c.draft.subject !== undefined && (
+              <input value={subject} onChange={(e) => setSubject(e.target.value)} aria-label="Subject" />
+            )}
+            <textarea value={body} onChange={(e) => setBody(e.target.value)} aria-label="Message" />
+          </>
+        ) : (
+          <>
+            {subject && <p className="note">Subject: {subject}</p>}
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a long message is scrolled with the keyboard */}
+            <div className="text" tabIndex={0} data-testid="mascot-check-text">
+              {body}
+            </div>
+          </>
+        ))}
+      {!c.draft && c.lines.length > 0 && <div className="text">{c.lines.join('\n')}</div>}
+      {c.blocked && (
+        <p className="note" role="alert" style={{ color: 'var(--color-warn)' }}>
+          {c.blocked}
+        </p>
+      )}
+      <div className="mascot-foot">
+        <button
+          type="button"
+          className="mascot-go"
+          disabled={busy || (!!c.draft && !body.trim())}
+          onClick={() => onDecide(true, c.draft ? { body, ...(subject ? { subject } : {}) } : undefined)}
+          data-testid="mascot-yes"
+        >
+          {c.label}
+        </button>
+        {c.draft && !editing && (
+          <button type="button" className="mascot-act" disabled={busy} onClick={() => setEditing(true)}>
+            Edit
+          </button>
+        )}
+        <button
+          type="button"
+          className="mascot-act"
+          data-quiet
+          disabled={busy}
+          onClick={() => onDecide(false)}
+        >
+          Not now
+        </button>
+      </div>
+    </div>
+  );
+}

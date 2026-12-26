@@ -1,0 +1,317 @@
+import { expect, type Page, test } from '@playwright/test';
+import { loadDemo } from './helpers';
+
+/**
+ * The mascot finds things on the page as it is, so these tests give it things it has never heard of: a button that
+ * was not there a moment ago, at a random place and size, on several screens; every named control a page happens to
+ * have; and things that move while it points at them.
+ */
+type Box = { x: number; y: number; width: number; height: number };
+
+async function open(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __ORBIT_DEMO_FEATURES__?: string[] };
+    Object.defineProperty(w, '__ORBIT_DEMO_FEATURES__', {
+      get: () => ['roles', 'comments', 'mascot'],
+      set: () => undefined,
+    });
+  });
+  await loadDemo(page);
+  await expect(page.getByTestId('mascot-button')).toBeVisible();
+}
+async function ask(page: Page, text: string) {
+  if (!(await page.getByTestId('mascot-input').isVisible())) await page.getByTestId('mascot-button').click();
+  await page.getByTestId('mascot-input').fill(text);
+  await page.getByTestId('mascot-input').press('Enter');
+}
+const ring = (page: Page) => page.getByTestId('mascot-ring');
+const box = async (l: ReturnType<Page['locator']>) => (await l.boundingBox())!;
+const near = (outer: Box, inner: Box, pad = 6, slack = 4) => {
+  expect(Math.abs(outer.x - (inner.x - pad))).toBeLessThanOrEqual(slack);
+  expect(Math.abs(outer.y - (inner.y - pad))).toBeLessThanOrEqual(slack);
+  expect(Math.abs(outer.width - (inner.width + pad * 2))).toBeLessThanOrEqual(slack * 2);
+  expect(Math.abs(outer.height - (inner.height + pad * 2))).toBeLessThanOrEqual(slack * 2);
+};
+const overlap = (a: Box, b: Box) =>
+  Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) *
+  Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+/** the page as an address inside the app, without reloading it */
+const goto = (page: Page, to: string) =>
+  page.evaluate((path) => {
+    const base = new URL(document.baseURI).pathname.replace(/\/$/, '');
+    history.pushState({}, '', (location.pathname.startsWith('/orbit') ? '/orbit' : base) + path);
+    dispatchEvent(new PopStateEvent('popstate', { state: {} }));
+  }, to);
+
+for (const [w, h] of [
+  [1280, 800],
+  [1680, 1000],
+  [820, 1100],
+  [390, 844],
+] as const)
+  test(`circles a button it has never seen, wherever it is, at ${w}x${h}`, async ({ page }) => {
+    await page.setViewportSize({ width: w, height: h });
+    await open(page);
+    // fixed "random" places, so a failure can be run again
+    let seed = w * 31 + h;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = 0; i < 5; i++) {
+      const word = ['Zebra', 'Quokka', 'Walrus', 'Puffin', 'Ibex'][i]!;
+      const bw = 40 + rnd() * 220;
+      const bh = 26 + rnd() * 70;
+      const x = 14 + rnd() * (w - bw - 28);
+      const y = 60 + rnd() * (h - bh - 150);
+      await page.evaluate(
+        ([word, x, y, bw, bh]) => {
+          document.querySelector('#surprise')?.remove();
+          const b = document.createElement('button');
+          b.id = 'surprise';
+          b.textContent = `${word} export`;
+          b.style.cssText = `position:fixed;left:${x}px;top:${y}px;width:${bw}px;height:${bh}px;z-index:30;background:#eee;border-radius:9px;overflow:hidden`;
+          document.body.append(b);
+        },
+        [word, x, y, bw, bh] as const,
+      );
+      await ask(page, `where is the ${word} button?`);
+      await expect(page.getByTestId('mascot-line')).toBeVisible();
+      await page.waitForTimeout(500);
+      const target = await box(page.locator('#surprise'));
+      near(await box(ring(page)), target);
+      // it stands beside it, and its words are off it too
+      expect(overlap(await box(page.getByTestId('mascot-button')), target)).toBeLessThan(
+        target.width * target.height * 0.12,
+      );
+      const line = await box(page.getByTestId('mascot-line'));
+      expect(overlap(line, target)).toBe(0);
+      expect(line.x).toBeGreaterThanOrEqual(0);
+      expect(line.x + line.width).toBeLessThanOrEqual(w);
+      if (i === 1 && w >= 390) await page.screenshot({ path: `test-results/mascot-surprise-${w}.png` });
+      await page.keyboard.press('Escape');
+      await expect(ring(page)).toHaveCount(0);
+    }
+  });
+
+test('stays on what it points at while it moves, grows and scrolls, and lets go when it is gone', async ({
+  page,
+}) => {
+  await open(page);
+  await goto(page, '/settings/limits');
+  await expect(page.locator('main h1').first()).toBeVisible();
+  await page.evaluate(() => {
+    const b = document.createElement('button');
+    b.id = 'surprise';
+    b.textContent = 'Narwhal';
+    b.style.cssText = 'position:fixed;left:500px;top:200px;width:120px;height:40px;background:#eee';
+    document.body.append(b);
+  });
+  await ask(page, 'where is narwhal');
+  await expect(ring(page)).toBeVisible();
+  for (const css of ['left:760px', 'top:470px', 'width:260px;height:90px', 'left:320px;top:120px']) {
+    await page.evaluate((c) => {
+      document.querySelector<HTMLElement>('#surprise')!.style.cssText += `;${c}`;
+    }, css);
+    await page.waitForTimeout(120);
+    near(await box(ring(page)), await box(page.locator('#surprise')));
+  }
+  // a smaller window
+  await page.setViewportSize({ width: 900, height: 640 });
+  await page.waitForTimeout(250);
+  near(await box(ring(page)), await box(page.locator('#surprise')));
+  await page.evaluate(() => document.querySelector('#surprise')!.remove());
+  await expect(ring(page)).toHaveCount(0, { timeout: 5000 });
+});
+
+for (const path of [
+  '/people',
+  '/inbox',
+  '/map',
+  '/discover',
+  '/chats',
+  '/settings/integrations',
+  '/settings/limits',
+  '/',
+])
+  test(`circles the named controls ${path} happens to have`, async ({ page }) => {
+    await open(page);
+    await goto(page, path);
+    await page.waitForTimeout(1500);
+    // whatever is there: no list of names in this test either
+    const names = await page.evaluate(() => {
+      const seen = new Map<string, number>();
+      for (const el of document.querySelectorAll<HTMLElement>(
+        'button,a[href],input,select,[role=tab],[role=switch]',
+      )) {
+        if (el.closest('[data-mascot],[aria-hidden=true]') || !el.checkVisibility()) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 8 || r.height < 8) continue;
+        const n = (el.getAttribute('aria-label') ?? el.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (/^[A-Z][A-Za-z]{3,}( [A-Za-z]+){0,3}$/.test(n)) seen.set(n, (seen.get(n) ?? 0) + 1);
+      }
+      return [...seen].filter(([, k]) => k === 1).map(([n]) => n);
+    });
+    expect(names.length).toBeGreaterThan(2);
+    const step = Math.max(1, Math.floor(names.length / 6));
+    const missed: string[] = [];
+    const picked = names.filter((_, i) => i % step === 0).slice(0, 6);
+    for (const name of picked) {
+      await ask(page, `where is ${name}?`);
+      await expect(page.getByTestId('mascot-line')).toBeVisible({ timeout: 8000 });
+      await page.waitForTimeout(450);
+      const ok = await page.evaluate((name) => {
+        const r = document.querySelector('[data-testid=mascot-ring]')?.getBoundingClientRect();
+        if (!r) return 'no ring';
+        const hit = [
+          ...document.querySelectorAll<HTMLElement>(
+            'button,a[href],input,select,[role=tab],[role=switch],h1,h2,h3,label',
+          ),
+        ]
+          .filter((e) => !e.closest('[data-mascot]') && e.checkVisibility())
+          .filter((e) => {
+            const b = e.getBoundingClientRect();
+            return Math.abs(b.left - 6 - r.left) < 14 && Math.abs(b.top - 6 - r.top) < 14;
+          })
+          .map((e) => `${e.getAttribute('aria-label') ?? ''} ${e.textContent ?? ''}`.toLowerCase());
+        return hit.some((h) =>
+          name
+            .toLowerCase()
+            .split(' ')
+            .every((w) => h.includes(w.replace(/s$/, ''))),
+        )
+          ? 'ok'
+          : `circled ${JSON.stringify(hit.slice(0, 2))} at ${r.left},${r.top}`;
+      }, name);
+      if (ok !== 'ok') missed.push(`${name}: ${ok}`);
+      await page.keyboard.press('Escape');
+    }
+    console.log(path, picked.join(' | '), missed);
+    expect(missed).toEqual([]);
+  });
+
+test('takes the student to any page and any setting, and does what is asked', async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page);
+  // the sidebar search is gone, and the old floating line with it
+  await expect(page.getByTestId('search-button')).toHaveCount(0);
+  await expect(page.getByTestId('morning-pill')).toHaveCount(0);
+  for (const [said, url] of [
+    ['take me to my conversations', /\/chats$/],
+    ['open sending limits', /\/settings\/limits/],
+    ['go to drafts', /\/inbox$/],
+    ['where do I add my resume?', /\/settings\/profile#resume/],
+    ['show me the map', /\/map$/],
+    ['open calendly', /\/settings\/integrations#calendly/],
+    ['take me to scheduled messages', /\/inbox\?tab=scheduled/],
+  ] as const) {
+    await ask(page, said);
+    await expect(page).toHaveURL(url, { timeout: 8000 });
+    await expect(page.getByTestId('mascot-line')).toBeVisible({ timeout: 10_000 });
+    await expect(ring(page)).toBeVisible();
+    if (said.includes('calendly')) await page.screenshot({ path: 'test-results/mascot-setting.png' });
+    await page.keyboard.press('Escape');
+  }
+  // a person, by the first letters of their name, from the keyboard
+  await page.keyboard.press('ControlOrMeta+k');
+  await expect(page.getByTestId('mascot-input')).toBeFocused();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'test-results/mascot-open.png' });
+  await page.getByTestId('mascot-input').fill('priya');
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'test-results/mascot-typing.png' });
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/\/people\//);
+  await expect(page.getByTestId('mascot-line')).toBeVisible();
+  await page.keyboard.press('Escape');
+});
+
+test('writes a message, shows all of it, and sends nothing before yes', async ({ page }) => {
+  await open(page);
+  await ask(page, 'write to Caleb Weber');
+  const check = page.getByTestId('mascot-check');
+  await expect(check).toBeVisible({ timeout: 20_000 });
+  expect((await page.getByTestId('mascot-check-text').innerText()).length).toBeGreaterThan(40);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: 'test-results/mascot-check.png' });
+  await check.getByRole('button', { name: 'Not now' }).click();
+  await expect(check).toHaveCount(0);
+});
+
+test('moves someone, says so in a line, and puts them back', async ({ page }) => {
+  await open(page);
+  await goto(page, '/people');
+  await ask(page, 'move Caleb Weber to replied');
+  await expect(page.getByTestId('mascot-line')).toContainText(/caleb/i, { timeout: 20_000 });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: 'test-results/mascot-done.png' });
+  // it stands by the card it moved
+  await expect(ring(page)).toBeVisible();
+  const undo = page.getByTestId('mascot-line').getByRole('button', { name: 'Undo' });
+  await undo.click();
+  await expect(page.getByTestId('mascot-line')).toContainText('Put back', { timeout: 10_000 });
+});
+
+test('steps off a button that is where it sleeps', async ({ page }) => {
+  await open(page);
+  const at = await box(page.getByTestId('mascot-button'));
+  await page.evaluate((b) => {
+    const el = document.createElement('button');
+    el.id = 'surprise';
+    el.style.cssText = `position:fixed;left:${b.x - 20}px;top:${b.y}px;width:140px;height:44px;background:#eee`;
+    el.textContent = 'Send';
+    document.body.append(el);
+  }, at);
+  await page.waitForTimeout(900);
+  expect(overlap(await box(page.getByTestId('mascot-button')), await box(page.locator('#surprise')))).toBe(0);
+});
+
+test('says what is new once, and the list opens on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('orbit:mascot:demo-user'))
+      localStorage.setItem('orbit:mascot:demo-user', JSON.stringify({ seen: '2020-01-01', told: [] }));
+  });
+  await open(page);
+  // it waits for the morning brief to be put away before it says anything
+  const brief = page.getByTestId('morning-minimize');
+  if (await brief.isVisible().catch(() => false)) await brief.click();
+  await expect(page.getByTestId('mascot-line')).toContainText(/wrote back|need you/, { timeout: 15_000 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: 'test-results/mascot-news.png' });
+  await page.getByTestId('mascot-line').getByRole('button', { name: 'Later' }).click();
+  await expect(page.getByTestId('mascot-line')).toHaveCount(0);
+  await page.waitForTimeout(3500);
+  await expect(page.getByTestId('mascot-line')).toHaveCount(0);
+  await expect(page.getByTestId('mascot-button')).toHaveAttribute('data-mood', 'peek');
+  await page.getByTestId('mascot-button').click();
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: 'test-results/mascot-phone.png' });
+  const panel = await box(page.getByTestId('mascot-panel'));
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(390);
+  expect(overlap(await box(page.getByTestId('mascot-button')), await box(page.getByTestId('tab-bar')))).toBe(
+    0,
+  );
+
+});
+
+test('with less motion asked for, it is simply there', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await ask(page, 'where is Discover');
+  await expect(ring(page)).toBeVisible({ timeout: 1500 });
+  near(await box(ring(page)), await box(page.getByTestId('rail').getByRole('link', { name: 'Discover' })));
+  await expect(page.locator('.mascot-lines path')).toHaveCount(0);
+});
+
+test('dragged to another corner, it stays there', async ({ page }) => {
+  await open(page);
+  const from = await box(page.getByTestId('mascot-button'));
+  await page.mouse.move(from.x + 30, from.y + 25);
+  await page.mouse.down();
+  await page.mouse.move(700, 500, { steps: 5 });
+  await page.mouse.move(420, 640, { steps: 5 });
+  await page.mouse.up();
+  await page.waitForTimeout(1300);
+  await expect(page.getByTestId('mascot-panel')).toHaveCount(0);
+  const at = await box(page.getByTestId('mascot-button'));
+  expect(at.x).toBeLessThan(300);
+});
