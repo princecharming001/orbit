@@ -108,6 +108,9 @@ test.describe('Back returns to where you were', () => {
     await loadDemo(page);
     await page.goto('inbox');
     await expect(page.getByTestId('draft-review').first()).toBeVisible({ timeout: 30_000 });
+    // "Next steps" is worked out after the drafts and lands above them (up to 3 s later on a busy machine): a click made
+    // as it lands meets another card, and the retry scrolls the list away from the place just set
+    await expect(page.getByTestId('drafts-to-write')).toBeVisible({ timeout: 30_000 });
     await scrollMainTo(page, 500);
     const left = await openVisiblePerson(page, '[data-testid="card-person"]');
     expect(left).toBeGreaterThanOrEqual(500);
