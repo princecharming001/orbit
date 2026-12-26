@@ -458,15 +458,25 @@ describe('the same read asked twice', () => {
     await Promise.all([
       callApi('/goals/archive', { id: 'nope' }),
       callApi('/goals/archive', { id: 'nope' }),
-      callApi('/friends/groups/bounties', { slug: 'berkeley' }),
-      callApi('/friends/groups/bounties', { slug: 'berkeley' }),
+      callApi('/friends/groups/bounty/withdraw', { slug: 'berkeley', id: 'nope' }),
+      callApi('/friends/groups/bounty/withdraw', { slug: 'berkeley', id: 'nope' }),
     ]);
     expect(api.routes().sort()).toEqual([
-      '/friends/groups/bounties',
-      '/friends/groups/bounties',
+      '/friends/groups/bounty/withdraw',
+      '/friends/groups/bounty/withdraw',
       '/goals/archive',
       '/goals/archive',
     ]);
+  });
+
+  it('the bounties of a group, and the student’s own, asked twice at once are one request each', async () => {
+    await Promise.all([
+      callApi('/friends/groups/bounties', { slug: 'berkeley' }),
+      callApi('/friends/groups/bounties', { slug: 'berkeley' }),
+      callApi('/friends/bounties/mine', {}),
+      callApi('/friends/bounties/mine', {}),
+    ]);
+    expect(api.routes().sort()).toEqual(['/friends/bounties/mine', '/friends/groups/bounties']);
   });
 
   it('never gives one student the answer of another', async () => {
