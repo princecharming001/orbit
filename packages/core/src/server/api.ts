@@ -940,8 +940,6 @@ export interface ProfileSettingsRequest {
   hideEmptyProfiles?: boolean;
   /** email about bounty chats while the app is closed: false turns it off (users.settings.bounty_emails); on otherwise */
   bountyEmails?: boolean;
-  /** let the landing page's search count the people this student knows (users.settings.public_search); off by default */
-  publicSearch?: boolean;
   /** Find people shows only those who posted in the last year (users.settings.only_active_linkedin); off by default */
   onlyActiveOnLinkedIn?: boolean;
   /**
@@ -2309,25 +2307,4 @@ export interface OutreachSplitResponse {
   groups: { name: string; say?: string; personIds: string[] }[];
   /** people the facts could not place; they are in no group above */
   unsure: string[];
-}
-
-/** POST /peek (no session): what the landing page's search box shows as the visitor types. */
-export interface PeekResponse {
-  /** false while no student has turned the public search on */
-  on: boolean;
-  /** everyone here fits the whole question; false: nobody does, and these are the nearest */
-  exact: boolean;
-  total: number;
-  /** there are more than `total` says */
-  more: boolean;
-  people: PeekPerson[];
-}
-
-/** Someone within reach, without saying who they are. */
-export interface PeekPerson {
-  title: string;
-  company: string;
-  domain: string | null;
-  /** how many of Orbit's students know them */
-  ways: number;
 }

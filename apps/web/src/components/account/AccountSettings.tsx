@@ -12,7 +12,7 @@ import {
 } from '../../engine/resume';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
-import { Button, Input, Modal, Spinner, Switch, Textarea, useToast, useWorking } from '../../ui';
+import { Button, Input, Modal, Spinner, Textarea, useToast, useWorking } from '../../ui';
 import { TextAction } from '../settings/Connector';
 import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
 

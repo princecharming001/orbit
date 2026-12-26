@@ -3397,10 +3397,10 @@ function bareDomain(s) {
   if (!COMPANY_TLDS.has(tld)) return void 0;
   const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
   const at2 = labels.length - (twoLevel ? 3 : 2);
-  const stem2 = labels[at2];
-  if (!stem2) return void 0;
+  const stem = labels[at2];
+  if (!stem) return void 0;
   const suffix = labels.slice(at2 + 1).join(".");
-  return { domain: `${stem2}.${suffix}`, stem: stem2, suffix };
+  return { domain: `${stem}.${suffix}`, stem, suffix };
 }
 function dropProgramSegments(s) {
   for (; ; ) {
@@ -3457,8 +3457,8 @@ var identityOf = remembered((raw) => {
   const core = stripDiacritics(companyCore(raw)).toLowerCase();
   const site = bareDomain(core.replace(/(?:[\s,]+(?:inc|llc|ltd|corp|co|gmbh|pbc|plc)\.?)+$/, ""));
   if (site) {
-    const stem2 = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
-    const key3 = companyKeyOf(stem2.replace(/-/g, " "));
+    const stem = site.stem.length <= 2 ? `${site.stem}${site.suffix.replace(/\./g, "")}` : site.stem;
+    const key3 = companyKeyOf(stem.replace(/-/g, " "));
     const pre = SITE_PREFIX.exec(site.stem);
     const unprefixed = pre ? companyKeyOf(pre[2].replace(/-/g, " ")) : void 0;
     return { key: key3, domain: site.domain, ...unprefixed && unprefixed !== key3 ? { unprefixed } : {} };
@@ -3476,7 +3476,7 @@ function companyKeyAlternatives(id) {
 }
 function companyKeyResolver(names) {
   const all = /* @__PURE__ */ new Set();
-  const plain6 = /* @__PURE__ */ new Set();
+  const plain5 = /* @__PURE__ */ new Set();
   const bySite = /* @__PURE__ */ new Map();
   const ids = /* @__PURE__ */ new Map();
   const identity = (raw) => {
@@ -3490,7 +3490,7 @@ function companyKeyResolver(names) {
     const id = identity(name);
     if (!id.key) continue;
     all.add(id.key);
-    if (!id.domain) plain6.add(id.key);
+    if (!id.domain) plain5.add(id.key);
     if (n && typeof n === "object")
       for (const d of n.domains ?? []) {
         const site = bareDomain(d.toLowerCase());
@@ -3502,7 +3502,7 @@ function companyKeyResolver(names) {
     const listed = id.domain ? bySite.get(id.domain) : void 0;
     if (listed) return listed;
     for (const alt of companyKeyAlternatives(id)) {
-      if (alt === id.unprefixed && plain6.has(id.key)) continue;
+      if (alt === id.unprefixed && plain5.has(id.key)) continue;
       if (all.has(alt)) return alt;
     }
     return id.key;
@@ -15916,8 +15916,8 @@ function languageOf(title, text6) {
 }
 function cleanText(raw) {
   if (!raw?.trim()) return void 0;
-  const plain6 = /<\/?[a-z][^>]*>/i.test(raw) ? pageText(raw) : raw;
-  const t = plain6.replace(/\r/g, "").replace(/[ \t\f\v ]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  const plain5 = /<\/?[a-z][^>]*>/i.test(raw) ? pageText(raw) : raw;
+  const t = plain5.replace(/\r/g, "").replace(/[ \t\f\v ]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!t) return void 0;
   if (t.length <= TEXT_CAP) return t;
   const cut = t.slice(0, TEXT_CAP);
@@ -17357,10 +17357,10 @@ async function readBoard(db, net, b, now, o = {}) {
   const [open] = await db.sql`
     select count(*)::int as n from orbit_private.jobs
      where board_id = ${b.id}::uuid and closed_at is null and dupe_of is null`;
-  const roles2 = Number(open?.n ?? 0);
+  const roles = Number(open?.n ?? 0);
   await db.sql`
     update orbit_private.job_boards
-       set status = ${roles2 ? "active" : "empty"}, roles_open = ${roles2}::int, last_size_bytes = ${read.bytes}::int,
+       set status = ${roles ? "active" : "empty"}, roles_open = ${roles}::int, last_size_bytes = ${read.bytes}::int,
            failures = 0, last_error = null, next_read_at = ${nextReadAt(b.id, now)}::timestamptz,
            rate_limited_at = null, rate_limited_days = 0,
            company_name = coalesce(company_name, ${read.companyName ?? null})
@@ -17372,7 +17372,7 @@ async function readBoard(db, net, b, now, o = {}) {
   return {
     ...out2,
     ok: true,
-    roles: roles2,
+    roles,
     added: kept.added,
     updated: kept.updated,
     closed,
@@ -17639,7 +17639,7 @@ async function buildCostDigest(db, now, thresholds) {
     switchedOff = (await db.sql`
         select provider from orbit_private.provider_switches where not enabled order by provider`).map((r) => r.provider);
   const unipile = await unipileDigest(db, now);
-  const roles2 = await rolesDigest(db, day2);
+  const roles = await rolesDigest(db, day2);
   const crossed = [];
   const check = (key2, value, limit) => {
     if (value != null && value > limit) crossed.push({ key: key2, value, limit });
@@ -17665,7 +17665,7 @@ async function buildCostDigest(db, now, thresholds) {
     switchedOff,
     unipileAccounts: unipile?.total ?? null,
     unipile,
-    roles: roles2,
+    roles,
     thresholds,
     crossed,
     mailed: false
@@ -23119,8 +23119,8 @@ function tieLine(i) {
   if (school && org) return `I saw you went from ${school} to ${org}.`;
   if (school) return `I saw you went to ${school} too.`;
   const role = roleNoun(i.recipient.title);
-  const plain6 = role && role.split(/\s+/).length <= 4 && /^[a-z][a-z&'/., -]*$/i.test(role) && !/\b(at|for|student|self|freelanc\w*|founder|owner|ceo)\b/i.test(role) && (!org || !role.toLowerCase().includes(org.toLowerCase()));
-  if (plain6 && org) return `I saw you're ${article(role)} ${role} at ${org}.`;
+  const plain5 = role && role.split(/\s+/).length <= 4 && /^[a-z][a-z&'/., -]*$/i.test(role) && !/\b(at|for|student|self|freelanc\w*|founder|owner|ceo)\b/i.test(role) && (!org || !role.toLowerCase().includes(org.toLowerCase()));
+  if (plain5 && org) return `I saw you're ${article(role)} ${role} at ${org}.`;
   return "";
 }
 function hookLine(i) {
@@ -23377,10 +23377,10 @@ function unsupportedDetails(body2, context) {
     if (hit && !p2.anchor.test(context)) out2.push(`${p2.what} ("${hit[0]}")`);
   }
   for (const f of body2.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
-    const plain6 = f.replace(/[$,%]/g, "");
-    const interesting = /[%$.]/.test(f) || Number(plain6) >= 100;
-    if (!interesting || /^(19|20)\d\d$/.test(plain6)) continue;
-    if (!ctx.includes(plain6) && !ctx.includes(f.toLowerCase())) out2.push(f);
+    const plain5 = f.replace(/[$,%]/g, "");
+    const interesting = /[%$.]/.test(f) || Number(plain5) >= 100;
+    if (!interesting || /^(19|20)\d\d$/.test(plain5)) continue;
+    if (!ctx.includes(plain5) && !ctx.includes(f.toLowerCase())) out2.push(f);
   }
   return [...new Set(out2)];
 }
@@ -24935,10 +24935,10 @@ var PLAIN_SWAPS = [
 ];
 function plainPhrases(text6) {
   let out2 = text6;
-  for (const [re, plain6] of PLAIN_SWAPS)
+  for (const [re, plain5] of PLAIN_SWAPS)
     out2 = out2.replace(
       re,
-      (m) => m[0] === m[0].toUpperCase() ? plain6[0].toUpperCase() + plain6.slice(1) : plain6
+      (m) => m[0] === m[0].toUpperCase() ? plain5[0].toUpperCase() + plain5.slice(1) : plain5
     );
   return out2;
 }
@@ -39548,9 +39548,9 @@ var CUE_PHRASES = {
   thoughtful: "write thoughtful replies"
 };
 function rapportSentence(cues) {
-  const phrases2 = cues.map((c) => CUE_PHRASES[c]).filter((p2) => !!p2).slice(0, 2);
-  if (!phrases2.length) return "Their replies are warm";
-  return `Their replies are warm: they ${phrases2.join(" and ")}`;
+  const phrases = cues.map((c) => CUE_PHRASES[c]).filter((p2) => !!p2).slice(0, 2);
+  if (!phrases.length) return "Their replies are warm";
+  return `Their replies are warm: they ${phrases.join(" and ")}`;
 }
 var CALIBRATION_MIN_LABELS = 8;
 var CALIBRATION_STEPS = 200;
@@ -40222,14 +40222,14 @@ function reasonText(f, input, pairs, tName, otherWays, now, scores = /* @__PURE_
     return `Through ${a.name}, a ${closeness} tie (${aScore}): ${a.name} ${how}${also}.${weak}${others}`;
   }
   const nameOf2 = (id) => id === input.targetId ? tName : input.people.get(id)?.name ?? "someone";
-  const phrases2 = [];
+  const phrases = [];
   for (let i = 1; i < f.nodes.length - 1; i++) {
     const from = f.nodes[i];
     const to = f.nodes[i + 1];
-    phrases2.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf2(to), now));
+    phrases.push(pairPhrase(from, pairs.get(pk(from, to)), nameOf2(to), now));
   }
-  const head = `${a.name} (${TIE_BAND_LABELS[tieBand(aScore)]} · ${aScore}) ${phrases2[0]}`;
-  const rest = phrases2.slice(1).map((p2) => `, who ${p2}`).join("");
+  const head = `${a.name} (${TIE_BAND_LABELS[tieBand(aScore)]} · ${aScore}) ${phrases[0]}`;
+  const rest = phrases.slice(1).map((p2) => `, who ${p2}`).join("");
   return `${head}${rest}.${weakLink(f, input, pairs, nameOf2)}${others}`;
 }
 function weakLink(f, input, pairs, nameOf2) {
@@ -40314,6 +40314,134 @@ function schoolGroupFor(name) {
   if (keys.some((k) => /^stanford\b/.test(k) || /\bstanford university\b/.test(k)))
     return schoolGroup("stanford");
   return void 0;
+}
+
+// supabase/functions/_shared/friends/shares.ts
+function emailHash(email) {
+  return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
+}
+var GOOGLE_SOURCES = ["gmail", "calendar", "contacts", "meet", "google_meet"];
+var LOOKUP_SOURCES = [
+  "paths",
+  "village",
+  "sourcing",
+  "exa",
+  "apollo",
+  "web",
+  "unipile",
+  "yc",
+  "discover",
+  "facet_search",
+  "semantic_scholar",
+  "enrichment",
+  "linkedin_search",
+  "linkedin_profile",
+  "recommendation",
+  "note"
+];
+var SHARE_COLUMNS = [
+  "display_name",
+  "title",
+  "company",
+  "company_domain",
+  "linkedin_member_id",
+  "linkedin_slug",
+  "email_hash",
+  "school",
+  "is_alumni",
+  "closeness",
+  "photo_url"
+];
+async function refreshFriendShares(db, ownerId, now, src = NO_SOURCES) {
+  const rows = await db.sql`
+    select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
+           p.photo_url,
+           p.linkedin_member_id, p.linkedin_slug, p.primary_email, ts.share_score::int as share_score,
+           tl.closeness::int as label
+      from orbit.people p
+      left join orbit.organizations o on o.id = p.org_id
+      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+      left join orbit.tie_labels tl on tl.user_id = p.user_id and tl.person_id = p.id
+     where p.user_id = ${ownerId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
+       and p.hidden_at is null and not p.do_not_contact and not p.private and p.listed
+       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
+       and not (coalesce(p.sources, '{}') <> '{}' and p.sources <@ ${[...GOOGLE_SOURCES]}::text[])
+       and (tl.person_id is not null
+            or not (coalesce(p.sources, '{}') <> '{}'
+                    and p.sources <@ ${[...GOOGLE_SOURCES, ...LOOKUP_SOURCES]}::text[]))
+       and p.cold_pitch ->> 'verdict' is distinct from 'pitch'`;
+  const identities = await db.sql`
+    select person_id, kind, value_norm from orbit.person_identities
+     where user_id = ${ownerId}::uuid and kind in ('email', 'linkedin_member', 'linkedin_slug')`;
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const i of identities) {
+    const cur = byPerson.get(i.person_id) ?? {};
+    if (i.kind === "email" && !cur.email) cur.email = i.value_norm;
+    if (i.kind === "linkedin_member" && !cur.member) cur.member = i.value_norm;
+    if (i.kind === "linkedin_slug" && !cur.slug) cur.slug = i.value_norm;
+    byPerson.set(i.person_id, cur);
+  }
+  const out2 = [];
+  for (const r of rows) {
+    const ids = byPerson.get(r.id) ?? {};
+    const member = r.linkedin_member_id ?? ids.member ?? null;
+    const slug = (r.linkedin_slug ?? ids.slug)?.toLowerCase() ?? null;
+    const email = r.primary_email ?? ids.email;
+    const hash = email?.includes("@") ? await emailHash(email) : null;
+    if (!member && !slug && !hash) continue;
+    const closeness = r.share_score !== null ? shareCloseness(r.share_score) : r.label && TIE_LABEL_MIDPOINTS[r.label] !== void 0 ? shareCloseness(TIE_LABEL_MIDPOINTS[r.label]) : 1;
+    out2.push({
+      owner_user_id: ownerId,
+      person_id: r.id,
+      display_name: r.display_name,
+      title: r.title ?? r.headline ?? null,
+      company: r.org_name ?? r.org_raw ?? null,
+      company_domain: r.domains?.[0]?.toLowerCase() ?? null,
+      linkedin_member_id: member,
+      linkedin_slug: slug,
+      email_hash: hash,
+      school: r.school ?? null,
+      is_alumni: !!r.is_alumni,
+      closeness,
+      photo_url: r.photo_url ?? null
+    });
+  }
+  const changed = SHARE_COLUMNS.map((c) => `orbit.friend_shares.${c}`).join(", ");
+  const incoming = SHARE_COLUMNS.map((c) => `excluded.${c}`).join(", ");
+  await db.begin(async (tx) => {
+    await tx.sql`
+      delete from orbit.friend_shares
+       where owner_user_id = ${ownerId}::uuid and person_id <> all(${out2.map((r) => r.person_id)}::uuid[])`;
+    for (let i = 0; i < out2.length; i += 1e3) {
+      const json2 = JSON.stringify(out2.slice(i, i + 1e3));
+      await tx.query(
+        `insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
+                                          linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
+                                          photo_url, updated_at)
+         select $1::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
+                r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
+                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, r ->> 'photo_url',
+                $3::timestamptz
+           from jsonb_array_elements($2::jsonb) r
+         on conflict (owner_user_id, person_id) do update set
+           ${SHARE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at
+         where (${changed}) is distinct from (${incoming})`,
+        [ownerId, json2, now]
+      );
+    }
+  });
+  return out2.length;
+}
+function shareRefreshKey(ownerId, now, why2 = "change") {
+  return `friends:refresh:${ownerId}:${why2}:${now.getTime()}`;
+}
+async function hasActiveFriend(db, ownerId) {
+  const [r] = await db.sql`
+    select exists (select 1 from orbit.friendships f
+                    where f.status = 'active' and (f.a = ${ownerId}::uuid or f.b = ${ownerId}::uuid))
+        or exists (select 1 from orbit.group_members g
+                    where g.user_id = ${ownerId}::uuid and g.status = 'member') as ok`;
+  return !!r?.ok;
 }
 
 // packages/core/src/search/headline.ts
@@ -40454,9 +40582,6 @@ var PARENTS = {
   "a16z crypto": "andreessen horowitz",
   a16z: "andreessen horowitz"
 };
-function parentOf(key2, facts) {
-  return PARENTS[key2] ?? facts?.get(key2)?.parentKey;
-}
 var KIND_OF = {};
 var KIND_LISTS = [
   [
@@ -40509,35 +40634,6 @@ var KIND_LISTS = [
   ]
 ];
 for (const [kind, names] of KIND_LISTS) for (const n of names) KIND_OF[orgKey(n)] ??= kind;
-var KIND_WORDS = [
-  [
-    "student_org",
-    /\b(club|society|association|chapter|fraternity|sorority|hackers|hackathon|council|student government|asuc|ambassadors?|initiative|consulting group at|investment club)\b/
-  ],
-  ["university", /\b(university|college|institute of technology|school of|polytechnic|academy)\b/],
-  ["vc_firm", /\b(ventures?|vc|venture partners|capital partners|seed fund|angels?)\b/],
-  ["pe", /\b(private equity|equity partners)\b/],
-  ["hedge_fund", /\b(capital management|asset management|trading|quantitative|securities llc)\b/],
-  ["bank", /\b(bank|banking|bancorp|credit union|financial group)\b/],
-  ["consulting", /\b(consulting|consultants|advisory|advisors)\b/],
-  [
-    "government",
-    /\b(department of|ministry of|city of|county of|state of|us army|government|federal|national laboratory|national lab)\b/
-  ],
-  ["nonprofit", /\b(foundation|non ?profit|charity|ngo|alliance for)\b/]
-];
-function kindOfOrg(name, fact) {
-  const key2 = orgKey(name);
-  if (!key2) return void 0;
-  if (fact?.kind) return fact.kind;
-  const listed = KIND_OF[key2] ?? (PARENTS[key2] ? KIND_OF[PARENTS[key2]] : void 0);
-  if (listed) return listed;
-  const t = ` ${(name ?? "").toLowerCase()} `;
-  for (const [kind, re] of KIND_WORDS) if (re.test(t)) return kind;
-  if (fact?.ycBatch) return "startup";
-  if (fact?.teamSize !== void 0 && fact.teamSize <= 200) return "startup";
-  return void 0;
-}
 function ycBatchOf(raw) {
   if (!raw || raw === "Unspecified") return void 0;
   return canonicalBatch(raw);
@@ -40619,767 +40715,6 @@ var INDUSTRY_WORDS = {
   media: ["media", "creator economy", "content", "entertainment", "music"]
 };
 for (const table of [PARENTS, KIND_OF, INDUSTRY_WORDS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/search/peek.ts
-var TITLE_MAX = 60;
-var plain2 = (s) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[’']/g, "").replace(/&/g, " and ").replace(/[^a-z0-9+#]+/g, " ").trim();
-function stem(w) {
-  if (w.length > 4 && w.endsWith("ies")) return `${w.slice(0, -3)}y`;
-  return w.length > 2 && /[^siu]s$/.test(w) ? w.slice(0, -1) : w;
-}
-var NOISE = new Set(
-  "a an and any anybody anyone are as at big by can connect contact connection do does find for from get good great have help hire i im in into intro introduce is know like looking me meet my near need new of on or people person same small some someone talk that the their them there these they to top want which who whos whose with work worker working works you your alum alumni alumnus graduate grad uc university college inc".split(
-    " "
-  )
-);
-var roles = (...f) => f.map((x) => `r:${x}`);
-var SAID = {
-  investor: ["r:investing", "k:vc_firm"],
-  vc: ["r:investing", "k:vc_firm"],
-  "venture capital": ["r:investing", "k:vc_firm"],
-  "venture capitalist": ["r:investing", "k:vc_firm"],
-  angel: roles("investing"),
-  "angel investor": roles("investing"),
-  "private equity": ["k:pe"],
-  pe: ["k:pe"],
-  "hedge fund": ["k:hedge_fund"],
-  quant: ["k:hedge_fund", "w:quant", "w:quantitative"],
-  bank: ["k:bank", "r:banking"],
-  banker: ["k:bank", "r:banking"],
-  banking: ["k:bank", "r:banking"],
-  "investment bank": ["k:bank", "r:banking"],
-  "investment banker": ["k:bank", "r:banking"],
-  "investment banking": ["k:bank", "r:banking"],
-  finance: ["r:finance", "r:banking", "r:investing", "k:bank", "k:hedge_fund", "k:pe"],
-  consulting: ["r:consulting", "k:consulting"],
-  consultant: ["r:consulting", "k:consulting"],
-  startup: ["k:startup", "y:yc", "r:founder"],
-  "big tech": ["k:big_tech"],
-  faang: ["k:big_tech"],
-  tech: ["k:big_tech", "k:startup", "r:engineering", "r:data_ml", "r:product"],
-  yc: ["y:yc", "o:y combinator"],
-  "y combinator": ["y:yc", "o:y combinator"],
-  nonprofit: ["k:nonprofit"],
-  government: ["k:government", "r:policy_government"],
-  cofounder: roles("founder"),
-  entrepreneur: roles("founder"),
-  founder: roles("founder"),
-  ceo: ["r:executive", "r:founder"],
-  executive: roles("executive"),
-  engineer: roles("engineering", "data_ml"),
-  developer: roles("engineering"),
-  designer: roles("design"),
-  recruiter: roles("people_recruiting"),
-  recruiting: roles("people_recruiting"),
-  "hiring manager": ["l:lead", "r:people_recruiting"],
-  manager: ["l:lead", "r:product"],
-  mentor: ["l:lead", "r:founder"],
-  leader: ["l:lead"],
-  marketer: roles("marketing"),
-  researcher: roles("research"),
-  scientist: roles("research", "data_ml"),
-  professor: roles("education_academia"),
-  lawyer: roles("legal"),
-  doctor: roles("healthcare"),
-  student: roles("student"),
-  creator: roles("creator"),
-  journalist: roles("media")
-};
-Object.setPrototypeOf(SAID, null);
-var HEADS = new Set(
-  "engineer manager designer scientist analyst recruiter lead director developer researcher associate officer marketer president architect trader writer editor counsel representative advocate strategist".split(
-    " "
-  )
-);
-var BEFORE = new Set(
-  "software product data machine learning ml ai marketing project program engineering design research sales growth senior junior frontend backend front back end full stack account strategy operations business general technical talent ux ui founding chief executive vice quantitative solutions customer success staff principal community content brand security hardware mechanical electrical civil platform mobile ios android web investment portfolio financial legal policy".split(
-    " "
-  )
-);
-var FIELD_OF = [
-  [
-    "fintech",
-    "stripe|ramp|brex|plaid|coinbase|robinhood|chime|paypal|block|square|cash app|affirm|klarna|sofi|visa|mastercard|wise|mercury|carta|adyen|revolut|nubank|marqeta|toast|bill|betterment|wealthfront|venmo|ribbit|ribbit capital|qed investors|american express|capital one"
-  ],
-  [
-    "ai",
-    "openai|anthropic|deepmind|google deepmind|hugging face|cohere|mistral|mistral ai|scale|scale ai|perplexity|xai|midjourney|runway|databricks|anysphere|cursor|character|elevenlabs|harvey|glean|sierra|nvidia|weights and biases|together"
-  ],
-  ["crypto", "coinbase|kraken|binance|opensea|chainalysis|circle|ripple|consensys|paradigm|uniswap labs"],
-  [
-    "devtools",
-    "vercel|github|gitlab|datadog|linear|supabase|hashicorp|postman|sentry|docker|mongodb|cloudflare|confluent|replit|retool"
-  ],
-  [
-    "health",
-    "oscar health|flatiron health|ro|hims and hers|one medical|epic|cedar|kaiser permanente|unitedhealth group|cvs health|zocdoc|abridge"
-  ],
-  ["bio", "genentech|moderna|pfizer|ginkgo bioworks|illumina|recursion|amgen|novartis|merck|biogen"],
-  ["defense", "anduril|palantir|shield ai|lockheed martin|northrop grumman|raytheon|saronic|epirus"],
-  ["security", "crowdstrike|palo alto networks|wiz|okta|snyk|1password|zscaler|sentinelone"],
-  ["hardware", "tesla|spacex|nvidia|boston dynamics|apple|intel|amd|qualcomm|figure|waymo|rivian"],
-  ["climate", "tesla|rivian|sunrun|climeworks|watershed|form energy|commonwealth fusion systems|chargepoint"],
-  ["edtech", "duolingo|coursera|khan academy|chegg|quizlet|udemy|handshake"],
-  [
-    "consumer",
-    "airbnb|doordash|uber|lyft|instacart|pinterest|snap|spotify|shopify|etsy|netflix|reddit|discord|tiktok|instagram"
-  ],
-  [
-    "enterprise",
-    "salesforce|workday|servicenow|notion|atlassian|slack|hubspot|figma|airtable|asana|rippling|gusto"
-  ]
-];
-var FIELDS = /* @__PURE__ */ Object.create(null);
-for (const [field, names] of FIELD_OF)
-  for (const n of names.split("|")) {
-    const k = orgKey(n) || n;
-    FIELDS[k] = [...FIELDS[k] ?? [], field];
-  }
-var LOOSE = new Set(
-  "finance insurance credit banking sales social retail learning education api infrastructure energy security space identity productivity enterprise consumer agents medical clinic biology lending ev manufacturing marketplace fraud".split(
-    " "
-  )
-);
-function fieldOf(phrase) {
-  for (const [k, list3] of Object.entries(INDUSTRY_WORDS)) if (k === phrase || list3.includes(phrase)) return k;
-  return void 0;
-}
-function phrases(words9) {
-  const out2 = [];
-  for (let i = 0; i < words9.length; i++)
-    for (let n = 1; n <= 3 && i + n <= words9.length; n++) out2.push(words9.slice(i, i + n).join(" "));
-  return out2;
-}
-var LEADS = /* @__PURE__ */ new Set(["staff_lead", "manager", "director_head", "vp", "c_level"]);
-function peekTitle(raw) {
-  const first = (raw ?? "").split(/\s*[|•·;\n]\s*|\s+[@–—-]\s+|\s+at\s+/)[0].trim();
-  const t = first.replace(/\s+/g, " ").replace(/[\s,]+$/, "");
-  if (t.length < 2 || t.length > TITLE_MAX || /@|https?:|www\.|\d{5,}/i.test(t)) return void 0;
-  return t;
-}
-var FOUNDER2 = /\b(?:co-?\s?)?founder\b/i;
-var NEAR_FOUNDER = /founder['’]?s\b|\bfounder (?:associate|office|relations|success)|\bto (?:the |our )?(?:co-?)?founder/i;
-function peekTags(p2, fact) {
-  const out2 = /* @__PURE__ */ new Set();
-  const title = p2.title ?? void 0;
-  const company = p2.company ?? void 0;
-  const read = readTitle(title, company);
-  for (const f of read.families) out2.add(`r:${f}`);
-  if (NEAR_FOUNDER.test(title ?? "")) out2.delete("r:founder");
-  else if (FOUNDER2.test(title ?? "")) out2.add("r:founder");
-  if (read.seniority && LEADS.has(read.seniority)) out2.add("l:lead");
-  const key2 = orgKey(company);
-  const parent = key2 ? parentOf(key2) : void 0;
-  if (key2) out2.add(`o:${key2}`);
-  if (parent) out2.add(`o:${parent}`);
-  const kind = kindOfOrg(company, fact);
-  if (kind) out2.add(`k:${kind}`);
-  if (fact?.ycBatch) out2.add("y:yc");
-  for (const f of FIELDS[key2] ?? []) out2.add(`i:${f}`);
-  for (const line of fact?.industries ?? [])
-    for (const ph of phrases(plain2(line).split(" "))) {
-      const f = fieldOf(ph);
-      if (f) out2.add(`i:${f}`);
-    }
-  const said = [title, company].map(
-    (x) => plain2(x ?? "").split(" ").filter(Boolean)
-  );
-  for (const words9 of said)
-    for (const ph of phrases(words9)) {
-      const f = LOOSE.has(ph) ? void 0 : fieldOf(ph);
-      if (f) out2.add(`i:${f}`);
-    }
-  const school = plain2(p2.school ?? "").split(" ").filter(Boolean);
-  for (const w of [...said.flat(), ...school]) if (w.length > 1 && !NOISE.has(w)) out2.add(`w:${stem(w)}`);
-  const short2 = school.filter((w) => !["of", "the", "at", "and"].includes(w)).map((w) => w[0]);
-  if (short2.length > 2) out2.add(`w:${short2.join("")}`);
-  return [...out2];
-}
-
-// supabase/functions/_shared/research/identity.ts
-var COMPANY_ALIASES = [
-  ["Meta", "Meta Platforms", "Facebook"],
-  ["Google", "Alphabet", "Google LLC", "Google DeepMind", "DeepMind"],
-  ["X Corp", "Twitter"],
-  ["Amazon", "Amazon Web Services", "AWS", "Amazon.com"],
-  ["Microsoft", "MSFT", "Microsoft Research", "LinkedIn Corporation"],
-  ["Block", "Square", "Block, Inc.", "Cash App"],
-  ["JPMorgan Chase", "JPMorgan", "J.P. Morgan", "JP Morgan", "JPMorgan Chase & Co.", "Chase"],
-  ["Goldman Sachs", "Goldman"],
-  ["Morgan Stanley"],
-  ["Bank of America", "BofA", "Bank of America Merrill Lynch", "BofA Securities", "Merrill Lynch", "Merrill"],
-  ["Citi", "Citigroup", "Citibank"],
-  ["McKinsey & Company", "McKinsey"],
-  ["Boston Consulting Group", "BCG"],
-  ["Bain & Company", "Bain"],
-  ["Deloitte", "Deloitte Consulting"],
-  ["PwC", "PricewaterhouseCoopers"],
-  ["EY", "Ernst & Young"],
-  ["KPMG"],
-  ["Accenture"],
-  ["IBM", "International Business Machines"],
-  ["Apple", "Apple Inc."],
-  ["Netflix"],
-  ["Salesforce", "Slack"],
-  ["ByteDance", "TikTok"],
-  ["Snap", "Snap Inc.", "Snapchat"],
-  ["Instagram"],
-  ["WhatsApp"],
-  ["OpenAI"],
-  ["Anthropic"],
-  ["Stripe"],
-  ["Airbnb"],
-  ["Uber", "Uber Technologies"],
-  ["Lyft"],
-  ["Nvidia", "NVIDIA"],
-  ["Intel"],
-  ["Oracle"],
-  ["Adobe"],
-  ["Palantir", "Palantir Technologies"],
-  ["Databricks"],
-  ["Figma"],
-  ["Notion", "Notion Labs"],
-  ["Ramp"],
-  ["Brex"],
-  ["Robinhood"],
-  ["Coinbase"],
-  ["Shopify"],
-  ["Spotify"],
-  ["Pinterest"],
-  ["Reddit"],
-  ["Dropbox"],
-  ["Atlassian"],
-  ["Blackstone"],
-  ["KKR", "Kohlberg Kravis Roberts"],
-  ["Evercore"],
-  ["Lazard"],
-  ["Jane Street"],
-  ["Citadel", "Citadel Securities"],
-  ["Two Sigma"],
-  ["D. E. Shaw", "D.E. Shaw", "DE Shaw"],
-  ["Andreessen Horowitz", "a16z"],
-  ["Sequoia Capital", "Sequoia"],
-  ["Y Combinator", "YC"],
-  ["Tesla"],
-  ["SpaceX"],
-  ["Boeing"],
-  ["Lockheed Martin"],
-  ["Johnson & Johnson", "J&J"],
-  ["Procter & Gamble", "P&G"]
-];
-var COMMON_WORD_ORGS = new Set(
-  [
-    "meta",
-    "block",
-    "square",
-    "apple",
-    "amazon",
-    "ramp",
-    "notion",
-    "target",
-    "visa",
-    "oracle",
-    "box",
-    "chase",
-    "merrill",
-    "bain",
-    "snap",
-    "slack",
-    "shell",
-    "intel",
-    "citadel",
-    "sequoia",
-    "goldman",
-    "plaid",
-    "scale",
-    "mercury",
-    "figure",
-    "gap",
-    "ford",
-    "discord",
-    "zoom",
-    "uber",
-    "lyft",
-    "ey",
-    "yc",
-    "x"
-  ].map((s) => s.toLowerCase())
-);
-var SCHOOL_ALIASES = [
-  ["Massachusetts Institute of Technology", "MIT"],
-  ["University of California, Berkeley", "UC Berkeley", "Berkeley", "Cal"],
-  ["University of California, Los Angeles", "UCLA"],
-  ["University of California, San Diego", "UC San Diego", "UCSD"],
-  ["University of Southern California", "USC"],
-  ["Carnegie Mellon University", "Carnegie Mellon", "CMU"],
-  ["Georgia Institute of Technology", "Georgia Tech"],
-  ["University of Pennsylvania", "Penn", "UPenn", "Wharton"],
-  ["New York University", "NYU"],
-  ["University of Michigan", "Michigan", "UMich"],
-  ["University of Texas at Austin", "UT Austin"],
-  ["University of Illinois Urbana-Champaign", "UIUC", "University of Illinois"],
-  ["Stanford University", "Stanford"],
-  ["Harvard University", "Harvard", "Harvard Business School", "HBS"],
-  ["Yale University", "Yale"],
-  ["Princeton University", "Princeton"],
-  ["Columbia University", "Columbia"],
-  ["Cornell University", "Cornell"],
-  ["Brown University", "Brown"],
-  ["Duke University", "Duke"],
-  ["University of Chicago", "UChicago"],
-  ["Northwestern University", "Northwestern"],
-  ["University of Waterloo", "Waterloo"],
-  ["University of Toronto", "U of T", "UofT"]
-];
-var COMMON_WORD_SCHOOLS = /* @__PURE__ */ new Set([
-  "berkeley",
-  "cal",
-  "penn",
-  "brown",
-  "duke",
-  "columbia",
-  "michigan",
-  "mit"
-]);
-var NICKNAMES2 = [
-  ["alexander", "alex", "xander"],
-  ["alexandra", "alex", "alexa", "sasha"],
-  ["andrew", "andy", "drew"],
-  ["anthony", "tony"],
-  ["benjamin", "ben"],
-  ["catherine", "katherine", "kathryn", "kate", "katie", "cathy", "kathy"],
-  ["christopher", "chris"],
-  ["christine", "christina", "chris", "tina"],
-  ["daniel", "dan", "danny"],
-  ["danielle", "dani"],
-  ["david", "dave"],
-  ["elizabeth", "liz", "beth", "lizzie", "eliza"],
-  ["james", "jim", "jimmy", "jamie"],
-  ["jennifer", "jen", "jenny"],
-  ["jessica", "jess"],
-  ["jonathan", "jon"],
-  ["john", "jack", "johnny"],
-  ["joseph", "joe", "joey"],
-  ["joshua", "josh"],
-  ["katherine", "kate", "katie", "kat"],
-  ["margaret", "maggie", "meg", "peggy"],
-  ["matthew", "matt"],
-  ["michael", "mike", "mikey"],
-  ["nicholas", "nick"],
-  ["patricia", "pat", "trish"],
-  ["patrick", "pat"],
-  ["rebecca", "becky", "becca"],
-  ["richard", "rick", "rich", "dick"],
-  ["robert", "rob", "bob", "bobby", "robbie"],
-  ["samuel", "sam"],
-  ["samantha", "sam"],
-  ["stephen", "steven", "steve"],
-  ["susan", "sue", "suzy"],
-  ["thomas", "tom", "tommy"],
-  ["timothy", "tim"],
-  ["victoria", "vicky", "tori"],
-  ["william", "will", "bill", "billy", "liam"],
-  ["zachary", "zach", "zack"]
-];
-var escapeRe6 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function hasPhrase3(text6, phrase) {
-  const p2 = norm2(phrase);
-  if (!p2) return false;
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe6(p2)}($|[^\\p{L}\\p{N}])`, "u").test(text6);
-}
-function hasExact(raw, phrase) {
-  const p2 = phrase.trim();
-  if (!p2) return false;
-  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe6(p2)}($|[^\\p{L}\\p{N}])`, "u").test(raw);
-}
-function companyAliases(name) {
-  const k = normOrg(name);
-  if (!k) return [];
-  const row = COMPANY_ALIASES.find((r) => r.some((a) => normOrg(a) === k));
-  const out2 = [name.trim(), ...row ?? []];
-  return [...new Map(out2.map((a) => [normOrg(a), a.trim()])).values()].filter((a) => normOrg(a).length >= 2);
-}
-function schoolAliases(name) {
-  const k = norm2(name);
-  const row = SCHOOL_ALIASES.find((r) => r.some((a) => norm2(a) === k));
-  const out2 = [name.trim(), ...row ?? []];
-  return [...new Map(out2.map((a) => [norm2(a), a.trim()])).values()].filter((a) => norm2(a).length >= 2);
-}
-var PRODUCT_AFTER = /^[\s-]*(api|apis|sdk|sdks|plugin|plugins|integration|integrations|cloud|docs|checkout|connect|elements|ads|analytics|maps|sheets|drive|workspace|app store|play store|pay|wallet|webhooks?|dashboard|link|graph api|marketplace|certified|certification|partner program)\b/i;
-var PRODUCT_BEFORE = /\b(integrat\w*|using|uses|used|built (?:on|with)|powered by|via|connect(?:s|ed|ing)? (?:to|with)|migrat\w* (?:to|from)|deployed (?:on|to)|hosted on)\s+(?:the\s+)?$/i;
-function placesOf(raw, phrase, exact) {
-  const p2 = exact ? phrase.trim() : phrase.trim().toLowerCase();
-  const hay = exact ? raw : raw.toLowerCase();
-  const out2 = [];
-  if (!p2) return out2;
-  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe6(p2)}(?=$|[^\\p{L}\\p{N}])`, "gu");
-  for (let m = re.exec(hay); m; m = re.exec(hay)) out2.push(m.index + m[1].length);
-  return out2;
-}
-function mentionsOrg(raw, aliases2) {
-  const flat = raw.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
-  return aliases2.some((a) => {
-    const n = normOrg(a);
-    if (n.length < 2) return false;
-    const exact = COMMON_WORD_ORGS.has(n) || n.length <= 3;
-    const name = exact ? a.replace(ORG_TAIL, "").trim() : n;
-    const hay = exact ? flat : norm2(flat);
-    const len = (exact ? name : name.toLowerCase()).length;
-    return placesOf(hay, name, exact).some((start) => {
-      const after = hay.slice(start + len, start + len + 30);
-      const before = hay.slice(Math.max(0, start - 40), start);
-      return !PRODUCT_AFTER.test(after) && !PRODUCT_BEFORE.test(before);
-    });
-  });
-}
-var ORG_TAIL = /[,.]?\s+(inc|inc\.|llc|ltd|ltd\.|corp|corporation|co|gmbh|plc|sa|ag)\.?$/i;
-function mentionsSchool(raw, aliases2) {
-  const t = norm2(raw);
-  return aliases2.some((a) => {
-    const n = norm2(a);
-    if (COMMON_WORD_SCHOOLS.has(n) || n.length <= 4) return hasExact(raw, a);
-    return hasPhrase3(t, n);
-  });
-}
-function givenNames(first) {
-  const f = norm2(first);
-  const out2 = /* @__PURE__ */ new Set([f]);
-  for (const row of NICKNAMES2) if (row.includes(f)) for (const x of row) out2.add(x);
-  return [...out2];
-}
-function cityOf(location) {
-  const first = (location ?? "").split(",")[0]?.trim() ?? "";
-  const c = first.replace(/\b(greater|metropolitan|metro)\b/gi, "").replace(/\b(bay area|area|region)\b/gi, "").trim();
-  return c.length >= 3 ? c : void 0;
-}
-function slugOf2(url) {
-  const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? "");
-  return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : void 0;
-}
-function identityCard(p2) {
-  const fullName = p2.name.trim().replace(/\s+/g, " ");
-  const parts = fullName.split(" ").filter((x) => !/^(jr\.?|sr\.?|ii|iii|iv|phd|md|mba)$/i.test(x));
-  const first = p2.firstName?.trim() || parts[0] || "";
-  const last = p2.lastName?.trim() || (parts.length > 1 ? parts[parts.length - 1] : "");
-  const names = /* @__PURE__ */ new Set([norm2(fullName)]);
-  if (first && last) {
-    for (const g of givenNames(first)) names.add(`${g} ${norm2(last)}`);
-    names.add(`${norm2(first)} ${norm2(last)}`);
-  }
-  const exp = (p2.profile?.experience ?? []).filter((e) => e.company?.trim());
-  const current = exp.find((e) => e.current) ?? exp[0];
-  const ordered = [
-    ...current ? [current] : [],
-    ...exp.filter((e) => e !== current && normOrg(e.company) !== normOrg(current?.company))
-  ];
-  const employerNames = [];
-  if (p2.org?.trim()) employerNames.push({ name: p2.org.trim(), current: true });
-  for (const e of ordered) {
-    const n = e.company.trim();
-    if (employerNames.some((x) => normOrg(x.name) === normOrg(n))) continue;
-    employerNames.push({ name: n, current: e === current });
-    if (employerNames.length >= 3) break;
-  }
-  const allSchools = [
-    ...(p2.profile?.education ?? []).map((e) => e.school?.trim() ?? ""),
-    p2.school?.trim() ?? ""
-  ].filter(Boolean);
-  const isHigh = (s) => /high school|secondary school/i.test(s);
-  const schoolNames2 = [...allSchools.filter((s) => !isHigh(s)), ...allSchools.filter(isHigh)];
-  const slug = slugOf2(p2.linkedinUrl) ?? p2.profile?.publicIdentifier?.toLowerCase() ?? void 0;
-  const employers = employerNames.slice(0, 3).map((e) => ({ ...e, aliases: companyAliases(e.name) }));
-  return {
-    fullName,
-    names: [...names].filter((n) => n.includes(" ")),
-    last: norm2(last),
-    employers,
-    schools: [...new Map(schoolNames2.map((s) => [norm2(s), s])).values()].slice(0, 5).map((s) => ({ name: s, aliases: schoolAliases(s) })),
-    city: cityOf(p2.profile?.location ?? p2.location),
-    slug,
-    domains: workDomains(p2.emails),
-    anchored: !!slug || !!p2.profile || employers.length > 0
-  };
-}
-function hostOf(url) {
-  try {
-    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-function employerInTitle(title, card) {
-  if (!title) return void 0;
-  const t = title.replace(/\s*[|·]\s*(linkedin|crunchbase|twitter|x)\b.*$/i, "");
-  if (!card.names.some((n) => hasPhrase3(norm2(t), n))) return void 0;
-  const m = /\b(?:at|@)\s+([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3})/.exec(t);
-  return m?.[1]?.trim();
-}
-function scorePage(page2, card) {
-  const raw = [page2.title ?? "", page2.text ?? ""].join(" \n ");
-  const text6 = norm2(raw);
-  const host = hostOf(page2.url);
-  const linkedinCopy = isLinkedInCopy(page2.url);
-  const blocked = isBlockedSource(page2.url);
-  const signals = [];
-  if (card.names.some((n) => hasPhrase3(text6, n))) signals.push("name");
-  if (card.employers.some((e) => mentionsOrg(raw, e.aliases))) signals.push("employer");
-  if (card.schools.some((s) => mentionsSchool(raw, s.aliases))) signals.push("school");
-  if (card.slug && text6.includes(`linkedin.com/in/${card.slug}`)) signals.push("slug");
-  if (card.domains.some((d) => host === d || host.endsWith(`.${d}`) || text6.includes(`@${d}`)))
-    signals.push("domain");
-  const compactHost = host.replace(/[^a-z0-9]/g, "");
-  if (card.last.length >= 3 && card.names.some((n) => compactHost.startsWith(n.replace(/[^a-z0-9]/g, ""))) && host.split(".").length <= 3)
-    signals.push("personal_site");
-  if (card.city && hasPhrase3(text6, card.city)) signals.push("city");
-  const inTitle = employerInTitle(page2.title, card);
-  const conflict = inTitle && !card.employers.some((e) => mentionsOrg(inTitle, e.aliases)) && !card.schools.some((s) => mentionsSchool(inTitle, s.aliases)) ? inTitle : void 0;
-  const named = signals.includes("name");
-  const others = signals.filter((s) => s !== "name" && s !== "city" && s !== "personal_site");
-  let strength2 = "none";
-  if (named) strength2 = "weak";
-  if (named && others.length >= 1 && !conflict && !linkedinCopy && !blocked) strength2 = "strong";
-  return { strength: strength2, signals, conflict, linkedinCopy, blocked };
-}
-
-// supabase/functions/_shared/research/suppress.ts
-async function suppressionKeys(p2) {
-  const raw = [];
-  const slug = p2.slug ?? slugOf2(p2.linkedinUrl);
-  if (slug) raw.push(`slug:${slug.toLowerCase()}`);
-  for (const e of p2.emails ?? []) raw.push(`email:${e.trim().toLowerCase()}`);
-  const name = norm2(p2.name);
-  if (name) {
-    for (const o of p2.orgs ?? []) if (normOrg(o)) raw.push(`name_org:${name}|${normOrg(o)}`);
-  }
-  return Promise.all([...new Set(raw)].map((k) => sha256Hex(`orbit-research-suppression:${k}`)));
-}
-
-// supabase/functions/_shared/friends/peek.ts
-var COMPANY_MAX = 80;
-function saysName(line, name) {
-  const words9 = (s) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").split(/[^\p{L}\p{N}]+/u);
-  const said = new Set(words9(line));
-  return words9(name).some((w) => w.length > 2 && said.has(w));
-}
-async function refreshPeekPeople(db, ownerId) {
-  const [on] = await db.sql`select orbit.peek_shared(${ownerId}::uuid) as ok`;
-  if (!on?.ok) {
-    await dropPeekPeople(db, ownerId);
-    return 0;
-  }
-  const rows = await db.sql`
-    select s.person_id, s.display_name, s.title, s.company, s.company_domain, s.school, s.linkedin_member_id,
-           s.linkedin_slug, s.email_hash,
-           (select array_agg(i.value_norm) from orbit.person_identities i
-             where i.user_id = s.owner_user_id and i.person_id = s.person_id and i.kind = 'email') as emails
-      from orbit.friend_shares s where s.owner_user_id = ${ownerId}::uuid`;
-  const said = rows.flatMap((r) => {
-    const title = peekTitle(r.title);
-    const company = r.company?.trim();
-    if (!title || !company || company.length > COMPANY_MAX) return [];
-    if (!orgKey(company) || saysName(`${title} ${company}`, r.display_name)) return [];
-    return [{ ...r, title, company }];
-  });
-  const facts = await factsFor(db, [...new Set(said.map((r) => orgKey(r.company)))]);
-  const out2 = await Promise.all(
-    said.map(async (r) => ({
-      person_id: r.person_id,
-      who: await sha256Hex(`orbit-peek:${r.linkedin_slug ?? r.linkedin_member_id ?? r.email_hash}`),
-      title: r.title,
-      company: r.company,
-      company_domain: r.company_domain,
-      tags: peekTags(r, facts.get(orgKey(r.company))),
-      keys: await suppressionKeys({
-        name: r.display_name,
-        slug: r.linkedin_slug ?? void 0,
-        emails: r.emails ?? [],
-        orgs: [r.company]
-      })
-    }))
-  );
-  const gone = new Set(
-    (await db.sql`
-        select key from public.orbit_research_suppressions where key = any(${out2.flatMap((r) => r.keys)}::text[])`).map((r) => r.key)
-  );
-  const keep2 = out2.filter((r) => !r.keys.some((k) => gone.has(k)));
-  await db.begin(async (tx) => {
-    await tx.sql`
-      delete from orbit.peek_people
-       where owner_user_id = ${ownerId}::uuid and person_id <> all(${keep2.map((r) => r.person_id)}::uuid[])`;
-    for (let i = 0; i < keep2.length; i += 1e3)
-      await tx.query(
-        `insert into orbit.peek_people (owner_user_id, person_id, who, title, company, company_domain, tags,
-                                        opt_out_keys)
-         select $1::uuid, (r ->> 'person_id')::uuid, r ->> 'who', r ->> 'title', r ->> 'company',
-                r ->> 'company_domain',
-                array_to_tsvector(array(select jsonb_array_elements_text(r -> 'tags'))),
-                array(select jsonb_array_elements_text(r -> 'keys'))
-           from jsonb_array_elements($2::jsonb) r
-           join orbit.friend_shares s on s.owner_user_id = $1::uuid and s.person_id = (r ->> 'person_id')::uuid
-         on conflict (owner_user_id, person_id) do update set
-           who = excluded.who, title = excluded.title, company = excluded.company,
-           company_domain = excluded.company_domain, tags = excluded.tags, opt_out_keys = excluded.opt_out_keys
-         where (peek_people.who, peek_people.title, peek_people.company, peek_people.company_domain, peek_people.tags,
-                peek_people.opt_out_keys)
-               is distinct from (excluded.who, excluded.title, excluded.company, excluded.company_domain,
-                                 excluded.tags, excluded.opt_out_keys)`,
-        [ownerId, JSON.stringify(keep2.slice(i, i + 1e3))]
-      );
-  });
-  return keep2.length;
-}
-async function dropPeekPeople(db, ownerId) {
-  await db.sql`delete from orbit.peek_people where owner_user_id = ${ownerId}::uuid`;
-}
-async function factsFor(db, keys) {
-  const rows = await db.sql`
-    select key, name, yc_batch, team_size, industries, kind, source from orbit_private.company_facts
-     where key = any(${keys}::text[]) and not ambiguous_name`;
-  const out2 = /* @__PURE__ */ new Map();
-  for (const r of rows) {
-    const cur = out2.get(r.key);
-    out2.set(r.key, {
-      key: r.key,
-      name: r.name,
-      source: r.source,
-      ycBatch: cur?.ycBatch ?? r.yc_batch ?? void 0,
-      teamSize: cur?.teamSize ?? r.team_size ?? void 0,
-      kind: cur?.kind ?? r.kind ?? void 0,
-      industries: [...cur?.industries ?? [], ...r.industries ?? []]
-    });
-  }
-  return out2;
-}
-
-// supabase/functions/_shared/friends/shares.ts
-function emailHash(email) {
-  return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
-}
-var GOOGLE_SOURCES = ["gmail", "calendar", "contacts", "meet", "google_meet"];
-var LOOKUP_SOURCES = [
-  "paths",
-  "village",
-  "sourcing",
-  "exa",
-  "apollo",
-  "web",
-  "unipile",
-  "yc",
-  "discover",
-  "facet_search",
-  "semantic_scholar",
-  "enrichment",
-  "linkedin_search",
-  "linkedin_profile",
-  "recommendation",
-  "note"
-];
-var SHARE_COLUMNS = [
-  "display_name",
-  "title",
-  "company",
-  "company_domain",
-  "linkedin_member_id",
-  "linkedin_slug",
-  "email_hash",
-  "school",
-  "is_alumni",
-  "closeness",
-  "photo_url"
-];
-async function refreshFriendShares(db, ownerId, now, src = NO_SOURCES) {
-  const rows = await db.sql`
-    select p.id, p.display_name, p.title, p.headline, p.org_raw, o.name as org_name, o.domains, p.school, p.is_alumni,
-           p.photo_url,
-           p.linkedin_member_id, p.linkedin_slug, p.primary_email, ts.share_score::int as share_score,
-           tl.closeness::int as label
-      from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id
-      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
-      left join orbit.tie_labels tl on tl.user_id = p.user_id and tl.person_id = p.id
-     where p.user_id = ${ownerId}::uuid and not p.is_self and p.deleted_at is null and p.merged_into is null
-       and p.hidden_at is null and not p.do_not_contact and not p.private and p.listed
-       and orbit.person_in_use(p.sources, p.source_account, ${src.hidden}::text[])
-       and not (coalesce(p.sources, '{}') <> '{}' and p.sources <@ ${[...GOOGLE_SOURCES]}::text[])
-       and (tl.person_id is not null
-            or not (coalesce(p.sources, '{}') <> '{}'
-                    and p.sources <@ ${[...GOOGLE_SOURCES, ...LOOKUP_SOURCES]}::text[]))
-       and p.cold_pitch ->> 'verdict' is distinct from 'pitch'`;
-  const identities = await db.sql`
-    select person_id, kind, value_norm from orbit.person_identities
-     where user_id = ${ownerId}::uuid and kind in ('email', 'linkedin_member', 'linkedin_slug')`;
-  const byPerson = /* @__PURE__ */ new Map();
-  for (const i of identities) {
-    const cur = byPerson.get(i.person_id) ?? {};
-    if (i.kind === "email" && !cur.email) cur.email = i.value_norm;
-    if (i.kind === "linkedin_member" && !cur.member) cur.member = i.value_norm;
-    if (i.kind === "linkedin_slug" && !cur.slug) cur.slug = i.value_norm;
-    byPerson.set(i.person_id, cur);
-  }
-  const out2 = [];
-  for (const r of rows) {
-    const ids = byPerson.get(r.id) ?? {};
-    const member = r.linkedin_member_id ?? ids.member ?? null;
-    const slug = (r.linkedin_slug ?? ids.slug)?.toLowerCase() ?? null;
-    const email = r.primary_email ?? ids.email;
-    const hash = email?.includes("@") ? await emailHash(email) : null;
-    if (!member && !slug && !hash) continue;
-    const closeness = r.share_score !== null ? shareCloseness(r.share_score) : r.label && TIE_LABEL_MIDPOINTS[r.label] !== void 0 ? shareCloseness(TIE_LABEL_MIDPOINTS[r.label]) : 1;
-    out2.push({
-      owner_user_id: ownerId,
-      person_id: r.id,
-      display_name: r.display_name,
-      title: r.title ?? r.headline ?? null,
-      company: r.org_name ?? r.org_raw ?? null,
-      company_domain: r.domains?.[0]?.toLowerCase() ?? null,
-      linkedin_member_id: member,
-      linkedin_slug: slug,
-      email_hash: hash,
-      school: r.school ?? null,
-      is_alumni: !!r.is_alumni,
-      closeness,
-      photo_url: r.photo_url ?? null
-    });
-  }
-  const changed = SHARE_COLUMNS.map((c) => `orbit.friend_shares.${c}`).join(", ");
-  const incoming = SHARE_COLUMNS.map((c) => `excluded.${c}`).join(", ");
-  await db.begin(async (tx) => {
-    await tx.sql`
-      delete from orbit.friend_shares
-       where owner_user_id = ${ownerId}::uuid and person_id <> all(${out2.map((r) => r.person_id)}::uuid[])`;
-    for (let i = 0; i < out2.length; i += 1e3) {
-      const json2 = JSON.stringify(out2.slice(i, i + 1e3));
-      await tx.query(
-        `insert into orbit.friend_shares (owner_user_id, person_id, display_name, title, company, company_domain,
-                                          linkedin_member_id, linkedin_slug, email_hash, school, is_alumni, closeness,
-                                          photo_url, updated_at)
-         select $1::uuid, (r ->> 'person_id')::uuid, r ->> 'display_name', r ->> 'title', r ->> 'company',
-                r ->> 'company_domain', r ->> 'linkedin_member_id', r ->> 'linkedin_slug', r ->> 'email_hash',
-                r ->> 'school', (r ->> 'is_alumni')::boolean, (r ->> 'closeness')::smallint, r ->> 'photo_url',
-                $3::timestamptz
-           from jsonb_array_elements($2::jsonb) r
-         on conflict (owner_user_id, person_id) do update set
-           ${SHARE_COLUMNS.map((c) => `${c} = excluded.${c}`).join(", ")}, updated_at = excluded.updated_at
-         where (${changed}) is distinct from (${incoming})`,
-        [ownerId, json2, now]
-      );
-    }
-  });
-  await refreshPeekPeople(db, ownerId);
-  return out2.length;
-}
-function shareRefreshKey(ownerId, now, why2 = "change") {
-  return `friends:refresh:${ownerId}:${why2}:${now.getTime()}`;
-}
-async function hasActiveFriend(db, ownerId) {
-  const [r] = await db.sql`
-    select exists (select 1 from orbit.friendships f
-                    where f.status = 'active' and (f.a = ${ownerId}::uuid or f.b = ${ownerId}::uuid))
-        or exists (select 1 from orbit.group_members g
-                    where g.user_id = ${ownerId}::uuid and g.status = 'member')
-        or orbit.peek_shared(${ownerId}::uuid) as ok`;
-  return !!r?.ok;
-}
 
 // packages/core/src/search/reading.ts
 var READING_SIGNALS = [
@@ -44290,7 +43625,7 @@ function cleanTitle(title, org) {
   const t = title.replace(new RegExp(`\\s*(?:[-–—|,@]|\\bat\\b)\\s*${o}\\s*$`, "i"), "").replace(new RegExp(`^${o}\\s*[-–—|:]\\s*`, "i"), "").trim();
   return t || title;
 }
-function plain3(md) {
+function plain2(md) {
   return md.replace(/!\[[^\]]*\]\([^)]*\)/g, " ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^#{1,6}\s*/gm, "").replace(/[*_`>]+/g, "").replace(/\s*\.\.\.\s*/g, " ").replace(/\s+/g, " ").trim();
 }
 var NOT_A_HEADLINE = /^(?:about|experience|education|skills|activity|\.\.\.|…)$|^\w{3} \d{4} - |\(current\)\s*$|^department:|united states|\((?:us|uk|gb|ca|in|de|fr|au)\)\s*$/i;
@@ -44304,13 +43639,13 @@ function headlineFrom(text6, name, location) {
   const next = lines[at2 + 1];
   if (!next || next.startsWith("#") || NOT_A_HEADLINE.test(next)) return void 0;
   if (location && norm2(next).startsWith(norm2(location).slice(0, 12))) return void 0;
-  const h = plain3(next);
+  const h = plain2(next);
   return h.length >= 3 && h.length <= 300 ? h : void 0;
 }
 function aboutFrom(text6) {
   if (!text6) return void 0;
   const m = text6.match(/##\s*About\s*\n+([\s\S]*?)(?=\n#{1,6}\s|\n\.\.\.\s*\n|$)/i);
-  const body2 = plain3(m?.[1] ?? "");
+  const body2 = plain2(m?.[1] ?? "");
   return body2.length >= 20 ? body2.slice(0, 400) : void 0;
 }
 function readExaPerson(r) {
@@ -44554,7 +43889,7 @@ function webAsk(goal, opts = {}) {
     assumedPlace = true;
   }
   if (!place && !opts.broad) return void 0;
-  subject = (place ? subject.replace(new RegExp(`\\b(?:at|@|from)\\s+${escapeRe7(place)}\\b`, "i"), " ").replace(new RegExp(`\\b${escapeRe7(place)}\\b`, "i"), " ") : subject).replace(ROLE_WORDS, " ").replace(
+  subject = (place ? subject.replace(new RegExp(`\\b(?:at|@|from)\\s+${escapeRe6(place)}\\b`, "i"), " ").replace(new RegExp(`\\b${escapeRe6(place)}\\b`, "i"), " ") : subject).replace(ROLE_WORDS, " ").replace(
     /\b(?:i can|i could|i should|reach out to|write to|talk to|to|contact|email|cold email|source|find|some|a few|new|me|who)\b/gi,
     " "
   ).replace(/\s+/g, " ").trim().replace(/^(?:for|about|on|in|into|doing|working on|studying|researching)\s+/i, "").replace(/\s+(?:for|about|on|in|at)$/i, "").trim();
@@ -44568,7 +43903,7 @@ function webAsk(goal, opts = {}) {
     ...place ? {} : { broad: true }
   };
 }
-var escapeRe7 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+var escapeRe6 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var ACADEMIC_ROLE2 = /professor|faculty|pi\b|investigator|postdoc|phd|researcher|scientist/;
 function isAcademic(ask) {
   if (ask.role && ACADEMIC_ROLE2.test(ask.role)) return true;
@@ -45114,7 +44449,7 @@ var PEOPLE_RESULTS = 25;
 function plan(ctx) {
   const g = ctx.input.goal;
   if (g.peopleOnly) return planPeople(ctx);
-  const roles2 = g.roles ?? [];
+  const roles = g.roles ?? [];
   const words9 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
   const exaPeople = (q, extra = {}) => (r) => exaCall(ctx, { query: q, category: "people", ...extra }, r, "person");
   const web = [(r) => webCall(ctx, r)];
@@ -45124,13 +44459,13 @@ function plan(ctx) {
       return [
         ...web,
         (r) => linkedInCall(ctx, r, {
-          keywords: orJoin(roles2) || g.keywords?.join(" "),
+          keywords: orJoin(roles) || g.keywords?.join(" "),
           companies: g.orgs,
           school: ctx.input.user.school,
           distance: [2, 3]
         }),
         (r) => apolloCall(ctx, r, {
-          person_titles: roles2.length ? roles2 : void 0,
+          person_titles: roles.length ? roles : void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0,
           q_keywords: g.domains?.length ? g.keywords?.join(" ") : words9(...g.orgs ?? [], ...g.keywords ?? [])
         })
@@ -45140,7 +44475,7 @@ function plan(ctx) {
         ...web,
         exaPeople(
           words9(
-            roles2[0] ?? "partner",
+            roles[0] ?? "partner",
             `at a ${words9(g.stage) || "venture"} fund investing in`,
             g.sector ?? g.keywords?.join(" ")
           ),
@@ -45164,7 +44499,7 @@ function plan(ctx) {
       return [
         ...web,
         (r) => apolloCall(ctx, r, {
-          person_titles: roles2.length ? roles2 : void 0,
+          person_titles: roles.length ? roles : void 0,
           organization_num_employees_ranges: g.employeeRanges,
           q_keywords: words9(g.sector, ...g.keywords ?? []) || void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0
@@ -45174,18 +44509,18 @@ function plan(ctx) {
       const calls = [
         ...web,
         (r) => linkedInCall(ctx, r, {
-          keywords: words9(orJoin(roles2), ...g.skills ?? []),
+          keywords: words9(orJoin(roles), ...g.skills ?? []),
           pastCompanies: g.pastCompanies,
           school: ctx.input.user.school,
           distance: [2, 3]
         }),
-        exaPeople(words9(roles2[0], ...g.skills ?? []))
+        exaPeople(words9(roles[0], ...g.skills ?? []))
       ];
-      if (roles2.some((x) => /engineer|developer|programmer|software|ml|data scientist/i.test(x)))
+      if (roles.some((x) => /engineer|developer|programmer|software|ml|data scientist/i.test(x)))
         calls.push(
           (r) => exaCall(
             ctx,
-            { query: words9(roles2[0], ...g.skills ?? []), includeDomains: ["github.com"] },
+            { query: words9(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
             r,
             "person"
           )
@@ -46008,7 +45343,7 @@ function sourcingGoal(req, goal) {
   const f = req.filters ?? {};
   const t = goal?.targets ?? {};
   const c = goal?.criteria ?? {};
-  const roles2 = f.titles?.length ? f.titles : strs(t.roles);
+  const roles = f.titles?.length ? f.titles : strs(t.roles);
   const orgs = f.organizations?.length ? f.organizations : strs(t.organizations);
   const keywords = f.keywords?.length ? f.keywords : strs(c.keywords);
   const location = f.locations?.[0] ?? strs(t.geographies)[0];
@@ -46016,7 +45351,7 @@ function sourcingGoal(req, goal) {
   const criteria = [
     ...query2 ? [query2] : [],
     ...strs(c.criteria),
-    ...roles2,
+    ...roles,
     ...str5(c.sector) ? [str5(c.sector)] : [],
     ...strs(c.skills)
   ].slice(0, 8);
@@ -46027,7 +45362,7 @@ function sourcingGoal(req, goal) {
     criteria,
     orgs,
     domains: strs(c.domains),
-    roles: roles2,
+    roles,
     skills: strs(c.skills),
     keywords: keywords.length ? keywords : query2 ? [query2] : [],
     sector: str5(c.sector),
@@ -47375,12 +46710,12 @@ function warmupCommentSystem(first) {
 }
 async function writeWarmupWords(claude, o) {
   const first = o.candidates[0];
-  const plain6 = (c, note2) => ({
+  const plain5 = (c, note2) => ({
     post: c,
     excerpt: postExcerpt(c.text),
     ...note2 ? { commentNote: note2 } : {}
   });
-  if (!claude.configured) return plain6(first, "no_writer");
+  if (!claude.configured) return plain5(first, "no_writer");
   const fence = makeFence();
   const posts = o.candidates.map((c, i) => fence.wrap(`post ${i + 1}`, c.text.replace(/\s+\n/g, "\n").slice(0, POST_CHARS))).join("\n");
   const r = await claude.structured({
@@ -47402,7 +46737,7 @@ ${posts}
     schema,
     userId: o.userId
   });
-  if (!r.ok) return plain6(first, "writer_failed");
+  if (!r.ok) return plain5(first, "writer_failed");
   const picked = o.candidates[r.data.post - 1] ?? first;
   const topic = r.data.topic.replace(/\s+/g, " ").trim().replace(/^(your post )?about\s+/i, "").replace(/[.\s]+$/, "");
   const comment = tidyWarmUpComment(r.data.comment);
@@ -49787,9 +49122,9 @@ function worksAt(headline, target) {
   return "unsure";
 }
 var FAR_ROLES = /\b(account executive|sales|business development|bdr|sdr|partner(?:ships)?|alliances|channel|copywriter|warehouse|associate|customer success|account manager|marketing)\b/i;
-function roleFit(headline, roles2) {
+function roleFit(headline, roles) {
   if (!headline) return "other";
-  const want = roleWord(roles2 ?? []);
+  const want = roleWord(roles ?? []);
   const theirs = roleWord([headline]);
   if (want && theirs === want) return "same";
   if (FAR_ROLES.test(headline) && !(want && FAR_ROLES.test(want))) return "far";
@@ -49870,8 +49205,8 @@ function schoolWord(school) {
   const w = after.replace(/\b(the|university|college|institute|school)\b( of)?/gi, " ").replace(/\s+/g, " ").trim();
   return w.length >= 3 ? w : after;
 }
-function roleWord(roles2) {
-  for (const r of roles2) {
+function roleWord(roles) {
+  for (const r of roles) {
     const t = r.toLowerCase();
     if (/\b(pm|apm|product)\b/.test(t)) return "product";
     if (/\b(data|analytics|analyst)\b/.test(t)) return "data";
@@ -50493,12 +49828,12 @@ async function companyIds(s, accountId, names, look) {
     return id ? { name, id } : { name };
   });
 }
-var plain4 = (t) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+var plain3 = (t) => t.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 var SUFFIX = /^(inc|llc|ltd|corp|co|company|labs?|technologies|technology|tech|ai|hq|group|io|app|global)$/;
 function bestCompany(name, items) {
-  const k = plain4(name);
-  return items.find((i) => plain4(i.name) === k) ?? items.find((i) => {
-    const n = plain4(i.name);
+  const k = plain3(name);
+  return items.find((i) => plain3(i.name) === k) ?? items.find((i) => {
+    const n = plain3(i.name);
     return n.startsWith(`${k} `) && n.slice(k.length + 1).split(" ").every((w) => SUFFIX.test(w));
   });
 }
@@ -50673,6 +50008,351 @@ function commentsHandlers(config = { env: {} }) {
       );
     }
   };
+}
+
+// supabase/functions/_shared/research/identity.ts
+var COMPANY_ALIASES = [
+  ["Meta", "Meta Platforms", "Facebook"],
+  ["Google", "Alphabet", "Google LLC", "Google DeepMind", "DeepMind"],
+  ["X Corp", "Twitter"],
+  ["Amazon", "Amazon Web Services", "AWS", "Amazon.com"],
+  ["Microsoft", "MSFT", "Microsoft Research", "LinkedIn Corporation"],
+  ["Block", "Square", "Block, Inc.", "Cash App"],
+  ["JPMorgan Chase", "JPMorgan", "J.P. Morgan", "JP Morgan", "JPMorgan Chase & Co.", "Chase"],
+  ["Goldman Sachs", "Goldman"],
+  ["Morgan Stanley"],
+  ["Bank of America", "BofA", "Bank of America Merrill Lynch", "BofA Securities", "Merrill Lynch", "Merrill"],
+  ["Citi", "Citigroup", "Citibank"],
+  ["McKinsey & Company", "McKinsey"],
+  ["Boston Consulting Group", "BCG"],
+  ["Bain & Company", "Bain"],
+  ["Deloitte", "Deloitte Consulting"],
+  ["PwC", "PricewaterhouseCoopers"],
+  ["EY", "Ernst & Young"],
+  ["KPMG"],
+  ["Accenture"],
+  ["IBM", "International Business Machines"],
+  ["Apple", "Apple Inc."],
+  ["Netflix"],
+  ["Salesforce", "Slack"],
+  ["ByteDance", "TikTok"],
+  ["Snap", "Snap Inc.", "Snapchat"],
+  ["Instagram"],
+  ["WhatsApp"],
+  ["OpenAI"],
+  ["Anthropic"],
+  ["Stripe"],
+  ["Airbnb"],
+  ["Uber", "Uber Technologies"],
+  ["Lyft"],
+  ["Nvidia", "NVIDIA"],
+  ["Intel"],
+  ["Oracle"],
+  ["Adobe"],
+  ["Palantir", "Palantir Technologies"],
+  ["Databricks"],
+  ["Figma"],
+  ["Notion", "Notion Labs"],
+  ["Ramp"],
+  ["Brex"],
+  ["Robinhood"],
+  ["Coinbase"],
+  ["Shopify"],
+  ["Spotify"],
+  ["Pinterest"],
+  ["Reddit"],
+  ["Dropbox"],
+  ["Atlassian"],
+  ["Blackstone"],
+  ["KKR", "Kohlberg Kravis Roberts"],
+  ["Evercore"],
+  ["Lazard"],
+  ["Jane Street"],
+  ["Citadel", "Citadel Securities"],
+  ["Two Sigma"],
+  ["D. E. Shaw", "D.E. Shaw", "DE Shaw"],
+  ["Andreessen Horowitz", "a16z"],
+  ["Sequoia Capital", "Sequoia"],
+  ["Y Combinator", "YC"],
+  ["Tesla"],
+  ["SpaceX"],
+  ["Boeing"],
+  ["Lockheed Martin"],
+  ["Johnson & Johnson", "J&J"],
+  ["Procter & Gamble", "P&G"]
+];
+var COMMON_WORD_ORGS = new Set(
+  [
+    "meta",
+    "block",
+    "square",
+    "apple",
+    "amazon",
+    "ramp",
+    "notion",
+    "target",
+    "visa",
+    "oracle",
+    "box",
+    "chase",
+    "merrill",
+    "bain",
+    "snap",
+    "slack",
+    "shell",
+    "intel",
+    "citadel",
+    "sequoia",
+    "goldman",
+    "plaid",
+    "scale",
+    "mercury",
+    "figure",
+    "gap",
+    "ford",
+    "discord",
+    "zoom",
+    "uber",
+    "lyft",
+    "ey",
+    "yc",
+    "x"
+  ].map((s) => s.toLowerCase())
+);
+var SCHOOL_ALIASES = [
+  ["Massachusetts Institute of Technology", "MIT"],
+  ["University of California, Berkeley", "UC Berkeley", "Berkeley", "Cal"],
+  ["University of California, Los Angeles", "UCLA"],
+  ["University of California, San Diego", "UC San Diego", "UCSD"],
+  ["University of Southern California", "USC"],
+  ["Carnegie Mellon University", "Carnegie Mellon", "CMU"],
+  ["Georgia Institute of Technology", "Georgia Tech"],
+  ["University of Pennsylvania", "Penn", "UPenn", "Wharton"],
+  ["New York University", "NYU"],
+  ["University of Michigan", "Michigan", "UMich"],
+  ["University of Texas at Austin", "UT Austin"],
+  ["University of Illinois Urbana-Champaign", "UIUC", "University of Illinois"],
+  ["Stanford University", "Stanford"],
+  ["Harvard University", "Harvard", "Harvard Business School", "HBS"],
+  ["Yale University", "Yale"],
+  ["Princeton University", "Princeton"],
+  ["Columbia University", "Columbia"],
+  ["Cornell University", "Cornell"],
+  ["Brown University", "Brown"],
+  ["Duke University", "Duke"],
+  ["University of Chicago", "UChicago"],
+  ["Northwestern University", "Northwestern"],
+  ["University of Waterloo", "Waterloo"],
+  ["University of Toronto", "U of T", "UofT"]
+];
+var COMMON_WORD_SCHOOLS = /* @__PURE__ */ new Set([
+  "berkeley",
+  "cal",
+  "penn",
+  "brown",
+  "duke",
+  "columbia",
+  "michigan",
+  "mit"
+]);
+var NICKNAMES2 = [
+  ["alexander", "alex", "xander"],
+  ["alexandra", "alex", "alexa", "sasha"],
+  ["andrew", "andy", "drew"],
+  ["anthony", "tony"],
+  ["benjamin", "ben"],
+  ["catherine", "katherine", "kathryn", "kate", "katie", "cathy", "kathy"],
+  ["christopher", "chris"],
+  ["christine", "christina", "chris", "tina"],
+  ["daniel", "dan", "danny"],
+  ["danielle", "dani"],
+  ["david", "dave"],
+  ["elizabeth", "liz", "beth", "lizzie", "eliza"],
+  ["james", "jim", "jimmy", "jamie"],
+  ["jennifer", "jen", "jenny"],
+  ["jessica", "jess"],
+  ["jonathan", "jon"],
+  ["john", "jack", "johnny"],
+  ["joseph", "joe", "joey"],
+  ["joshua", "josh"],
+  ["katherine", "kate", "katie", "kat"],
+  ["margaret", "maggie", "meg", "peggy"],
+  ["matthew", "matt"],
+  ["michael", "mike", "mikey"],
+  ["nicholas", "nick"],
+  ["patricia", "pat", "trish"],
+  ["patrick", "pat"],
+  ["rebecca", "becky", "becca"],
+  ["richard", "rick", "rich", "dick"],
+  ["robert", "rob", "bob", "bobby", "robbie"],
+  ["samuel", "sam"],
+  ["samantha", "sam"],
+  ["stephen", "steven", "steve"],
+  ["susan", "sue", "suzy"],
+  ["thomas", "tom", "tommy"],
+  ["timothy", "tim"],
+  ["victoria", "vicky", "tori"],
+  ["william", "will", "bill", "billy", "liam"],
+  ["zachary", "zach", "zack"]
+];
+var escapeRe7 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function hasPhrase3(text6, phrase) {
+  const p2 = norm2(phrase);
+  if (!p2) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe7(p2)}($|[^\\p{L}\\p{N}])`, "u").test(text6);
+}
+function hasExact(raw, phrase) {
+  const p2 = phrase.trim();
+  if (!p2) return false;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe7(p2)}($|[^\\p{L}\\p{N}])`, "u").test(raw);
+}
+function companyAliases(name) {
+  const k = normOrg(name);
+  if (!k) return [];
+  const row = COMPANY_ALIASES.find((r) => r.some((a) => normOrg(a) === k));
+  const out2 = [name.trim(), ...row ?? []];
+  return [...new Map(out2.map((a) => [normOrg(a), a.trim()])).values()].filter((a) => normOrg(a).length >= 2);
+}
+function schoolAliases(name) {
+  const k = norm2(name);
+  const row = SCHOOL_ALIASES.find((r) => r.some((a) => norm2(a) === k));
+  const out2 = [name.trim(), ...row ?? []];
+  return [...new Map(out2.map((a) => [norm2(a), a.trim()])).values()].filter((a) => norm2(a).length >= 2);
+}
+var PRODUCT_AFTER = /^[\s-]*(api|apis|sdk|sdks|plugin|plugins|integration|integrations|cloud|docs|checkout|connect|elements|ads|analytics|maps|sheets|drive|workspace|app store|play store|pay|wallet|webhooks?|dashboard|link|graph api|marketplace|certified|certification|partner program)\b/i;
+var PRODUCT_BEFORE = /\b(integrat\w*|using|uses|used|built (?:on|with)|powered by|via|connect(?:s|ed|ing)? (?:to|with)|migrat\w* (?:to|from)|deployed (?:on|to)|hosted on)\s+(?:the\s+)?$/i;
+function placesOf(raw, phrase, exact) {
+  const p2 = exact ? phrase.trim() : phrase.trim().toLowerCase();
+  const hay = exact ? raw : raw.toLowerCase();
+  const out2 = [];
+  if (!p2) return out2;
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRe7(p2)}(?=$|[^\\p{L}\\p{N}])`, "gu");
+  for (let m = re.exec(hay); m; m = re.exec(hay)) out2.push(m.index + m[1].length);
+  return out2;
+}
+function mentionsOrg(raw, aliases2) {
+  const flat = raw.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  return aliases2.some((a) => {
+    const n = normOrg(a);
+    if (n.length < 2) return false;
+    const exact = COMMON_WORD_ORGS.has(n) || n.length <= 3;
+    const name = exact ? a.replace(ORG_TAIL, "").trim() : n;
+    const hay = exact ? flat : norm2(flat);
+    const len = (exact ? name : name.toLowerCase()).length;
+    return placesOf(hay, name, exact).some((start) => {
+      const after = hay.slice(start + len, start + len + 30);
+      const before = hay.slice(Math.max(0, start - 40), start);
+      return !PRODUCT_AFTER.test(after) && !PRODUCT_BEFORE.test(before);
+    });
+  });
+}
+var ORG_TAIL = /[,.]?\s+(inc|inc\.|llc|ltd|ltd\.|corp|corporation|co|gmbh|plc|sa|ag)\.?$/i;
+function mentionsSchool(raw, aliases2) {
+  const t = norm2(raw);
+  return aliases2.some((a) => {
+    const n = norm2(a);
+    if (COMMON_WORD_SCHOOLS.has(n) || n.length <= 4) return hasExact(raw, a);
+    return hasPhrase3(t, n);
+  });
+}
+function givenNames(first) {
+  const f = norm2(first);
+  const out2 = /* @__PURE__ */ new Set([f]);
+  for (const row of NICKNAMES2) if (row.includes(f)) for (const x of row) out2.add(x);
+  return [...out2];
+}
+function cityOf(location) {
+  const first = (location ?? "").split(",")[0]?.trim() ?? "";
+  const c = first.replace(/\b(greater|metropolitan|metro)\b/gi, "").replace(/\b(bay area|area|region)\b/gi, "").trim();
+  return c.length >= 3 ? c : void 0;
+}
+function slugOf2(url) {
+  const m = /linkedin\.com\/in\/([^/?#]+)/i.exec(url ?? "");
+  return m?.[1] ? decodeURIComponent(m[1]).toLowerCase() : void 0;
+}
+function identityCard(p2) {
+  const fullName = p2.name.trim().replace(/\s+/g, " ");
+  const parts = fullName.split(" ").filter((x) => !/^(jr\.?|sr\.?|ii|iii|iv|phd|md|mba)$/i.test(x));
+  const first = p2.firstName?.trim() || parts[0] || "";
+  const last = p2.lastName?.trim() || (parts.length > 1 ? parts[parts.length - 1] : "");
+  const names = /* @__PURE__ */ new Set([norm2(fullName)]);
+  if (first && last) {
+    for (const g of givenNames(first)) names.add(`${g} ${norm2(last)}`);
+    names.add(`${norm2(first)} ${norm2(last)}`);
+  }
+  const exp = (p2.profile?.experience ?? []).filter((e) => e.company?.trim());
+  const current = exp.find((e) => e.current) ?? exp[0];
+  const ordered = [
+    ...current ? [current] : [],
+    ...exp.filter((e) => e !== current && normOrg(e.company) !== normOrg(current?.company))
+  ];
+  const employerNames = [];
+  if (p2.org?.trim()) employerNames.push({ name: p2.org.trim(), current: true });
+  for (const e of ordered) {
+    const n = e.company.trim();
+    if (employerNames.some((x) => normOrg(x.name) === normOrg(n))) continue;
+    employerNames.push({ name: n, current: e === current });
+    if (employerNames.length >= 3) break;
+  }
+  const allSchools = [
+    ...(p2.profile?.education ?? []).map((e) => e.school?.trim() ?? ""),
+    p2.school?.trim() ?? ""
+  ].filter(Boolean);
+  const isHigh = (s) => /high school|secondary school/i.test(s);
+  const schoolNames2 = [...allSchools.filter((s) => !isHigh(s)), ...allSchools.filter(isHigh)];
+  const slug = slugOf2(p2.linkedinUrl) ?? p2.profile?.publicIdentifier?.toLowerCase() ?? void 0;
+  const employers = employerNames.slice(0, 3).map((e) => ({ ...e, aliases: companyAliases(e.name) }));
+  return {
+    fullName,
+    names: [...names].filter((n) => n.includes(" ")),
+    last: norm2(last),
+    employers,
+    schools: [...new Map(schoolNames2.map((s) => [norm2(s), s])).values()].slice(0, 5).map((s) => ({ name: s, aliases: schoolAliases(s) })),
+    city: cityOf(p2.profile?.location ?? p2.location),
+    slug,
+    domains: workDomains(p2.emails),
+    anchored: !!slug || !!p2.profile || employers.length > 0
+  };
+}
+function hostOf(url) {
+  try {
+    return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+function employerInTitle(title, card) {
+  if (!title) return void 0;
+  const t = title.replace(/\s*[|·]\s*(linkedin|crunchbase|twitter|x)\b.*$/i, "");
+  if (!card.names.some((n) => hasPhrase3(norm2(t), n))) return void 0;
+  const m = /\b(?:at|@)\s+([A-Z][\w&.'-]*(?:\s+[A-Z][\w&.'-]*){0,3})/.exec(t);
+  return m?.[1]?.trim();
+}
+function scorePage(page2, card) {
+  const raw = [page2.title ?? "", page2.text ?? ""].join(" \n ");
+  const text6 = norm2(raw);
+  const host = hostOf(page2.url);
+  const linkedinCopy = isLinkedInCopy(page2.url);
+  const blocked = isBlockedSource(page2.url);
+  const signals = [];
+  if (card.names.some((n) => hasPhrase3(text6, n))) signals.push("name");
+  if (card.employers.some((e) => mentionsOrg(raw, e.aliases))) signals.push("employer");
+  if (card.schools.some((s) => mentionsSchool(raw, s.aliases))) signals.push("school");
+  if (card.slug && text6.includes(`linkedin.com/in/${card.slug}`)) signals.push("slug");
+  if (card.domains.some((d) => host === d || host.endsWith(`.${d}`) || text6.includes(`@${d}`)))
+    signals.push("domain");
+  const compactHost = host.replace(/[^a-z0-9]/g, "");
+  if (card.last.length >= 3 && card.names.some((n) => compactHost.startsWith(n.replace(/[^a-z0-9]/g, ""))) && host.split(".").length <= 3)
+    signals.push("personal_site");
+  if (card.city && hasPhrase3(text6, card.city)) signals.push("city");
+  const inTitle = employerInTitle(page2.title, card);
+  const conflict = inTitle && !card.employers.some((e) => mentionsOrg(inTitle, e.aliases)) && !card.schools.some((s) => mentionsSchool(inTitle, s.aliases)) ? inTitle : void 0;
+  const named = signals.includes("name");
+  const others = signals.filter((s) => s !== "name" && s !== "city" && s !== "personal_site");
+  let strength2 = "none";
+  if (named) strength2 = "weak";
+  if (named && others.length >= 1 && !conflict && !linkedinCopy && !blocked) strength2 = "strong";
+  return { strength: strength2, signals, conflict, linkedinCopy, blocked };
 }
 
 // supabase/functions/_shared/research/handles.ts
@@ -50908,9 +50588,9 @@ async function investigate(deps2, input, opts) {
   if (slug) handles.add(slug);
   const objective = `Pages about ${card.fullName}${input.title ? `, ${input.title}` : ""}${card.employers[0] ? ` at ${card.employers[0].name}` : ""}${card.schools[0] ? `, ${card.schools[0].name}` : ""}: what they did, won, led, made or said.`;
   const engines = deps2.engines.filter((e) => e.configured);
-  const plain6 = engines.find((e) => e.name === "parallel") ?? engines[0];
+  const plain5 = engines.find((e) => e.name === "parallel") ?? engines[0];
   const operator = engines.find((e) => e.name === "serper") ?? engines[0];
-  if (!plain6 || !operator) {
+  if (!plain5 || !operator) {
     out2.notes.push("no search engine is configured for the investigator loop");
     return out2;
   }
@@ -50969,8 +50649,8 @@ async function investigate(deps2, input, opts) {
     const ops = queries.filter((q) => hasOperator(q) && operator.name === "serper");
     const rest = queries.filter((q) => !ops.includes(q));
     const calls = [];
-    for (let i = 0; i < rest.length; i += plain6.queriesPerCall)
-      calls.push(searchCall(plain6, rest.slice(i, i + plain6.queriesPerCall)));
+    for (let i = 0; i < rest.length; i += plain5.queriesPerCall)
+      calls.push(searchCall(plain5, rest.slice(i, i + plain5.queriesPerCall)));
     for (const q of ops) calls.push(searchCall(operator, [q]));
     return (await Promise.all(calls)).flat();
   };
@@ -55833,7 +55513,7 @@ function cosineOf(a, b, table) {
   if (!na || !nb) return 0;
   return Math.min(1, dot / Math.sqrt(na * nb));
 }
-var FIELDS2 = [
+var FIELDS = [
   [
     "computer science",
     /\bcomputer science\b|\bcomp(?:uter)? sci\b|\bcomputing\b/i,
@@ -55885,10 +55565,10 @@ var FIELDS2 = [
   ],
   ["communications", /\bcommunications\b|\bjournalism\b|\benglish\b|\bliberal arts\b/i, void 0, "social"]
 ];
-var FIELD_GROUP = new Map(FIELDS2.map(([k, , , g]) => [k, g]));
+var FIELD_GROUP = new Map(FIELDS.map(([k, , , g]) => [k, g]));
 function fieldsNamedIn(text6) {
   if (!text6) return [];
-  const out2 = FIELDS2.filter(([, re, caps]) => re.test(text6) || !!caps?.test(text6)).map(([k]) => k);
+  const out2 = FIELDS.filter(([, re, caps]) => re.test(text6) || !!caps?.test(text6)).map(([k]) => k);
   const specific = out2.some((k) => k !== "engineering" && /engineering|computer science/.test(k));
   return specific ? out2.filter((k) => k !== "engineering") : out2;
 }
@@ -57351,7 +57031,7 @@ function verifyQuote(text6, quote2, o = {}) {
 }
 
 // supabase/functions/_shared/roles/profile.ts
-function plain5(s, max = 200) {
+function plain4(s, max = 200) {
   return s.replace(/\s*[—–]\s*/g, ", ").replace(/!+/g, ".").replace(/\s+/g, " ").trim().slice(0, max);
 }
 var profileSchema3 = z11.object({
@@ -57382,7 +57062,7 @@ import { z as z12 } from "npm:zod@3.25.76/v4";
 
 // packages/core/src/roles/posting.ts
 var POSTING_LIMITS = { ask: 16, nice: 10, work: 12, line: 400, intro: 700, full: 6e3 };
-var HEADS2 = [
+var HEADS = [
   [
     "nice",
     /^(preferred|bonus|nice[- ]to[- ]ha(ve|ves)|pluses|plus|extra credit|good to have|desired|desirable|it'?s a plus|even better|ideally|you might also have|we'?d love it if|additional qualifications|optional)\b/
@@ -57420,7 +57100,7 @@ function headingOf(raw) {
   const words9 = head.split(/\s+/).length;
   if (words9 > (inline ? 8 : 9) || /[.!?]$/.test(head)) return void 0;
   const lower = head.toLowerCase();
-  for (const [kind, re] of HEADS2) if (re.test(lower)) return { kind, rest: inline ? inline[2].trim() : "" };
+  for (const [kind, re] of HEADS) if (re.test(lower)) return { kind, rest: inline ? inline[2].trim() : "" };
   return void 0;
 }
 function plainDashes(line) {
@@ -57448,9 +57128,9 @@ function postingSections(text6) {
     }
     blocks2[blocks2.length - 1].lines.push({ text: line, bulleted: BULLET.test(line) });
   }
-  const plain6 = blocks2.some((b) => b.kind === "ask");
+  const plain5 = blocks2.some((b) => b.kind === "ask");
   for (const b of blocks2) {
-    const kind = b.kind === "ask2" && !plain6 ? "ask" : b.kind;
+    const kind = b.kind === "ask2" && !plain5 ? "ask" : b.kind;
     if (kind !== "ask" && kind !== "nice" && kind !== "work") continue;
     const marked = b.lines.some((l) => l.bulleted);
     for (const l of b.lines) {
@@ -57765,7 +57445,7 @@ function settleRequirements(text6, raw) {
   const out2 = [];
   for (const r of raw) {
     const quote2 = verifyQuote(text6, r.quote);
-    const name = plain5(r.name, 80);
+    const name = plain4(r.name, 80);
     if (!quote2 || !name) continue;
     if (r.kind === "skill" && (isSoftSkill(name) || isNotASkill(name))) continue;
     const req = { kind: r.kind, need: r.need, name, quote: quote2 };

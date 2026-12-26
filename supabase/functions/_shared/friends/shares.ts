@@ -18,7 +18,6 @@ import { type SchoolGroupSlug, schoolGroup } from '@orbit/core/text/schoolGroups
 import { sha256Hex } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import { NO_SOURCES, type SourcesInUse } from '../sources/states.ts';
-import { refreshPeekPeople } from './peek.ts';
 
 /** The join key for an address: a hash of the normalized email, never the address. */
 export function emailHash(email: string): Promise<string> {
@@ -240,8 +239,6 @@ export async function refreshFriendShares(
       );
     }
   });
-  // the landing page's search reads from the same list, for the students who said it may
-  await refreshPeekPeople(db, ownerId);
   return out.length;
 }
 
@@ -255,17 +252,15 @@ export function shareRefreshKey(ownerId: string, now: Date, why = 'change'): str
 }
 
 /**
- * Whether anyone may read the owner's projection: an active friend, a school group they are in (its other members
- * read it too), or the landing page's search, which the owner turned on. The only cases where the projection is worth
- * rebuilding.
+ * Whether anyone may read the owner's projection: an active friend, or a school group they are in (its other members
+ * read it too). The only cases where the projection is worth rebuilding.
  */
 export async function hasActiveFriend(db: Db, ownerId: string): Promise<boolean> {
   const [r] = await db.sql<{ ok: boolean }>`
     select exists (select 1 from orbit.friendships f
                     where f.status = 'active' and (f.a = ${ownerId}::uuid or f.b = ${ownerId}::uuid))
         or exists (select 1 from orbit.group_members g
-                    where g.user_id = ${ownerId}::uuid and g.status = 'member')
-        or orbit.peek_shared(${ownerId}::uuid) as ok`;
+                    where g.user_id = ${ownerId}::uuid and g.status = 'member') as ok`;
   return !!r?.ok;
 }
 

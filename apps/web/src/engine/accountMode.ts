@@ -104,8 +104,6 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
   // emails about bounty chats, on unless the student said otherwise
   if (local && (local.bountyEmails !== false) !== (s.bounty_emails !== false))
     ladder.bountyEmails = s.bounty_emails !== false;
-  if (local && !!local.publicSearch !== (s.public_search === true))
-    ladder.publicSearch = s.public_search === true;
   if (local && !!local.onlyActiveOnLinkedIn !== (s.only_active_linkedin === true))
     ladder.onlyActiveOnLinkedIn = s.only_active_linkedin === true;
   if (local && Object.keys(ladder).length) await db.settings.update(user.id, ladder);

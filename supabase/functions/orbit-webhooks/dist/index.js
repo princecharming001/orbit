@@ -5864,6 +5864,232 @@ var SCHOOL_GROUPS = [
 ];
 var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
 
+// apps/web/src/zod.ts
+import { z as z2 } from "npm:zod@3.25.76/v4";
+z2.config({ jitless: true });
+
+// supabase/functions/_shared/providers/unipileResearch.ts
+var dateish = z2.union([z2.string(), z2.number(), z2.looseObject({})]).nullish();
+var unipileProfileSchema = z2.looseObject({
+  provider_id: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  summary: z2.string().nullish(),
+  location: z2.string().nullish(),
+  network_distance: z2.string().nullish(),
+  shared_connections_count: z2.number().nullish(),
+  websites: z2.array(z2.string()).nullish(),
+  /** a 1st-degree connection's contact details, as they chose to show them */
+  contact_info: z2.looseObject({ emails: z2.array(z2.string()).nullish(), phones: z2.array(z2.string()).nullish() }).nullish(),
+  work_experience: z2.array(
+    z2.looseObject({
+      position: z2.string().nullish(),
+      company: z2.string().nullish(),
+      location: z2.string().nullish(),
+      description: z2.string().nullish(),
+      current: z2.boolean().nullish(),
+      start: dateish,
+      end: dateish
+    })
+  ).nullish(),
+  education: z2.array(
+    z2.looseObject({
+      school: z2.string().nullish(),
+      degree: z2.string().nullish(),
+      field_of_study: z2.string().nullish(),
+      start: dateish,
+      end: dateish
+    })
+  ).nullish(),
+  throttled_sections: z2.array(z2.string()).nullish(),
+  follower_count: z2.number().nullish(),
+  connections_count: z2.number().nullish(),
+  // plan 21: who recommended whom (`linkedin_sections` recommendations_received / recommendations_given); the body of a
+  // recommendation is never kept, only the actor, a short caption and its year
+  recommendations: z2.looseObject({
+    received: z2.array(z2.looseObject({})).nullish(),
+    given: z2.array(z2.looseObject({})).nullish()
+  }).nullish()
+});
+var unipilePostSchema = z2.looseObject({
+  id: z2.string().nullish(),
+  social_id: z2.string().nullish(),
+  share_url: z2.string().nullish(),
+  text: z2.string().nullish(),
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish(),
+  is_repost: z2.boolean().nullish()
+});
+var unipilePostsSchema = z2.looseObject({
+  items: z2.array(unipilePostSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var idish = z2.union([z2.string(), z2.number()]).nullish();
+var actorish = z2.looseObject({ id: idish, provider_id: idish, member_id: idish }).nullish();
+var unipileActivityPostSchema = z2.looseObject({
+  id: idish,
+  social_id: idish,
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish(),
+  reaction_counter: z2.number().nullish(),
+  comment_counter: z2.number().nullish(),
+  is_repost: z2.boolean().nullish(),
+  repost_content: z2.looseObject({ author: actorish }).nullish(),
+  mentions: z2.array(z2.union([z2.string(), z2.looseObject({})])).nullish()
+});
+var unipileActivityPostsSchema = z2.looseObject({
+  items: z2.array(unipileActivityPostSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipileReactionSchema = z2.looseObject({
+  value: z2.string().nullish(),
+  post_id: idish,
+  post_urn: idish,
+  comment_id: idish,
+  author: z2.looseObject({ id: idish, provider_id: idish, type: z2.string().nullish() }).nullish()
+});
+var unipileReactionsSchema = z2.looseObject({
+  items: z2.array(unipileReactionSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipileUserCommentSchema = z2.looseObject({
+  id: idish,
+  post_id: idish,
+  post_urn: idish,
+  thread_id: idish,
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish()
+});
+var unipileUserCommentsSchema = z2.looseObject({
+  items: z2.array(unipileUserCommentSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipilePostCommentSchema = z2.looseObject({
+  id: idish,
+  date: z2.string().nullish(),
+  parsed_datetime: z2.string().nullish(),
+  author_details: actorish
+});
+var unipilePostCommentsSchema = z2.looseObject({
+  items: z2.array(unipilePostCommentSchema).default([]),
+  cursor: z2.string().nullish()
+});
+var unipileSearchItemSchema = z2.looseObject({
+  type: z2.string().nullish(),
+  id: z2.string().nullish(),
+  name: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  member_urn: z2.string().nullish(),
+  member_id: z2.string().nullish(),
+  provider_id: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  profile_url: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  network_distance: z2.string().nullish(),
+  location: z2.string().nullish(),
+  headline: z2.string().nullish()
+});
+var unipileSearchSchema = z2.looseObject({
+  items: z2.array(unipileSearchItemSchema).default([]),
+  cursor: z2.string().nullish(),
+  paging: z2.looseObject({ total_count: z2.number().nullish() }).nullish(),
+  config: z2.looseObject({ params: z2.record(z2.string(), z2.unknown()).nullish() }).nullish()
+});
+var unipileSearchParamsSchema = z2.looseObject({
+  items: z2.array(z2.looseObject({ id: z2.union([z2.string(), z2.number()]), title: z2.string().nullish() })).default([])
+});
+function cleanLinkedInUrl(url) {
+  if (!url) return void 0;
+  const m = url.match(/linkedin\.com\/(in|pub)\/([^/?#]+)/i);
+  if (!m) return void 0;
+  return `https://www.linkedin.com/in/${decodeURIComponent(m[2]).toLowerCase()}`;
+}
+function linkedInSlugOf(url) {
+  const clean2 = cleanLinkedInUrl(url);
+  return clean2 ? clean2.slice(clean2.lastIndexOf("/") + 1) : void 0;
+}
+
+// supabase/functions/_shared/providers/village.ts
+var VILLAGE_TOKEN_TTL_MS = 50 * 6e4;
+var scoreMetaSchema = z2.looseObject({ title: z2.string().nullish(), description: z2.string().nullish() });
+var profileSchema = z2.looseObject({
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  full_name: z2.string().nullish(),
+  linkedin_url: z2.string().nullish(),
+  headline: z2.string().nullish()
+});
+var summarySchema = z2.looseObject({
+  score: z2.number().nullish(),
+  score_label: z2.string().nullish(),
+  description: z2.string().nullish()
+}).nullish();
+var villagePathSchema = z2.looseObject({
+  degree: z2.number().nullish(),
+  summary: summarySchema,
+  starters: z2.array(
+    z2.looseObject({
+      profile: profileSchema.nullish(),
+      score: z2.number().nullish(),
+      is_current_user: z2.boolean().nullish()
+    })
+  ).nullish(),
+  introducer: z2.looseObject({
+    profile: profileSchema.nullish(),
+    score: z2.number().nullish(),
+    score_label: z2.string().nullish(),
+    score_meta: z2.array(scoreMetaSchema).nullish()
+  }).nullish(),
+  score_meta: z2.array(scoreMetaSchema).nullish()
+});
+var targetSchema = z2.looseObject({
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  full_name: z2.string().nullish(),
+  linkedin_url: z2.string().nullish(),
+  title: z2.string().nullish(),
+  id: z2.string().nullish()
+});
+function envelope(inner) {
+  return z2.union([z2.looseObject({ data: inner }).transform((x) => x.data), inner]);
+}
+var villagePersonPathsSchema = envelope(
+  z2.looseObject({
+    person: targetSchema.nullish(),
+    summary: summarySchema,
+    paths: z2.array(villagePathSchema).default([]),
+    count: z2.number().nullish()
+  })
+);
+var villageCompanyPathsSchema = envelope(
+  z2.looseObject({
+    company: z2.looseObject({
+      name: z2.string().nullish(),
+      domain: z2.string().nullish(),
+      linkedin_url: z2.string().nullish()
+    }).nullish(),
+    summary: summarySchema,
+    target_people: z2.array(
+      z2.looseObject({
+        target: targetSchema.nullish(),
+        paths: z2.array(villagePathSchema).default([]),
+        degree: z2.number().nullish()
+      })
+    ).default([])
+  })
+);
+var villageTokenSchema = envelope(
+  z2.looseObject({
+    token: z2.string(),
+    expires_in: z2.number().nullish(),
+    expires_at: z2.number().nullish()
+  })
+);
+
 // packages/core/src/search/companies.ts
 var MORE_SUFFIXES = /* @__PURE__ */ new Set([
   "pvt",
@@ -6092,120 +6318,771 @@ var INDUSTRY_WORDS = {
 };
 for (const table of [PARENTS, KIND_OF, INDUSTRY_WORDS]) Object.setPrototypeOf(table, null);
 
-// packages/core/src/search/peek.ts
-var NOISE = new Set(
-  "a an and any anybody anyone are as at big by can connect contact connection do does find for from get good great have help hire i im in into intro introduce is know like looking me meet my near need new of on or people person same small some someone talk that the their them there these they to top want which who whos whose with work worker working works you your alum alumni alumnus graduate grad uc university college inc".split(
-    " "
+// supabase/functions/_shared/search/reading.ts
+import { z as z3 } from "npm:zod@3.25.76/v4";
+var personSchema = z3.object({
+  people: z3.array(
+    z3.object({
+      person: z3.string(),
+      facts: z3.array(
+        z3.object({
+          kind: z3.enum(["stage", "team_size", "focus", "signal"]),
+          value: z3.string(),
+          company: z3.string(),
+          quote: z3.string()
+        })
+      )
+    })
   )
-);
-var roles = (...f) => f.map((x) => `r:${x}`);
-var SAID = {
-  investor: ["r:investing", "k:vc_firm"],
-  vc: ["r:investing", "k:vc_firm"],
-  "venture capital": ["r:investing", "k:vc_firm"],
-  "venture capitalist": ["r:investing", "k:vc_firm"],
-  angel: roles("investing"),
-  "angel investor": roles("investing"),
-  "private equity": ["k:pe"],
-  pe: ["k:pe"],
-  "hedge fund": ["k:hedge_fund"],
-  quant: ["k:hedge_fund", "w:quant", "w:quantitative"],
-  bank: ["k:bank", "r:banking"],
-  banker: ["k:bank", "r:banking"],
-  banking: ["k:bank", "r:banking"],
-  "investment bank": ["k:bank", "r:banking"],
-  "investment banker": ["k:bank", "r:banking"],
-  "investment banking": ["k:bank", "r:banking"],
-  finance: ["r:finance", "r:banking", "r:investing", "k:bank", "k:hedge_fund", "k:pe"],
-  consulting: ["r:consulting", "k:consulting"],
-  consultant: ["r:consulting", "k:consulting"],
-  startup: ["k:startup", "y:yc", "r:founder"],
-  "big tech": ["k:big_tech"],
-  faang: ["k:big_tech"],
-  tech: ["k:big_tech", "k:startup", "r:engineering", "r:data_ml", "r:product"],
-  yc: ["y:yc", "o:y combinator"],
-  "y combinator": ["y:yc", "o:y combinator"],
-  nonprofit: ["k:nonprofit"],
-  government: ["k:government", "r:policy_government"],
-  cofounder: roles("founder"),
-  entrepreneur: roles("founder"),
-  founder: roles("founder"),
-  ceo: ["r:executive", "r:founder"],
-  executive: roles("executive"),
-  engineer: roles("engineering", "data_ml"),
-  developer: roles("engineering"),
-  designer: roles("design"),
-  recruiter: roles("people_recruiting"),
-  recruiting: roles("people_recruiting"),
-  "hiring manager": ["l:lead", "r:people_recruiting"],
-  manager: ["l:lead", "r:product"],
-  mentor: ["l:lead", "r:founder"],
-  leader: ["l:lead"],
-  marketer: roles("marketing"),
-  researcher: roles("research"),
-  scientist: roles("research", "data_ml"),
-  professor: roles("education_academia"),
-  lawyer: roles("legal"),
-  doctor: roles("healthcare"),
-  student: roles("student"),
-  creator: roles("creator"),
-  journalist: roles("media")
-};
-Object.setPrototypeOf(SAID, null);
-var HEADS = new Set(
-  "engineer manager designer scientist analyst recruiter lead director developer researcher associate officer marketer president architect trader writer editor counsel representative advocate strategist".split(
-    " "
+});
+var companySchema = z3.object({
+  companies: z3.array(
+    z3.object({
+      company: z3.string(),
+      stage: z3.string(),
+      quote: z3.string(),
+      kind: z3.string(),
+      what: z3.string()
+    })
   )
-);
-var BEFORE = new Set(
-  "software product data machine learning ml ai marketing project program engineering design research sales growth senior junior frontend backend front back end full stack account strategy operations business general technical talent ux ui founding chief executive vice quantitative solutions customer success staff principal community content brand security hardware mechanical electrical civil platform mobile ios android web investment portfolio financial legal policy".split(
-    " "
-  )
-);
-var FIELD_OF = [
-  [
-    "fintech",
-    "stripe|ramp|brex|plaid|coinbase|robinhood|chime|paypal|block|square|cash app|affirm|klarna|sofi|visa|mastercard|wise|mercury|carta|adyen|revolut|nubank|marqeta|toast|bill|betterment|wealthfront|venmo|ribbit|ribbit capital|qed investors|american express|capital one"
-  ],
-  [
-    "ai",
-    "openai|anthropic|deepmind|google deepmind|hugging face|cohere|mistral|mistral ai|scale|scale ai|perplexity|xai|midjourney|runway|databricks|anysphere|cursor|character|elevenlabs|harvey|glean|sierra|nvidia|weights and biases|together"
-  ],
-  ["crypto", "coinbase|kraken|binance|opensea|chainalysis|circle|ripple|consensys|paradigm|uniswap labs"],
-  [
-    "devtools",
-    "vercel|github|gitlab|datadog|linear|supabase|hashicorp|postman|sentry|docker|mongodb|cloudflare|confluent|replit|retool"
-  ],
-  [
-    "health",
-    "oscar health|flatiron health|ro|hims and hers|one medical|epic|cedar|kaiser permanente|unitedhealth group|cvs health|zocdoc|abridge"
-  ],
-  ["bio", "genentech|moderna|pfizer|ginkgo bioworks|illumina|recursion|amgen|novartis|merck|biogen"],
-  ["defense", "anduril|palantir|shield ai|lockheed martin|northrop grumman|raytheon|saronic|epirus"],
-  ["security", "crowdstrike|palo alto networks|wiz|okta|snyk|1password|zscaler|sentinelone"],
-  ["hardware", "tesla|spacex|nvidia|boston dynamics|apple|intel|amd|qualcomm|figure|waymo|rivian"],
-  ["climate", "tesla|rivian|sunrun|climeworks|watershed|form energy|commonwealth fusion systems|chargepoint"],
-  ["edtech", "duolingo|coursera|khan academy|chegg|quizlet|udemy|handshake"],
-  [
-    "consumer",
-    "airbnb|doordash|uber|lyft|instacart|pinterest|snap|spotify|shopify|etsy|netflix|reddit|discord|tiktok|instagram"
-  ],
-  [
-    "enterprise",
-    "salesforce|workday|servicenow|notion|atlassian|slack|hubspot|figma|airtable|asana|rippling|gusto"
-  ]
-];
-var FIELDS = /* @__PURE__ */ Object.create(null);
-for (const [field, names] of FIELD_OF)
-  for (const n of names.split("|")) {
-    const k = orgKey(n) || n;
-    FIELDS[k] = [...FIELDS[k] ?? [], field];
+});
+
+// packages/core/src/server/mappers.ts
+var u = (v) => v === null ? void 0 : v;
+function compact(o) {
+  const out = {};
+  for (const [k, v] of Object.entries(o)) if (v !== void 0) out[k] = v;
+  return out;
+}
+function tieScoreFromRow(r) {
+  return {
+    score: r.score,
+    band: r.band,
+    explanation: r.explanation,
+    contributions: r.contributions,
+    features: r.features,
+    modelVersion: r.model_version
+  };
+}
+function storedPoolEntry(r) {
+  if (!r.connector_reason) return {};
+  return {
+    connectorReason: r.connector_reason,
+    connectorStrength: Number(r.connector_strength ?? 0),
+    ...r.connector_at ? { connectorAt: r.connector_at } : {}
+  };
+}
+function personFromRow(r, extra = {}) {
+  const emails = [
+    ...new Set(
+      [
+        r.primary_email,
+        ...(extra.identities ?? []).filter((i) => i.kind === "email").map((i) => i.value_norm)
+      ].filter((e) => !!e)
+    )
+  ];
+  const tie = extra.tieScore ? tieScoreFromRow(extra.tieScore) : void 0;
+  return compact({
+    id: r.id,
+    userId: r.user_id,
+    displayName: r.display_name,
+    firstName: r.first_name ?? "",
+    lastName: r.last_name ?? "",
+    nameNormalized: r.name_norm,
+    primaryEmail: u(r.primary_email),
+    emails,
+    linkedinUrl: u(r.linkedin_url),
+    linkedinSlug: u(r.linkedin_slug),
+    linkedinMemberId: u(r.linkedin_member_id),
+    headline: u(r.headline),
+    currentTitle: u(r.title),
+    currentOrganizationId: u(r.org_id),
+    currentOrganizationRaw: u(r.org_raw),
+    location: u(r.location),
+    photoUrl: u(r.photo_url),
+    school: u(r.school),
+    isAlumni: r.is_alumni,
+    relationshipType: r.relationship_type ?? "unknown",
+    strength: tie ? tie.score / 100 : r.strength,
+    strengthBreakdown: tie ? { raw: 0, recency: 0, counts: {}, tieScore: tie } : void 0,
+    tieScore: tie?.score,
+    tieBand: tie?.band,
+    tieExplanation: tie?.explanation,
+    firstSeenAt: u(r.first_seen_at),
+    lastInteractionAt: u(r.last_interaction_at),
+    interactionCount: extra.interactionCount ?? 0,
+    sources: r.sources,
+    isHuman: true,
+    hiddenAt: u(r.hidden_at),
+    doNotContact: r.do_not_contact || void 0,
+    private: r.private || void 0,
+    ...storedPoolEntry(r),
+    summary: u(r.summary),
+    tags: r.tags,
+    notes: u(r.notes),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at
+  });
+}
+
+// supabase/functions/_shared/ingest/util.ts
+function iso2(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+function rowsJson(rows) {
+  return JSON.stringify(
+    rows,
+    (_k, v) => typeof v === "string" ? utf8.decode(utf8Bytes.encode(v)).replaceAll("\0", "") : v
+  );
+}
+var utf8Bytes = new TextEncoder();
+var utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+async function loadSelf(db2, userId) {
+  const [u2] = await db2.sql`
+    select email, full_name, first_name, last_name, school, current_city, timezone, settings
+      from orbit.users where id = ${userId}::uuid`;
+  if (!u2) throw new Error("user not found");
+  let [self] = await db2.sql`
+    select id from orbit.people where user_id = ${userId}::uuid and is_self`;
+  if (!self) {
+    const name = u2.full_name ?? u2.email;
+    await db2.sql`
+      insert into orbit.people (user_id, is_self, display_name, first_name, last_name, name_norm, primary_email,
+                                sources, first_seen_at)
+      values (${userId}::uuid, true, ${name}, ${u2.first_name}, ${u2.last_name}, ${name.toLowerCase()},
+              ${u2.email}, ${["google"]}::text[], now())
+      on conflict (user_id) where is_self do nothing`;
+    [self] = await db2.sql`
+      select id from orbit.people where user_id = ${userId}::uuid and is_self`;
   }
-var LOOSE = new Set(
-  "finance insurance credit banking sales social retail learning education api infrastructure energy security space identity productivity enterprise consumer agents medical clinic biology lending ev manufacturing marketplace fraud".split(
+  const ids = await db2.sql`
+    select kind, value_norm from orbit.person_identities
+     where user_id = ${userId}::uuid and person_id = ${self.id}::uuid`;
+  const emails = /* @__PURE__ */ new Set([normalizeEmail(u2.email)]);
+  const memberIds = /* @__PURE__ */ new Set();
+  for (const i of ids) {
+    if (i.kind === "email") emails.add(i.value_norm);
+    if (i.kind === "linkedin_member") memberIds.add(i.value_norm);
+  }
+  return {
+    userId,
+    selfId: self.id,
+    emails,
+    memberIds,
+    fullName: u2.full_name ?? "",
+    firstName: u2.first_name ?? (u2.full_name ?? "").split(" ")[0] ?? "",
+    school: u2.school,
+    currentCity: u2.current_city,
+    timezone: u2.timezone,
+    settings: u2.settings ?? {}
+  };
+}
+var PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
+  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.timezone, p.school, p.is_alumni,
+  p.photo_url, p.linkedin_url, p.linkedin_slug, p.linkedin_member_id, p.relationship_type, p.sources,
+  p.first_seen_at, p.last_interaction_at, p.strength, p.summary, p.tags, p.notes, p.do_not_contact, p.hidden_at,
+  p.merged_into, p.created_at, p.updated_at, p.deleted_at`;
+function toPerson(row, identities = []) {
+  const r = {
+    ...row,
+    first_seen_at: iso2(row.first_seen_at),
+    last_interaction_at: iso2(row.last_interaction_at),
+    hidden_at: iso2(row.hidden_at),
+    created_at: iso2(row.created_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
+    updated_at: iso2(row.updated_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
+    deleted_at: iso2(row.deleted_at),
+    strength: Number(row.strength ?? 0),
+    sources: row.sources ?? [],
+    tags: row.tags ?? []
+  };
+  return personFromRow(r, {
+    identities: identities.map((i) => ({ kind: i.kind, value_norm: i.value_norm }))
+  });
+}
+
+// supabase/functions/_shared/paths/externalCandidates.ts
+var EXTERNAL_CACHE_MS = 30 * 864e5;
+
+// supabase/functions/_shared/ingest/ties.ts
+var INTERACTION_KINDS = [
+  "email_exchange",
+  "email_cc",
+  "email_cothread",
+  "meeting_coattendee"
+];
+var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
+var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
+
+// supabase/functions/_shared/paths/hopEvidence.ts
+var HOP_CACHE_MS = 30 * 864e5;
+
+// supabase/functions/_shared/paths/find.ts
+var TIE_KIND_SET = new Set(TIE_KINDS);
+var RANKING_EVIDENCE_KEYS = [
+  "reciprocal",
+  "wBy",
+  "threads",
+  "events",
+  "messages",
+  "items",
+  "firstAt",
+  "lastAt",
+  "ongoing",
+  "current",
+  "toYear"
+];
+var slimKey = (k) => k === "current" ? `'current', case when jsonb_typeof(t.evidence->'current') = 'array'
+         then (select coalesce(jsonb_agg(0), '[]'::jsonb) from jsonb_array_elements(t.evidence->'current')) end` : `'${k}', t.evidence->'${k}'`;
+var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEYS.map(slimKey).join(", ")}))`;
+async function resolvePersonRef(db2, userId, p) {
+  const url = cleanLinkedInUrl(p.linkedinUrl);
+  const slug = linkedInSlugOf(url);
+  const [hit] = await db2.sql`
+    select p.id from orbit.people p
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
+       and ((${p.memberId ?? null}::text is not null and p.linkedin_member_id = ${p.memberId ?? null})
+         or (${slug ?? null}::text is not null and lower(p.linkedin_slug) = ${slug ?? null})
+         or (${url ?? null}::text is not null and lower(rtrim(p.linkedin_url, '/')) = ${url ?? null})
+         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
+                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p.memberId ?? ""})
+                       or (i.kind = 'linkedin_slug' and i.value_norm = ${slug ?? ""}))))
+     order by p.merged_into is null desc limit 1`;
+  if (hit) return hit.id;
+  const name = p.name.trim().toLowerCase();
+  if (!name) return null;
+  const byName = await db2.sql`
+    select id from orbit.people
+     where user_id = ${userId}::uuid and deleted_at is null and not is_self and lower(display_name) = ${name}
+     limit 2`;
+  return byName.length === 1 ? byName[0].id : null;
+}
+async function createPerson(db2, userId, p, source) {
+  const url = cleanLinkedInUrl(p.linkedinUrl);
+  const slug = linkedInSlugOf(url);
+  const name = p.name.trim() || slug || "Unknown";
+  const parsed2 = parseName(name);
+  const [first, ...rest] = name.split(/\s+/);
+  const [row] = await db2.sql`
+    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, title, org_raw, headline,
+                              location, linkedin_url, linkedin_slug, linkedin_member_id, primary_email, sources,
+                              first_seen_at)
+    values (${userId}::uuid, ${name}, ${parsed2.first || first || null}, ${parsed2.last || rest.join(" ") || null},
+            ${parsed2.normalized || name.toLowerCase()},
+            ${p.title ?? null}, ${p.org ?? null}, ${p.headline ?? null}, ${p.location ?? null}, ${url ?? null},
+            ${slug ?? null}, ${p.memberId ?? null}, ${p.email ? normalizeEmail(p.email) : null}, ${[source]}::text[],
+            now())
+    returning id`;
+  const id = row.id;
+  if (p.memberId)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'linkedin_member', ${p.memberId}, ${p.memberId}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  if (slug)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'linkedin_slug', ${slug}, ${url ?? slug}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  if (p.email)
+    await db2.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${id}::uuid, 'email', ${normalizeEmail(p.email)}, ${p.email}, ${source})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  return id;
+}
+
+// packages/core/src/drafts/niche.ts
+var COMMON_FOLLOW_UP = 'Open by pointing back to the first note in a few words ("Following up on my note from last week about ..."), then who the student is and the real link in one clause written for someone who may not remember the first note ("I am a junior at UT studying finance"), never as if they should. Add one new, true line of context, stated and never asked: something of the student’s from the inputs the first note did not use (a role, a project, a result), or a fact about them from the facts. The only question in the message is the same ask, in one line. Plain words, short sentences. Never "just bumping this", "circling back", "bringing this to the top of your inbox" or "in case it got buried", and no guilt.';
+var NICHE_PLAYBOOKS = {
+  ib_coffee_chat: {
+    label: "an investment banking coffee chat",
+    first: 'Four to six short sentences. Open with the real link (same school or club, a referral, a shared employer) or one specific thing about their group. One line on who the student is, only the most relevant fact. Ask for 15 to 20 minutes by phone or Zoom to hear how they chose their group and what their first year has been like. Never a job, an interview, a referral, "openings" or a resume in a first message. Sign off with the full name.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
+    reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
+    thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.wallstreetoasis.com/forum/investment-banking/what-kind-of-networking-cold-emails-do-you-respond-to",
+      "https://banking-at-michigan.squarespace.com/s/Email-Guide-for-IB-Recruitment-2.pdf"
+    ]
+  },
+  consulting_coffee_chat: {
+    label: "a consulting coffee chat",
+    first: 'Four to six short sentences. Open with the real link (school, club, office city) or one specific thing about their practice or office. One line on who the student is. Ask for 15 to 20 minutes to hear how they chose the firm and their office or practice, and what their first year of staffing was like. Never a referral, an interview or "openings" in a first message.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
+    thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.preplounge.com/en/blog/finance/investment-banking/interview/cold-email-ib"
+    ]
+  },
+  finance_coffee_chat: {
+    label: "a coffee chat in private equity, venture or trading",
+    first: "Four to six short sentences. The real link or one specific thing about their firm or a deal or post of theirs. One line on who the student is. Ask for 15 to 20 minutes on how they made the move into their seat and what the work is really like. Never a job or a referral in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [60, 120],
+    sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
+  },
+  tech_recruiting: {
+    label: "a recruiting chat with an engineer, PM or designer",
+    first: "Three to five sentences. The real link or one specific thing about their team or product. One line of proof about the student (something they built, with a result, or a link) rather than adjectives. Ask for 15 minutes on what the team owns and how they got there. Never a referral to a stranger in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [50, 110],
+    sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
+  },
+  startup_job: {
+    label: "a note to a startup about a role it is hiring for now",
+    first: `Direct and concrete, 60 to 130 words. Name the role (from the topic or facts) and one specific thing about the product or a recent post or launch, with the student's own short reaction to it (what it made them think, never a summary). Proof of work is the heart of it: the student's strongest project or job from the inputs, by name, with what it did and its number or result and the tools used, in one or two plain sentences, and its link when the inputs give one (a GitHub or portfolio link goes in as it is). Never "I can share what I have built": show it. One line on why this company now, tied to the student. The ask: a short call about the role, or the best way to be considered. Subject names the role and the proof in a few words ("Backend intern: Go retry queue, 80% fewer failures"). Interest in the open role is welcome here; never "any openings?", never a referral ask to a stranger, never "passionate about startups".`,
+    followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
+    reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
+    thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
+    firstWords: [60, 130],
+    sources: [
+      "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
+      "https://nextplayso.substack.com/p/extremely-practical-advice-for-getting",
+      "https://www.colinkeeley.com/blog/cold-email-your-way-into-an-internshipjob-at-any-startup"
+    ]
+  },
+  research_position: {
+    label: "an undergraduate asking about a place in a lab",
+    first: 'Formal and warm: "Dear Professor X" (a PhD student or postdoc by first name). 80 to 180 words in two or three short paragraphs. Name one specific paper or project of theirs from the facts and one honest sentence on what drew the student to it, never a copied summary. Their year and major, the relevant coursework or skills, any lab or project experience, or plainly that they are new and eager to learn. Their availability (hours a week, which terms) when the inputs give it. One ask, a single question: whether there might be a place for an undergraduate in the lab (to a PhD student or postdoc: whether they would have 15 minutes to talk about getting started). Never two questions joined by "or". Offer to send a CV and transcript; never say they are attached. Never flattery, never asking about pay first. Subject names the research area and that they are an undergraduate.',
+    followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
+    reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
+    thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
+    firstWords: [80, 180],
+    sources: [
+      "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
+      "https://exl.cns.utexas.edu/do-research/find-research-lab/how-reach-out-professors",
+      "https://our.unc.edu/find/emails-to-faculty/",
+      "https://pcur.princeton.edu/2025/04/21/cracking-cold-emails-reaching-out-to-professors-in-a-way-that-works/"
+    ]
+  },
+  research_collaboration: {
+    label: "a researcher proposing a collaboration",
+    first: 'Precise and collegial, 50 to 150 words. One specific question about their paper and the overlap with the student’s own work, named concretely. The ask: a 20 minute call to compare notes, or whether they would be open to it. Never flattery, never a vague "let’s collaborate".',
+    followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
+    thankYou: "After the call: the one idea agreed on and the next step with its owner.",
+    firstWords: [50, 150],
+    sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
+  },
+  fundraising: {
+    label: "a founder writing to an investor",
+    first: 'Crisp, numbers first: two lines on what the company does and why now, one line of traction only if the inputs give one, then "would you be open to a look?" Never a valuation, a fake deadline or the whole pitch.',
+    followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
+    thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/fundraising.md"]
+  },
+  sales: {
+    label: "a first sales note",
+    first: 'Short and concrete: the trigger or a specific observation about them, what the product does for people like them in plain words with one result if the inputs give one, then "worth a quick look?" with an out.',
+    followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots. No feature list.",
+    thankYou: "After the call: the one problem they named and the next step.",
+    firstWords: [40, 90],
+    sources: ["packages/core/src/knowledge/sales.md"]
+  },
+  hiring: {
+    label: "a founder recruiting someone",
+    first: 'Direct and respectful of their current job: why them (something they built or did), the company and stage and the one thing that makes the role interesting, then "open to hearing about it?"',
+    followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked and offer times from the free slots.",
+    thankYou: "After the call: thank them and the next step.",
+    firstWords: [50, 110],
+    sources: ["packages/core/src/knowledge/hiring.md"]
+  },
+  advice: {
+    label: "asking someone for advice",
+    first: 'Warm and humble: the real link, the one question only this person can answer, and 15 to 20 minutes with an easy out. Never "any advice you have", never "be my mentor".',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
+    thankYou: "Within a day: what they said and what the student will do with it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/advice.md"]
+  },
+  cofounder: {
+    label: "looking for a co-founder",
+    first: "Peer to peer: what the student is building and why, why this person (what they built or spent years inside), and 20 minutes to compare notes on the problem. Never equity or titles.",
+    followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots.",
+    thankYou: "After the call: the one thing to try next and who does it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/cofounder.md"]
+  },
+  community: {
+    label: "an invitation to an event or group",
+    first: "Friendly and concrete: the named event or group with the date and place, who else is coming if the inputs say so, why this person would add something, and a plain invitation.",
+    followUp: "Closer to the date, one line with the details and the invitation again.",
+    reply: "Confirm the details they asked about.",
+    thankYou: "After the event: thank them for coming and one thing from it.",
+    firstWords: [40, 100],
+    sources: ["packages/core/src/knowledge/community.md"]
+  },
+  general: {
+    label: "a networking message",
+    first: "The real link or one specific thing about them, one line on who the student is, and one small, clear ask with an easy out.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/etiquette.md"]
+  }
+};
+
+// packages/core/src/linkedin/afterAccept.ts
+var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
+var DRAFT_ACCEPTED = "linkedin_accepted";
+var AFTER_ACCEPT_MIN_DELAY_MS = 5 * 6e4;
+var AFTER_ACCEPT_JITTER_MS = 10 * 6e4;
+var AFTER_ACCEPT_APPROVAL_DAYS = 30;
+var AFTER_ACCEPT_NOTICE_MS = 2 * 36e5;
+var AFTER_ACCEPT_LOCAL_GAP_MS = 25 * 6e4;
+function afterAcceptHash(body2) {
+  return messageHash({ channel: "linkedin", subject: null, body: body2.trim() });
+}
+function afterAcceptDelay(random = Math.random) {
+  const r = Math.min(Math.max(random(), 0), 0.999999);
+  return AFTER_ACCEPT_MIN_DELAY_MS + Math.floor(r * AFTER_ACCEPT_JITTER_MS);
+}
+function afterAcceptSendAt(acceptedAt, noticedAt, random = Math.random) {
+  const accepted = Math.min(acceptedAt.getTime(), noticedAt.getTime());
+  if (!Number.isFinite(accepted)) return void 0;
+  if (noticedAt.getTime() - accepted > AFTER_ACCEPT_NOTICE_MS) return void 0;
+  const delay = afterAcceptDelay(random);
+  const fromAccept = accepted + delay;
+  return new Date(fromAccept >= noticedAt.getTime() ? fromAccept : noticedAt.getTime() + delay);
+}
+function clockWords(at2, timeZone) {
+  return at2.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
+}
+
+// packages/core/src/labels.ts
+var FUNCTION_LABELS = {
+  swe: "Software engineering",
+  pm: "Product management",
+  ib: "Investment banking",
+  consulting: "Consulting",
+  data: "Data science and ML",
+  design: "Product design",
+  finance: "Finance",
+  marketing: "Marketing",
+  research: "Research",
+  vc: "Venture capital",
+  ops: "Operations"
+};
+var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
+for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/pipeline/transitions.ts
+var ACTIVE_STAGES = [
+  "identified",
+  "warming",
+  "outreach_sent",
+  "replied",
+  "scheduling",
+  "scheduled",
+  "completed",
+  "followed_up",
+  "nurturing"
+];
+var CLOSED_STAGES = ["declined", "no_response", "archived"];
+var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
+
+// packages/core/src/suggestions/rules.ts
+var TOUCH_WORDS = {
+  meeting: "met",
+  note: "met",
+  email_in: "emailed",
+  email_out: "emailed",
+  linkedin_in: "messaged on LinkedIn",
+  linkedin_out: "messaged on LinkedIn",
+  linkedin_connected: "connected on LinkedIn",
+  linkedin_engaged: "engaged on LinkedIn",
+  linkedin_comment_in: "were in touch on LinkedIn",
+  linkedin_comment_out: "commented on their LinkedIn posts",
+  linkedin_reaction_in: "engaged on LinkedIn",
+  manual_log: "were in touch",
+  email_cc: "were on the same email thread",
+  intro_observed: "were in touch"
+};
+var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
+var QUIET_DAY_KINDS = [
+  ...HARD_URGENT,
+  "schedule_propose",
+  "action_item_reminder",
+  "warm_up_engage"
+];
+for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/safety/linkedinPace.ts
+var LINKEDIN_PACE = {
+  /** seconds between two messages: a random point in this range */
+  gapSec: { min: 45, max: 120 },
+  /** after this many messages in a row, a longer pause */
+  run: 10,
+  /** the longer pause, in seconds */
+  breakSec: { min: 5 * 60, max: 10 * 60 },
+  /** the student's daytime, in their own time zone */
+  day: { start: { hour: 9, minute: 0 }, end: { hour: 20, minute: 0 } },
+  /** jitter on the morning's first send, in seconds, so a day never starts on the minute */
+  morningJitterSec: 12 * 60,
+  /** connection requests with a note a day, paced: their own day, lower than the messages' */
+  invitesPerDay: 5,
+  /** how long the student's one click approves the messages it listed */
+  approvalDays: 14
+};
+
+// packages/core/src/safety/pacing.ts
+var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
+
+// supabase/functions/_shared/compose/compose.ts
+import { z as z6 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/zones.ts
+function validZone(tz) {
+  if (!tz) return void 0;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return tz;
+  } catch {
+    return void 0;
+  }
+}
+
+// supabase/functions/_shared/sending/requests.ts
+async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
+  const when2 = /* @__PURE__ */ new Map();
+  for (const a of accepted) {
+    const { personId, acceptedAt } = typeof a === "string" ? { personId: a, acceptedAt: null } : a;
+    const t = acceptedAt ? new Date(acceptedAt) : now;
+    const at2 = Number.isNaN(t.getTime()) || t > now ? now : t;
+    const had = when2.get(personId);
+    if (!had || at2 < had) when2.set(personId, at2);
+  }
+  const personIds = [...when2.keys()];
+  if (!personIds.length) return [];
+  const ready = await db2.sql`
+    update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
+     where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
+       and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
+    returning id, person_id, body, ask`;
+  if (!ready.length) return [];
+  const people = [...new Set(ready.map((r) => r.person_id))];
+  const names = await db2.sql`
+    select id, display_name, first_name, do_not_contact from orbit.people where id = any(${people}::uuid[])`;
+  const byId = new Map(names.map((p) => [p.id, p]));
+  const [u2] = await db2.sql`
+    select timezone from orbit.users where id = ${userId}::uuid`;
+  const zone = validZone(u2?.timezone ?? "") ?? "America/New_York";
+  const out = [];
+  const goes = /* @__PURE__ */ new Map();
+  for (const r of ready) {
+    const acceptedAt = when2.get(r.person_id) ?? now;
+    await db2.sql`
+      update orbit.drafts set ask = coalesce(ask, '{}'::jsonb) || ${{ accepted_at: iso(acceptedAt) }}::jsonb
+       where id = ${r.id}::uuid`;
+    const sendAt = await sendsOnItsOwn(db2, userId, r, byId.get(r.person_id), acceptedAt, now, opts.random);
+    if (!sendAt) {
+      out.push({ draftId: r.id, personId: r.person_id });
+      continue;
+    }
+    const [row] = await db2.sql`
+      update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
+                              ask = coalesce(ask, '{}'::jsonb) || '{"send_time":"after_accept"}'::jsonb
+       where id = ${r.id}::uuid and status = 'draft' and error = ${DRAFT_ACCEPTED}
+      returning id`;
+    if (!row) {
+      out.push({ draftId: r.id, personId: r.person_id });
+      continue;
+    }
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${userId}::uuid, 'system', 'draft.schedule', 'drafts', ${r.id},
+              ${{ reason: "after_accept", send_at: iso(sendAt), accepted_at: iso(acceptedAt) }}::jsonb)`;
+    await opts.queue?.enqueue(
+      {
+        kind: "send.draft",
+        userId,
+        payload: { draftId: r.id },
+        dedupeKey: `send:${r.id}:after_accept:${iso(sendAt)}`
+      },
+      { delaySec: Math.max(1, Math.ceil((sendAt.getTime() - now.getTime()) / 1e3)) }
+    );
+    const had = goes.get(r.person_id);
+    if (!had || sendAt < had) goes.set(r.person_id, sendAt);
+    out.push({ draftId: r.id, personId: r.person_id, sendAt: iso(sendAt) });
+  }
+  for (const id of people) {
+    const p = byId.get(id);
+    if (!p) continue;
+    const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
+    const at2 = goes.get(id);
+    const body2 = at2 ? `Your follow up sends about ${clockWords(at2, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
+    await db2.sql`
+      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
+      values (${userId}::uuid, 'system', ${`${first} accepted your request`}, ${body2},
+              ${at2 ? "/inbox?tab=scheduled" : "/inbox"}, ${now}::timestamptz, ${now}::timestamptz)`;
+  }
+  return out;
+}
+async function sendsOnItsOwn(db2, userId, r, person, acceptedAt, now, random) {
+  const hash = r.ask?.after_accept?.hash;
+  if (!hash || !person || person.do_not_contact || hash !== afterAcceptHash(r.body)) return void 0;
+  const [a] = await db2.sql`
+    select created_at from orbit.audit_log
+     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${r.id}
+       and action = 'draft.confirm' and actor = 'user' and details->>'hash' = ${hash}
+       and details->>'after_accept' = 'true'
+       and created_at >= ${new Date(now.getTime() - AFTER_ACCEPT_APPROVAL_DAYS * 864e5)}::timestamptz
+     order by created_at desc limit 1`;
+  if (!a) return void 0;
+  if (await wroteSince(db2, userId, r.person_id, new Date(a.created_at))) return void 0;
+  return afterAcceptSendAt(acceptedAt, now, random);
+}
+async function wroteSince(db2, userId, personId, since) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.chats c
+                    where c.user_id = ${userId}::uuid and c.person_id = ${personId}::uuid
+                      and (c.data->>'lastInboundAt') is not null
+                      and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
+        or exists (select 1 from orbit.threads t
+                    where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
+                      and coalesce(t.participant_count, 2) <= 2
+                      and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
+  return !!r?.wrote;
+}
+
+// supabase/functions/_shared/google.ts
+import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
+var G = "https://www.googleapis.com/auth/";
+var PHASE1_SCOPES = [
+  "openid",
+  "email",
+  "profile",
+  `${G}gmail.readonly`,
+  `${G}gmail.send`,
+  `${G}calendar.readonly`,
+  `${G}contacts.other.readonly`,
+  `${G}contacts.readonly`
+];
+var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
+
+// packages/core/src/notes/callNotes.ts
+var CALL_MATCH_WINDOW_MS = 30 * 6e4;
+
+// supabase/functions/_shared/zoom.ts
+async function saveZoomState(db2, userId, patch) {
+  await db2.sql`
+    update orbit.integration_accounts
+       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
+                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
+     where user_id = ${userId}::uuid and provider = 'zoom'`;
+}
+async function hmacSha256Hex(secret, message) {
+  const enc2 = new TextEncoder();
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    enc2.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key2, enc2.encode(message)));
+  return Array.from(sig, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
+var READY_KEEP = 20;
+async function zoomWebhook(db2, secret, raw, headers, now) {
+  const ts = Number(headers.timestamp);
+  if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
+  const at2 = ts > 1e12 ? ts : ts * 1e3;
+  if (Math.abs(now.getTime() - at2) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
+  const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
+  if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
+  let body2 = {};
+  try {
+    body2 = JSON.parse(raw);
+  } catch {
+    return { status: 200, body: { ok: true } };
+  }
+  if (body2.event === "endpoint.url_validation") {
+    const plainToken = body2.payload?.plainToken;
+    if (typeof plainToken !== "string" || !plainToken || plainToken.length > 200) return { status: 400 };
+    return { status: 200, body: { plainToken, encryptedToken: await hmacSha256Hex(secret, plainToken) } };
+  }
+  if (body2.event !== "recording.transcript_completed") return { status: 200, body: { ok: true } };
+  const obj = body2.payload?.object ?? {};
+  if (typeof obj.host_id !== "string" || obj.id === void 0) return { status: 200, body: { ok: true } };
+  const rows = await db2.sql`
+    select user_id, sync_state->'zoom'->'ready' as ready from orbit.integration_accounts
+     where provider = 'zoom' and external_account_id = ${obj.host_id} and status = 'active'
+     limit 5`;
+  const entry = {
+    meetingId: String(obj.id),
+    ...typeof obj.uuid === "string" ? { uuid: obj.uuid } : {},
+    at: now.toISOString()
+  };
+  for (const row of rows) {
+    const ready = [...(row.ready ?? []).filter((r) => r.meetingId !== entry.meetingId), entry].slice(
+      -READY_KEEP
+    );
+    await saveZoomState(db2, row.user_id, { ready });
+  }
+  return { status: 200, body: { ok: true }, userId: rows[0]?.user_id };
+}
+
+// supabase/functions/_shared/slots/slots.ts
+var STATE_TTL_MS = 10 * 6e4;
+async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
+  await db2.sql`
+    with was as (
+      select id, stage from orbit.chats
+       where id = ${chatId}::uuid and user_id = ${userId}::uuid and stage <> ${to} for update),
+    moved as (
+      update orbit.chats c set stage = ${to}, stage_entered_at = ${now}::timestamptz
+        from was where c.id = was.id
+      returning c.id, was.stage as was)
+    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
+    select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz
+      from moved`;
+}
+
+// packages/core/src/style/voice.ts
+var VOICE_NOTES_MAX = 8;
+var GLUE = new Set(
+  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
     " "
   )
 );
+var VOICE_DISTILL_SYSTEM = [
+  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
+  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
+  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
+  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
+  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
+].join("\n");
+var VOICE_JUDGE_SYSTEM = [
+  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
+  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
+  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
+].join("\n");
+
+// supabase/functions/_shared/voice/voice.ts
+import { z as z5 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/memory/memory.ts
+import { z as z4 } from "npm:zod@3.25.76/v4";
 
 // packages/core/src/entity/resolve.ts
 import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
@@ -7558,9 +8435,9 @@ function assumeSamePerson(inc, cand, f, ctx) {
   return true;
 }
 function differentLinkedInProfiles(a, b) {
-  const slugOf3 = (p) => p.linkedinSlug ?? linkedInSlug(p.linkedinUrl) ?? void 0;
-  const sa = slugOf3(a);
-  const sb = slugOf3(b);
+  const slugOf2 = (p) => p.linkedinSlug ?? linkedInSlug(p.linkedinUrl) ?? void 0;
+  const sa = slugOf2(a);
+  const sb = slugOf2(b);
   if (sa && sb) return sa !== sb;
   const ma = a.linkedinMemberId;
   const mb = b.linkedinMemberId;
@@ -7673,1037 +8550,7 @@ function sameMailboxOtherName(owner, incName, people, ctx) {
   return out;
 }
 
-// supabase/functions/_shared/research/identity.ts
-var COMMON_WORD_ORGS = new Set(
-  [
-    "meta",
-    "block",
-    "square",
-    "apple",
-    "amazon",
-    "ramp",
-    "notion",
-    "target",
-    "visa",
-    "oracle",
-    "box",
-    "chase",
-    "merrill",
-    "bain",
-    "snap",
-    "slack",
-    "shell",
-    "intel",
-    "citadel",
-    "sequoia",
-    "goldman",
-    "plaid",
-    "scale",
-    "mercury",
-    "figure",
-    "gap",
-    "ford",
-    "discord",
-    "zoom",
-    "uber",
-    "lyft",
-    "ey",
-    "yc",
-    "x"
-  ].map((s) => s.toLowerCase())
-);
-
-// apps/web/src/zod.ts
-import { z as z2 } from "npm:zod@3.25.76/v4";
-z2.config({ jitless: true });
-
-// supabase/functions/_shared/providers/unipileResearch.ts
-var dateish = z2.union([z2.string(), z2.number(), z2.looseObject({})]).nullish();
-var unipileProfileSchema = z2.looseObject({
-  provider_id: z2.string().nullish(),
-  public_identifier: z2.string().nullish(),
-  public_profile_url: z2.string().nullish(),
-  first_name: z2.string().nullish(),
-  last_name: z2.string().nullish(),
-  headline: z2.string().nullish(),
-  summary: z2.string().nullish(),
-  location: z2.string().nullish(),
-  network_distance: z2.string().nullish(),
-  shared_connections_count: z2.number().nullish(),
-  websites: z2.array(z2.string()).nullish(),
-  /** a 1st-degree connection's contact details, as they chose to show them */
-  contact_info: z2.looseObject({ emails: z2.array(z2.string()).nullish(), phones: z2.array(z2.string()).nullish() }).nullish(),
-  work_experience: z2.array(
-    z2.looseObject({
-      position: z2.string().nullish(),
-      company: z2.string().nullish(),
-      location: z2.string().nullish(),
-      description: z2.string().nullish(),
-      current: z2.boolean().nullish(),
-      start: dateish,
-      end: dateish
-    })
-  ).nullish(),
-  education: z2.array(
-    z2.looseObject({
-      school: z2.string().nullish(),
-      degree: z2.string().nullish(),
-      field_of_study: z2.string().nullish(),
-      start: dateish,
-      end: dateish
-    })
-  ).nullish(),
-  throttled_sections: z2.array(z2.string()).nullish(),
-  follower_count: z2.number().nullish(),
-  connections_count: z2.number().nullish(),
-  // plan 21: who recommended whom (`linkedin_sections` recommendations_received / recommendations_given); the body of a
-  // recommendation is never kept, only the actor, a short caption and its year
-  recommendations: z2.looseObject({
-    received: z2.array(z2.looseObject({})).nullish(),
-    given: z2.array(z2.looseObject({})).nullish()
-  }).nullish()
-});
-var unipilePostSchema = z2.looseObject({
-  id: z2.string().nullish(),
-  social_id: z2.string().nullish(),
-  share_url: z2.string().nullish(),
-  text: z2.string().nullish(),
-  date: z2.string().nullish(),
-  parsed_datetime: z2.string().nullish(),
-  is_repost: z2.boolean().nullish()
-});
-var unipilePostsSchema = z2.looseObject({
-  items: z2.array(unipilePostSchema).default([]),
-  cursor: z2.string().nullish()
-});
-var idish = z2.union([z2.string(), z2.number()]).nullish();
-var actorish = z2.looseObject({ id: idish, provider_id: idish, member_id: idish }).nullish();
-var unipileActivityPostSchema = z2.looseObject({
-  id: idish,
-  social_id: idish,
-  date: z2.string().nullish(),
-  parsed_datetime: z2.string().nullish(),
-  reaction_counter: z2.number().nullish(),
-  comment_counter: z2.number().nullish(),
-  is_repost: z2.boolean().nullish(),
-  repost_content: z2.looseObject({ author: actorish }).nullish(),
-  mentions: z2.array(z2.union([z2.string(), z2.looseObject({})])).nullish()
-});
-var unipileActivityPostsSchema = z2.looseObject({
-  items: z2.array(unipileActivityPostSchema).default([]),
-  cursor: z2.string().nullish()
-});
-var unipileReactionSchema = z2.looseObject({
-  value: z2.string().nullish(),
-  post_id: idish,
-  post_urn: idish,
-  comment_id: idish,
-  author: z2.looseObject({ id: idish, provider_id: idish, type: z2.string().nullish() }).nullish()
-});
-var unipileReactionsSchema = z2.looseObject({
-  items: z2.array(unipileReactionSchema).default([]),
-  cursor: z2.string().nullish()
-});
-var unipileUserCommentSchema = z2.looseObject({
-  id: idish,
-  post_id: idish,
-  post_urn: idish,
-  thread_id: idish,
-  date: z2.string().nullish(),
-  parsed_datetime: z2.string().nullish()
-});
-var unipileUserCommentsSchema = z2.looseObject({
-  items: z2.array(unipileUserCommentSchema).default([]),
-  cursor: z2.string().nullish()
-});
-var unipilePostCommentSchema = z2.looseObject({
-  id: idish,
-  date: z2.string().nullish(),
-  parsed_datetime: z2.string().nullish(),
-  author_details: actorish
-});
-var unipilePostCommentsSchema = z2.looseObject({
-  items: z2.array(unipilePostCommentSchema).default([]),
-  cursor: z2.string().nullish()
-});
-var unipileSearchItemSchema = z2.looseObject({
-  type: z2.string().nullish(),
-  id: z2.string().nullish(),
-  name: z2.string().nullish(),
-  first_name: z2.string().nullish(),
-  last_name: z2.string().nullish(),
-  member_urn: z2.string().nullish(),
-  member_id: z2.string().nullish(),
-  provider_id: z2.string().nullish(),
-  public_identifier: z2.string().nullish(),
-  profile_url: z2.string().nullish(),
-  public_profile_url: z2.string().nullish(),
-  network_distance: z2.string().nullish(),
-  location: z2.string().nullish(),
-  headline: z2.string().nullish()
-});
-var unipileSearchSchema = z2.looseObject({
-  items: z2.array(unipileSearchItemSchema).default([]),
-  cursor: z2.string().nullish(),
-  paging: z2.looseObject({ total_count: z2.number().nullish() }).nullish(),
-  config: z2.looseObject({ params: z2.record(z2.string(), z2.unknown()).nullish() }).nullish()
-});
-var unipileSearchParamsSchema = z2.looseObject({
-  items: z2.array(z2.looseObject({ id: z2.union([z2.string(), z2.number()]), title: z2.string().nullish() })).default([])
-});
-function cleanLinkedInUrl(url) {
-  if (!url) return void 0;
-  const m = url.match(/linkedin\.com\/(in|pub)\/([^/?#]+)/i);
-  if (!m) return void 0;
-  return `https://www.linkedin.com/in/${decodeURIComponent(m[2]).toLowerCase()}`;
-}
-function linkedInSlugOf(url) {
-  const clean2 = cleanLinkedInUrl(url);
-  return clean2 ? clean2.slice(clean2.lastIndexOf("/") + 1) : void 0;
-}
-
-// supabase/functions/_shared/providers/village.ts
-var VILLAGE_TOKEN_TTL_MS = 50 * 6e4;
-var scoreMetaSchema = z2.looseObject({ title: z2.string().nullish(), description: z2.string().nullish() });
-var profileSchema = z2.looseObject({
-  first_name: z2.string().nullish(),
-  last_name: z2.string().nullish(),
-  full_name: z2.string().nullish(),
-  linkedin_url: z2.string().nullish(),
-  headline: z2.string().nullish()
-});
-var summarySchema = z2.looseObject({
-  score: z2.number().nullish(),
-  score_label: z2.string().nullish(),
-  description: z2.string().nullish()
-}).nullish();
-var villagePathSchema = z2.looseObject({
-  degree: z2.number().nullish(),
-  summary: summarySchema,
-  starters: z2.array(
-    z2.looseObject({
-      profile: profileSchema.nullish(),
-      score: z2.number().nullish(),
-      is_current_user: z2.boolean().nullish()
-    })
-  ).nullish(),
-  introducer: z2.looseObject({
-    profile: profileSchema.nullish(),
-    score: z2.number().nullish(),
-    score_label: z2.string().nullish(),
-    score_meta: z2.array(scoreMetaSchema).nullish()
-  }).nullish(),
-  score_meta: z2.array(scoreMetaSchema).nullish()
-});
-var targetSchema = z2.looseObject({
-  first_name: z2.string().nullish(),
-  last_name: z2.string().nullish(),
-  full_name: z2.string().nullish(),
-  linkedin_url: z2.string().nullish(),
-  title: z2.string().nullish(),
-  id: z2.string().nullish()
-});
-function envelope(inner) {
-  return z2.union([z2.looseObject({ data: inner }).transform((x) => x.data), inner]);
-}
-var villagePersonPathsSchema = envelope(
-  z2.looseObject({
-    person: targetSchema.nullish(),
-    summary: summarySchema,
-    paths: z2.array(villagePathSchema).default([]),
-    count: z2.number().nullish()
-  })
-);
-var villageCompanyPathsSchema = envelope(
-  z2.looseObject({
-    company: z2.looseObject({
-      name: z2.string().nullish(),
-      domain: z2.string().nullish(),
-      linkedin_url: z2.string().nullish()
-    }).nullish(),
-    summary: summarySchema,
-    target_people: z2.array(
-      z2.looseObject({
-        target: targetSchema.nullish(),
-        paths: z2.array(villagePathSchema).default([]),
-        degree: z2.number().nullish()
-      })
-    ).default([])
-  })
-);
-var villageTokenSchema = envelope(
-  z2.looseObject({
-    token: z2.string(),
-    expires_in: z2.number().nullish(),
-    expires_at: z2.number().nullish()
-  })
-);
-
-// supabase/functions/_shared/search/reading.ts
-import { z as z3 } from "npm:zod@3.25.76/v4";
-var personSchema = z3.object({
-  people: z3.array(
-    z3.object({
-      person: z3.string(),
-      facts: z3.array(
-        z3.object({
-          kind: z3.enum(["stage", "team_size", "focus", "signal"]),
-          value: z3.string(),
-          company: z3.string(),
-          quote: z3.string()
-        })
-      )
-    })
-  )
-});
-var companySchema = z3.object({
-  companies: z3.array(
-    z3.object({
-      company: z3.string(),
-      stage: z3.string(),
-      quote: z3.string(),
-      kind: z3.string(),
-      what: z3.string()
-    })
-  )
-});
-
-// packages/core/src/server/mappers.ts
-var u = (v) => v === null ? void 0 : v;
-function compact(o) {
-  const out = {};
-  for (const [k, v] of Object.entries(o)) if (v !== void 0) out[k] = v;
-  return out;
-}
-function tieScoreFromRow(r) {
-  return {
-    score: r.score,
-    band: r.band,
-    explanation: r.explanation,
-    contributions: r.contributions,
-    features: r.features,
-    modelVersion: r.model_version
-  };
-}
-function storedPoolEntry(r) {
-  if (!r.connector_reason) return {};
-  return {
-    connectorReason: r.connector_reason,
-    connectorStrength: Number(r.connector_strength ?? 0),
-    ...r.connector_at ? { connectorAt: r.connector_at } : {}
-  };
-}
-function personFromRow(r, extra = {}) {
-  const emails = [
-    ...new Set(
-      [
-        r.primary_email,
-        ...(extra.identities ?? []).filter((i) => i.kind === "email").map((i) => i.value_norm)
-      ].filter((e) => !!e)
-    )
-  ];
-  const tie = extra.tieScore ? tieScoreFromRow(extra.tieScore) : void 0;
-  return compact({
-    id: r.id,
-    userId: r.user_id,
-    displayName: r.display_name,
-    firstName: r.first_name ?? "",
-    lastName: r.last_name ?? "",
-    nameNormalized: r.name_norm,
-    primaryEmail: u(r.primary_email),
-    emails,
-    linkedinUrl: u(r.linkedin_url),
-    linkedinSlug: u(r.linkedin_slug),
-    linkedinMemberId: u(r.linkedin_member_id),
-    headline: u(r.headline),
-    currentTitle: u(r.title),
-    currentOrganizationId: u(r.org_id),
-    currentOrganizationRaw: u(r.org_raw),
-    location: u(r.location),
-    photoUrl: u(r.photo_url),
-    school: u(r.school),
-    isAlumni: r.is_alumni,
-    relationshipType: r.relationship_type ?? "unknown",
-    strength: tie ? tie.score / 100 : r.strength,
-    strengthBreakdown: tie ? { raw: 0, recency: 0, counts: {}, tieScore: tie } : void 0,
-    tieScore: tie?.score,
-    tieBand: tie?.band,
-    tieExplanation: tie?.explanation,
-    firstSeenAt: u(r.first_seen_at),
-    lastInteractionAt: u(r.last_interaction_at),
-    interactionCount: extra.interactionCount ?? 0,
-    sources: r.sources,
-    isHuman: true,
-    hiddenAt: u(r.hidden_at),
-    doNotContact: r.do_not_contact || void 0,
-    private: r.private || void 0,
-    ...storedPoolEntry(r),
-    summary: u(r.summary),
-    tags: r.tags,
-    notes: u(r.notes),
-    createdAt: r.created_at,
-    updatedAt: r.updated_at
-  });
-}
-
-// supabase/functions/_shared/ingest/util.ts
-function iso2(v) {
-  if (v === null || v === void 0 || v === "") return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-function rowsJson(rows) {
-  return JSON.stringify(
-    rows,
-    (_k, v) => typeof v === "string" ? utf8.decode(utf8Bytes.encode(v)).replaceAll("\0", "") : v
-  );
-}
-var utf8Bytes = new TextEncoder();
-var utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
-async function loadSelf(db2, userId) {
-  const [u2] = await db2.sql`
-    select email, full_name, first_name, last_name, school, current_city, timezone, settings
-      from orbit.users where id = ${userId}::uuid`;
-  if (!u2) throw new Error("user not found");
-  let [self] = await db2.sql`
-    select id from orbit.people where user_id = ${userId}::uuid and is_self`;
-  if (!self) {
-    const name = u2.full_name ?? u2.email;
-    await db2.sql`
-      insert into orbit.people (user_id, is_self, display_name, first_name, last_name, name_norm, primary_email,
-                                sources, first_seen_at)
-      values (${userId}::uuid, true, ${name}, ${u2.first_name}, ${u2.last_name}, ${name.toLowerCase()},
-              ${u2.email}, ${["google"]}::text[], now())
-      on conflict (user_id) where is_self do nothing`;
-    [self] = await db2.sql`
-      select id from orbit.people where user_id = ${userId}::uuid and is_self`;
-  }
-  const ids = await db2.sql`
-    select kind, value_norm from orbit.person_identities
-     where user_id = ${userId}::uuid and person_id = ${self.id}::uuid`;
-  const emails = /* @__PURE__ */ new Set([normalizeEmail(u2.email)]);
-  const memberIds = /* @__PURE__ */ new Set();
-  for (const i of ids) {
-    if (i.kind === "email") emails.add(i.value_norm);
-    if (i.kind === "linkedin_member") memberIds.add(i.value_norm);
-  }
-  return {
-    userId,
-    selfId: self.id,
-    emails,
-    memberIds,
-    fullName: u2.full_name ?? "",
-    firstName: u2.first_name ?? (u2.full_name ?? "").split(" ")[0] ?? "",
-    school: u2.school,
-    currentCity: u2.current_city,
-    timezone: u2.timezone,
-    settings: u2.settings ?? {}
-  };
-}
-var PERSON_COLUMNS = `p.id, p.user_id, p.is_self, p.display_name, p.first_name, p.last_name, p.name_norm,
-  p.primary_email, p.headline, p.title, p.org_id, p.org_raw, p.location, p.timezone, p.school, p.is_alumni,
-  p.photo_url, p.linkedin_url, p.linkedin_slug, p.linkedin_member_id, p.relationship_type, p.sources,
-  p.first_seen_at, p.last_interaction_at, p.strength, p.summary, p.tags, p.notes, p.do_not_contact, p.hidden_at,
-  p.merged_into, p.created_at, p.updated_at, p.deleted_at`;
-function toPerson(row, identities = []) {
-  const r = {
-    ...row,
-    first_seen_at: iso2(row.first_seen_at),
-    last_interaction_at: iso2(row.last_interaction_at),
-    hidden_at: iso2(row.hidden_at),
-    created_at: iso2(row.created_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
-    updated_at: iso2(row.updated_at) ?? (/* @__PURE__ */ new Date(0)).toISOString(),
-    deleted_at: iso2(row.deleted_at),
-    strength: Number(row.strength ?? 0),
-    sources: row.sources ?? [],
-    tags: row.tags ?? []
-  };
-  return personFromRow(r, {
-    identities: identities.map((i) => ({ kind: i.kind, value_norm: i.value_norm }))
-  });
-}
-
-// supabase/functions/_shared/paths/externalCandidates.ts
-var EXTERNAL_CACHE_MS = 30 * 864e5;
-
-// supabase/functions/_shared/ingest/ties.ts
-var INTERACTION_KINDS = [
-  "email_exchange",
-  "email_cc",
-  "email_cothread",
-  "meeting_coattendee"
-];
-var AFFILIATION_KINDS = ["co_tenure", "same_school_cohort", "same_current_company"];
-var INFERRED_KINDS = [...INTERACTION_KINDS, ...AFFILIATION_KINDS];
-
-// supabase/functions/_shared/paths/hopEvidence.ts
-var HOP_CACHE_MS = 30 * 864e5;
-
-// supabase/functions/_shared/paths/find.ts
-var TIE_KIND_SET = new Set(TIE_KINDS);
-var RANKING_EVIDENCE_KEYS = [
-  "reciprocal",
-  "wBy",
-  "threads",
-  "events",
-  "messages",
-  "items",
-  "firstAt",
-  "lastAt",
-  "ongoing",
-  "current",
-  "toYear"
-];
-var slimKey = (k) => k === "current" ? `'current', case when jsonb_typeof(t.evidence->'current') = 'array'
-         then (select coalesce(jsonb_agg(0), '[]'::jsonb) from jsonb_array_elements(t.evidence->'current')) end` : `'${k}', t.evidence->'${k}'`;
-var SLIM_EVIDENCE = `jsonb_strip_nulls(jsonb_build_object(${RANKING_EVIDENCE_KEYS.map(slimKey).join(", ")}))`;
-async function resolvePersonRef(db2, userId, p) {
-  const url = cleanLinkedInUrl(p.linkedinUrl);
-  const slug = linkedInSlugOf(url);
-  const [hit] = await db2.sql`
-    select p.id from orbit.people p
-     where p.user_id = ${userId}::uuid and p.deleted_at is null and not p.is_self
-       and ((${p.memberId ?? null}::text is not null and p.linkedin_member_id = ${p.memberId ?? null})
-         or (${slug ?? null}::text is not null and lower(p.linkedin_slug) = ${slug ?? null})
-         or (${url ?? null}::text is not null and lower(rtrim(p.linkedin_url, '/')) = ${url ?? null})
-         or exists (select 1 from orbit.person_identities i where i.person_id = p.id
-                     and ((i.kind = 'linkedin_member' and i.value_norm = ${p.memberId ?? ""})
-                       or (i.kind = 'linkedin_slug' and i.value_norm = ${slug ?? ""}))))
-     order by p.merged_into is null desc limit 1`;
-  if (hit) return hit.id;
-  const name = p.name.trim().toLowerCase();
-  if (!name) return null;
-  const byName = await db2.sql`
-    select id from orbit.people
-     where user_id = ${userId}::uuid and deleted_at is null and not is_self and lower(display_name) = ${name}
-     limit 2`;
-  return byName.length === 1 ? byName[0].id : null;
-}
-async function createPerson(db2, userId, p, source) {
-  const url = cleanLinkedInUrl(p.linkedinUrl);
-  const slug = linkedInSlugOf(url);
-  const name = p.name.trim() || slug || "Unknown";
-  const parsed2 = parseName(name);
-  const [first, ...rest] = name.split(/\s+/);
-  const [row] = await db2.sql`
-    insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, title, org_raw, headline,
-                              location, linkedin_url, linkedin_slug, linkedin_member_id, primary_email, sources,
-                              first_seen_at)
-    values (${userId}::uuid, ${name}, ${parsed2.first || first || null}, ${parsed2.last || rest.join(" ") || null},
-            ${parsed2.normalized || name.toLowerCase()},
-            ${p.title ?? null}, ${p.org ?? null}, ${p.headline ?? null}, ${p.location ?? null}, ${url ?? null},
-            ${slug ?? null}, ${p.memberId ?? null}, ${p.email ? normalizeEmail(p.email) : null}, ${[source]}::text[],
-            now())
-    returning id`;
-  const id = row.id;
-  if (p.memberId)
-    await db2.sql`
-      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
-      values (${userId}::uuid, ${id}::uuid, 'linkedin_member', ${p.memberId}, ${p.memberId}, ${source})
-      on conflict (user_id, kind, value_norm) do nothing`;
-  if (slug)
-    await db2.sql`
-      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
-      values (${userId}::uuid, ${id}::uuid, 'linkedin_slug', ${slug}, ${url ?? slug}, ${source})
-      on conflict (user_id, kind, value_norm) do nothing`;
-  if (p.email)
-    await db2.sql`
-      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
-      values (${userId}::uuid, ${id}::uuid, 'email', ${normalizeEmail(p.email)}, ${p.email}, ${source})
-      on conflict (user_id, kind, value_norm) do nothing`;
-  return id;
-}
-
-// packages/core/src/drafts/niche.ts
-var COMMON_FOLLOW_UP = 'Open by pointing back to the first note in a few words ("Following up on my note from last week about ..."), then who the student is and the real link in one clause written for someone who may not remember the first note ("I am a junior at UT studying finance"), never as if they should. Add one new, true line of context, stated and never asked: something of the student’s from the inputs the first note did not use (a role, a project, a result), or a fact about them from the facts. The only question in the message is the same ask, in one line. Plain words, short sentences. Never "just bumping this", "circling back", "bringing this to the top of your inbox" or "in case it got buried", and no guilt.';
-var NICHE_PLAYBOOKS = {
-  ib_coffee_chat: {
-    label: "an investment banking coffee chat",
-    first: 'Four to six short sentences. Open with the real link (same school or club, a referral, a shared employer) or one specific thing about their group. One line on who the student is, only the most relevant fact. Ask for 15 to 20 minutes by phone or Zoom to hear how they chose their group and what their first year has been like. Never a job, an interview, a referral, "openings" or a resume in a first message. Sign off with the full name.',
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
-    reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
-    thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
-    firstWords: [60, 120],
-    sources: [
-      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
-      "https://www.wallstreetoasis.com/forum/investment-banking/what-kind-of-networking-cold-emails-do-you-respond-to",
-      "https://banking-at-michigan.squarespace.com/s/Email-Guide-for-IB-Recruitment-2.pdf"
-    ]
-  },
-  consulting_coffee_chat: {
-    label: "a consulting coffee chat",
-    first: 'Four to six short sentences. Open with the real link (school, club, office city) or one specific thing about their practice or office. One line on who the student is. Ask for 15 to 20 minutes to hear how they chose the firm and their office or practice, and what their first year of staffing was like. Never a referral, an interview or "openings" in a first message.',
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
-    thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
-    firstWords: [60, 120],
-    sources: [
-      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
-      "https://www.preplounge.com/en/blog/finance/investment-banking/interview/cold-email-ib"
-    ]
-  },
-  finance_coffee_chat: {
-    label: "a coffee chat in private equity, venture or trading",
-    first: "Four to six short sentences. The real link or one specific thing about their firm or a deal or post of theirs. One line on who the student is. Ask for 15 to 20 minutes on how they made the move into their seat and what the work is really like. Never a job or a referral in a first message.",
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
-    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
-    firstWords: [60, 120],
-    sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
-  },
-  tech_recruiting: {
-    label: "a recruiting chat with an engineer, PM or designer",
-    first: "Three to five sentences. The real link or one specific thing about their team or product. One line of proof about the student (something they built, with a result, or a link) rather than adjectives. Ask for 15 minutes on what the team owns and how they got there. Never a referral to a stranger in a first message.",
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
-    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
-    firstWords: [50, 110],
-    sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
-  },
-  startup_job: {
-    label: "a note to a startup about a role it is hiring for now",
-    first: `Direct and concrete, 60 to 130 words. Name the role (from the topic or facts) and one specific thing about the product or a recent post or launch, with the student's own short reaction to it (what it made them think, never a summary). Proof of work is the heart of it: the student's strongest project or job from the inputs, by name, with what it did and its number or result and the tools used, in one or two plain sentences, and its link when the inputs give one (a GitHub or portfolio link goes in as it is). Never "I can share what I have built": show it. One line on why this company now, tied to the student. The ask: a short call about the role, or the best way to be considered. Subject names the role and the proof in a few words ("Backend intern: Go retry queue, 80% fewer failures"). Interest in the open role is welcome here; never "any openings?", never a referral ask to a stranger, never "passionate about startups".`,
-    followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
-    reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
-    thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
-    firstWords: [60, 130],
-    sources: [
-      "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
-      "https://nextplayso.substack.com/p/extremely-practical-advice-for-getting",
-      "https://www.colinkeeley.com/blog/cold-email-your-way-into-an-internshipjob-at-any-startup"
-    ]
-  },
-  research_position: {
-    label: "an undergraduate asking about a place in a lab",
-    first: 'Formal and warm: "Dear Professor X" (a PhD student or postdoc by first name). 80 to 180 words in two or three short paragraphs. Name one specific paper or project of theirs from the facts and one honest sentence on what drew the student to it, never a copied summary. Their year and major, the relevant coursework or skills, any lab or project experience, or plainly that they are new and eager to learn. Their availability (hours a week, which terms) when the inputs give it. One ask, a single question: whether there might be a place for an undergraduate in the lab (to a PhD student or postdoc: whether they would have 15 minutes to talk about getting started). Never two questions joined by "or". Offer to send a CV and transcript; never say they are attached. Never flattery, never asking about pay first. Subject names the research area and that they are an undergraduate.',
-    followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
-    reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
-    thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
-    firstWords: [80, 180],
-    sources: [
-      "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
-      "https://exl.cns.utexas.edu/do-research/find-research-lab/how-reach-out-professors",
-      "https://our.unc.edu/find/emails-to-faculty/",
-      "https://pcur.princeton.edu/2025/04/21/cracking-cold-emails-reaching-out-to-professors-in-a-way-that-works/"
-    ]
-  },
-  research_collaboration: {
-    label: "a researcher proposing a collaboration",
-    first: 'Precise and collegial, 50 to 150 words. One specific question about their paper and the overlap with the student’s own work, named concretely. The ask: a 20 minute call to compare notes, or whether they would be open to it. Never flattery, never a vague "let’s collaborate".',
-    followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
-    thankYou: "After the call: the one idea agreed on and the next step with its owner.",
-    firstWords: [50, 150],
-    sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
-  },
-  fundraising: {
-    label: "a founder writing to an investor",
-    first: 'Crisp, numbers first: two lines on what the company does and why now, one line of traction only if the inputs give one, then "would you be open to a look?" Never a valuation, a fake deadline or the whole pitch.',
-    followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
-    thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/fundraising.md"]
-  },
-  sales: {
-    label: "a first sales note",
-    first: 'Short and concrete: the trigger or a specific observation about them, what the product does for people like them in plain words with one result if the inputs give one, then "worth a quick look?" with an out.',
-    followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said and offer times from the free slots. No feature list.",
-    thankYou: "After the call: the one problem they named and the next step.",
-    firstWords: [40, 90],
-    sources: ["packages/core/src/knowledge/sales.md"]
-  },
-  hiring: {
-    label: "a founder recruiting someone",
-    first: 'Direct and respectful of their current job: why them (something they built or did), the company and stage and the one thing that makes the role interesting, then "open to hearing about it?"',
-    followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they asked and offer times from the free slots.",
-    thankYou: "After the call: thank them and the next step.",
-    firstWords: [50, 110],
-    sources: ["packages/core/src/knowledge/hiring.md"]
-  },
-  advice: {
-    label: "asking someone for advice",
-    first: 'Warm and humble: the real link, the one question only this person can answer, and 15 to 20 minutes with an easy out. Never "any advice you have", never "be my mentor".',
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
-    thankYou: "Within a day: what they said and what the student will do with it.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/advice.md"]
-  },
-  cofounder: {
-    label: "looking for a co-founder",
-    first: "Peer to peer: what the student is building and why, why this person (what they built or spent years inside), and 20 minutes to compare notes on the problem. Never equity or titles.",
-    followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said and offer times from the free slots.",
-    thankYou: "After the call: the one thing to try next and who does it.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/cofounder.md"]
-  },
-  community: {
-    label: "an invitation to an event or group",
-    first: "Friendly and concrete: the named event or group with the date and place, who else is coming if the inputs say so, why this person would add something, and a plain invitation.",
-    followUp: "Closer to the date, one line with the details and the invitation again.",
-    reply: "Confirm the details they asked about.",
-    thankYou: "After the event: thank them for coming and one thing from it.",
-    firstWords: [40, 100],
-    sources: ["packages/core/src/knowledge/community.md"]
-  },
-  general: {
-    label: "a networking message",
-    first: "The real link or one specific thing about them, one line on who the student is, and one small, clear ask with an easy out.",
-    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
-    reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
-    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
-    firstWords: [50, 120],
-    sources: ["packages/core/src/knowledge/etiquette.md"]
-  }
-};
-
-// packages/core/src/linkedin/afterAccept.ts
-var DRAFT_AFTER_ACCEPT = "linkedin_after_accept";
-var DRAFT_ACCEPTED = "linkedin_accepted";
-var AFTER_ACCEPT_MIN_DELAY_MS = 5 * 6e4;
-var AFTER_ACCEPT_JITTER_MS = 10 * 6e4;
-var AFTER_ACCEPT_APPROVAL_DAYS = 30;
-var AFTER_ACCEPT_NOTICE_MS = 2 * 36e5;
-var AFTER_ACCEPT_LOCAL_GAP_MS = 25 * 6e4;
-function afterAcceptHash(body2) {
-  return messageHash({ channel: "linkedin", subject: null, body: body2.trim() });
-}
-function afterAcceptDelay(random = Math.random) {
-  const r = Math.min(Math.max(random(), 0), 0.999999);
-  return AFTER_ACCEPT_MIN_DELAY_MS + Math.floor(r * AFTER_ACCEPT_JITTER_MS);
-}
-function afterAcceptSendAt(acceptedAt, noticedAt, random = Math.random) {
-  const accepted = Math.min(acceptedAt.getTime(), noticedAt.getTime());
-  if (!Number.isFinite(accepted)) return void 0;
-  if (noticedAt.getTime() - accepted > AFTER_ACCEPT_NOTICE_MS) return void 0;
-  const delay = afterAcceptDelay(random);
-  const fromAccept = accepted + delay;
-  return new Date(fromAccept >= noticedAt.getTime() ? fromAccept : noticedAt.getTime() + delay);
-}
-function clockWords(at2, timeZone) {
-  return at2.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
-}
-
-// packages/core/src/labels.ts
-var FUNCTION_LABELS = {
-  swe: "Software engineering",
-  pm: "Product management",
-  ib: "Investment banking",
-  consulting: "Consulting",
-  data: "Data science and ML",
-  design: "Product design",
-  finance: "Finance",
-  marketing: "Marketing",
-  research: "Research",
-  vc: "Venture capital",
-  ops: "Operations"
-};
-var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
-for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/pipeline/transitions.ts
-var ACTIVE_STAGES = [
-  "identified",
-  "warming",
-  "outreach_sent",
-  "replied",
-  "scheduling",
-  "scheduled",
-  "completed",
-  "followed_up",
-  "nurturing"
-];
-var CLOSED_STAGES = ["declined", "no_response", "archived"];
-var STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
-
-// packages/core/src/suggestions/rules.ts
-var TOUCH_WORDS = {
-  meeting: "met",
-  note: "met",
-  email_in: "emailed",
-  email_out: "emailed",
-  linkedin_in: "messaged on LinkedIn",
-  linkedin_out: "messaged on LinkedIn",
-  linkedin_connected: "connected on LinkedIn",
-  linkedin_engaged: "engaged on LinkedIn",
-  linkedin_comment_in: "were in touch on LinkedIn",
-  linkedin_comment_out: "commented on their LinkedIn posts",
-  linkedin_reaction_in: "engaged on LinkedIn",
-  manual_log: "were in touch",
-  email_cc: "were on the same email thread",
-  intro_observed: "were in touch"
-};
-var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
-var QUIET_DAY_KINDS = [
-  ...HARD_URGENT,
-  "schedule_propose",
-  "action_item_reminder",
-  "warm_up_engage"
-];
-for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/safety/linkedinPace.ts
-var LINKEDIN_PACE = {
-  /** seconds between two messages: a random point in this range */
-  gapSec: { min: 45, max: 120 },
-  /** after this many messages in a row, a longer pause */
-  run: 10,
-  /** the longer pause, in seconds */
-  breakSec: { min: 5 * 60, max: 10 * 60 },
-  /** the student's daytime, in their own time zone */
-  day: { start: { hour: 9, minute: 0 }, end: { hour: 20, minute: 0 } },
-  /** jitter on the morning's first send, in seconds, so a day never starts on the minute */
-  morningJitterSec: 12 * 60,
-  /** connection requests with a note a day, paced: their own day, lower than the messages' */
-  invitesPerDay: 5,
-  /** how long the student's one click approves the messages it listed */
-  approvalDays: 14
-};
-
-// packages/core/src/safety/pacing.ts
-var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
-
-// supabase/functions/_shared/compose/compose.ts
-import { z as z6 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/zones.ts
-function validZone(tz) {
-  if (!tz) return void 0;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return tz;
-  } catch {
-    return void 0;
-  }
-}
-
-// supabase/functions/_shared/sending/requests.ts
-async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
-  const when2 = /* @__PURE__ */ new Map();
-  for (const a of accepted) {
-    const { personId, acceptedAt } = typeof a === "string" ? { personId: a, acceptedAt: null } : a;
-    const t = acceptedAt ? new Date(acceptedAt) : now;
-    const at2 = Number.isNaN(t.getTime()) || t > now ? now : t;
-    const had = when2.get(personId);
-    if (!had || at2 < had) when2.set(personId, at2);
-  }
-  const personIds = [...when2.keys()];
-  if (!personIds.length) return [];
-  const ready = await db2.sql`
-    update orbit.drafts set error = ${DRAFT_ACCEPTED}, updated_at = ${now}::timestamptz
-     where user_id = ${userId}::uuid and person_id = any(${personIds}::uuid[]) and channel = 'linkedin'
-       and status = 'draft' and error = ${DRAFT_AFTER_ACCEPT}
-    returning id, person_id, body, ask`;
-  if (!ready.length) return [];
-  const people = [...new Set(ready.map((r) => r.person_id))];
-  const names = await db2.sql`
-    select id, display_name, first_name, do_not_contact from orbit.people where id = any(${people}::uuid[])`;
-  const byId = new Map(names.map((p) => [p.id, p]));
-  const [u2] = await db2.sql`
-    select timezone from orbit.users where id = ${userId}::uuid`;
-  const zone = validZone(u2?.timezone ?? "") ?? "America/New_York";
-  const out = [];
-  const goes = /* @__PURE__ */ new Map();
-  for (const r of ready) {
-    const acceptedAt = when2.get(r.person_id) ?? now;
-    await db2.sql`
-      update orbit.drafts set ask = coalesce(ask, '{}'::jsonb) || ${{ accepted_at: iso(acceptedAt) }}::jsonb
-       where id = ${r.id}::uuid`;
-    const sendAt = await sendsOnItsOwn(db2, userId, r, byId.get(r.person_id), acceptedAt, now, opts.random);
-    if (!sendAt) {
-      out.push({ draftId: r.id, personId: r.person_id });
-      continue;
-    }
-    const [row] = await db2.sql`
-      update orbit.drafts set status = 'approved', send_at = ${sendAt}::timestamptz, error = null,
-                              ask = coalesce(ask, '{}'::jsonb) || '{"send_time":"after_accept"}'::jsonb
-       where id = ${r.id}::uuid and status = 'draft' and error = ${DRAFT_ACCEPTED}
-      returning id`;
-    if (!row) {
-      out.push({ draftId: r.id, personId: r.person_id });
-      continue;
-    }
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, 'system', 'draft.schedule', 'drafts', ${r.id},
-              ${{ reason: "after_accept", send_at: iso(sendAt), accepted_at: iso(acceptedAt) }}::jsonb)`;
-    await opts.queue?.enqueue(
-      {
-        kind: "send.draft",
-        userId,
-        payload: { draftId: r.id },
-        dedupeKey: `send:${r.id}:after_accept:${iso(sendAt)}`
-      },
-      { delaySec: Math.max(1, Math.ceil((sendAt.getTime() - now.getTime()) / 1e3)) }
-    );
-    const had = goes.get(r.person_id);
-    if (!had || sendAt < had) goes.set(r.person_id, sendAt);
-    out.push({ draftId: r.id, personId: r.person_id, sendAt: iso(sendAt) });
-  }
-  for (const id of people) {
-    const p = byId.get(id);
-    if (!p) continue;
-    const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
-    const at2 = goes.get(id);
-    const body2 = at2 ? `Your follow up sends about ${clockWords(at2, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
-    await db2.sql`
-      insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
-      values (${userId}::uuid, 'system', ${`${first} accepted your request`}, ${body2},
-              ${at2 ? "/inbox?tab=scheduled" : "/inbox"}, ${now}::timestamptz, ${now}::timestamptz)`;
-  }
-  return out;
-}
-async function sendsOnItsOwn(db2, userId, r, person, acceptedAt, now, random) {
-  const hash = r.ask?.after_accept?.hash;
-  if (!hash || !person || person.do_not_contact || hash !== afterAcceptHash(r.body)) return void 0;
-  const [a] = await db2.sql`
-    select created_at from orbit.audit_log
-     where user_id = ${userId}::uuid and target_table = 'drafts' and target_id = ${r.id}
-       and action = 'draft.confirm' and actor = 'user' and details->>'hash' = ${hash}
-       and details->>'after_accept' = 'true'
-       and created_at >= ${new Date(now.getTime() - AFTER_ACCEPT_APPROVAL_DAYS * 864e5)}::timestamptz
-     order by created_at desc limit 1`;
-  if (!a) return void 0;
-  if (await wroteSince(db2, userId, r.person_id, new Date(a.created_at))) return void 0;
-  return afterAcceptSendAt(acceptedAt, now, random);
-}
-async function wroteSince(db2, userId, personId, since) {
-  const [r] = await db2.sql`
-    select exists (select 1 from orbit.chats c
-                    where c.user_id = ${userId}::uuid and c.person_id = ${personId}::uuid
-                      and (c.data->>'lastInboundAt') is not null
-                      and (c.data->>'lastInboundAt')::timestamptz > ${since}::timestamptz)
-        or exists (select 1 from orbit.threads t
-                    where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
-                      and coalesce(t.participant_count, 2) <= 2
-                      and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
-  return !!r?.wrote;
-}
-
-// supabase/functions/_shared/google.ts
-import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
-var G = "https://www.googleapis.com/auth/";
-var PHASE1_SCOPES = [
-  "openid",
-  "email",
-  "profile",
-  `${G}gmail.readonly`,
-  `${G}gmail.send`,
-  `${G}calendar.readonly`,
-  `${G}contacts.other.readonly`,
-  `${G}contacts.readonly`
-];
-var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
-
-// packages/core/src/notes/callNotes.ts
-var CALL_MATCH_WINDOW_MS = 30 * 6e4;
-
-// supabase/functions/_shared/zoom.ts
-async function saveZoomState(db2, userId, patch) {
-  await db2.sql`
-    update orbit.integration_accounts
-       set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{zoom}',
-                                  coalesce(sync_state->'zoom', '{}'::jsonb) || ${patch}::jsonb)
-     where user_id = ${userId}::uuid and provider = 'zoom'`;
-}
-async function hmacSha256Hex(secret, message) {
-  const enc2 = new TextEncoder();
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    enc2.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key2, enc2.encode(message)));
-  return Array.from(sig, (x) => x.toString(16).padStart(2, "0")).join("");
-}
-var ZOOM_WEBHOOK_MAX_AGE_MS = 5 * 6e4;
-var READY_KEEP = 20;
-async function zoomWebhook(db2, secret, raw, headers, now) {
-  const ts = Number(headers.timestamp);
-  if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
-  const at2 = ts > 1e12 ? ts : ts * 1e3;
-  if (Math.abs(now.getTime() - at2) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
-  const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
-  if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
-  let body2 = {};
-  try {
-    body2 = JSON.parse(raw);
-  } catch {
-    return { status: 200, body: { ok: true } };
-  }
-  if (body2.event === "endpoint.url_validation") {
-    const plainToken = body2.payload?.plainToken;
-    if (typeof plainToken !== "string" || !plainToken || plainToken.length > 200) return { status: 400 };
-    return { status: 200, body: { plainToken, encryptedToken: await hmacSha256Hex(secret, plainToken) } };
-  }
-  if (body2.event !== "recording.transcript_completed") return { status: 200, body: { ok: true } };
-  const obj = body2.payload?.object ?? {};
-  if (typeof obj.host_id !== "string" || obj.id === void 0) return { status: 200, body: { ok: true } };
-  const rows = await db2.sql`
-    select user_id, sync_state->'zoom'->'ready' as ready from orbit.integration_accounts
-     where provider = 'zoom' and external_account_id = ${obj.host_id} and status = 'active'
-     limit 5`;
-  const entry = {
-    meetingId: String(obj.id),
-    ...typeof obj.uuid === "string" ? { uuid: obj.uuid } : {},
-    at: now.toISOString()
-  };
-  for (const row of rows) {
-    const ready = [...(row.ready ?? []).filter((r) => r.meetingId !== entry.meetingId), entry].slice(
-      -READY_KEEP
-    );
-    await saveZoomState(db2, row.user_id, { ready });
-  }
-  return { status: 200, body: { ok: true }, userId: rows[0]?.user_id };
-}
-
-// supabase/functions/_shared/slots/slots.ts
-var STATE_TTL_MS = 10 * 6e4;
-async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") {
-  await db2.sql`
-    with was as (
-      select id, stage from orbit.chats
-       where id = ${chatId}::uuid and user_id = ${userId}::uuid and stage <> ${to} for update),
-    moved as (
-      update orbit.chats c set stage = ${to}, stage_entered_at = ${now}::timestamptz
-        from was where c.id = was.id
-      returning c.id, was.stage as was)
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    select ${userId}::uuid, moved.id, moved.was, ${to}, 'applied', ${actor}, ${reason}, ${now}::timestamptz
-      from moved`;
-}
-
-// packages/core/src/style/voice.ts
-var VOICE_NOTES_MAX = 8;
-var GLUE = new Set(
-  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
-    " "
-  )
-);
-var VOICE_DISTILL_SYSTEM = [
-  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
-  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
-  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
-  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
-  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
-].join("\n");
-var VOICE_JUDGE_SYSTEM = [
-  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
-  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
-  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
-].join("\n");
-
-// supabase/functions/_shared/voice/voice.ts
-import { z as z5 } from "npm:zod@3.25.76/v4";
-
 // supabase/functions/_shared/memory/memory.ts
-import { z as z4 } from "npm:zod@3.25.76/v4";
 var MEMORY_SYSTEM = [
   'Extract durable facts worth remembering for future conversations: preferences, constraints, details of goals, outcomes, and facts about specific people. Skip small talk and anything already in <known>. Each memory ≤ 200 characters, in third person about the user ("Prefers morning calls").',
   `Return {"memories": [{kind, text, person_name|null, importance: 0..1, quote}]}; quote must be the user's own words.`
@@ -9384,7 +9231,7 @@ function notAPerson(email, name, acted = false) {
   if (!email?.includes("@")) return false;
   return isNotAPerson(email, name, { acted });
 }
-function slugOf2(i) {
+function slugOf(i) {
   if (i.linkedinSlug) return i.linkedinSlug.toLowerCase();
   return linkedInSlug(i.linkedinUrl) ?? void 0;
 }
@@ -9392,7 +9239,7 @@ function urlOf(i) {
   const fromUrl = normalizeLinkedInUrl(i.linkedinUrl);
   if (fromUrl) return linkedInProfileUrl(fromUrl, i.linkedinMemberId);
   if (isLinkedInMemberId(i.linkedinSlug)) return `https://www.linkedin.com/in/${i.linkedinSlug}`;
-  const slug = slugOf2(i);
+  const slug = slugOf(i);
   return slug ? `https://www.linkedin.com/in/${slug}` : void 0;
 }
 function nameOf(i) {
@@ -9441,7 +9288,7 @@ async function resolveLocked(db2, userId, items, opts, result) {
   const { create } = opts;
   const emails = [...new Set(items.filter((i) => i.email).map((i) => normalizeEmail(i.email)))];
   const members = [...new Set(items.map((i) => i.linkedinMemberId).filter((x) => !!x))];
-  const slugs = [...new Set(items.map(slugOf2).filter((x) => !!x))];
+  const slugs = [...new Set(items.map(slugOf).filter((x) => !!x))];
   const attendees = [...new Set(items.map((i) => i.unipileAttendeeId).filter((x) => !!x))];
   const hits = await db2.sql`
     select pi.kind, pi.value_norm as value, coalesce(p.merged_into, p.id) as person_id, true as stored
@@ -9462,13 +9309,13 @@ async function resolveLocked(db2, userId, items, opts, result) {
      where p.user_id = ${userId}::uuid and p.deleted_at is null and p.linkedin_slug = any(${slugs}::text[])`;
   const byIdentity = new Map(hits.map((h) => [`${h.kind}:${h.value}`, h.person_id]));
   const identities = new Set(hits.filter((h) => h.stored).map((h) => `${h.kind}:${h.value}`));
-  const found = (i) => i.linkedinMemberId && byIdentity.get(`linkedin_member:${i.linkedinMemberId}`) || i.email && byIdentity.get(`email:${normalizeEmail(i.email)}`) || slugOf2(i) && byIdentity.get(`linkedin_slug:${slugOf2(i)}`) || void 0;
+  const found = (i) => i.linkedinMemberId && byIdentity.get(`linkedin_member:${i.linkedinMemberId}`) || i.email && byIdentity.get(`email:${normalizeEmail(i.email)}`) || slugOf(i) && byIdentity.get(`linkedin_slug:${slugOf(i)}`) || void 0;
   const misses = [];
   const known = [];
   for (const i of items) {
     const pid = found(i);
     if (pid) known.push({ item: i, personId: pid });
-    else if (!(i.email && notAPerson(i.email, i.name, i.acted ?? i.source === "contacts") && !i.linkedinMemberId && !slugOf2(i)))
+    else if (!(i.email && notAPerson(i.email, i.name, i.acted ?? i.source === "contacts") && !i.linkedinMemberId && !slugOf(i)))
       misses.push(i);
   }
   const names = /* @__PURE__ */ new Set();
@@ -9595,7 +9442,7 @@ async function insertIdentities(ctx, personId, i) {
   const rows = [];
   if (i.email?.includes("@")) rows.push(["email", normalizeEmail(i.email), i.email.trim()]);
   if (i.linkedinMemberId) rows.push(["linkedin_member", i.linkedinMemberId, i.linkedinMemberId]);
-  const slug = slugOf2(i);
+  const slug = slugOf(i);
   if (slug) rows.push(["linkedin_slug", slug, urlOf(i) ?? slug]);
   if (i.unipileAttendeeId) rows.push(["unipile_attendee", i.unipileAttendeeId, i.unipileAttendeeId]);
   for (const [kind, norm2, raw] of rows) {
@@ -9625,7 +9472,7 @@ async function attach(ctx, personId, i) {
   const n = nameOf(i);
   const rename = !!p && !!n.full && isPlaceholderName(p);
   const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
-  const slug = slugOf2(i) ?? null;
+  const slug = slugOf(i) ?? null;
   const email = i.email ? normalizeEmail(i.email) : null;
   await ctx.db.sql`
     update orbit.people set
@@ -9681,9 +9528,9 @@ async function createPerson2(ctx, i) {
     /\+.*$/,
     ""
   ) : "";
-  const display = n.full || handle || slugOf2(i) || "Unknown";
+  const display = n.full || handle || slugOf(i) || "Unknown";
   const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
-  const slug = slugOf2(i) ?? null;
+  const slug = slugOf(i) ?? null;
   const [row] = await ctx.db.sql`
     insert into orbit.people (user_id, display_name, first_name, last_name, name_norm, primary_email, headline, title,
                               org_id, org_raw, location, photo_url, linkedin_url, linkedin_slug, linkedin_member_id,

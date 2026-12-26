@@ -358,8 +358,6 @@ export interface UserSettings {
   hideEmptyProfiles?: boolean;
   /** email about bounty chats while the app is closed; on unless turned off */
   bountyEmails?: boolean;
-  /** let the landing page's search count the people this student knows; off unless turned on */
-  publicSearch?: boolean;
   /** Find people shows only those who posted on LinkedIn in the last year; off unless turned on */
   onlyActiveOnLinkedIn?: boolean;
   /**

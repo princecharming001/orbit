@@ -246,7 +246,6 @@ export interface FakeState {
     warmUpAuto?: boolean;
     /** "Email me about bounty chats" (users.settings.bounty_emails): false is off, unset is on */
     bountyEmails?: boolean;
-    publicSearch?: boolean;
   };
   /** what the next /memory/extract finds (each added like /memory/add) */
   extractable: { text: string; kind: MemoryKind }[];
@@ -2287,8 +2286,6 @@ export function createFakeOrbitApi(
         }
         if (typeof body.bountyEmails === 'boolean')
           state.profile.bountyEmails = body.bountyEmails ? undefined : false;
-        if (typeof body.publicSearch === 'boolean')
-          state.profile.publicSearch = body.publicSearch ? true : undefined;
         return json(200, state.profile);
       }
       case '/cadence/due':

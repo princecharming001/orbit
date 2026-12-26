@@ -6111,28 +6111,6 @@ function markProfileOnly(d) {
 }
 var round42 = (x) => Math.round(x * 1e4) / 1e4;
 
-// supabase/functions/_shared/crypto.ts
-var enc = new TextEncoder();
-async function sha256Bytes(text) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text)));
-}
-async function sha256Hex2(text) {
-  return Array.from(await sha256Bytes(text), (x) => x.toString(16).padStart(2, "0")).join("");
-}
-
-// supabase/functions/_shared/research/suppress.ts
-async function suppressionKeys(p) {
-  const raw = [];
-  const slug = p.slug ?? slugOf(p.linkedinUrl);
-  if (slug) raw.push(`slug:${slug.toLowerCase()}`);
-  for (const e of p.emails ?? []) raw.push(`email:${e.trim().toLowerCase()}`);
-  const name = norm(p.name);
-  if (name) {
-    for (const o of p.orgs ?? []) if (normOrg(o)) raw.push(`name_org:${name}|${normOrg(o)}`);
-  }
-  return Promise.all([...new Set(raw)].map((k) => sha256Hex2(`orbit-research-suppression:${k}`)));
-}
-
 // supabase/functions/orbit-research/research.ts
 async function userForAccount(db2, accountId) {
   if (!accountId) return null;
@@ -6247,6 +6225,17 @@ function readBriefRequest(kind, body) {
     },
     chosen: obj(body.chosen) ? { org: str(obj(body.chosen).org, 160), url: str(obj(body.chosen).url, 300) } : void 0
   };
+}
+async function suppressionKeys(p) {
+  const raw = [];
+  const slug = p.slug ?? slugOf(p.linkedinUrl);
+  if (slug) raw.push(`slug:${slug.toLowerCase()}`);
+  for (const e of p.emails ?? []) raw.push(`email:${e.trim().toLowerCase()}`);
+  const name = norm(p.name);
+  if (name) {
+    for (const o of p.orgs ?? []) if (normOrg(o)) raw.push(`name_org:${name}|${normOrg(o)}`);
+  }
+  return Promise.all([...new Set(raw)].map((k) => sha256(`orbit-research-suppression:${k}`)));
 }
 async function personKey(salt, req) {
   const slug = slugOf(req.person.linkedinUrl) ?? req.profile?.publicIdentifier?.toLowerCase();
