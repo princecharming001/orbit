@@ -14,7 +14,7 @@ import { type Box, far } from '../mascot/geometry';
 import { setGuiding } from '../mascot/guiding';
 import { reduced, useMotion, viewNow } from '../mascot/useMotion';
 import { LESSONS, type WalkStep } from './lessons';
-import { lineTo, type Placed, placeWords } from './place';
+import { type Placed, placeWords } from './place';
 import { setWalking, WALK_KEY } from './walking';
 import './walk.css';
 
@@ -71,7 +71,6 @@ export default function Walk() {
   const none = useRef<HTMLDivElement>(null);
   const veil = useRef<HTMLDivElement>(null);
   const block = useRef<HTMLDivElement>(null);
-  const line = useRef<SVGPathElement>(null);
   const bar = useRef<HTMLElement>(null);
   const say = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -133,7 +132,7 @@ export default function Walk() {
   }, [where, done, go, list, nav]);
   const back = () => where.is === 'step' && where.step > 0 && go(where.lesson, where.step - 1, true);
 
-  // the step itself: find what it is about, keep the opening, the words and the line on it, and see when it is done
+  // the step itself: find what it is about, keep the opening, and the words on it, and see when it is done
   const nextRef = useRef(next);
   nextRef.current = next;
   useEffect(() => {
@@ -233,7 +232,6 @@ export default function Walk() {
           const spot = { x: p.orbi === 'left' ? p.x + 33 : p.x + w - 33, y: p.y + 27 };
           void motion.spot(() => spot, 0.82);
         }
-        line.current?.setAttribute('d', lineTo(motion.at(), want));
       }
       if (step.type && !typed) {
         typed = true;
@@ -259,7 +257,6 @@ export default function Walk() {
       cancelAnimationFrame(frame);
       clearTimeout(calm);
       clearInterval(gone);
-      line.current?.setAttribute('d', '');
     };
   }, [step, motion]);
 
@@ -319,9 +316,6 @@ export default function Walk() {
         <>
           <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />
           <div key={ready ? 'open' : 'wait'} className="walk-veil" ref={veil} aria-hidden />
-          <svg className="walk-line" aria-hidden>
-            <path ref={line} data-testid="walk-line" />
-          </svg>
           <div
             ref={say}
             className="walk-say"

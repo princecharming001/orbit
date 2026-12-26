@@ -9,7 +9,7 @@ export interface Placed {
   orbi: Side;
 }
 
-export function placeWords(lit: Box, size: { w: number; h: number }, view: Box, gap = 54): Placed {
+export function placeWords(lit: Box, size: { w: number; h: number }, view: Box, gap = 30): Placed {
   const midY = lit.y + lit.h / 2 - size.h / 2;
   const midX = lit.x + lit.w / 2 - size.w / 2;
   const right = lit.x + lit.w + gap;
@@ -50,24 +50,4 @@ export function placeWords(lit: Box, size: { w: number; h: number }, view: Box, 
     }
   }
   return best!;
-}
-
-/** A soft line from Orbi to the edge of what is lit, or nothing when they are too close for one. */
-export function lineTo(from: { x: number; y: number }, lit: Box, start = 34): string {
-  const to = {
-    x: Math.max(lit.x, Math.min(from.x, lit.x + lit.w)),
-    y: Math.max(lit.y, Math.min(from.y, lit.y + lit.h)),
-  };
-  // the middle of a small thing, not its corner
-  if (lit.w < 260 && to.x !== from.x) to.y = lit.y + lit.h / 2;
-  if (lit.h < 80 && lit.w < 260 && to.x === lit.x + lit.w / 2) to.x = lit.x + lit.w / 2;
-  const d = Math.hypot(to.x - from.x, to.y - from.y);
-  if (d < start + 16) return '';
-  const u = { x: (to.x - from.x) / d, y: (to.y - from.y) / d };
-  const a = { x: from.x + u.x * start, y: from.y + u.y * start };
-  const b = { x: to.x - u.x * 7, y: to.y - u.y * 7 };
-  const bend = Math.min(26, d * 0.16);
-  const c = { x: (a.x + b.x) / 2 - u.y * bend, y: (a.y + b.y) / 2 + u.x * bend };
-  const n = (v: number) => v.toFixed(1);
-  return `M${n(a.x)} ${n(a.y)}Q${n(c.x)} ${n(c.y)} ${n(b.x)} ${n(b.y)}`;
 }
