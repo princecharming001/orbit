@@ -174,6 +174,8 @@ describe('the hover card gives a recency word with the tie (MP-24)', () => {
     expect(line).not.toContain('/100');
     expect(line).toContain('quiet 7 months');
     expect(host.textContent).not.toContain('Staying in touch');
+    // dates stay on the person's own page: the card is a glance
+    expect(host.textContent).not.toMatch(/LinkedIn since|last talked/);
     // recent: the stage stays, nothing is said quiet
     act(() =>
       root.render(

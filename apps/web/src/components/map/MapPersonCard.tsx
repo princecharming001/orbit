@@ -1,35 +1,10 @@
-import type { ContactState, Person, ReachPath } from '@orbit/core';
-import { dateText, RELATIONSHIP_LABELS, STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
+import type { Person, ReachPath } from '@orbit/core';
+import { RELATIONSHIP_LABELS, STAGE_LABELS, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { Link } from 'react-router-dom';
-import { contactOf } from '../../engine/contact';
 import { lastTouch } from '../../engine/search';
 import { Avatar, Chip, cx } from '../../ui';
 import { LogoText } from '../CompanyLogo';
 import { StrengthDots } from '../people/shared';
-
-/** "Mar 2023": when a tie began or was last touched, said at the grain a glance needs. */
-function monthYear(iso: string): string {
-  return dateText(new Date(iso), 'en-US', { month: 'short', year: 'numeric' });
-}
-
-/** "today", "3 days ago", "5 weeks ago", "Mar 2023": how long since the student last heard from or wrote to them. */
-export function lastTouchText(iso: string, now = Date.now()): string {
-  const days = Math.floor((now - new Date(iso).getTime()) / 86_400_000);
-  if (days < 1) return 'today';
-  if (days < 2) return 'yesterday';
-  if (days < 14) return `${days} days ago`;
-  if (days < 60) return `${Math.round(days / 7)} weeks ago`;
-  return monthYear(iso);
-}
-
-/** What the last touch was, so a message nobody answered never reads "last talked". */
-const LAST_WORD: Record<ContactState, string> = {
-  talked: 'last talked',
-  group: 'in a group with you',
-  reached_out: 'you wrote',
-  they_wrote: 'they wrote',
-  none: 'last talked',
-};
 
 /** A tie's last word is old after this many days: the card says so beside the tie's own word. */
 export const QUIET_AFTER_DAYS = 90;
@@ -65,7 +40,7 @@ export function routeRole(
 
 /**
  * The card a dot on the map shows on hover or focus: who they are (title, company, LinkedIn headline), how close the
- * student is to them and since when, their stage, and, on a warm path, what their step on it is.
+ * student is to them, their stage, and, on a warm path, what their step on it is.
  */
 export function MapPersonCard({
   person,
@@ -97,7 +72,6 @@ export function MapPersonCard({
     person.relationshipType !== 'unknown' && person.relationshipType !== 'alumni'
       ? RELATIONSHIP_LABELS[person.relationshipType]
       : undefined,
-    person.linkedinConnectedOn ? `LinkedIn since ${monthYear(person.linkedinConnectedOn)}` : undefined,
   ].filter(Boolean);
   const role = routeRole(person.id, route, nameOf);
   return (
@@ -146,16 +120,7 @@ export function MapPersonCard({
           <Chip>{STAGE_LABELS[stage as keyof typeof STAGE_LABELS] ?? stage}</Chip>
         ) : null}
       </div>
-      {(how.length > 0 || last) && (
-        <div className="mt-1 text-[12px] text-ink-3 line-clamp-2">
-          {[
-            ...how,
-            last ? `${LAST_WORD[contactOf(person).state ?? 'talked']} ${lastTouchText(last)}` : undefined,
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </div>
-      )}
+      {how.length > 0 && <div className="mt-1 text-[12px] text-ink-3 line-clamp-2">{how.join(' · ')}</div>}
       {role && (
         <div className="mt-2 pt-2 border-t border-line text-[12px] text-ink-2" data-testid="map-card-route">
           {role.into && <div className="line-clamp-2">{role.into}</div>}
