@@ -1,56 +1,31 @@
-/* the walkthrough: a light veil with a soft opening over what is being shown, Orbi, and words with no box */
+/* the walkthrough: the page dimmed with what is being shown cut out of it, and Orbi's words on a card beside it */
 .walk {
   position: fixed;
   inset: 0;
   z-index: 80;
   pointer-events: none;
   color: var(--color-ink);
-  --edge: 26px;
+  --dim: rgb(12 14 13 / 0.56);
 }
+/* what every product tour does: the page goes dark and the part in question is cut out of the dark, sharp and bright.
+   The cutout is this box; its shadow is the dark. It glides from one step's place to the next */
 .walk-veil {
   position: absolute;
-  inset: 0;
-  background: rgb(248 249 248 / 0.76);
-  -webkit-backdrop-filter: blur(1.5px) saturate(0.35);
-  backdrop-filter: blur(1.5px) saturate(0.35);
-  transition: opacity 0.4s ease;
-  animation: walk-in 0.4s ease;
-  /* outside the lit box sideways, or outside it up and down; each edge fades over --edge, so there is no line */
-  --l: calc(var(--x) - var(--edge));
-  --r: calc(var(--x) + var(--w));
-  --t: calc(var(--y) - var(--edge));
-  --b: calc(var(--y) + var(--h));
-  mask-image:
-    linear-gradient(
-      to right,
-      #000 var(--l),
-      rgb(0 0 0 / 0.84) calc(var(--l) + var(--edge) * 0.25),
-      rgb(0 0 0 / 0.5) calc(var(--l) + var(--edge) * 0.5),
-      rgb(0 0 0 / 0.16) calc(var(--l) + var(--edge) * 0.75),
-      transparent calc(var(--l) + var(--edge)),
-      transparent var(--r),
-      rgb(0 0 0 / 0.16) calc(var(--r) + var(--edge) * 0.25),
-      rgb(0 0 0 / 0.5) calc(var(--r) + var(--edge) * 0.5),
-      rgb(0 0 0 / 0.84) calc(var(--r) + var(--edge) * 0.75),
-      #000 calc(var(--r) + var(--edge))
-    ),
-    linear-gradient(
-      to bottom,
-      #000 var(--t),
-      rgb(0 0 0 / 0.84) calc(var(--t) + var(--edge) * 0.25),
-      rgb(0 0 0 / 0.5) calc(var(--t) + var(--edge) * 0.5),
-      rgb(0 0 0 / 0.16) calc(var(--t) + var(--edge) * 0.75),
-      transparent calc(var(--t) + var(--edge)),
-      transparent var(--b),
-      rgb(0 0 0 / 0.16) calc(var(--b) + var(--edge) * 0.25),
-      rgb(0 0 0 / 0.5) calc(var(--b) + var(--edge) * 0.5),
-      rgb(0 0 0 / 0.84) calc(var(--b) + var(--edge) * 0.75),
-      #000 calc(var(--b) + var(--edge))
-    );
+  left: var(--x, 50vw);
+  top: var(--y, 50vh);
+  width: var(--w, 0px);
+  height: var(--h, 0px);
+  border-radius: 10px;
+  box-shadow: 0 0 0 200vmax var(--dim);
+  animation: walk-in 0.3s ease;
 }
 .walk-veil[data-whole="true"] {
-  background: rgb(255 255 255 / 0.95);
-  mask-image: none;
+  inset: 0;
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: var(--dim);
+  box-shadow: none;
 }
 .walk-block {
   position: absolute;
@@ -67,24 +42,20 @@
   width: min(344px, calc(100vw - 28px));
   pointer-events: none;
 }
+.walk-say[data-glide] {
+  transition: transform 0.45s cubic-bezier(0.3, 0.1, 0.2, 1);
+}
 .walk-say > div {
   position: relative;
-  padding: 0 0 0 78px;
-  animation: walk-in 0.35s ease 0.12s backwards;
+  min-height: 72px;
+  padding: 13px 16px 12px 84px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.22);
+  animation: walk-in 0.3s ease backwards;
 }
 .walk-say[data-orbi="right"] > div {
-  padding: 0 78px 0 0;
-}
-/* the veil is thicker right behind the words, with no edge of its own */
-.walk-say > div::before,
-.walk-mid::before {
-  content: "";
-  position: absolute;
-  inset: -14px -16px;
-  z-index: -1;
-  border-radius: 34px;
-  background: rgb(255 255 255 / 0.94);
-  filter: blur(15px);
+  padding: 13px 84px 12px 16px;
 }
 .walk-title {
   font-size: 15.5px;
@@ -274,16 +245,15 @@
   left: 50%;
   display: grid;
   justify-items: center;
-  width: min(372px, calc(100vw - 40px));
-  padding-top: 118px;
+  width: min(400px, calc(100vw - 32px));
+  padding: 128px 26px 24px;
+  border-radius: 20px;
+  background: #fff;
+  box-shadow: 0 16px 50px rgb(0 0 0 / 0.26);
   text-align: center;
   pointer-events: auto;
   transform: translate(-50%, -52%);
   animation: walk-in 0.5s ease;
-}
-.walk-mid::before {
-  inset: -30px;
-  filter: blur(30px);
 }
 .walk-mid h2 {
   font-size: 22px;
@@ -331,12 +301,6 @@ html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\
   .walk-say {
     width: calc(100vw - 28px);
   }
-  .walk-say > div {
-    padding-left: 70px;
-  }
-  .walk-say[data-orbi="right"] > div {
-    padding-right: 70px;
-  }
   .walk-bar {
     bottom: 10px;
     gap: 6px;
@@ -358,13 +322,6 @@ html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\
     border-radius: 20px;
   }
 }
-@media (prefers-reduced-transparency: reduce) {
-  .walk-veil {
-    background: rgb(248 249 248 / 0.88);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .walk,
   .walk * {
@@ -372,16 +329,8 @@ html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\
     transition: none !important;
   }
 }
-@media (prefers-contrast: more) {
-  .walk-say > div::before,
-  .walk-mid::before {
-    background: #fff;
-  }
-}
-
 /* during a step, the one thing to press is the button the step asks for: every other button and link does nothing.
-   Outside what is lit they are faded too; inside it they keep their look, so nothing lit looks broken. Text the student
-   can change stays as it is */
+   Text the student can change stays as it is */
 html[data-walk-step]
 :is(button, a[href], [role="button"], select, summary):not(
   [data-walk-press],
@@ -392,20 +341,6 @@ html[data-walk-step]
 ) {
   pointer-events: none;
   cursor: default;
-}
-html[data-walk-step]
-  :is(button, a[href], [role="button"], select, summary):not(
-    [data-walk-press],
-    [data-walk-press] *,
-    :has([data-walk-press]),
-    [data-walk-lit],
-    [data-walk-lit] *,
-    :has([data-walk-lit]),
-    .walk *,
-    .mascot-root *
-  ) {
-  opacity: 0.38;
-  transition: opacity 0.2s;
 }
 html[data-walk-step] [data-walk-press] {
   pointer-events: auto;

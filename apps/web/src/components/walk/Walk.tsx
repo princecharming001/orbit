@@ -84,6 +84,10 @@ export default function Walk() {
   const veil = useRef<HTMLDivElement>(null);
   const block = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
+  // the opening glides from one step's place to the next; Orbi stays where it last stood until it has somewhere to go
+  const lastBox = useRef<Box | undefined>(undefined);
+  const lastSpot = useRef<{ x: number; y: number } | undefined>(undefined);
+  const [glide, setGlide] = useState(false);
   const [words, setWords] = useState('');
   const say = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -123,6 +127,7 @@ export default function Walk() {
       setReady(false);
       setMissing(false);
       setPlaced(undefined);
+      setGlide(false);
       setWhere({ is: 'step', lesson: l, step: to });
     },
     [nav],
@@ -159,6 +164,12 @@ export default function Walk() {
     let heldToast: HTMLElement | undefined;
     // a question still being typed cannot be sent half way
     let typedAll = !step.type;
+    // once the button is pressed the page is on its way to the next step: Orbi and the words hold still until then
+    // (a press that led nowhere lets them go again after a moment)
+    let clickedAt = 0;
+    const onPress = () => {
+      clickedAt = performance.now();
+    };
     let said = false;
     let box: Box | undefined;
     let put: { p: Placed; box: Box; w: number; h: number; vw: number; vh: number } | undefined;
@@ -205,7 +216,8 @@ export default function Walk() {
       if (still < 4 && !box) return;
       const want: Box = { x: m.x - PAD, y: m.y - PAD, w: m.w + PAD * 2, h: m.h + PAD * 2 };
       // the opening grows out of what is lit, then stays on it
-      const from = box ?? { x: want.x - 30, y: want.y - 30, w: want.w + 60, h: want.h + 60 };
+      const from = box ??
+        lastBox.current ?? { x: want.x - 30, y: want.y - 30, w: want.w + 60, h: want.h + 60 };
       const k = reduced() ? 1 : 0.2;
       const near = (a: number, b: number) => (Math.abs(b - a) < 0.4 ? b : a + (b - a) * k);
       box = {
@@ -214,6 +226,7 @@ export default function Walk() {
         w: near(from.w, want.w),
         h: near(from.h, want.h),
       };
+      lastBox.current = box;
       const v = veil.current;
       if (v)
         for (const p of ['x', 'y', 'w', 'h'] as const)
@@ -237,7 +250,9 @@ export default function Walk() {
       const target = typedAll ? step.press?.on() : undefined;
       if (target !== marked) {
         marked?.removeAttribute('data-walk-press');
+        marked?.removeEventListener('click', onPress, true);
         target?.setAttribute('data-walk-press', '');
+        target?.addEventListener('click', onPress, true);
         marked = target;
       }
       const strip = bar.current?.getBoundingClientRect();
@@ -254,7 +269,13 @@ export default function Walk() {
           over({ left: want.x, top: want.y, right: want.x + want.w, bottom: want.y + want.h }),
       );
       const words = say.current;
-      if (words) {
+      // placed once what is lit has come to rest (or after a moment, for something that never rests): placed while
+      // the page was still moving, the words and Orbi went to one place and then to another
+      const waited = performance.now() - began;
+      // a step that asks for a press waits for its button too: what is lit often changes as the button comes in
+      const settled = still >= 14 && (!step.press || !!marked || waited > 2600);
+      const held = pressed || (clickedAt > 0 && performance.now() - clickedAt < 2500);
+      if (words && typedAll && !held && (settled || (!put && waited > 3200))) {
         const w = words.offsetWidth;
         const h = Math.max(words.offsetHeight, 62);
         if (
@@ -267,11 +288,13 @@ export default function Walk() {
           Math.abs(put.box.w - want.w) + Math.abs(put.box.h - want.h) > 30
         ) {
           const room = { x: view.x + 14, y: view.y + 14, w: view.w - 28, h: view.h - 28 - BAR };
+          setGlide(!!put);
           put = { p: placeWords(want, { w, h }, room), box: want, w, h, vw: view.w, vh: view.h };
           setPlaced(put.p);
           setReady(true);
           const p = put.p;
-          const spot = { x: p.orbi === 'left' ? p.x + 33 : p.x + w - 33, y: p.y + 27 };
+          const spot = { x: p.orbi === 'left' ? p.x + 44 : p.x + w - 44, y: p.y + 36 };
+          lastSpot.current = spot;
           void motion.spot(() => spot, 0.82);
         }
       }
@@ -302,6 +325,7 @@ export default function Walk() {
       clearTimeout(calm);
       clearInterval(gone);
       marked?.removeAttribute('data-walk-press');
+      marked?.removeEventListener('click', onPress, true);
       litEl?.removeAttribute('data-walk-lit');
       heldToast?.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
     };
@@ -311,14 +335,18 @@ export default function Walk() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the screen decides, not each redraw
   useEffect(() => {
     if (where.is === 'step') return;
+    lastBox.current = undefined;
     const big = where.is !== 'list';
     setMood(where.is === 'end' ? 'happy' : 'talk');
     const calm = setTimeout(() => setMood('idle'), 2200);
     void motion.spot(
       () => {
         const r = panel.current?.getBoundingClientRect();
-        if (!r) return { x: window.innerWidth - 60, y: window.innerHeight - 50 };
-        return big ? { x: r.left + r.width / 2, y: r.top + 52 } : { x: r.right - 50, y: r.top - 14 };
+        // its panel has gone (a step is starting): it waits where it was, never off to a corner and back
+        if (!r) return lastSpot.current ?? { x: window.innerWidth - 60, y: window.innerHeight - 50 };
+        const at = big ? { x: r.left + r.width / 2, y: r.top + 62 } : { x: r.right - 50, y: r.top - 14 };
+        lastSpot.current = at;
+        return at;
       },
       big ? 1.5 : 0.9,
     );
@@ -374,12 +402,13 @@ export default function Walk() {
       {where.is === 'step' && (
         <>
           <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />
-          <div key={ready ? 'open' : 'wait'} className="walk-veil" ref={veil} aria-hidden />
+          <div className="walk-veil" ref={veil} aria-hidden />
           <div
             ref={say}
             className="walk-say"
             data-testid="walk-say"
             data-orbi={placed?.orbi}
+            data-glide={glide || undefined}
             style={{
               transform: placed && `translate(${placed.x}px,${placed.y}px)`,
               visibility: placed || missing ? undefined : 'hidden',
