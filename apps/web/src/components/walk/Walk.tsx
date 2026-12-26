@@ -35,6 +35,18 @@ const savedDone = (): string[] => {
 /** A press on the covered page does nothing, not even take the cursor out of the field being used. */
 const keepCursor = (e: React.MouseEvent) => e.preventDefault();
 
+/** Something stuck to the top of the page (a map that stays put) sits over the top of `el`. */
+function coveredTop(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  const x = Math.min(Math.max(r.left + r.width / 2, 1), window.innerWidth - 1);
+  const y = r.top + 6;
+  if (y < 0 || y > window.innerHeight) return false;
+  const top = document
+    .elementsFromPoint(x, y)
+    .find((e) => !(e as HTMLElement).closest('.walk, .mascot-root'));
+  return !!top && !el.contains(top) && !top.contains(el);
+}
+
 /** Puts words in a field the way typing does, so the page hears every letter. */
 async function typeInto(sel: string, text: string, live: () => boolean) {
   const el = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(sel);
@@ -72,6 +84,7 @@ export default function Walk() {
   const veil = useRef<HTMLDivElement>(null);
   const block = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
+  const [words, setWords] = useState('');
   const say = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const motion = useMotion({ bot, lines, float: none }, { guide: true });
@@ -141,6 +154,11 @@ export default function Walk() {
     let frame = 0;
     let typed = false;
     let pressed = false;
+    let marked: HTMLElement | undefined;
+    let litEl: HTMLElement | undefined;
+    let heldToast: HTMLElement | undefined;
+    // a question still being typed cannot be sent half way
+    let typedAll = !step.type;
     let said = false;
     let box: Box | undefined;
     let put: { p: Placed; box: Box; w: number; h: number; vw: number; vh: number } | undefined;
@@ -156,14 +174,16 @@ export default function Walk() {
       frame = requestAnimationFrame(tick);
       const el = step.on();
       const view = viewNow();
-      if (!el) {
+      if (el && typeof step.say === 'function') setWords(step.say());
+      // with nothing to press in sight for a while, Next stands in, so a step can never leave the student stuck
+      const lost = !el || (!!step.press && !pressed && !step.press.on());
+      if (lost) {
         if (!said && performance.now() - began > 6000) {
           said = true;
           setMissing(true);
         }
-        return;
-      }
-      if (said) {
+        if (!el) return;
+      } else if (said) {
         said = false;
         setMissing(false);
       }
@@ -172,6 +192,8 @@ export default function Walk() {
         const r = el.getBoundingClientRect();
         if (!inSight(el) && r.height < view.h * 0.8)
           el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        else if (coveredTop(el) && r.height < view.h * 0.6)
+          el.scrollIntoView({ block: 'end', behavior: 'instant' });
       }
       const m = measure(el).box;
       still =
@@ -200,16 +222,36 @@ export default function Walk() {
       if (block.current)
         block.current.style.clipPath = `path(evenodd, "M0 0H${view.w + 40}V${view.h + 40}H0ZM${b.x} ${b.y}h${b.w}v${b.h}h${-b.w}Z")`;
       // the strip gives way to a button it would cover
-      const hit = (step.clear ?? step.press?.on)?.()?.getBoundingClientRect();
+      if (el !== litEl) {
+        litEl?.removeAttribute('data-walk-lit');
+        el.setAttribute('data-walk-lit', '');
+        litEl = el;
+        // a notice that is being explained does not go away while it is read
+        const toast =
+          el.closest<HTMLElement>('[role="status"]') ?? el.querySelector<HTMLElement>('[role="status"]');
+        if (toast && toast !== heldToast) {
+          heldToast = toast;
+          toast.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+        }
+      }
+      const target = typedAll ? step.press?.on() : undefined;
+      if (target !== marked) {
+        marked?.removeAttribute('data-walk-press');
+        target?.setAttribute('data-walk-press', '');
+        marked = target;
+      }
       const strip = bar.current?.getBoundingClientRect();
+      const over = (hit: { left: number; top: number; right: number; bottom: number } | undefined) =>
+        !!hit &&
+        !!strip &&
+        hit.bottom > strip.top &&
+        hit.top < strip.bottom &&
+        hit.right > strip.left &&
+        hit.left < strip.right;
       bar.current?.toggleAttribute(
         'data-aside',
-        !!hit &&
-          !!strip &&
-          hit.bottom > strip.top &&
-          hit.top < strip.bottom &&
-          hit.right > strip.left &&
-          hit.left < strip.right,
+        over(target?.getBoundingClientRect()) ||
+          over({ left: want.x, top: want.y, right: want.x + want.w, bottom: want.y + want.h }),
       );
       const words = say.current;
       if (words) {
@@ -235,7 +277,9 @@ export default function Walk() {
       }
       if (step.type && !typed) {
         typed = true;
-        void typeInto(step.type.into, step.type.text, () => live);
+        void typeInto(step.type.into, step.type.text, () => live).then(() => {
+          typedAll = true;
+        });
       }
       if (step.press && !pressed && step.press.until()) {
         pressed = true;
@@ -257,6 +301,9 @@ export default function Walk() {
       cancelAnimationFrame(frame);
       clearTimeout(calm);
       clearInterval(gone);
+      marked?.removeAttribute('data-walk-press');
+      litEl?.removeAttribute('data-walk-lit');
+      heldToast?.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
     };
   }, [step, motion]);
 
@@ -278,16 +325,28 @@ export default function Walk() {
     return () => clearTimeout(calm);
   }, [key, away, motion]);
 
-  const showMe = () => {
-    const el = step?.press?.on();
-    // a list that closes when its field loses the cursor listens for the press, not the click
-    el?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
-    el?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    el?.click();
-  };
+  // During a step the page has one thing to press: the button the step asks for. Every other button and link is faded
+  // and does nothing (walk.css), so a step that explains has only Next, and one that asks has only its button.
+  useEffect(() => {
+    if (where.is !== 'step') return;
+    const html = document.documentElement;
+    html.setAttribute('data-walk-step', '');
+    return () => html.removeAttribute('data-walk-step');
+  }, [where.is]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (where.is !== 'step') return;
+      // the keyboard cannot press a faded button either
+      const on = e.target as HTMLElement | null;
+      if (
+        (e.key === 'Enter' || e.key === ' ') &&
+        on?.closest?.('button, a[href], [role="button"]') &&
+        !on.closest('.walk, [data-walk-press]')
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const typing = (e.target as HTMLElement | null)?.closest?.('input,textarea,[contenteditable="true"]');
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -329,14 +388,12 @@ export default function Walk() {
             <div key={key}>
               <div aria-live="polite">
                 <h2 className="walk-title">{step!.title}</h2>
-                <p className="walk-words">{step!.say}</p>
+                <p className="walk-words">{typeof step!.say === 'string' ? step!.say : words}</p>
               </div>
               <div className="walk-acts">
-                {step!.press && !missing ? (
-                  <button type="button" className="walk-quiet" onClick={showMe} data-testid="walk-show">
-                    Do it for me
-                  </button>
-                ) : (
+                {/* a step that asks for a press has one thing to press: the real button, lit on the page. Next shows
+                    only on a step that explains, or if the button cannot be found */}
+                {(!step!.press || missing) && (
                   <button type="button" className="walk-next" onClick={next} data-testid="walk-next">
                     {lastStep ? 'Done' : 'Next'}
                   </button>
@@ -398,7 +455,7 @@ export default function Walk() {
             <h2>{where.is === 'hello' ? 'Hi, I’m Orbi' : 'That’s Orbit'}</h2>
             <p>
               {where.is === 'hello'
-                ? 'Let’s try six things together. The people are made up and nothing gets sent, so press anything.'
+                ? 'Let’s try six things together. The people are made up and nothing gets sent.'
                 : 'You found a way in, wrote to someone, and got ready for a call. Now do it with people you know.'}
             </p>
             <div className="walk-acts">

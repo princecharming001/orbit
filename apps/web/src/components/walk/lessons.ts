@@ -11,12 +11,11 @@ export interface WalkStep {
   /** what is lit */
   on: () => HTMLElement | undefined;
   title: string;
-  say: string;
+  /** a function when the words depend on how the page is laid out (read once what is lit is there) */
+  say: string | (() => string);
   /** typed for the student once the field is there */
   type?: { into: string; text: string };
-  /** the control this step is about: the step ends by itself when `until` is true */
-  /** a control the student may use here, which the strip must not cover */
-  clear?: () => HTMLElement | undefined;
+  /** the one control this step asks for: the step ends by itself when `until` is true */
   press?: { on: () => HTMLElement | undefined; until: () => boolean };
 }
 export interface Lesson {
@@ -75,12 +74,26 @@ export const LESSONS: Lesson[] = [
       {
         on: one('result-company'),
         title: 'Closest first',
-        say: 'You know eleven people there. Maya is on top because you two have already talked.',
+        say: 'You know 11 people there. The ones you know best come first, so Maya is on top.',
       },
       {
         on: one('next-step'),
         title: 'Then a next step',
-        say: 'Answers end with something Orbit can do for you. Press one and it starts.',
+        say: 'Answers end with something Orbit can do for you. Press Write to Maya.',
+        press: {
+          // the next step is itself the button, or holds it
+          on: () => {
+            const n = one('next-step')();
+            return n?.matches('button, a') ? n : (n?.querySelector<HTMLElement>('button, a') ?? undefined);
+          },
+          // in a chat the draft opens in the side panel
+          until: () => open('result-draft')() || open('draft-sheet')(),
+        },
+      },
+      {
+        on: () => one('panel')() ?? one('result-draft')() ?? draft(),
+        title: 'Written for you',
+        say: 'Orbit wrote to Maya from what you two talked about. Sending comes later, in Send a message.',
       },
     ],
   },
@@ -100,14 +113,14 @@ export const LESSONS: Lesson[] = [
         on: one('reach-search'),
         type: { into: `${id('reach-search')} input`, text: 'Stripe' },
         title: 'Pick where you want to go',
-        say: 'Say you want to work at Stripe. Choose it from the list.',
+        say: 'Say you want to work at Stripe. Press Stripe.',
         press: { on: one('map-suggestion'), until: () => asked('company') === 'Stripe' && open('way-in')() },
       },
       {
         at: STRIPE,
         on: one('way-in'),
         title: 'Your best way in',
-        say: 'It is Maya, and the lines under the name say why. The number is how strong the path is.',
+        say: 'It is Maya, and the lines under the name say why.',
       },
       {
         at: STRIPE,
@@ -132,18 +145,18 @@ export const LESSONS: Lesson[] = [
       {
         on: draft,
         title: 'It remembers for you',
-        say: 'The call you had, the work you talked about, the referral you were offered. Click in and change any word.',
+        say: 'It already has the call you had, the work you talked about and the referral you were offered. You can change any word before you send.',
       },
       {
         on: one('draft-send'),
-        title: 'You press send',
-        say: 'Go ahead. This is practice, so nobody gets it.',
+        title: 'You send it',
+        say: 'Press Send to Maya. This is practice, so nobody gets it.',
         press: { on: one('draft-send'), until: () => !!saying(`${id('toasts')} > *`, 'Sent to')() },
       },
       {
         on: saying(`${id('toasts')} > *`, 'Sent to'),
         title: 'And you can take it back',
-        say: 'You get ten seconds to undo. Orbit writes the drafts, you decide what goes out.',
+        say: 'For ten seconds you can still undo it. Orbit writes the drafts, you decide what goes out.',
       },
     ],
   },
@@ -156,7 +169,7 @@ export const LESSONS: Lesson[] = [
         at: '/people',
         on: one('pipeline-board'),
         title: 'Everyone you are talking to',
-        say: 'From the first message on the left to the call on the right. Cards move as replies come in.',
+        say: 'Each person sits in a stage, from To contact to Completed. Cards move along as replies come in.',
       },
       {
         at: '/people',
@@ -168,13 +181,19 @@ export const LESSONS: Lesson[] = [
         at: '/people',
         on: omar,
         title: 'Omar wrote back',
-        say: 'There is a time on the table. Press Confirm time.',
+        say: 'Omar offered a time to talk. Press Confirm time.',
         press: { on: inside(omar, id('chat-next')), until: open('draft-sheet') },
       },
       {
         on: draft,
         title: 'Your yes is ready',
-        say: 'The day and the time are already in it. All that is left is send.',
+        say: 'The day and the time are already in it. Press Send to Omar.',
+        press: { on: one('draft-send'), until: () => !!saying(`${id('toasts')} > *`, 'Sent to')() },
+      },
+      {
+        on: saying(`${id('toasts')} > *`, 'Sent to'),
+        title: 'Booked',
+        say: 'Omar gets your yes. Like every message, it waits a few seconds so you can still undo it.',
       },
     ],
   },
@@ -187,26 +206,22 @@ export const LESSONS: Lesson[] = [
         at: '/chats',
         on: () => one('chats-detail')() ?? ethan(),
         title: 'A call is coming up',
-        say: 'Ethan is next. Open the call and press Prep.',
+        // a wide window has his call open already; a narrow one shows the calls first
+        say: () =>
+          one('chats-prep')() ? 'Ethan is next. Press Prep.' : 'Ethan is next. Press Ethan Park, then Prep.',
         press: { on: () => one('chats-prep')() ?? inside(ethan, 'button, a')(), until: open('prep-deck') },
       },
       {
         on: one('prep-deck'),
         title: 'Two minutes and you are ready',
-        say: 'Who you are meeting, what you share, what to ask. Press Next to turn a card.',
+        say: 'Who you are meeting, what you share, what to ask. One thing per card. Press Next.',
         press: { on: one('prep-next'), until: () => !!asked('step') && asked('step') !== 'call' },
-      },
-      {
-        on: one('prep-deck'),
-        clear: one('prep-next'),
-        title: 'One thing per card',
-        say: 'Keep turning if you like. It ends with the questions worth asking.',
       },
       {
         at: '/chats',
         on: lena,
         title: 'Then the call happens',
-        say: 'You talked to Lena earlier today. Open that call.',
+        say: 'You talked to Lena earlier today. Press Lena Novak.',
         press: { on: inside(lena, 'button, a'), until: open('chats-thank-you') },
       },
       {

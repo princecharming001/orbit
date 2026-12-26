@@ -378,3 +378,35 @@ html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\
     background: #fff;
   }
 }
+
+/* during a step, the one thing to press is the button the step asks for: every other button and link does nothing.
+   Outside what is lit they are faded too; inside it they keep their look, so nothing lit looks broken. Text the student
+   can change stays as it is */
+html[data-walk-step]
+:is(button, a[href], [role="button"], select, summary):not(
+  [data-walk-press],
+  [data-walk-press] *,
+  :has([data-walk-press]),
+  .walk *,
+  .mascot-root *
+) {
+  pointer-events: none;
+  cursor: default;
+}
+html[data-walk-step]
+  :is(button, a[href], [role="button"], select, summary):not(
+    [data-walk-press],
+    [data-walk-press] *,
+    :has([data-walk-press]),
+    [data-walk-lit],
+    [data-walk-lit] *,
+    :has([data-walk-lit]),
+    .walk *,
+    .mascot-root *
+  ) {
+  opacity: 0.38;
+  transition: opacity 0.2s;
+}
+html[data-walk-step] [data-walk-press] {
+  pointer-events: auto;
+}
