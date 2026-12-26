@@ -2,6 +2,7 @@ import { ArrowRight, ChevronDown, Search } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { demoFace } from '../../engine/demoFaces';
 import { cx } from '../../ui';
+import { FadeImg } from './FadeImg';
 import { prefersReducedMotion } from './motion';
 
 /** What the headline turns through: the word, how the search box says it, and two made-up faces beside it. */
@@ -39,13 +40,19 @@ export function Hero({
     }, HOLD);
     return () => clearInterval(t);
   }, [held, text]);
+  // the box says the new word once the headline has finished turning to it
+  const [said, setSaid] = useState(now.many);
+  useEffect(() => {
+    const t = setTimeout(() => setSaid(now.many), 540);
+    return () => clearTimeout(t);
+  }, [now.many]);
   const input = useRef<HTMLInputElement>(null);
   return (
     <section
       className="relative flex min-h-[calc(100svh-68px)] flex-col items-center justify-center bg-canvas-2 px-4 pt-10 pb-20 lg:min-h-[calc(100svh-92px)]"
       data-testid="lp-hero"
     >
-      <h1 className="w-full text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[72px]">
+      <h1 className="lp-enter w-full text-center text-[32px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[72px]">
         {/* read out once, whole, instead of a word that keeps changing */}
         <span className="sr-only">
           Find your next investor, cofounder, mentor, recruiter or hiring manager
@@ -70,15 +77,15 @@ export function Hero({
                 {n.word}
                 <span className="flex">
                   {n.faces.map((f, k) => (
-                    <img
+                    <span
                       key={f}
-                      src={demoFace(f)}
-                      alt=""
                       className={cx(
-                        'h-[1.125em] w-[1.125em] rounded-[0.222em] border border-white bg-canvas-2 object-cover sm:h-[0.889em] sm:w-[0.889em]',
+                        'h-[1.125em] w-[1.125em] overflow-hidden rounded-[0.222em] border border-white bg-[#eceae7] sm:h-[0.889em] sm:w-[0.889em]',
                         k ? '-ml-[0.5em] rotate-6 sm:-ml-[0.333em]' : '-rotate-6',
                       )}
-                    />
+                    >
+                      <FadeImg src={demoFace(f)} wait={k * 80} className="h-full w-full object-cover" />
+                    </span>
                   ))}
                 </span>
               </span>
@@ -88,7 +95,7 @@ export function Hero({
       </h1>
       <form
         role="search"
-        className="mt-6 flex w-full max-w-[640px] gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)] sm:mt-4"
+        className="lp-enter mt-6 flex w-full max-w-[640px] gap-1.5 rounded-full border border-black/[0.12] bg-[#f1f0ee]/90 p-2 shadow-[inset_0_1px_1.5px_rgba(255,255,255,0.7),inset_0_-1px_1.5px_rgba(0,0,0,0.03)] sm:mt-4"
         onSubmit={(e) => {
           e.preventDefault();
           input.current?.blur();
@@ -117,8 +124,10 @@ export function Hero({
                 aria-hidden
               >
                 <span className="relative">
-                  Search for {now.many}
-                  <span className="lp-shimmer absolute inset-0 text-ink">Search for {now.many}</span>
+                  Search for <Said key={said} words={said} />
+                  <span className="lp-shimmer absolute inset-0 text-ink">
+                    Search for <Said key={said} words={said} />
+                  </span>
                 </span>
               </span>
             )}
@@ -127,7 +136,7 @@ export function Hero({
         <button
           type="submit"
           aria-label="Search"
-          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/[0.12] bg-white text-ink transition-colors hover:bg-canvas-2 sm:h-16 sm:w-16"
+          className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-full border border-black/[0.12] bg-white text-ink transition-colors hover:border-black/20 hover:bg-canvas-2 sm:h-16 sm:w-16"
           data-testid="lp-search-go"
         >
           <ArrowRight size={22} strokeWidth={1.9} aria-hidden />
@@ -138,10 +147,15 @@ export function Hero({
       <a
         href="#features-reel"
         aria-label="See what Orbit does"
-        className="absolute bottom-4 inline-flex h-10 w-10 items-center justify-center rounded-full border border-black/[0.08] bg-white/40 text-ink transition-colors hover:bg-white"
+        className="absolute bottom-4 inline-flex h-10 w-10 items-center justify-center rounded-full border border-black/[0.08] bg-white/40 text-ink backdrop-blur-lg transition-[opacity,background-color] hover:bg-transparent hover:opacity-80"
       >
         <ChevronDown size={20} strokeWidth={1.9} aria-hidden />
       </a>
     </section>
   );
+}
+
+/** The word at the end of the box's hint, which opens out from the left as it changes. */
+function Said({ words }: { words: string }) {
+  return <span className="lp-said inline-block">{words}</span>;
 }

@@ -1,14 +1,16 @@
 import type { User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Equal, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Check, Gauge, HardDrive, Minus, Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
 import { Logo } from '../components/Logo';
 import { CalendarIcon, GmailIcon, LinkedInIcon } from '../components/landing/AppIcons';
+import { FadeImg } from '../components/landing/FadeImg';
 import { FeatureReel } from '../components/landing/FeatureReel';
 import { Hero } from '../components/landing/Hero';
 import { prefersReducedMotion } from '../components/landing/motion';
+import { PlacesToMeet } from '../components/landing/PlacesToMeet';
 import { BoardPreview, DraftsPreview, Point, PrepShowcase, Stage } from '../components/landing/Showcase';
 import { Superconnectors } from '../components/landing/Superconnectors';
 import { TrustedBy } from '../components/landing/TrustedBy';
@@ -43,6 +45,9 @@ function warm(): void {
   void loadDemoEngine().catch(() => undefined);
   void loadAccountEngine().catch(() => undefined);
 }
+
+/** Made-up faces beside the closing line. */
+const FOOTER_FACES = ['Maya', 'Omar', 'Sofia', 'Theo'];
 
 const HEADER_LINKS: [href: string, name: string][] = [
   ['#how', 'How it works'],
@@ -201,7 +206,7 @@ export function Landing() {
       ?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
   };
   return (
-    <div className="min-h-full bg-white text-ink">
+    <div className="min-h-full bg-white text-ink selection:bg-ink selection:text-white [&_*]:selection:bg-ink [&_*]:selection:text-white">
       {busy && (
         // whichever button was pressed, the progress shows where the student is looking
         <div
@@ -260,13 +265,18 @@ export function Landing() {
       <header className="sticky top-0 z-40 h-[68px] lg:h-[92px]">
         {/* the page fades out under the bar instead of being cut by a line */}
         <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-[104px] bg-gradient-to-b from-canvas-2 from-45% to-canvas-2/0 lg:h-[132px]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-canvas-2 from-35% to-canvas-2/0 lg:h-[168px]"
           aria-hidden
         />
         <div className="relative flex h-full items-center gap-3 px-4 text-[15px] font-medium tracking-[-0.01875em] lg:gap-5 lg:px-7">
           {wide && (
             <>
-              <a href="#top" className="inline-flex h-8 w-8 items-center justify-center" aria-label="Orbit">
+              <a
+                href="#top"
+                className="inline-flex h-8 w-8 items-center justify-center"
+                aria-label="Orbit"
+                onPointerEnter={(e) => goRound(e.currentTarget)}
+              >
                 <Logo size={28} />
               </a>
               <nav className="flex items-center gap-6 text-ink-3" aria-label="Page">
@@ -319,7 +329,18 @@ export function Landing() {
               onClick={() => setMenu((m) => !m)}
               data-testid="landing-menu"
             >
-              {menu ? <X size={20} aria-hidden /> : <Equal size={22} aria-hidden />}
+              <span className="relative h-2 w-4" aria-hidden>
+                {/* two lines that cross into a close mark */}
+                {[0, 1].map((k) => (
+                  <span
+                    key={k}
+                    className={cx(
+                      'absolute left-0 h-[1.5px] w-4 rounded-full bg-current transition-[top,rotate] duration-200',
+                      menu ? cx('top-[3px]', k ? '-rotate-45' : 'rotate-45') : k ? 'top-1.5' : 'top-0',
+                    )}
+                  />
+                ))}
+              </span>
             </button>
           )}
         </div>
@@ -371,17 +392,16 @@ export function Landing() {
       </div>
 
       <FeatureReel google={google} />
+      <PlacesToMeet onPick={search} />
       <TrustedBy />
       <Superconnectors onPick={search} />
 
-      <div className="max-w-[1280px] mx-auto pt-12 lg:pt-16">
+      <div className="mx-auto max-w-[1440px]">
         <HowItWorks google={google} />
 
         <div id="features" className="scroll-mt-16">
           <Feature
             id="map"
-            n="01"
-            kicker="Find the way in"
             title="See who can get you in, before you write a word."
             points={[
               'Everyone you know, ranked by how well they fit your goals and how easy they are to reach.',
@@ -401,8 +421,6 @@ export function Landing() {
           </Feature>
 
           <Feature
-            n="02"
-            kicker="Write"
             title="Every message drafted in your voice. Sent only when you say."
             points={[
               'Each draft starts from what you know about them: a post, a shared school, what they said last time.',
@@ -410,7 +428,7 @@ export function Landing() {
               'You read it, change what you like and send it yourself.',
             ]}
           >
-            <Stage tone="sand" testId="lp-stage-drafts">
+            <Stage testId="lp-stage-drafts">
               <div className="p-3 sm:p-8 lg:p-12">
                 <DraftsPreview />
               </div>
@@ -418,8 +436,6 @@ export function Landing() {
           </Feature>
 
           <Feature
-            n="03"
-            kicker="Track"
             title="Every chat on one board, each with its next step."
             points={[
               'Replies move a chat along by themselves: replied, scheduling, scheduled.',
@@ -427,7 +443,7 @@ export function Landing() {
               'After a call, the thank-you is drafted and the next nudge is on the calendar.',
             ]}
           >
-            <Stage tone="mist" testId="lp-stage-board">
+            <Stage testId="lp-stage-board">
               <div className="p-3 sm:p-8 lg:p-10">
                 <BoardPreview />
               </div>
@@ -435,8 +451,6 @@ export function Landing() {
           </Feature>
 
           <Feature
-            n="04"
-            kicker="Prep"
             title="Walk into every call ready."
             points={[
               'A short deck for the minute before a call: who they are, what you share, where you left off.',
@@ -444,7 +458,7 @@ export function Landing() {
               'Deep research on a person when you want more, with every claim linked to its source.',
             ]}
           >
-            <Stage tone="mint" testId="lp-stage-prep" interactive>
+            <Stage testId="lp-stage-prep" interactive>
               <div className="p-4 sm:p-10 lg:p-14">
                 <PrepShowcase />
               </div>
@@ -452,12 +466,11 @@ export function Landing() {
           </Feature>
         </div>
 
-        <section id="privacy" className="scroll-mt-16 px-5 md:px-12 py-20 md:py-28">
+        <section id="privacy" className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
           <Reveal>
             <div className="grid lg:grid-cols-2 gap-6 lg:gap-12 items-end">
               <div>
-                <p className="label-mono">Privacy and safety</p>
-                <h2 className="display text-balance mt-3 text-[34px] md:text-[44px] max-w-[560px]">
+                <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[560px]">
                   You stay in charge of every word.
                 </h2>
               </div>
@@ -467,20 +480,17 @@ export function Landing() {
             </div>
           </Reveal>
           <Reveal delay={80}>
-            <div className="mt-10 grid sm:grid-cols-2 lg:grid-cols-4 gap-3" data-testid="lp-promises">
+            <div
+              className="mt-10 grid gap-x-6 gap-y-10 sm:grid-cols-2 lg:grid-cols-4"
+              data-testid="lp-promises"
+            >
               {promises(google).map(({ key, title, text }) => {
                 const Icon = PROMISE_ICONS[key];
                 return (
-                  <div
-                    key={title}
-                    className="rounded-[16px] border border-line bg-canvas p-5 md:p-6"
-                    data-testid="lp-promise"
-                  >
-                    <span className="w-9 h-9 rounded-full bg-accent-soft text-accent inline-flex items-center justify-center">
-                      <Icon size={17} strokeWidth={1.75} />
-                    </span>
-                    <h3 className="mt-5 text-[16px] font-medium tracking-[-0.01em]">{title}</h3>
-                    <p className="mt-2 text-[14px] leading-[1.55] text-ink-3">{text}</p>
+                  <div key={title} className="border-t border-line pt-5" data-testid="lp-promise">
+                    <Icon size={22} strokeWidth={1.75} aria-hidden />
+                    <h3 className="mt-6 text-[20px] leading-[1.2] font-medium tracking-[-0.03em]">{title}</h3>
+                    <p className="mt-2 text-[15px] leading-[1.45] tracking-[-0.015em] text-ink-3">{text}</p>
                   </div>
                 );
               })}
@@ -488,15 +498,12 @@ export function Landing() {
           </Reveal>
         </section>
 
-        <Rule />
-
         <section
           id="faq"
-          className="scroll-mt-16 px-5 md:px-12 py-20 md:py-28 grid md:grid-cols-[1fr_1.3fr] gap-10"
+          className="grid scroll-mt-10 gap-10 px-4 py-24 md:grid-cols-[1fr_1.3fr] lg:px-8 lg:py-32"
         >
           <Reveal>
-            <p className="label-mono">Questions</p>
-            <h2 className="display text-balance mt-3 text-[34px] md:text-[44px] max-w-[360px]">
+            <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[420px]">
               What students ask before starting.
             </h2>
           </Reveal>
@@ -506,13 +513,34 @@ export function Landing() {
         </section>
       </div>
 
-      <footer className="mt-8 bg-canvas-2 px-4 py-16 lg:px-[72px] lg:py-20">
+      <footer className="bg-canvas-2 px-4 py-16 lg:px-[72px] lg:py-20">
         <div className="flex flex-wrap items-end justify-between gap-x-20 gap-y-12">
           <div>
             <h2 className="text-[48px] leading-none font-bold tracking-[-0.04em] text-ink lg:text-[72px]">
               Meet who’s
               <br />
-              next
+              <span className="flex items-center gap-[0.25em]">
+                next
+                <span className="flex" aria-hidden data-testid="footer-faces">
+                  {FOOTER_FACES.map((f, k) => (
+                    <span
+                      key={f}
+                      className={cx(
+                        'h-[0.889em] w-[0.889em] overflow-hidden rounded-[0.222em] border border-white bg-[#eceae7] transition-[translate] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1',
+                        k > 0 && '-ml-[0.3em]',
+                        k % 2 ? 'rotate-6' : '-rotate-6',
+                      )}
+                    >
+                      <FadeImg
+                        src={demoFace(f)}
+                        wait={k * 80}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    </span>
+                  ))}
+                </span>
+              </span>
             </h2>
             <div className="mt-8 flex min-h-14 flex-wrap gap-4">
               {resolving ? null : (
@@ -637,6 +665,25 @@ function PillButton({
   );
 }
 
+/** Sends the moon on Orbit's mark once round its orbit. The numbers are the ellipse Logo draws. */
+function goRound(link: HTMLElement) {
+  const moon = link.querySelector('circle:last-of-type');
+  if (!moon || typeof moon.animate !== 'function' || prefersReducedMotion()) return;
+  if (moon.getAnimations().some((a) => a.playState === 'running')) return;
+  const at = (turn: number) => {
+    const a = turn - 0.698;
+    const x = 13 * Math.cos(a);
+    const y = 6.2 * Math.sin(a);
+    return [0.906 * x + 0.423 * y, -0.423 * x + 0.906 * y] as const;
+  };
+  const [x0, y0] = at(0);
+  const steps = Array.from({ length: 37 }, (_, i) => {
+    const [x, y] = at((i / 36) * 2 * Math.PI);
+    return { transform: `translate(${(x - x0).toFixed(2)}px, ${(y - y0).toFixed(2)}px)` };
+  });
+  moon.animate(steps, { duration: 1100, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' });
+}
+
 /** The plain-word button beside it. */
 function QuietButton({
   onClick,
@@ -660,11 +707,6 @@ function QuietButton({
       {children}
     </button>
   );
-}
-
-/** A hairline between sections, inset to the page's margins. */
-function Rule() {
-  return <div className="h-px bg-line mx-5 md:mx-12" aria-hidden />;
 }
 
 /** Fades content up the first time it scrolls into view; reduced motion and old browsers show it at once. */
@@ -744,32 +786,25 @@ function Faq({ items }: { items: [string, string][] }) {
 /** One feature: its number and title on the left, what it does on the right, and the product itself below. */
 function Feature({
   id,
-  n,
-  kicker,
   title,
   points,
   children,
 }: {
   id?: string;
-  n: string;
-  kicker: string;
   title: string;
   points: string[];
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="scroll-mt-16 px-3 md:px-8 pt-16 md:pt-24">
+    <section id={id} className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
       <Reveal>
-        <div className="px-2 md:px-4 grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] gap-6 lg:gap-16 items-start">
+        <div className="grid lg:grid-cols-[minmax(0,1.05fr)_minmax(0,0.95fr)] gap-6 lg:gap-16 items-start">
           <div>
-            <p className="label-mono">
-              <span className="text-ink">{n}</span> <span className="mx-1.5 text-line">/</span> {kicker}
-            </p>
-            <h2 className="display text-balance mt-3 text-[30px] sm:text-[36px] md:text-[42px] max-w-[600px]">
+            <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[640px]">
               {title}
             </h2>
           </div>
-          <ul className="space-y-3 lg:pt-8 max-w-[520px]">
+          <ul className="max-w-[520px] space-y-3 lg:pt-2">
             {points.map((p) => (
               <Point key={p}>{p}</Point>
             ))}
@@ -785,11 +820,7 @@ function Feature({
 
 /** The quiet panel each step's picture sits in, all the same height so the four line up. */
 function StepPanel({ children }: { children: ReactNode }) {
-  return (
-    <div className="w-full h-[124px] rounded-[12px] border border-line bg-canvas-2/50 p-3 flex flex-col justify-center">
-      {children}
-    </div>
-  );
+  return <div className="flex w-full flex-col justify-center">{children}</div>;
 }
 
 /** The four steps, from LinkedIn to a booked call, each with a small piece of the product. */
@@ -899,12 +930,11 @@ function HowItWorks({ google }: { google: boolean }) {
     },
   ];
   return (
-    <section id="how" className="scroll-mt-16 px-5 md:px-12 pt-8 md:pt-12 pb-4">
+    <section id="how" className="scroll-mt-10 px-4 pt-24 lg:px-8 lg:pt-32">
       <Reveal>
         <div className="grid lg:grid-cols-2 gap-6 lg:gap-12 items-end">
           <div>
-            <p className="label-mono">How it works</p>
-            <h2 className="display text-balance mt-3 text-[32px] md:text-[44px] max-w-[560px]">
+            <h2 className="text-balance text-[32px] leading-none font-medium tracking-[-0.04em] text-ink sm:text-[48px] max-w-[560px]">
               From LinkedIn to a booked call.
             </h2>
           </div>
@@ -914,30 +944,16 @@ function HowItWorks({ google }: { google: boolean }) {
         </div>
       </Reveal>
       <Reveal delay={80}>
-        <ol
-          className="mt-10 grid sm:grid-cols-2 xl:grid-cols-4 rounded-[18px] border border-line bg-canvas overflow-hidden"
-          data-testid="lp-steps"
-        >
-          {steps.map((s, i) => (
-            <li
-              key={s.title}
-              className={cx(
-                'p-5 md:p-6 flex flex-col gap-4 border-line',
-                i > 0 && 'border-t sm:border-t-0',
-                i % 2 === 1 && 'sm:border-l',
-                i >= 2 && 'sm:border-t xl:border-t-0',
-                i === 2 && 'xl:border-l',
-              )}
-              data-testid="lp-step"
-            >
-              <span className="font-mono text-[11px] text-ink-3 tabular">
-                {String(i + 1).padStart(2, '0')}
-              </span>
-              <div>
-                <h3 className="text-[17px] font-medium tracking-[-0.01em]">{s.title}</h3>
-                <p className="mt-1.5 text-[14px] leading-[1.55] text-ink-3">{s.text}</p>
+        <ol className="mt-8 grid gap-x-6 gap-y-10 sm:grid-cols-2 xl:grid-cols-4" data-testid="lp-steps">
+          {steps.map((s) => (
+            <li key={s.title} data-testid="lp-step">
+              <div className="flex aspect-[4/3] items-center justify-center rounded-[12px] bg-canvas-2 p-5 xl:aspect-square">
+                <div className="w-full max-w-[280px]">{s.visual}</div>
               </div>
-              <div className="mt-auto pt-2">{s.visual}</div>
+              <h3 className="mt-5 text-[22px] leading-[1.15] font-medium tracking-[-0.04em] sm:text-[26px]">
+                {s.title}
+              </h3>
+              <p className="mt-2 text-[16px] leading-[1.4] tracking-[-0.02em] text-ink-3">{s.text}</p>
             </li>
           ))}
         </ol>

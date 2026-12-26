@@ -147,7 +147,7 @@ function Arrow({
       aria-label={label}
       onClick={onClick}
       disabled={hidden}
-      className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full bg-white text-ink shadow-[0_2px_12px_rgba(0,0,0,0.12)] transition-opacity disabled:pointer-events-none disabled:opacity-0"
+      className="pointer-events-auto inline-flex h-10 w-10 items-center justify-center rounded-full bg-white text-ink shadow-[0_3px_12px_rgba(0,0,0,0.1)] transition-[opacity,transform,background-color] hover:bg-canvas-2 active:scale-95 disabled:pointer-events-none disabled:opacity-0"
     >
       {children}
     </button>

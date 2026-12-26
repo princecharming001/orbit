@@ -788,6 +788,21 @@ button.underline:focus-visible {
 .trusted-line:hover .trusted-climb {
   animation-play-state: paused;
 }
+/* every name is grey; the one under the pointer takes its colour and the rest step back */
+.trusted-mark {
+  opacity: 0.55;
+  filter: grayscale(1);
+  transition:
+    opacity 0.2s,
+    filter 0.2s;
+}
+.trusted-climb:has(.trusted-mark:hover) .trusted-mark:not(:hover) {
+  opacity: 0.3;
+}
+.trusted-climb .trusted-mark:hover {
+  opacity: 1;
+  filter: none;
+}
 @keyframes trusted-climb {
   to {
     transform: translateX(-50%);
@@ -803,10 +818,51 @@ button.underline:focus-visible {
 }
 /* the landing headline's last word: the new one turns down into place as the old one turns away under it */
 .lp-word-in {
-  animation: lp-word-in 0.55s cubic-bezier(0.3, 1.25, 0.5, 1) both;
+  animation: lp-word-in 0.9s cubic-bezier(0.3, 1.25, 0.5, 1) both;
 }
 .lp-word-out {
-  animation: lp-word-out 0.45s cubic-bezier(0.4, 0, 0.3, 1) both;
+  animation: lp-word-out 0.9s cubic-bezier(0.3, 1.25, 0.5, 1) both;
+}
+/* a spring: quick in the middle, a little past the mark, then back */
+@supports (animation-timing-function: linear(0, 1)) {
+  .lp-word-in,
+  .lp-word-out {
+    animation-timing-function: linear(
+      0,
+      0.075 8%,
+      0.2 12%,
+      0.45 20%,
+      0.68 30%,
+      0.85 36%,
+      0.945 40%,
+      1 46%,
+      1.043 50%,
+      1.057 58%,
+      1.047 67%,
+      1.024 79%,
+      1
+    );
+  }
+}
+/* the headline and the box settle into place as the page opens */
+.lp-enter {
+  animation: lp-enter 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes lp-enter {
+  from {
+    transform: scale(0.95);
+  }
+}
+.lp-said {
+  animation: lp-said 0.25s ease-out;
+}
+@keyframes lp-said {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
 }
 @keyframes lp-word-in {
   from {
@@ -851,6 +907,8 @@ button.underline:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .lp-word-in,
   .lp-word-out,
+  .lp-enter,
+  .lp-said,
   .lp-turn,
   .lp-turn-back {
     animation: none;

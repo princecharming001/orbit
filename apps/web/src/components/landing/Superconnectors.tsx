@@ -1,4 +1,5 @@
 import { demoFace } from '../../engine/demoFaces';
+import { FadeImg } from './FadeImg';
 import { SideScroller } from './FeatureReel';
 import { SUPERCONNECTORS } from './superconnectors';
 
@@ -25,27 +26,28 @@ export function Superconnectors({ onPick }: { onPick: (name: string) => void }) 
           Open the sample map
         </a>
       </div>
-      <SideScroller className="mt-8" band="h-[272px]" gap={24} testId="lp-superconnectors-row">
+      <SideScroller className="mt-8" band="h-[104px] sm:h-[111px]" gap={24} testId="lp-superconnectors-row">
         {SUPERCONNECTORS.map((s) => {
           const first = s.name.split(' ')[0]!;
           return (
             <li
               key={s.name}
-              className="w-[208px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white sm:w-[224px]"
+              className="group w-[208px] shrink-0 overflow-hidden rounded-[16px] border border-black/[0.08] bg-white sm:w-[224px]"
               data-testid="lp-superconnector"
             >
               <div
                 className="grid h-[104px] grid-cols-[1fr_2fr_1fr] gap-0.5 bg-white sm:h-[111px]"
                 aria-hidden
               >
-                {s.faces.map(([name, nth]) => (
-                  <img
-                    key={name}
-                    src={demoFace(name, nth)}
-                    alt=""
-                    loading="lazy"
-                    className="h-full w-full bg-[#f1f0ee] object-cover"
-                  />
+                {s.faces.map(([name, nth], k) => (
+                  <span key={name} className="overflow-hidden bg-[#f1f0ee]">
+                    <FadeImg
+                      src={demoFace(name, nth)}
+                      wait={k * 80}
+                      loading="lazy"
+                      className="h-full w-full object-cover group-hover:scale-110"
+                    />
+                  </span>
                 ))}
               </div>
               <div className="flex flex-col items-center px-4 pb-4 text-center">

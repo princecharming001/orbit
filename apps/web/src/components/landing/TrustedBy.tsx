@@ -51,7 +51,7 @@ export function TrustedBy() {
       aria-hidden={hidden || undefined}
     >
       {COMPANIES.map(([slug, name]) => (
-        <li key={slug} className="flex shrink-0 items-center gap-2.5">
+        <li key={slug} className="trusted-mark flex shrink-0 items-center gap-2.5">
           <img
             src={logo(slug)}
             alt=""
@@ -89,7 +89,7 @@ export function TrustedBy() {
       <div className="trusted-line mt-6 overflow-hidden lg:mt-8" data-testid="trusted-companies">
         <span className="sr-only">{COMPANIES.map(([, n]) => n).join(', ')}</span>
         <div
-          className="trusted-climb flex w-max opacity-55 grayscale"
+          className="trusted-climb flex w-max"
           style={{ animationPlayState: paused ? 'paused' : undefined }}
           data-paused={paused || undefined}
         >

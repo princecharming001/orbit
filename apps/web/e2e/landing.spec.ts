@@ -96,6 +96,24 @@ test.describe('Landing page', () => {
     await expect.poll(() => row.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
   });
 
+  test('the places list lights a name under the pointer, shows its people, and a press searches the map', async ({
+    page,
+  }) => {
+    await prep(page);
+    await page.goto('');
+    const places = page.getByTestId('lp-places');
+    await places.scrollIntoViewIfNeeded();
+    const figma = places.getByRole('button', { name: /Figma/ });
+    await figma.hover();
+    await expect(figma).toHaveAttribute('data-lit', 'true');
+    await expect(places.getByTestId('lp-places-people')).toContainText('Hannah Brooks');
+    // the pointer holds the name: the list does not move on while it rests there
+    await page.waitForTimeout(2600);
+    await expect(figma).toHaveAttribute('data-lit', 'true');
+    await figma.click();
+    await expect(page.getByTestId('landing-map-legend')).toContainText('at Figma');
+  });
+
   test('at 320 px the page does not scroll sideways and Get started is whole', async ({ page }) => {
     await prep(page);
     await page.setViewportSize({ width: 320, height: 700 });

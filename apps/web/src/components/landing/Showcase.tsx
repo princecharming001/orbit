@@ -25,30 +25,26 @@ function Co({ slug, name }: { slug: string; name: string }) {
   );
 }
 
-/** A soft backdrop that a picture of the product sits on, with a faint dot grid. */
+/** The page's quiet ground, for a picture of the product to sit on. */
 export function Stage({
-  tone = 'sand',
   children,
   className,
   testId,
   interactive,
 }: {
-  tone?: 'sand' | 'mint' | 'mist';
   children: ReactNode;
   className?: string;
   testId?: string;
   /** it holds controls (the Prep deck): not hidden from screen readers */
   interactive?: boolean;
 }) {
-  const bg = { sand: 'bg-[#f4f1ec]', mint: 'bg-[#eaf1ed]', mist: 'bg-[#eef0f3]' }[tone];
   return (
     <div
-      className={cx('relative overflow-hidden rounded-[22px] border border-line', bg, className)}
+      className={cx('relative overflow-hidden rounded-[12px] bg-canvas-2', className)}
       data-testid={testId}
       aria-hidden={interactive ? undefined : true}
     >
-      <div className="absolute inset-0 bg-[radial-gradient(rgba(10,10,10,0.07)_1px,transparent_1px)] [background-size:18px_18px] [mask-image:radial-gradient(ellipse_at_center,black_40%,transparent_85%)]" />
-      <div className="relative">{children}</div>
+      {children}
     </div>
   );
 }
