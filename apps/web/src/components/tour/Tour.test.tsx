@@ -24,8 +24,6 @@ import '../ShellHosts';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const opts = { account: false, roles: false, stays: false, shortcut: 'Ctrl K' };
-
 describe('the tour in the app', () => {
   let host: HTMLDivElement;
   let root: Root | undefined;
@@ -115,7 +113,7 @@ describe('the tour in the app', () => {
     await click('[data-testid="account-row"]');
     await click('[data-testid="take-tour"]');
     expect(card()?.dataset.is).toBe('asked');
-    expect(frame()?.name).toBe('orbit-walk');
+    expect(frame()?.name).toMatch(/^orbit-walk:\d+$/);
     await says('ready');
     expect(card()?.dataset.ready).toBe('true');
     expect(await seen()).toBeUndefined();
@@ -161,6 +159,30 @@ describe('the tour in the app', () => {
     field.remove();
     await wait(1100);
     expect(card()?.dataset.is).toBe('open');
+  }, 20_000);
+
+  it('gives the page back when it cannot be put together, and says so if it was asked for', async () => {
+    await mount();
+    await act(async () => startTour());
+    await settle();
+    await says('failed');
+    await wait(320);
+    expect(card()).toBeNull();
+    expect(await seen()).toBeUndefined();
+    expect(document.body.textContent).toContain("The walkthrough didn't open");
+    // not tried again by itself on this page
+    await wait(2200);
+    expect(card()).toBeNull();
+  }, 20_000);
+
+  it('does not come up once it was seen in another tab', async () => {
+    await mount();
+    await wait(2200);
+    expect(card()?.dataset.is).toBe('quiet');
+    await db.kv.put({ key: `tour:${userId}`, value: { how: 'done' } });
+    await says('ready');
+    await wait(50);
+    expect(card()).toBeNull();
   }, 20_000);
 
   it('stays out of the way in tests unless asked', async () => {

@@ -2,6 +2,7 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { reportError } from '../errorReport';
 import { isOffline, justReconnected, onceOnline } from '../state/useOnline';
 import { EmptyState, StateCard } from '../ui';
+import { inWalkFrame, tellPage } from '../walkFrame';
 
 const RELOAD_KEY = 'orbit.chunkReloadAt';
 
@@ -19,6 +20,8 @@ export function reloadOnce(): boolean {
   // No connection: the file is missing because nothing can be fetched, not because of a deploy. A reload now would
   // replace a working app with the browser's "no internet" page and lose whatever is typed, so it never happens.
   if (isOffline()) return false;
+  // the walkthrough's frame keeps nothing over a reload, this included: it is closed instead (WalkHost)
+  if (inWalkFrame) return false;
   try {
     const last = Number(sessionStorage.getItem(RELOAD_KEY) ?? 0);
     if (Date.now() - last < 60_000) return false;
@@ -135,6 +138,8 @@ export class ErrorBoundary extends Component<
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo) {
+    // in the walkthrough's frame nothing can be put right: the page under it takes it away
+    tellPage('failed');
     if (this.state.offline) {
       this.stopWaiting?.();
       this.stopWaiting = onceOnline(() => {

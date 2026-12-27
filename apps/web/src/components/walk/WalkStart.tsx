@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSession } from '../../state/session';
 import { Spinner } from '../../ui';
+import { tellPage } from '../../walkFrame';
 import { AGAIN_KEY, WALK_KEY } from './walking';
 
 let building: Promise<string> | undefined;
@@ -18,14 +19,16 @@ export default function WalkStart() {
       .finally(() => {
         building = undefined;
       });
-    void building.then(async (id) => {
-      if (!live) return;
-      const again = sessionStorage.getItem(AGAIN_KEY) !== null;
-      sessionStorage.setItem(WALK_KEY, again ? 'on' : 'start');
-      if (!again) sessionStorage.removeItem(`${WALK_KEY}:done`);
-      await setUserId(id);
-      nav('/', { replace: true });
-    });
+    void building
+      .then(async (id) => {
+        if (!live) return;
+        const again = sessionStorage.getItem(AGAIN_KEY) !== null;
+        sessionStorage.setItem(WALK_KEY, again ? 'on' : 'start');
+        if (!again) sessionStorage.removeItem(`${WALK_KEY}:done`);
+        await setUserId(id);
+        nav('/', { replace: true });
+      })
+      .catch(() => live && tellPage('failed'));
     return () => {
       live = false;
     };

@@ -90,6 +90,13 @@ for (const [w, h] of [
     await asStudent(page);
     await page.addInitScript(() => {
       (window as unknown as { __ORBIT_TOUR__?: string }).__ORBIT_TOUR__ = 'on';
+      // what the student's other tabs would hear about the made-up one
+      if (window.parent !== window) return;
+      const heard: string[] = [];
+      (window as unknown as { __heard: string[] }).__heard = heard;
+      new BroadcastChannel('x-storagemutated-1').onmessage = (e) => {
+        for (const k of Object.keys(e.data ?? {})) if (k === 'all' || k.includes('orbit-walk')) heard.push(k);
+      };
     });
     await page.goto('');
     page.on('request', (r) => {
@@ -123,9 +130,18 @@ for (const [w, h] of [
     await page.screenshot({ path: `test-results/walk-${w}-end.png` });
     await walk.getByTestId('walk-leave').click();
     await expect(page.getByTestId('walk-host')).toHaveCount(0);
+    // nothing of it is left, and the student's own is as it was
+    await expect
+      .poll(() =>
+        page.evaluate(async () =>
+          (await indexedDB.databases()).map((d) => d.name).filter((n) => /walk/.test(n ?? '')),
+        ),
+      )
+      .toEqual([]);
     expect(await kept(page)).toEqual(before);
     expect(await seen(page, 'student-1')).toBe('done');
     expect(asked).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __heard: string[] }).__heard)).toEqual([]);
     // the page under it can be used again, and it does not come back
     await expect(page.locator('#root')).not.toHaveAttribute('inert', /.*/);
     await page.goto('');
@@ -160,6 +176,7 @@ test('asked for from the account menu, put away with Escape, and played again af
   walk = page.frameLocator('[data-testid="walk-frame"]');
   await expect(walk.getByTestId('walk-hello')).toBeVisible({ timeout: 60_000 });
   await walk.getByTestId('walk-start').click();
+  await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '0.0');
   await walk.getByTestId('walk-list-open').click();
   for (let round = 0; round < 2; round++) {
     await walk.getByTestId('walk-item-chat').click();

@@ -8,11 +8,12 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { db, WALK_DB } from '../../db/schema';
+import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { useFeature } from '../../engine/features';
 import { useSession } from '../../state/session';
-import { WALK_FRAME, WALK_FRAME_STAYS, type WalkSays } from '../../walkFrame';
+import { useToast } from '../../ui';
+import { type WalkSays, walkDbName, walkDbNumber, walkFrameName } from '../../walkFrame';
 import { heldBack } from '../tour/automated';
 import { onStartTour } from '../tour/startTour';
 import './walk-host.css';
@@ -20,6 +21,25 @@ import './walk-host.css';
 const seenKey = (userId: string) => `tour:${userId}`;
 /** how long it may take to open before there is a way out of waiting for it */
 const SLOW_MS = 8000;
+/** how long one nobody asked for may take, out of sight */
+const GIVE_UP_MS = 90_000;
+
+const DAY = 86_400_000;
+const drop = (name: string) => {
+  try {
+    indexedDB.deleteDatabase(name);
+  } catch {
+    // a browser that refuses this keeps a made-up student nobody sees
+  }
+};
+/** One left behind by a tab that was closed in the middle. A day old, so never one another tab is playing. */
+async function clearOld(): Promise<void> {
+  const all = await indexedDB.databases?.().catch(() => []);
+  for (const { name } of all ?? []) {
+    const n = walkDbNumber(name);
+    if (name && n && Date.now() - n > DAY) drop(name);
+  }
+}
 
 /** Whether this student has already been through it or put it away. */
 export async function walkSeen(userId: string): Promise<boolean> {
@@ -34,32 +54,51 @@ function free(): boolean {
 }
 
 /** `quiet`: opened by itself, so it is built out of sight and comes up when it is ready to be used. */
-type Up = { is: 'asked' | 'quiet' | 'open' | 'leaving'; ready: boolean };
+type Up = { n: number; is: 'asked' | 'quiet' | 'open' | 'leaving'; ready: boolean };
 
 export function WalkHost() {
   const { user } = useSession();
   const stays = useFeature('mascot', user?.id);
   const [up, setUp] = useState<Up>();
+  const now = useRef(up);
+  now.current = up;
   const [slow, setSlow] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const before = useRef<Element | null>(null);
   const userId = user?.id;
+  const toast = useToast();
+  /** it did not come up by itself once: not tried again until the page is opened anew */
+  const gaveUp = useRef(false);
   const shown = up && up.is !== 'quiet';
 
-  useEffect(() => onStartTour(() => setUp((was) => ({ is: 'asked', ready: !!was?.ready }))), []);
+  useEffect(
+    () =>
+      onStartTour(() =>
+        setUp((was) =>
+          was && was.is !== 'leaving'
+            ? { ...was, is: was.is === 'quiet' ? 'asked' : was.is }
+            : { n: Date.now(), is: 'asked', ready: false },
+        ),
+      ),
+    [],
+  );
+
+  // someone else's page now, or nobody's
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only when who is signed in changes
+  useEffect(() => () => setUp(undefined), [userId]);
 
   // the first time: once setup is done and the page has settled, and never over another card (the morning summary)
   const setUpDone = !!user?.onboardingCompletedAt;
   const open = !!up;
   useEffect(() => {
-    if (!userId || !setUpDone || userId === DEMO_USER_ID || open || heldBack()) return;
+    if (!userId || !setUpDone || userId === DEMO_USER_ID || open || gaveUp.current || heldBack()) return;
     let stop = false;
     const check = async () => {
       if (stop || !free()) return;
       const seen = await walkSeen(userId);
       if (stop) return;
       stop = true;
-      if (!seen) setUp({ is: 'quiet', ready: false });
+      if (!seen) setUp({ n: Date.now(), is: 'quiet', ready: false });
     };
     const first = setTimeout(() => void check(), 1800);
     const again = setInterval(() => void check(), 4000);
@@ -81,6 +120,14 @@ export function WalkHost() {
     [userId],
   );
 
+  // it could not be put together: the student has their page back, and is told if they had asked for it
+  const fail = useCallback(() => {
+    gaveUp.current = true;
+    if (now.current?.is === 'quiet') return setUp(undefined);
+    setUp((was) => was && { ...was, is: 'leaving' });
+    toast.push({ text: "The walkthrough didn't open. Try again in a moment.", tone: 'bad' });
+  }, [toast]);
+
   useEffect(() => {
     if (!open) return;
     const hear = (e: MessageEvent<Partial<WalkSays> | null>) => {
@@ -88,20 +135,39 @@ export function WalkHost() {
       const says = e.data?.orbitWalk;
       if (says === 'ready') setUp((was) => was && { ...was, ready: true });
       else if (says === 'done' || says === 'skipped') leave(says);
+      else if (says === 'failed') fail();
     };
     window.addEventListener('message', hear);
     return () => window.removeEventListener('message', hear);
-  }, [open, leave]);
+  }, [open, leave, fail]);
 
   // built out of sight: it comes up when it is ready and the student is not in the middle of something
   const waiting = up?.is === 'quiet' && up.ready;
   useEffect(() => {
     if (!waiting) return;
-    const come = () => free() && setUp((was) => was && { ...was, is: 'open' });
-    come();
-    const again = setInterval(come, 1000);
-    return () => clearInterval(again);
-  }, [waiting]);
+    let stop = false;
+    const come = async () => {
+      if (stop || !free()) return;
+      // it may have been seen in another tab since
+      const seen = !!userId && (await walkSeen(userId));
+      if (stop) return;
+      setUp((was) => (was?.is === 'quiet' ? (seen ? undefined : { ...was, is: 'open' }) : was));
+    };
+    void come();
+    const again = setInterval(() => void come(), 1000);
+    return () => {
+      stop = true;
+      clearInterval(again);
+    };
+  }, [waiting, userId]);
+
+  // built out of sight and never done: not left running
+  const stuck = up?.is === 'quiet' && !up.ready;
+  useEffect(() => {
+    if (!stuck) return;
+    const late = setTimeout(fail, GIVE_UP_MS);
+    return () => clearTimeout(late);
+  }, [stuck, fail]);
 
   // asked for and slow to come: a way out of waiting
   const opening = up?.is === 'asked' && !up.ready;
@@ -131,17 +197,17 @@ export function WalkHost() {
   const leaving = up?.is === 'leaving';
   useEffect(() => {
     if (!leaving) return;
-    const gone = setTimeout(() => {
-      setUp(undefined);
-      // the made-up student goes with it, once the frame has let go of them
-      setTimeout(() => {
-        try {
-          indexedDB.deleteDatabase(WALK_DB);
-        } catch {}
-      }, 500);
-    }, 260);
+    const gone = setTimeout(() => setUp(undefined), 260);
     return () => clearTimeout(gone);
   }, [leaving]);
+
+  // the made-up student goes with the frame, once it has let go of them
+  const n = up?.n;
+  useEffect(() => {
+    if (!n) return;
+    void clearOld();
+    return () => void setTimeout(() => drop(walkDbName(n)), 500);
+  }, [n]);
 
   if (!up) return null;
   return createPortal(
@@ -150,12 +216,16 @@ export function WalkHost() {
       data-testid="walk-host"
       data-is={up.is}
       data-ready={up.ready || undefined}
-      aria-hidden={!shown || undefined}
+      // what else opens by itself (the week's review, the rating ask) waits while a dialog is up
+      {...(shown
+        ? { role: 'dialog', 'aria-modal': true, 'aria-label': 'A walk through Orbit' }
+        : { 'aria-hidden': true })}
       inert={!shown}
     >
       <iframe
+        key={up.n}
         ref={frame}
-        name={stays ? WALK_FRAME_STAYS : WALK_FRAME}
+        name={walkFrameName(up.n, stays)}
         src={import.meta.env.BASE_URL}
         title="A walk through Orbit"
         data-testid="walk-frame"
