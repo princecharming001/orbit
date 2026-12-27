@@ -31,10 +31,14 @@ function afterAcceptFields(ask: unknown): Record<string, unknown> {
   };
 }
 
-/** The off rule's people test over a person id column (plan 43 §3.2). */
+/**
+ * The off rule's people test over a person id column (plan 43 §3.2); a person who is not there passes. Asked row by row
+ * and written so that Postgres expects nearly every row to pass, which is so: as a "not exists" it expected one in
+ * three, and read all of a student's ties to send one page of them.
+ */
 const personInUse = (col: string) =>
-  `not exists (select 1 from orbit.people q where q.id = ${col}
-                and not orbit.person_in_use(q.sources, q.source_account, $hidden::text[]))`;
+  `(select orbit.person_in_use(q.sources, q.source_account, $hidden::text[])
+      from orbit.people q where q.id = ${col}) is distinct from false`;
 
 /**
  * What the browser needs on an attached account beyond the link itself (plan 43 §4, §5):

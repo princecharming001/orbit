@@ -99,7 +99,7 @@ async function candidates(
       select id, case when a = ${me}::uuid then b else a end as other, status, requested_by
         from orbit.friendships where a = ${me}::uuid or b = ${me}::uuid),
     my_friends as (select other from rel where status = 'active'),
-    mutuals as (
+    mutuals as materialized (
       select o.other as id, count(*)::int as n
         from my_friends mf
         join lateral (
@@ -107,8 +107,8 @@ async function candidates(
           union all
           select a as other from orbit.friendships where b = mf.other and status = 'active') o on true
        group by 1),
-    -- the student's contacts who are on Orbit, by address
-    mine as (
+    -- the student's contacts who are on Orbit, by address; worked out once, not again for each student below
+    mine as materialized (
       select u.id as other_id,
              max(coalesce(ts.score, round(coalesce(p.strength, 0) * 100)))::int as closeness,
              (array_agg(p.id::text order by p.updated_at desc))[1] as person_id,

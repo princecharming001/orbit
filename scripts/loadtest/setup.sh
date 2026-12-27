@@ -41,7 +41,7 @@ lt_sql -c "create extension vector" -c "create extension pg_stat_statements" \
 lt_sql -f "$LT_DIR/schema.sql" > "$LT_DIR/schema.log" 2>&1 || { tail -5 "$LT_DIR/schema.log"; exit 1; }
 # the functions' own login: everything postgres owns, and not a superuser, so the reserved connections stay free
 lt_sql -c "do \$\$ begin if not exists (select 1 from pg_roles where rolname = 'app') then create role app login bypassrls; end if; end \$\$" \
-  -c 'grant postgres to app' >/dev/null
+  -c 'grant postgres to app' -c "alter role app set plan_cache_mode = 'force_custom_plan'" >/dev/null
 cat > "$LT_DIR/bouncer.ini" <<C
 [databases]
 orbit = host=127.0.0.1 port=$LT_PG_PORT dbname=orbit

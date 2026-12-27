@@ -145,7 +145,7 @@ const pages = [
       isMe(ask("/auth/me", null, "GET"));
     },
   ],
-  [9, () => ask("/paths/close-to", { personId: person() })],
+  [9, () => ask("/paths/close-to", { targetPersonId: person() })],
   [8, () => ask("/replies/list", {})],
   [7, () => ask("/people/history", { personId: person() })],
   [7, () => ask("/scores/explain", { personId: person() })],

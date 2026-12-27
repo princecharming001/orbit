@@ -21,3 +21,18 @@ first: their work shows up in the times.
 - `students.js`: what a student does, in the live site's own mix of requests.
 - `wire.mjs`: the distance between Orbit's functions and its database, 30 ms each way.
 - `seed.sql`: one student, 1,000 people for most and 5,000 for one in twelve.
+
+## What it found (December 27 2026, 500 students, 24 function copies)
+
+| | Before | After |
+| --- | --- | --- |
+| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 2,480 |
+| Database connections, of 60 | 58, and refused | 16 |
+| Answers with another student's data | 0 | 0 |
+
+The times were taken on a busy computer, so read `pages_read` instead:
+
+- A page of ties: 14,529 to 2,044. Postgres expected the hidden-source test to drop two people in three (`tables.ts`).
+- Friend suggestions: 151,734 to 5,299 at worst. The student's own contacts were worked out again for every other student.
+- Every statement needs a plan of its own through the pooler (`20270220_orbit_fresh_plans.sql`): without it a page of
+  500 ties read 160,385 pages where 4,224 do.

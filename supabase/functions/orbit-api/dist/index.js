@@ -167,7 +167,7 @@ function connectDb(address2, max = 4, idleSec = BEHIND_IDLE_SEC) {
   const sql = postgres(url, {
     prepare: route !== "shared",
     // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
-    // A pooler takes no such setting from a client.
+    // A pooler takes no such setting from a client: there it is the login's default (20270220_orbit_fresh_plans.sql).
     ...route === "direct" ? {
       connection: { plan_cache_mode: "force_custom_plan" }
     } : {},
@@ -26025,8 +26025,8 @@ function afterAcceptFields(ask3) {
     ...typeof a.accepted_at === "string" ? { acceptedAt: a.accepted_at } : {}
   };
 }
-var personInUse = (col) => `not exists (select 1 from orbit.people q where q.id = ${col}
-                and not orbit.person_in_use(q.sources, q.source_account, $hidden::text[]))`;
+var personInUse = (col) => `(select orbit.person_in_use(q.sources, q.source_account, $hidden::text[])
+      from orbit.people q where q.id = ${col}) is distinct from false`;
 var SOCIAL_LINK_EXTRA = `jsonb_build_object(
   'username', (select a.username from orbit.social_accounts a where a.platform = t.platform and a.account_id = t.account_id),
   'follows_you', (
@@ -40815,7 +40815,7 @@ async function candidates(db2, me2, opts) {
       select id, case when a = ${me2}::uuid then b else a end as other, status, requested_by
         from orbit.friendships where a = ${me2}::uuid or b = ${me2}::uuid),
     my_friends as (select other from rel where status = 'active'),
-    mutuals as (
+    mutuals as materialized (
       select o.other as id, count(*)::int as n
         from my_friends mf
         join lateral (
@@ -40823,8 +40823,8 @@ async function candidates(db2, me2, opts) {
           union all
           select a as other from orbit.friendships where b = mf.other and status = 'active') o on true
        group by 1),
-    -- the student's contacts who are on Orbit, by address
-    mine as (
+    -- the student's contacts who are on Orbit, by address; worked out once, not again for each student below
+    mine as materialized (
       select u.id as other_id,
              max(coalesce(ts.score, round(coalesce(p.strength, 0) * 100)))::int as closeness,
              (array_agg(p.id::text order by p.updated_at desc))[1] as person_id,
