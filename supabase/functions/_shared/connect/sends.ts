@@ -340,13 +340,15 @@ function resultOf(d: ServerDraft): SendResult {
   if (d.status === 'sending') return { draftId: d.id, status: 'sending' };
   if ((d.status === 'approved' || d.status === 'scheduled') && !d.error)
     return { draftId: d.id, status: 'scheduled' };
-  const why = d.channel === 'linkedin' ? linkedinSendError : emailHeldError;
+  const words = d.channel === 'linkedin' ? linkedinSendError : emailHeldError;
+  // a message stopped right before it went carries its reason as a cancel, as the app reads it
+  const why = d.error ?? d.cancelReason;
   return {
     draftId: d.id,
     status: 'failed',
-    ...(d.error ? { error: d.error } : {}),
-    message: why(d.error),
-    ...(isSafeAmount(d.error) ? { past: true as const } : {}),
+    ...(why ? { error: why } : {}),
+    message: words(why),
+    ...(isSafeAmount(why) ? { past: true as const } : {}),
   };
 }
 

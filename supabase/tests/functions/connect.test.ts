@@ -30,6 +30,7 @@ import {
   pressSend,
 } from '../../functions/_shared/connect/sends.ts';
 import { connectOff, forgetConnectSwitches, switchedOff } from '../../functions/_shared/connect/switches.ts';
+import { forgetFeatures } from '../../functions/_shared/features.ts';
 import type { Queue } from '../../functions/_shared/queue.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import {
@@ -121,6 +122,13 @@ describe('connecting an app', () => {
     const call = api(t, fakeNet());
     const id = uid();
     const now = new Date();
+    // closed until the owner launches it
+    expect((await call('/connect/request', token, { request: id })).body).toMatchObject({
+      error: { code: 'not_offered' },
+    });
+    expect((await call('/connect/decide', token, { request: id, allow: true })).status).toBe(404);
+    await t.db.sql`select public.orbit_feature_launch_set('assistants', true, null)`;
+    forgetFeatures(t.db);
     await openRequest(t.db, {
       uid: id,
       clientId: 'c1',
@@ -374,6 +382,20 @@ describe('the Send box', () => {
     expect(sends(net)).toHaveLength(1);
   });
 
+  it('says why a message was stopped right before it went, as the app does', async () => {
+    const { net, userId, s, drafts, open } = await setup(['Ana Ruiz']);
+    // three already, and no answer to any
+    for (let i = 0; i < 3; i++)
+      await t.db.sql`
+        insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, sent_at)
+        values (${userId}::uuid, ${drafts[0]!.personId}::uuid, 'gmail', 'bump', 'x', ${`earlier ${i}`}, 'sent', now())`;
+    const box = await open();
+    const r = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
+    expect(r.results[0]).toMatchObject({ status: 'failed', error: 'unanswered_limit' });
+    expect(r.results[0]!.message).toMatch(/three times without an answer/);
+    expect(sends(net)).toHaveLength(0);
+  });
+
   it('answers a batch at once and goes on behind it', async () => {
     const { net, userId, s, at, open } = await setup(['Ana Ruiz', 'Bo Chen', 'Cy Diaz']);
     const box = await open();
@@ -393,11 +415,12 @@ describe('the Send box', () => {
   });
 
   it('holds what passes the safe amount for today, and sends it only on a second, separate press', async () => {
-    const { net, userId, s, drafts, open } = await setup(['Ana Ruiz', 'Bo Chen']);
+    const { net, userId, s, open } = await setup(['Ana Ruiz', 'Bo Chen']);
+    const { personId: earlier } = await draft(userId, 'Dee Park');
     for (let i = 0; i < 14; i++)
       await t.db.sql`
         insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, sent_at)
-        values (${userId}::uuid, ${drafts[0]!.personId}::uuid, 'gmail', 'reply', 'x', ${`earlier ${i}`}, 'sent', now())`;
+        values (${userId}::uuid, ${earlier}::uuid, 'gmail', 'reply', 'x', ${`earlier ${i}`}, 'sent', now())`;
     const box = await open();
     const first = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
     expect(first.results).toMatchObject([{ status: 'sent' }, { status: 'failed', past: true }]);

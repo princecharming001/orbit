@@ -30,3 +30,42 @@ services:
       # every other setting the Edge worker holds, with the same value. The box names any it lacks in its log
       # (step "box_settings") and runs nothing until they are all there; this lists them by name:
       #   select jsonb_object_keys(settings) from orbit_private.worker_boxes where id = 'edge';
+
+  # Orbit inside Claude and other assistants (apps/mcp, docs/runbook-launch.md section 2b): answers at mcp.tryorbit.today.
+  - type: web
+    name: orbit-connector
+    runtime: node
+    plan: standard
+    region: oregon
+    branch: main
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - apps/mcp/**
+        - packages/core/src/**
+        - supabase/functions/_shared/**
+        - pnpm-lock.yaml
+    buildCommand: npx --yes pnpm@10.28.0 install --frozen-lockfile --prod=false && npx --yes pnpm@10.28.0 --filter @orbit/mcp build
+    startCommand: node apps/mcp/dist/server.mjs
+    healthCheckPath: /healthz
+    domains:
+      - mcp.tryorbit.today
+    # a batch of messages going out is finished before an old version stops
+    maxShutdownDelaySeconds: 300
+    envVars:
+      - key: NODE_VERSION
+        value: 24.14.0
+      - key: SUPABASE_DB_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # the same values the orbit-api function holds: they let a message go out from the student's own Gmail, and make
+      # the daily limits count what is done here and in the app together
+      - key: ORBIT_GOOGLE_CLIENT_ID
+        sync: false
+      - key: ORBIT_GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ORBIT_LOG_SALT
+        sync: false

@@ -16,6 +16,7 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",
+    "evals/**/*.ts",
     "../../supabase/tests/deno.d.ts",
     "../../supabase/tests/web.d.ts"
   ]
