@@ -2066,6 +2066,19 @@ export function primaryGoogleStatus(s: SyncStatus | undefined = lastStatus) {
 }
 
 /**
+ * A student who signs in with a name only and has not connected Gmail yet (engine/googleConnect.ts). Said only where the
+ * feature is on: elsewhere mail came with the sign-in, or was left unticked on Google's screen.
+ */
+export function gmailNotConnected(s: SyncStatus | undefined = lastStatus): boolean {
+  const g = primaryGoogleStatus(s);
+  return (
+    !!g &&
+    !!accountUser()?.features?.includes('google_via_composio') &&
+    !g.scopes.some((x) => x.endsWith('gmail.readonly'))
+  );
+}
+
+/**
  * An Orbit account's Google is out of reach: Google signed it out, or its last sync did not go through. Settings' Google
  * row and the reply line on People and Drafts both read this, so the two never disagree. Without a word from the
  * server yet the account's Google counts as connected, as it was at sign-in.
@@ -2073,7 +2086,7 @@ export function primaryGoogleStatus(s: SyncStatus | undefined = lastStatus) {
 export function googleSignedOut(s: SyncStatus | undefined = lastStatus): boolean {
   // the account that sends and replies: another account of the student that needs signing in again is Settings' to say
   const g = primaryGoogleStatus(s);
-  return !!g && ['needs_reauth', 'revoked', 'error'].includes(g.status);
+  return (!!g && ['needs_reauth', 'revoked', 'error'].includes(g.status)) || gmailNotConnected(s);
 }
 
 /** The LinkedIn integration as the server sees it. */

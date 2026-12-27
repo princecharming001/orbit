@@ -20,6 +20,8 @@ export const STEP = {
   linkedin: 4,
   /** the $30 membership (or a code): only with an Orbit account, whose server knows who paid */
   pay: 3.5,
+  /** Gmail and Calendar, only while sign-in asks for a name alone (engine/googleConnect.ts) */
+  mail: 3.7,
   /** plan 40: a phone number for the "Orbit is ready" text; only with an Orbit account */
   phone: 4.5,
   ready: 6,
@@ -32,13 +34,14 @@ export const STEP_TITLES: Record<number, string> = {
   [STEP.goals]: 'What you want',
   [STEP.companies]: 'Companies',
   [STEP.pay]: 'Membership',
+  [STEP.mail]: 'Gmail',
   [STEP.linkedin]: 'Add people',
   [STEP.phone]: 'Phone',
   [STEP.ready]: 'Ready',
 };
 
 /** Steps the student may skip; the progress bar marks a skipped one as skipped, never as done. */
-export const OPTIONAL_STEPS: ReadonlySet<number> = new Set([STEP.linkedin, STEP.phone]);
+export const OPTIONAL_STEPS: ReadonlySet<number> = new Set([STEP.mail, STEP.linkedin, STEP.phone]);
 
 /**
  * The addresses of steps an older setup had: they open, and move on to the next step shown. (A fraction like 3.2 is not
@@ -58,15 +61,16 @@ const OLD_ADDRESS: Record<string, number> = {
 /**
  * The steps shown, in order. The Phone step is shown only with an Orbit account: the text and the email when Orbit is
  * ready are sent by the account's server, and a browser-only setup has nothing to send them with, so it never asks for
- * a number it cannot use.
+ * a number it cannot use. `mail`: Gmail is a step of its own, for an account whose sign-in did not bring it.
  */
-export function visibleSteps(account = false): number[] {
+export function visibleSteps(account = false, mail = false): number[] {
   return [
     STEP.welcome,
     STEP.you,
     STEP.goals,
     STEP.companies,
     ...(account ? [STEP.pay] : []),
+    ...(account && mail ? [STEP.mail] : []),
     STEP.linkedin,
     ...(account ? [STEP.phone] : []),
     STEP.ready,
@@ -74,22 +78,27 @@ export function visibleSteps(account = false): number[] {
 }
 
 /** The steps the progress counts: the framing screens (Welcome and Ready) are not steps of the setup. */
-export function countedSteps(account = false): number[] {
-  return visibleSteps(account).filter((s) => s !== STEP.welcome && s !== STEP.ready);
+export function countedSteps(account = false, mail = false): number[] {
+  return visibleSteps(account, mail).filter((s) => s !== STEP.welcome && s !== STEP.ready);
 }
 
 /**
  * The step a stored number opens: the first shown step at or after it, so a hidden step or a number left by the older
  * setup moves forward, never back. Anything past the last step is the last step.
  */
-export function resolveStep(stored: number, account = false): number {
-  const steps = visibleSteps(account);
+export function resolveStep(stored: number, account = false, mail = false): number {
+  const steps = visibleSteps(account, mail);
   const n = Number.isFinite(stored) ? stored : STEP.welcome;
   return steps.find((s) => s >= n) ?? steps[steps.length - 1]!;
 }
 
 /** The steps with a word for an address (their numbers are fractions). */
-const WORDS: Record<string, number> = { phone: STEP.phone, pay: STEP.pay, companies: STEP.companies };
+const WORDS: Record<string, number> = {
+  phone: STEP.phone,
+  pay: STEP.pay,
+  mail: STEP.mail,
+  companies: STEP.companies,
+};
 
 /** The address part of a step: "0" for Welcome, "3" for adding people, "phone" for the Phone step. */
 export function stepAddress(step: number): string {
@@ -106,8 +115,8 @@ export function stepFromAddress(part: string | undefined): number {
 }
 
 /** The address of a stored step, after it is resolved to a shown one. */
-export function stepPath(stored: number, account = false): string {
-  return `/onboarding/${stepAddress(resolveStep(stored, account))}`;
+export function stepPath(stored: number, account = false, mail = false): string {
+  return `/onboarding/${stepAddress(resolveStep(stored, account, mail))}`;
 }
 
 export type StepStatus = 'done' | 'skipped' | 'current' | 'todo';

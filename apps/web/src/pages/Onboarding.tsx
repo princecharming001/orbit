@@ -46,7 +46,9 @@ import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { DEMO_USER_ID } from '../engine/demoUser';
+import { useFeature } from '../engine/features';
 import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
+import { COMPOSIO_LINE, useGoogleConnect } from '../engine/googleConnect';
 import { instant } from '../engine/instant';
 import {
   connectionsText,
@@ -59,7 +61,7 @@ import { type MembershipState, membershipStatus, redeemMembershipCode } from '..
 import { bestPlan, planPrice } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
 import { saveOwnWords } from '../engine/ownWords';
-import { pullNow } from '../engine/serverSync';
+import { googleSignedOut, pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
 import { startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
@@ -125,14 +127,17 @@ export function Onboarding() {
     if (!user) return {};
     const ints = await db.integrations.where('userId').equals(user.id).toArray();
     return {
+      [STEP.mail]: !googleSignedOut(),
       [STEP.linkedin]: ints.some(isLinkedIn),
       [STEP.phone]: !!(await db.kv.get(phoneGivenKey(user.id)))?.value,
     } as Record<number, boolean>;
   }, [user?.id]);
+  // Gmail is a step of its own only while the sign-in does not bring it
+  const mail = useFeature('google_via_composio', user?.id);
   // Orbit has accounts and this student is not in theirs: Welcome, with Google, is the only step there is. Setup never
   // goes on without an account, because the membership belongs to one.
   const mustSignIn = account.mode && !signedIn && user?.id !== DEMO_USER_ID;
-  const STEPS = visibleSteps(signedIn);
+  const STEPS = visibleSteps(signedIn, mail);
   // a step is left once: a second press of the same button, before the next step is on the screen, does nothing
   const leaving = useRef(false);
   // a step that has to save first hands what it does on Back to the arrow
@@ -144,7 +149,8 @@ export function Onboarding() {
     window.scrollTo(0, 0);
   }, [step]);
   // counted once the step is one that is shown: an address that moves on to another step is not one
-  const shown = user && (user.onboardingCompletedAt || step <= resolveStep(user.onboardingStep, signedIn));
+  const shown =
+    user && (user.onboardingCompletedAt || step <= resolveStep(user.onboardingStep, signedIn, mail));
   const stepKey = shown ? (Object.keys(STEP) as StepKey[]).find((k) => STEP[k] === step) : undefined;
   useEffect(() => {
     if (stepKey) track('onboarding_step_viewed', { step: stepKey });
@@ -166,9 +172,9 @@ export function Onboarding() {
     // a step of the older setup moves forward to the next one shown, but never past the furthest step reached: setup
     // is not skipped by typing an address. A step change made here carries `fromStep`, and the stored step is
     // written before it, so only addresses from outside are checked.
-    const furthest = resolveStep(user.onboardingStep, signedIn);
+    const furthest = resolveStep(user.onboardingStep, signedIn, mail);
     const internal = (location.state as { fromStep?: number } | null)?.fromStep !== undefined;
-    let target = resolveStep(step, signedIn);
+    let target = resolveStep(step, signedIn, mail);
     if (!internal && target > furthest) target = furthest;
     if (target !== step) return <Navigate to={`/onboarding/${stepAddress(target)}`} replace />;
   }
@@ -211,7 +217,7 @@ export function Onboarding() {
     })();
   };
   // the progress counts the steps of setup, not the welcome and the last screen around them
-  const counted = countedSteps(signedIn);
+  const counted = countedSteps(signedIn, mail);
   const statuses = stepStatuses(counted, step, did ?? {});
   // Back from Welcome is the home page it came from: setup has nothing before it
   const onBack = step === STEP.welcome ? () => nav('/welcome') : () => back(before(step));
@@ -238,6 +244,7 @@ export function Onboarding() {
         }}
       />
     );
+  else if (step === STEP.mail) body = () => <StepMail onNext={() => go(after(STEP.mail))} />;
   else if (step === STEP.linkedin)
     body = () => <StepLinkedIn signedIn={signedIn} onNext={() => go(after(STEP.linkedin))} />;
   else if (step === STEP.phone) body = () => <StepPhone onNext={() => go(after(STEP.phone))} />;
@@ -1144,6 +1151,52 @@ function StepPhone({ onNext }: { onNext: () => void }) {
         Skip, just email me
       </ObQuiet>
     </form>
+  );
+}
+
+/**
+ * Gmail and Calendar, connected through Composio. Google's own screen names Composio, so the step says so first. The
+ * student leaves for it and comes back here; a second trip connects the calendar when it is a connection of its own.
+ */
+function StepMail({ onNext }: { onNext: () => void }) {
+  const c = useGoogleConnect('onboarding');
+  if (!c.next && c.known)
+    return (
+      <div data-testid="ob-mail">
+        <ObHeader title="Gmail is connected" subtitle="Orbit is reading your recent mail now." />
+        <ObPrimary onClick={onNext} data-testid="ob-mail-continue">
+          Continue
+        </ObPrimary>
+      </div>
+    );
+  const calendar = c.next === 'calendar';
+  return (
+    <div data-testid="ob-mail">
+      <ObHeader
+        title={calendar ? 'Now your calendar' : 'Connect your Gmail'}
+        subtitle={
+          calendar
+            ? 'So Orbit knows when your chats are and can suggest free times.'
+            : 'So Orbit knows who you already talk to and can send what you approve.'
+        }
+      />
+      <p className="mb-4 text-balance text-center text-[14px] text-ink-3">{COMPOSIO_LINE}</p>
+      {c.problem && (
+        <p
+          className="mb-4 text-balance text-center text-[14px] text-bad"
+          role="alert"
+          data-testid="ob-mail-problem"
+        >
+          {c.problem}
+        </p>
+      )}
+      <ObPrimary onClick={() => void c.start()} disabled={c.busy || !c.known} data-testid="ob-mail-connect">
+        {c.busy ? <Spinner /> : calendar ? 'Connect Calendar' : 'Connect Gmail'}
+      </ObPrimary>
+      <ObQuiet onClick={onNext} data-testid="ob-mail-skip">
+        Skip for now
+      </ObQuiet>
+    </div>
   );
 }
 

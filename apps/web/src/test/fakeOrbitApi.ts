@@ -189,6 +189,8 @@ export interface FakeState {
     pending: number;
     linkedinStage?: 'relations' | 'chats' | 'done';
   };
+  /** what POST /google/connect/finish says next */
+  googleConnect?: import('@orbit/core').GoogleConnectFinishResponse;
   status: {
     counts: Record<string, number>;
     google: {
@@ -196,6 +198,8 @@ export interface FakeState {
       backfill: { phase: string | null; done: number; total: number | null; stopped?: boolean } | null;
       /** what /sync/status reports as granted; the send scope lets the server send the account's email */
       scopes?: string[];
+      /** 'composio' once its mail is connected that way */
+      via?: string;
     };
     /**
      * Google accounts the student added after signing in (the primary is `google`): each is a row in /sync/status with
@@ -1517,6 +1521,7 @@ export function createFakeOrbitApi(
             {
               id: FAKE_GOOGLE_PRIMARY_ID,
               isPrimary: true,
+              ...(state.status.google.via ? { via: state.status.google.via } : {}),
               provider: 'google',
               status: state.status.google.status,
               email: state.user.email,
@@ -1728,6 +1733,23 @@ export function createFakeOrbitApi(
         if (!had.some((a) => a.id === id)) return error(404, 'not_found', 'No such Google account');
         state.status.googleAccounts = had.filter((a) => a.id !== id);
         return json(200, { ok: true });
+      }
+      // mail through Composio: the way out, and what the server found once the student was back
+      case '/google/connect/start':
+        return json(200, { url: 'https://connect.composio.test/link/ca_1', service: 'mail' });
+      case '/google/connect/finish': {
+        const r = state.googleConnect ?? { status: 'expired' as const };
+        if (r.status === 'connected')
+          Object.assign(state.status.google, {
+            via: 'composio',
+            status: 'active',
+            scopes: [
+              'https://www.googleapis.com/auth/gmail.readonly',
+              'https://www.googleapis.com/auth/gmail.send',
+              ...(r.next ? [] : ['https://www.googleapis.com/auth/calendar.events']),
+            ],
+          });
+        return json(200, r);
       }
       case '/linkedin/connect/start':
         state.linkedin.status = 'active';

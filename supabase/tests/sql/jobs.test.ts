@@ -406,6 +406,7 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.group_bounty_messages (claim_id, user_id, body) values
         ('00000000-0000-4000-8000-0000000000d5', '${u}', 'I know one'), ('00000000-0000-4000-8000-0000000000d5', '${other}', 'Thank you');
       insert into orbit.group_bounty_reports (bounty_id, user_id, reason) values ('00000000-0000-4000-8000-0000000000d4', '${u}', 'spam');
+      insert into orbit.composio_calls (user_id, day, calls) values ('${u}', current_date, 3);
       insert into orbit.bounty_chats (user_id, claim_id, bounty_id, group_slug, role, other_user_id, other_name, ask, last_text, unread) values
         ('${u}', '00000000-0000-4000-8000-0000000000d5', '00000000-0000-4000-8000-0000000000d4', 'berkeley', 'helper', '${other}', 'Cy', 'An intro', 'Thank you', 1),
         ('${other}', '00000000-0000-4000-8000-0000000000d5', '00000000-0000-4000-8000-0000000000d4', 'berkeley', 'asker', '${u}', 'Ann', 'An intro', 'I know one', 1);

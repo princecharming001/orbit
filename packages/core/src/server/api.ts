@@ -39,6 +39,29 @@ export interface GoogleAddStartResponse {
 export interface GoogleDisconnectRequest {
   id: string;
 }
+/** POST /google/connect/start: mail and calendar through Composio; `from` is where Google's screen comes back to */
+export interface GoogleConnectStartRequest {
+  from?: 'onboarding' | 'settings';
+}
+/** Open `url`. `service`: what it connects, both at once ('google') or one of the two */
+export interface GoogleConnectStartResponse {
+  url: string;
+  service: 'google' | 'mail' | 'calendar';
+}
+/** POST /google/connect/finish: the `connect` value the student came back with */
+export interface GoogleConnectFinishRequest {
+  state: string;
+}
+export interface GoogleConnectFinishResponse {
+  /**
+   * 'waiting': not finished yet, ask again. 'wrong_account': another mailbox than the one signed in with (`email` is the
+   * right one). 'missing_permission': reading or sending mail was left unticked. Nothing is kept unless 'connected'.
+   */
+  status: 'connected' | 'waiting' | 'denied' | 'expired' | 'wrong_account' | 'missing_permission' | 'failed';
+  email?: string;
+  /** what is still to be connected */
+  next?: 'google' | 'mail' | 'calendar';
+}
 /** POST /linkedin/connect/start → open `url` (Unipile hosted auth); the webhook finishes the connection */
 export interface LinkedinConnectStartResponse {
   url: string;
@@ -54,7 +77,7 @@ export interface LinkedinStatusResponse {
 /** POST /linkedin/sync, POST /google/sync, POST /research/person (queued work) */
 export interface QueuedResponse {
   queued: boolean;
-  /** why nothing was queued, e.g. 'already_running' or 'not_connected' */
+  /** why nothing was queued, e.g. 'already_running', 'not_connected', or 'recent' (checked minutes ago) */
   reason?: string;
 }
 
@@ -825,6 +848,24 @@ export interface SlotsRequest {
 export interface SlotsResponse {
   slots: Slot[];
   tz: string;
+}
+/** POST /calendar/invite: a chat scheduled in the app, put on the student's calendar with the other person invited */
+export interface InviteRequest {
+  summary: string;
+  description?: string;
+  location?: string;
+  startAt: string;
+  endAt: string;
+  timeZone?: string;
+  attendee: { email: string; name?: string };
+  /** a Google Meet link on the event */
+  meet: boolean;
+  requestId: string;
+}
+export interface InviteResponse {
+  eventId: string;
+  title: string;
+  meetUrl?: string;
 }
 /** POST /calendar/book: creates the event after the student approved; asks for calendar.events the first time */
 export interface BookRequest {
@@ -1975,6 +2016,8 @@ export const API_ROUTES = [
   '/account/export',
   '/account/delete',
   '/google/sync',
+  '/google/connect/start',
+  '/google/connect/finish',
   '/linkedin/connect/start',
   '/linkedin/status',
   '/linkedin/sync',
@@ -2003,6 +2046,7 @@ export const API_ROUTES = [
   '/replies/draft',
   '/calendar/slots',
   '/calendar/book',
+  '/calendar/invite',
   '/memory/search',
   '/memory/add',
   '/memory/list',

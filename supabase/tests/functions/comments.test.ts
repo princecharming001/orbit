@@ -1552,6 +1552,7 @@ describe('switched off', () => {
     expect((list.body.features as { feature: string }[]).map((f) => f.feature)).toEqual([
       'roles',
       'assistants',
+      'google_via_composio',
     ]);
     expect((await ask('PUT', '/admin/features/comments', { offered: true })).status).toBe(404);
     await t.db.sql`select public.orbit_feature_launch_set('comments', false, ${owner.userId}::uuid)`;

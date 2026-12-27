@@ -9,12 +9,11 @@
  */
 
 import { type CalendarPage, calendarApi } from '../../_shared/calendar.ts';
-import { NeedsReauth } from '../../_shared/google.ts';
 import { GoogleApiError } from '../../_shared/googleApi.ts';
 import { ingestEvents } from '../../_shared/ingest/calendar.ts';
 import { patchSyncState } from '../../_shared/ingest/util.ts';
 import type { JobHandler } from '../worker.ts';
-import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
+import { googleFor, googleSkip, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
 const DAY = 86_400_000;
 const FIRST_READ_DAYS = 730;
@@ -90,8 +89,7 @@ export function calendarHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           }
         }
       } catch (e) {
-        if (e instanceof NeedsReauth) throw new JobSkipped('needs_reauth');
-        throw e;
+        googleSkip(e);
       }
       await patchSyncState(
         ctx.db,

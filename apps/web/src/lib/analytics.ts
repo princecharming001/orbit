@@ -79,7 +79,7 @@ export const EVENTS = {
   sign_in_started: {},
   signed_in: { new_account: YES_NO },
   onboarding_step_viewed: {
-    step: ['welcome', 'you', 'goals', 'companies', 'pay', 'linkedin', 'phone', 'ready'],
+    step: ['welcome', 'you', 'goals', 'companies', 'pay', 'mail', 'linkedin', 'phone', 'ready'],
   },
   onboarding_finished: {},
   membership_viewed: {},

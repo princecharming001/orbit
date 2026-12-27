@@ -40,7 +40,6 @@ import { normalizeEmail } from '@orbit/core/text/normalize';
 import { isUuid } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { type GmailApi, gmailApi } from '../../_shared/gmail.ts';
-import { NeedsReauth } from '../../_shared/google.ts';
 import { GoogleApiError, isRateLimited } from '../../_shared/googleApi.ts';
 import {
   FILL_BATCH,
@@ -54,12 +53,22 @@ import {
 import { ingestGmail } from '../../_shared/ingest/gmail.ts';
 import { type Account, loadAccount, loadSelf, patchSyncState } from '../../_shared/ingest/util.ts';
 import type { Job, JobContext, JobHandler } from '../worker.ts';
-import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
+import { googleFor, googleSkip, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
 export const PAGE_SIZE = 250;
 export const DEEP_CAP = 50_000;
 export const CHAIN_DELAY_SEC = 5;
 export const RECOVERY_DAYS = 30;
+/**
+ * An account connected through Composio pays for every read, and a message is a read of its own. Its first import takes
+ * the last 90 days only, at most this many messages, and a sync job takes this many new ones.
+ */
+export const COMPOSIO_IMPORT_MAX = 600;
+export const COMPOSIO_BATCH = 60;
+/** Mail Google sorts out of the main inbox: not read for such an account, unless its thread is one Orbit has. */
+const SORTED_AWAY = ['CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_FORUMS', 'CATEGORY_UPDATES'];
+const MAIN_MAIL_ONLY = ' -category:promotions -category:social -category:forums -category:updates';
+
 /**
  * A backfill page Google refused for its rate limit is queued again this many times, the waits doubling from
  * RATE_LIMIT_BASE_SEC up to RATE_LIMIT_MAX_SEC (2, 4, 8, 16, 32, 60, 60, 60 minutes: about four and a half hours in
@@ -178,12 +187,11 @@ export function phaseQuery(bf: BackfillState, now: Date): string {
   return `after:${sec(t - 730 * DAY)} before:${sec(t - 90 * DAY)} -in:chats`;
 }
 
-const reauth = async <T>(fn: () => Promise<T>): Promise<T> => {
+const skipping = async <T>(fn: () => Promise<T>): Promise<T> => {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof NeedsReauth) throw new JobSkipped('needs_reauth');
-    throw e;
+    return googleSkip(e);
   }
 };
 
@@ -206,8 +214,10 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
                 'gmail_send_as')
         on conflict (user_id, kind, value_norm) do nothing`;
     }
-    await renewWatch(api, userId, accountId, ctx);
-    const scopes = (await loadAccount(ctx.db, userId, 'google', accountId))?.scopes ?? [];
+    const acct = await loadAccount(ctx.db, userId, 'google', accountId);
+    // Gmail pushes only to a topic of the app that was given access, which for a Composio account is not Orbit's
+    if (!acct?.viaComposio) await renewWatch(api, userId, accountId, ctx);
+    const scopes = acct?.scopes ?? [];
     if (scopes.some((s) => /calendar\.(readonly|events)$/.test(s)))
       await ctx.queue.enqueue({
         kind: 'sync.calendar',
@@ -295,7 +305,8 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     // said before the work: a job that dies with the isolate leaves this count behind, and the next one on this
     // piece takes half as many. A job that fails with an error takes it back (below): only a death halves.
     const { tries: died = 0, startedBy: _job, ...place } = bf;
-    const { size, skip } = pieceSize(bf.chunk, died);
+    const { size: piece, skip } = pieceSize(bf.chunk, died);
+    const size = acct.viaComposio ? Math.max(1, Math.min(piece, COMPOSIO_IMPORT_MAX - bf.done)) : piece;
     const saveTries = (tries: number) =>
       patchSyncState(
         ctx.db,
@@ -311,7 +322,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     let offset: number;
     let rest: { id: string }[];
     try {
-      page = await api.list(phaseQuery(bf, now), {
+      page = await api.list(phaseQuery(bf, now) + (acct.viaComposio ? MAIN_MAIL_ONLY : ''), {
         pageToken: bf.pageToken ?? undefined,
         maxResults: PAGE_SIZE,
       });
@@ -343,20 +354,27 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     const done = bf.done + taken;
     const estimate = page.resultSizeEstimate ?? null;
     const total =
-      bf.total ?? (estimate === null ? null : bf.phase === 'deep' ? Math.min(estimate, DEEP_CAP) : estimate);
+      bf.total ??
+      (estimate === null
+        ? null
+        : acct.viaComposio
+          ? Math.min(estimate, COMPOSIO_IMPORT_MAX)
+          : bf.phase === 'deep'
+            ? Math.min(estimate, DEEP_CAP)
+            : estimate);
     // a piece under a whole page is carried on for the rest of this mailbox's import: its mail is the heavy kind
     const carry = {
-      ...(size < PAGE_SIZE ? { chunk: Math.max(size, MIN_PIECE) } : {}),
+      ...(piece < PAGE_SIZE ? { chunk: Math.max(piece, MIN_PIECE) } : {}),
       ...(skip && taken ? { skipped: (bf.skipped ?? 0) + taken } : {}),
     };
     const { offset: _o, at: _a, ...onPage } = place;
     let next: BackfillState;
-    const capped = bf.phase === 'deep' && done >= DEEP_CAP;
+    const capped = acct.viaComposio ? done >= COMPOSIO_IMPORT_MAX : bf.phase === 'deep' && done >= DEEP_CAP;
     const more = (rest.length > 0 || !!page.nextPageToken) && !capped;
     if (more && rest.length)
       next = { ...onPage, done, total, offset: offset + taken, at: rest[0]!.id, ...carry };
     else if (more) next = { ...onPage, pageToken: page.nextPageToken!, done, total, ...carry };
-    else if (bf.phase === 'recent' && !bf.recovery) {
+    else if (bf.phase === 'recent' && !bf.recovery && !acct.viaComposio) {
       const { chunk, skipped } = { ...onPage, ...carry };
       next = {
         phase: 'deep',
@@ -373,7 +391,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         pageToken: null,
         done,
         total: total === null ? done : Math.max(total, done),
-        ...(bf.phase === 'deep' && (page.nextPageToken || rest.length) ? { capped: true } : {}),
+        ...((bf.phase === 'deep' || capped) && (page.nextPageToken || rest.length) ? { capped: true } : {}),
         ...(carry.skipped || bf.skipped ? { skipped: carry.skipped ?? bf.skipped } : {}),
       };
     await patchSyncState(
@@ -440,11 +458,15 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
     const api = gmailApi(google(ctx.db), userId, acct.id);
     await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
     const now = ctx.now();
-    if (job.payload.renewWatch) await renewWatch(api, userId, acct.id, ctx);
+    if (job.payload.renewWatch && !acct.viaComposio) await renewWatch(api, userId, acct.id, ctx);
     const gm = acct.syncState.gmail ?? {};
     // the one-time pass that fills the text of networking mail stored without it, once the backfill is done
     const fill = gm.bodyFill as BodyFillState | undefined;
-    if ((gm.backfill as BackfillState | undefined)?.phase === 'complete' && bodyFillDue(fill, now)) {
+    if (
+      !acct.viaComposio &&
+      (gm.backfill as BackfillState | undefined)?.phase === 'complete' &&
+      bodyFillDue(fill, now)
+    ) {
       await patchSyncState(
         ctx.db,
         userId,
@@ -479,7 +501,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         });
       return;
     }
-    const refs: { id: string; threadId: string }[] = [];
+    const refs: { id: string; threadId: string; sortedAway: boolean }[] = [];
     let latest = start;
     let lastRecord: string | undefined;
     let pageToken: string | undefined;
@@ -496,14 +518,28 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         for (const a of h.messagesAdded ?? []) {
           if ((a.message.labelIds ?? []).some((l) => ['DRAFT', 'SPAM', 'TRASH', 'CHAT'].includes(l)))
             continue;
-          refs.push({ id: a.message.id, threadId: a.message.threadId });
+          refs.push({
+            id: a.message.id,
+            threadId: a.message.threadId,
+            sortedAway: acct.viaComposio && (a.message.labelIds ?? []).some((l) => SORTED_AWAY.includes(l)),
+          });
         }
       }
       if (page.historyId) latest = page.historyId;
       pageToken = page.nextPageToken;
       if (!pageToken) break;
     }
-    const ids = [...new Set(refs.map((r) => r.id))];
+    const away = [...new Set(refs.filter((r) => r.sortedAway).map((r) => r.threadId))];
+    const known = new Set(
+      away.length
+        ? (
+            await ctx.db.sql<{ external_id: string }>`
+              select external_id from orbit.threads
+               where user_id = ${userId}::uuid and provider = 'gmail' and external_id = any(${away}::text[])`
+          ).map((r) => r.external_id)
+        : [],
+    );
+    const ids = [...new Set(refs.filter((r) => !r.sortedAway || known.has(r.threadId)).map((r) => r.id))];
     const stored = new Set(
       (
         await ctx.db.sql<{ external_id: string }>`
@@ -512,7 +548,8 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       ).map((r) => r.external_id),
     );
     const fresh = ids.filter((id) => !stored.has(id));
-    const batch = fresh.slice(0, PAGE_SIZE);
+    const most = acct.viaComposio ? COMPOSIO_BATCH : PAGE_SIZE;
+    const batch = fresh.slice(0, most);
     await ingestGmail(
       {
         db: ctx.db,
@@ -526,7 +563,7 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       batch.map((id) => ({ id })),
     );
     // all new messages stored: move on to the newest history (or, past the page cap, to the last record read)
-    const allStored = fresh.length <= PAGE_SIZE;
+    const allStored = fresh.length <= most;
     const finished = allStored && !pageToken;
     const nextStart = allStored ? (pageToken ? lastRecord : latest) : undefined;
     await patchSyncState(ctx.db, userId, 'google', 'gmail', nextStart ? { historyId: nextStart } : {}, {
@@ -585,8 +622,8 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
   }
 
   return {
-    'sync.gmail.backfill': (job, ctx) => reauth(() => backfill(job, ctx)),
-    'sync.gmail.incremental': (job, ctx) => reauth(() => incremental(job, ctx)),
-    [FILL_JOB]: (job, ctx) => reauth(() => fillBodies(job, ctx)),
+    'sync.gmail.backfill': (job, ctx) => skipping(() => backfill(job, ctx)),
+    'sync.gmail.incremental': (job, ctx) => skipping(() => incremental(job, ctx)),
+    [FILL_JOB]: (job, ctx) => skipping(() => fillBodies(job, ctx)),
   };
 }

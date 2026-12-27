@@ -123,6 +123,53 @@ describe('finding friends over orbit-api', () => {
     expect(JSON.stringify(r.body)).not.toMatch(/@example\.(com|org)/);
   });
 
+  it('people the student is connected with on LinkedIn show without an address, closest first', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const lea = await signedInUser(t, { firstName: 'Lea' });
+    const on = async (firstName: string, own: { member?: string; slug?: string }) => {
+      const u = await signedInUser(t, { firstName });
+      await t.db.sql`update orbit.users set school = ${`Of ${firstName}`} where id = ${u.userId}::uuid`;
+      await t.db.sql`
+        insert into orbit.people (user_id, is_self, display_name, name_norm, linkedin_member_id, linkedin_slug)
+        values (${u.userId}::uuid, true, ${firstName}, ${firstName.toLowerCase()}, ${own.member ?? null}, ${own.slug ?? null})
+        on conflict (user_id) where is_self do update
+          set linkedin_member_id = excluded.linkedin_member_id, linkedin_slug = excluded.linkedin_slug`;
+      return u;
+    };
+    const knows = async (userId: string, name: string, kind: string, value: string, score: number) => {
+      const id = await addPerson(t, userId, { name, score });
+      await t.db.sql`
+        insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+        values (${userId}::uuid, ${id}::uuid, ${kind}, ${value}, ${value}, 'linkedin_relation')`;
+    };
+    await t.db.sql`update orbit.users set school = 'Of Lea' where id = ${lea.userId}::uuid`;
+    const zed = await on('Zed', { member: 'ACoZed' });
+    const mia = await on('Mia', { slug: 'Mia-On-Orbit' });
+    const flo = await on('Flo', { member: 'ACoFlo' });
+    await on('Stranger', { member: 'ACoStranger' });
+    await knows(lea.userId, 'Zed Rivera', 'linkedin_member', 'ACoZed', 20);
+    await knows(lea.userId, 'Mia Rivera', 'linkedin_slug', 'mia-on-orbit', 45);
+    await addPerson(t, lea.userId, { name: 'Flo Rivera', email: flo.email, score: 10 });
+    // Flo shares every other tie too, and still comes after the two Lea is closer to
+    await t.db.sql`update orbit.users set school = 'Of Lea' where id = ${flo.userId}::uuid`;
+    const r = await call<{ onOrbit: Suggestion[] }>('/friends/suggest', lea.token, {});
+    expect(r.body.onOrbit.map((s) => [s.userId, s.reason])).toEqual([
+      [mia.userId, 'Connected on LinkedIn'],
+      [zed.userId, 'Connected on LinkedIn'],
+      [flo.userId, 'In your contacts'],
+    ]);
+    // the other way round: Lea connected her LinkedIn, and is in Zed's connections only
+    const back = await on('Omar', { member: 'ACoOmar' });
+    await t.db.sql`
+      insert into orbit.people (user_id, is_self, display_name, name_norm, linkedin_member_id)
+      values (${lea.userId}::uuid, true, 'Lea', 'lea', 'ACoLea')
+      on conflict (user_id) where is_self do update set linkedin_member_id = 'ACoLea'`;
+    await knows(back.userId, 'Lea Rivera', 'linkedin_member', 'ACoLea', 30);
+    const after = await call<{ onOrbit: Suggestion[] }>('/friends/suggest', lea.token, {});
+    expect(after.body.onOrbit.find((s) => s.userId === back.userId)?.reason).toBe('Has you in their network');
+    expect(after.body.onOrbit.map((s) => s.name)).not.toContain('Stranger Rivera');
+  });
+
   it('on a full campus, someone the student knows comes before the hundreds who only share a school', async () => {
     const w = await world();
     // 200 more at Maya's school, more than one read takes, and Eve, whose id puts her behind every one of them

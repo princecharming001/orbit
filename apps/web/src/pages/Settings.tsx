@@ -112,7 +112,9 @@ import {
 import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { type Allowance, readAllowance, researchMode, researchSpend } from '../engine/deepResearch';
+import { useFeature } from '../engine/features';
 import { GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals } from '../engine/goals';
+import { COMPOSIO_LINE, useGoogleConnect } from '../engine/googleConnect';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { setMorningBrief } from '../engine/morning';
 import { saveOwnWords } from '../engine/ownWords';
@@ -143,7 +145,13 @@ import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
 import { usesMockConnectors } from '../integrations/mockFlag';
-import { googleRows, isAccountMode, isServerUser, startGoogleSignIn } from '../integrations/orbitApi';
+import {
+  callApi,
+  googleRows,
+  isAccountMode,
+  isServerUser,
+  startGoogleSignIn,
+} from '../integrations/orbitApi';
 import {
   envGoogleClientId,
   hasSavedKey,
@@ -1208,6 +1216,121 @@ function OwnWordsSection({ goals }: { goals: UserGoals }) {
  * which signs in with Google once more and puts the server's access back.
  */
 function GoogleAccountRow() {
+  const { user } = useSession();
+  const connects = useFeature('google_via_composio', user?.id);
+  return connects ? <GoogleConnectRow /> : <GoogleSignInRow />;
+}
+
+/**
+ * Google where mail and calendar are connected through Composio, after a sign-in that gave a name only: what is
+ * connected, the way to connect what is not, and Disconnect. An account that gave its mail to Orbit's own app before
+ * stays as it is, and may move over.
+ */
+function GoogleConnectRow() {
+  const toast = useToast();
+  const panel = useConnectorPanel('google');
+  const c = useGoogleConnect('settings');
+  const [confirming, setConfirming] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const g = c.account;
+  const mail = c.known && c.next !== 'google' && c.next !== 'mail';
+  const signedOut = !!g && g.via === 'composio' && g.status !== 'active';
+  useConnectorReport('google', {
+    name: 'Google',
+    connected: mail,
+    lastSyncedAt: g?.lastSyncedAt ?? undefined,
+  });
+  const disconnect = async () => {
+    if (!g?.id) return;
+    setLeaving(true);
+    const r = await callApi('/google/accounts/disconnect', { id: g.id });
+    setLeaving(false);
+    setConfirming(false);
+    if (r.ok) toast.push({ text: 'Google is disconnected. Imported mail stays.', tone: 'good' });
+    else toast.push({ text: r.message, tone: 'bad', ttl: 8000 });
+    await refreshSyncStatus().catch(() => undefined);
+  };
+  const label = c.next === 'calendar' ? 'Connect Calendar' : signedOut ? 'Connect again' : 'Connect Gmail';
+  return (
+    <ConnectorRow
+      testId="google-connect"
+      mark={<AppMark logo="google.com">G</AppMark>}
+      name="Google"
+      line={GOOGLE_LINE}
+      panel={panel}
+      panelLine={COMPOSIO_LINE}
+      state={
+        !c.known
+          ? undefined
+          : signedOut
+            ? { tone: 'warn', label: 'Signed out' }
+            : !mail
+              ? { tone: 'warn', label: 'Not connected' }
+              : c.next === 'calendar'
+                ? { tone: 'warn', label: 'Calendar not connected' }
+                : { tone: 'good', label: 'Connected' }
+      }
+    >
+      <PanelBody
+        status={
+          c.known && (
+            <RowStatus tone={mail ? 'good' : signedOut ? 'bad' : 'muted'} testId="google-connect-status">
+              {mail
+                ? `Connected${g?.email ? ` as ${g.email}` : ''}`
+                : signedOut
+                  ? 'Signed out by Google'
+                  : 'Gmail is not connected'}
+              {g?.lastSyncedAt ? ` · synced ${relDate(g.lastSyncedAt)}` : ''}
+            </RowStatus>
+          )
+        }
+        actions={
+          c.next || c.mayMove ? (
+            <Button
+              size="sm"
+              variant={c.next ? 'primary' : 'secondary'}
+              onClick={() => void c.start()}
+              disabled={c.busy}
+              data-testid="google-connect-start"
+            >
+              {c.busy ? <Spinner /> : c.next ? label : 'Move to Composio'}
+            </Button>
+          ) : undefined
+        }
+      >
+        {c.problem && (
+          <p className="text-[12.5px] text-bad" role="alert" data-testid="google-connect-problem">
+            {c.problem}
+          </p>
+        )}
+        {g?.via === 'composio' &&
+          (confirming ? (
+            <span className="inline-flex flex-wrap items-center gap-x-3 text-[12.5px] text-ink-3">
+              Imported mail stays.
+              <TextAction
+                tone="bad"
+                onClick={() => void disconnect()}
+                disabled={leaving}
+                testId="google-connect-disconnect-confirm"
+              >
+                {leaving ? 'Disconnecting…' : 'Disconnect'}
+              </TextAction>
+              <TextAction tone="quiet" onClick={() => setConfirming(false)}>
+                Keep it
+              </TextAction>
+            </span>
+          ) : (
+            <TextAction tone="bad" onClick={() => setConfirming(true)} testId="google-connect-disconnect">
+              Disconnect
+            </TextAction>
+          ))}
+        <ReplyToneRow />
+      </PanelBody>
+    </ConnectorRow>
+  );
+}
+
+function GoogleSignInRow() {
   const [status, setStatus] = useState(() => syncStatusNow());
   const panel = useConnectorPanel('google');
   useGoogleReturn();

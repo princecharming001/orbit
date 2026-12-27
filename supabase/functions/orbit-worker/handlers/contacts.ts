@@ -8,11 +8,10 @@ import { isPlaceholderName } from '@orbit/core/entity/resolve';
 import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
 import { type ContactPerson, type ContactsSource, contactsApi } from '../../_shared/contacts.ts';
 import type { Db } from '../../_shared/db.ts';
-import { NeedsReauth } from '../../_shared/google.ts';
 import { GoogleApiError } from '../../_shared/googleApi.ts';
 import { PERSON_COLUMNS, patchSyncState, toPerson } from '../../_shared/ingest/util.ts';
 import type { JobHandler } from '../worker.ts';
-import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
+import { googleFor, googleSkip, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
 const PAGES_MAX = 50;
 const SOURCES: ContactsSource[] = ['otherContacts', 'connections'];
@@ -99,8 +98,7 @@ export function contactsHandlers(deps: HandlerDeps): Record<string, JobHandler> 
           }
         }
       } catch (e) {
-        if (e instanceof NeedsReauth) throw new JobSkipped('needs_reauth');
-        throw e;
+        googleSkip(e);
       }
       await patchSyncState(
         ctx.db,

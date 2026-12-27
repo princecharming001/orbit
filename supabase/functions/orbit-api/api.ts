@@ -65,6 +65,7 @@ import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
 import { goalRoutes } from './routes/goals.ts';
 import { GOOGLE_ACCOUNT_ROUTES } from './routes/googleAccounts.ts';
+import { googleConnectRoutes } from './routes/googleConnect.ts';
 import { groupRoutes } from './routes/groups.ts';
 import { historyRoutes } from './routes/history.ts';
 import { inboxRoutes } from './routes/inbox.ts';
@@ -241,6 +242,8 @@ export const ROUTES: Record<string, Route> = {
   ...INTEGRATION_ROUTES,
   // several Google accounts per student: add (consent screen) and disconnect
   ...GOOGLE_ACCOUNT_ROUTES,
+  // mail and calendar through Composio, for a student the owner's switch shows it to
+  ...googleConnectRoutes,
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,

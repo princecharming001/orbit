@@ -27,6 +27,14 @@ export class GoogleApiError extends Error {
   }
 }
 
+/** A Composio account's background calls for today are used up (composio.ts): the work waits, it did not fail. */
+export class DailyCallsSpent extends GoogleApiError {
+  constructor() {
+    super(429, 'daily_cap');
+    this.name = 'DailyCallsSpent';
+  }
+}
+
 export interface PacerOptions {
   unitsPerSecond?: number;
   maxInFlight?: number;
