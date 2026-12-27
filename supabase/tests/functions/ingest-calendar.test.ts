@@ -187,7 +187,21 @@ describe('sync.calendar', () => {
     expect(row!.status).toBe('cancelled');
   });
 
-  it('a 410 Gone runs a full resync', async () => {
+  it('the weekly read moves the window on without reading the 2 years again', async () => {
+    const before = env.google.calls.length;
+    await enqueue(u, { resync: true });
+    await drain(t, env.handlers, env.time.now);
+    const reads = env.google.calls.slice(before).filter((c) => c.url.includes('/calendar/v3/'));
+    expect(reads).toHaveLength(1);
+    const q = new URL(reads[0]!.url).searchParams;
+    expect(q.get('syncToken')).toBeNull();
+    const days = (x: string | null) => Math.round((Date.parse(x!) - NOW) / 86_400_000);
+    expect(days(q.get('timeMin'))).toBe(-7);
+    expect(days(q.get('timeMax'))).toBe(90);
+    expect((await jobRuns(t.db, u)).at(-1)).toMatchObject({ status: 'ok' });
+  });
+
+  it('a 410 Gone reads from a week before the last read', async () => {
     env.google.calendarTokenValid = false;
     const before = env.google.calls.length;
     await enqueue(u, { reason: 'poll' });
@@ -196,6 +210,8 @@ describe('sync.calendar', () => {
     expect(reads).toHaveLength(2);
     expect(new URL(reads[0]!.url).searchParams.get('syncToken')).toBe('cal-sync-1');
     expect(new URL(reads[1]!.url).searchParams.get('timeMin')).not.toBeNull();
+    const from = Date.parse(new URL(reads[1]!.url).searchParams.get('timeMin')!);
+    expect(Math.round((from - NOW) / 86_400_000)).toBe(-7);
     expect((await jobRuns(t.db, u)).map((r) => r.status)).toContain('ok');
     const [a] = await t.db.sql<{ s: { calendar: { syncToken: string; fullSyncAt: string } } }>`
       select sync_state as s from orbit.integration_accounts where user_id = ${u}::uuid and provider = 'google'`;
