@@ -7,6 +7,7 @@
  */
 
 import { useRef, useSyncExternalStore } from 'react';
+import { track } from '../../lib/analytics';
 import { withoutButtonTalk } from '../agent/buttonTalk';
 import { isOrbitNote, isOrbitText } from '../agent/orbitNote';
 import { SETUP_CHIPS } from '../agent/setupChips';
@@ -581,6 +582,7 @@ export function threadActions(engine: ChatEngine) {
       throw e;
     });
     if (live.has(c.id)) return;
+    if (!from) track('chat_asked');
     const controller = new AbortController();
     const last = from?.at(-1);
     const assistant: AssistantTurn =

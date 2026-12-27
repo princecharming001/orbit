@@ -235,6 +235,7 @@ export const draftToMatching = defineTool({
           channel: r.channelLabel,
           firstLine: r.firstLine,
           note: r.note,
+          why: r.why,
           needsInput: r.needsInput,
         })),
         skipped: said,

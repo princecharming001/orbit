@@ -30,7 +30,7 @@ import {
 } from '@orbit/core/comments/index';
 import { sendDm, settleQueuedDms } from '../../_shared/comments/dm.ts';
 import { queueComment } from '../../_shared/comments/post.ts';
-import { draftSome, scheduleReady } from '../../_shared/comments/run.ts';
+import { draftSome, knowsAuthor, scheduleReady } from '../../_shared/comments/run.ts';
 import {
   accountProblem,
   cardOf,
@@ -190,6 +190,7 @@ async function act(ctx: Ctx): Promise<Response> {
       recent: style === 'fresh' && current ? [current, ...recent] : recent,
       kind: row.kind ?? 'hiring',
       company: row.author_company,
+      known: await knowsAuthor(db, userId, row.author_id ?? null),
       redraft: { style, current },
     });
     if (!w.comment)
@@ -276,7 +277,7 @@ async function more(ctx: Ctx): Promise<Response> {
     select count(*)::int as n from orbit.comment_posts where user_id = ${userId}::uuid and status = 'new'`;
   if ((fresh?.n ?? 0) > 0) {
     const user = await loadUserRow(db, userId);
-    await draftSome(services, userId, user, s.mode === 'auto', MORE_AT_ONCE, done);
+    await draftSome(services, userId, user, s.mode === 'auto', { limit: MORE_AT_ONCE, done });
   }
   const written = await Promise.all(done.map((id) => loadRow(db, userId, id)));
   const cards = written.flatMap((r) => (r?.status === 'ready' && r.draft ? [cardOf(r)] : []));

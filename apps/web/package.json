@@ -25,6 +25,7 @@
     "lucide-react": "^0.475.0",
     "minisearch": "7.2.0",
     "pdfjs-dist": "^4.10.38",
+    "posthog-js": "1.467.13",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-intersection-observer": "11.0.1",

@@ -15,7 +15,7 @@ import {
   standsBy,
 } from './geometry';
 import { type Notice, newsLine, quietHours } from './notices';
-import { elsewhere, matchesFor, readLocally } from './readLocally';
+import { elsewhere, matchesFor, readLocally, smallTalk } from './readLocally';
 import { listen, sentWords, short } from './reply';
 
 const actions = paletteActions({ roles: false, account: true });
@@ -109,6 +109,17 @@ describe('reading a request', () => {
     expect(matchesFor('pri', { actions, people }).rows[0]?.id).toBe('p1');
     expect(matchesFor('dra', { actions, people }).rows[0]?.id).toBe('drafts');
     expect(matchesFor('write to priya about friday', { actions, people }).sure).toBe(false);
+  });
+});
+
+describe('small talk', () => {
+  it('answers hello, thanks and what it is for by itself, and leaves the rest alone', () => {
+    expect(smallTalk('hi')).toBe('hello');
+    expect(smallTalk('Hey Orbi!')).toBe('hello');
+    expect(smallTalk('thanks so much')).toBe('thanks');
+    expect(smallTalk('What can you do?')).toBe('help');
+    expect(smallTalk('hi, write to Maya')).toBeUndefined();
+    expect(smallTalk('thank Maya for the call')).toBeUndefined();
   });
 });
 

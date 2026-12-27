@@ -60,6 +60,7 @@ function postgrestLinkCreated(url2, serviceKey2, doFetch = fetch) {
 }
 
 // supabase/functions/_shared/db.ts
+import { Socket } from "node:net";
 import postgres from "npm:postgres@3.4.9";
 function toText(strings) {
   let text = strings[0] ?? "";
@@ -83,11 +84,20 @@ function toParam(v) {
   if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
-function wrapPostgres(sql, inTx) {
+var write = Socket.prototype.write;
+Socket.prototype.write = function(...args) {
+  return args[0] === null ? true : write.apply(this, args);
+};
+function inOneTrip(query) {
+  return Object.defineProperty(query, "describeFirst", { get: () => false, set: () => {
+  } });
+}
+function wrapPostgres(sql, inTx, oneTrip) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(text, params.map(toParam), {
+    const query = sql.unsafe(text, params.map(toParam), {
       prepare: true
     });
+    const rows = await (oneTrip ? inOneTrip(query) : query);
     return Array.from(rows);
   };
   return {
@@ -96,9 +106,9 @@ function wrapPostgres(sql, inTx) {
     begin: async (fn) => {
       if (inTx)
         return await sql.savepoint(
-          (tx) => fn(wrapPostgres(tx, true))
+          (tx) => fn(wrapPostgres(tx, true, oneTrip))
         );
-      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
+      return await sql.begin((tx) => fn(wrapPostgres(tx, true, oneTrip)));
     }
   };
 }
@@ -184,12 +194,50 @@ var arrayTypes = Object.fromEntries(
   ])
 );
 var BEHIND_IDLE_SEC = 30;
-function connectDb(url2, max = 4, idleSec = BEHIND_IDLE_SEC) {
-  const pooled = new URL(url2).port === "6543";
+function dbRoute(url2) {
+  const u = new URL(url2);
+  if (u.port !== "6543") return "direct";
+  return /(^|\.)pooler\.supabase\.com$/i.test(u.hostname) ? "shared" : "dedicated";
+}
+function pooledUrl(url2) {
+  const u = new URL(url2);
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || "5432") !== "5432") return url2;
+  u.port = "6543";
+  return u.href;
+}
+function gate(max) {
+  let running = 0;
+  const waiting = [];
+  return async (run) => {
+    if (running >= max) await new Promise((go) => waiting.push(go));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+function oneAtATime(db2, max) {
+  const turn = gate(max);
+  return {
+    sql: (strings, ...values) => turn(() => db2.sql(strings, ...values)),
+    query: (text, params) => turn(() => db2.query(text, params)),
+    // inside a transaction the connection is the client's own until it ends
+    begin: (fn) => turn(() => db2.begin(fn))
+  };
+}
+function connectDb(address, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const url2 = pooledUrl(address);
+  const route = dbRoute(url2);
   const sql = postgres(url2, {
-    prepare: !pooled,
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
-    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    prepare: route === "direct",
+    // planned for the values given, as an unprepared statement always is: students' tables differ a hundredfold in size
+    ...route === "direct" ? {
+      connection: { plan_cache_mode: "force_custom_plan" }
+    } : {},
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
@@ -198,8 +246,15 @@ function connectDb(url2, max = 4, idleSec = BEHIND_IDLE_SEC) {
     onnotice: () => {
     }
   });
-  return wrapPostgres(sql, false);
+  const db2 = wrapPostgres(sql, false, route !== "direct");
+  return route === "shared" ? oneAtATime(db2, max) : db2;
 }
+var asText = {
+  serializers: Object.fromEntries(
+    // boolean, bigint, smallint, integer, json, real, double, date, timestamp, timestamptz, numeric, jsonb
+    [16, 20, 21, 23, 114, 700, 701, 1082, 1114, 1184, 1700, 3802].map((oid) => [oid, String])
+  )
+};
 
 // supabase/functions/_shared/membership.ts
 var MEMBERSHIP_REQUIRED = "Orbit needs a membership to do this. Become a member to keep going.";
@@ -291,13 +346,13 @@ async function verifyOrbitSession(token, secret, now = /* @__PURE__ */ new Date(
     return void 0;
   }
 }
-async function requestMember(req, gate, now = /* @__PURE__ */ new Date()) {
+async function requestMember(req, gate2, now = /* @__PURE__ */ new Date()) {
   const bearer = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
   const token = req.headers.get("x-orbit-session") || bearer;
   if (!token) return { ok: false, status: 401, code: "signed_out" };
   let secret;
   try {
-    secret = typeof gate.sessionSecret === "function" ? await gate.sessionSecret() : gate.sessionSecret;
+    secret = typeof gate2.sessionSecret === "function" ? await gate2.sessionSecret() : gate2.sessionSecret;
   } catch {
     secret = void 0;
   }
@@ -305,7 +360,7 @@ async function requestMember(req, gate, now = /* @__PURE__ */ new Date()) {
   const userId = await verifyOrbitSession(token, secret, now);
   if (!userId) return { ok: false, status: 401, code: "signed_out" };
   try {
-    if (!await gate.member(userId)) return { ok: false, status: 402, code: "membership_required" };
+    if (!await gate2.member(userId)) return { ok: false, status: 402, code: "membership_required" };
   } catch {
     return { ok: false, status: 503, code: "unavailable" };
   }
@@ -3763,7 +3818,6 @@ var TASKS = {
   // the drafting model reads the edits, once a night per student with new ones
   voice_distill: { model: "claude-opus-5-5", effort: "low", maxTokens: 2e3 },
   // the judge's model, for the few first messages autopilot would send on its own
-  voice_judge: { model: "claude-sonnet-5-5", maxTokens: 600 },
   // high effort: against the writing model as the reference it agreed on 14 of 16 claims (low effort: 8 of 16), for $0.003
   support: { model: "claude-haiku-5-5", effort: "high", maxTokens: 4e3 },
   research_extract: { model: "claude-haiku-5-5", effort: "low", maxTokens: 2e3 },
@@ -4090,7 +4144,11 @@ function makeClaude(deps) {
 }
 function systemBlocks(req) {
   return [
-    { type: "text", text: req.system, cache_control: { type: "ephemeral" } },
+    {
+      type: "text",
+      text: req.system,
+      ...req.cache === false ? {} : { cache_control: { type: "ephemeral" } }
+    },
     ...req.systemTail ? [{ type: "text", text: req.systemTail }] : []
   ];
 }

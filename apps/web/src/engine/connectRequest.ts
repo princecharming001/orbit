@@ -44,6 +44,7 @@ import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
 import { linkedinFactsFor } from './linkedinReach';
 import { blockForStatus, LINKEDIN_BLOCKS, type LinkedInFix, requestTrouble } from './linkedinSendWords';
 import { type ConnectPress, finishPressed, forgetPressed, keepPressed } from './pressed';
+import { talkedAlready } from './relationship';
 import { approveAndSend, checkSendAllowed } from './send';
 import { addSourced, connectSourced } from './sourcing';
 
@@ -174,6 +175,12 @@ function plainNote(user: Pick<User, 'firstName' | 'fullName'>, first: string): s
   );
 }
 
+/** The note to someone the student already talks to elsewhere: nothing about who they are, they know. */
+function knownNote(user: Pick<User, 'firstName' | 'fullName'>, first: string): string {
+  const me = user.firstName || user.fullName?.split(/\s+/)[0] || '';
+  return fitConnectNote(`Hey ${first}, figured we should be connected on here too.${me ? ` ${me}` : ''}`);
+}
+
 /**
  * Both boxes, filled at once from the template (no model call): the note a first LinkedIn draft to them would start
  * with, and the follow-up for after they accept.
@@ -191,6 +198,8 @@ export async function connectWords(user: User, who: ConnectWho): Promise<Connect
  */
 async function followUpWith(user: User, person: Person | undefined, first: string, note: string) {
   if (!person) return defaultFollowUp(first);
+  // the two already talk: a stranger's thank-you after the accept would read wrong, so none is kept unless written
+  if (await talkedAlready(user.id, person).catch(() => false)) return '';
   const outOfNotes = await noteLimitKnown(user.id).catch(() => false);
   return writeFollowUp(user, person, { note: outOfNotes ? '' : note });
 }
@@ -200,6 +209,8 @@ async function followUpWith(user: User, person: Person | undefined, first: strin
  * (engine/warmupSend.ts `warmUpWords`), so Connect and Warm up say the same thing to the same person.
  */
 export async function connectNoteFor(user: User, person: Person): Promise<string> {
+  // someone the student already writes to or has met is not introduced to them again
+  if (await talkedAlready(user.id, person).catch(() => false)) return knownNote(user, firstOf(person));
   return (await noteFor(user, person, false)) || plainNote(user, firstOf(person));
 }
 
@@ -209,7 +220,7 @@ export async function connectNoteFor(user: User, person: Person): Promise<string
  */
 export async function betterConnectWords(user: User, who: ConnectWho): Promise<ConnectWords | undefined> {
   const person = await personOf(user, who);
-  if (!person) return undefined;
+  if (!person || (await talkedAlready(user.id, person).catch(() => false))) return undefined;
   const r = await connectionNoteDraft(user, person, { model: true }).catch(() => undefined);
   if (!r || r.generatedBy !== 'llm') return undefined;
   const note = fitConnectNote(r.note);

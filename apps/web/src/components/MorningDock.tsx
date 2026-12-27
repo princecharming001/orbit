@@ -95,9 +95,9 @@ function Ring({ done }: { done: number }) {
 
 /**
  * How high the island floats: a little off the bottom, and always above what sits at the bottom of the screen: the
- * phone's tab bar, Home's one-line note, and, with a conversation open, the message box.
+ * phone's tab bar, and, with a conversation open, the message box.
  */
-const UNDER = ['[data-testid="tab-bar"]', '[data-testid="disclaimer"]', '[data-testid="composer"]'];
+const UNDER = ['[data-testid="tab-bar"]', '[data-testid="composer"]'];
 function useLift(anchor: RefObject<HTMLElement | null>, on: boolean): number {
   const [lift, setLift] = useState(24);
   useEffect(() => {

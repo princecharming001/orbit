@@ -181,7 +181,7 @@ export async function parkCandidates(db: Db, now: Date, days: number, limit = PA
        and not exists (
          select 1 from orbit.suggestions g
           where g.user_id = u.id and g.kind = 'needs_you' and g.status in ('pending', 'snoozed')
-            and g.expires_at > ${now}::timestamptz)
+            and g.deleted_at is null and g.expires_at > ${now}::timestamptz)
        and not exists (
          select 1 from orbit.threads t
           where t.user_id = u.id and t.provider = 'linkedin' and t.last_direction = 'in'

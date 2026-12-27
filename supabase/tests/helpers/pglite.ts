@@ -51,6 +51,33 @@ do $$ begin
   end if;
 end $$;`;
 
+/**
+ * `close()` that waits for what is still running. A refused request answers before the reads it started early are back
+ * (functions/_shared/behind.ts `started`), and PGlite closed under a query can spin in its WASM for ever, which no test
+ * timeout stops. A read may start another when it lands, so it is over once nothing has run for a whole turn.
+ */
+function closeWhenIdle(pg: PGlite): void {
+  const running = new Set<Promise<unknown>>();
+  const track = <A extends unknown[], R>(run: (...a: A) => Promise<R>) => {
+    return (...a: A): Promise<R> => {
+      const p = run(...a);
+      running.add(p);
+      const over = () => running.delete(p);
+      p.then(over, over);
+      return p;
+    };
+  };
+  pg.query = track(pg.query.bind(pg)) as typeof pg.query;
+  pg.exec = track(pg.exec.bind(pg)) as typeof pg.exec;
+  pg.transaction = track(pg.transaction.bind(pg)) as typeof pg.transaction;
+  const close = pg.close.bind(pg);
+  const turn = () => new Promise((r) => setTimeout(r, 0));
+  pg.close = async () => {
+    for (await turn(); running.size; await turn()) await Promise.allSettled(running);
+    await close();
+  };
+}
+
 /** Stubs + every migration in order (or only those named), with new users members unless `members` is false. */
 export async function freshDb(
   files: string[] = migrationFiles(),
@@ -60,6 +87,7 @@ export async function freshDb(
   await pg.exec(STUBS);
   for (const f of files) await pg.exec(migrationSql(f));
   if (opts.members !== false) await pg.exec(MEMBERS_BY_DEFAULT);
+  closeWhenIdle(pg);
   return { pg, db: pgliteDb(pg) };
 }
 

@@ -1,7 +1,9 @@
 /**
- * Membership: $30 once on Stripe's page, or a code that waives it. Both POST.
+ * Membership: a plan paid on Stripe's page, or a code that waives it. Both POST.
  *
- *   /membership        {} → {member, payUrl}: payUrl carries the student's id, so Stripe's webhook knows who paid
+ *   /membership        {} → {member, payUrl, plans?, plan?}: each payUrl carries the student's id, so Stripe's webhook
+ *                      knows who paid. `plans` is what is offered (orbit.membership_plans), and `plan` the one a member
+ *                      pays for now, with Stripe's page to change or cancel it
  *   /membership/code   {code} → {member: true}, 400 `bad_code`, or 429 `too_many_tries` after five tries in an hour
  *
  * The owner is always a member. A membership a refund or a dispute took back (revoked_at, set by the Stripe webhook)
@@ -21,7 +23,7 @@ import { resolveSecret } from '../../_shared/secrets.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body } from './body.ts';
 
-/** Stripe's page for the $30 membership (Orbit membership, a one-time price). */
+/** Stripe's page for the first $30 membership, paid once: offered only while orbit.membership_plans names no plan. */
 export const PAY_LINK = 'https://buy.stripe.com/dRmbJ1dMbeve9RHg2gbII0b';
 
 /** Where the accepted codes are kept: the function secret's name, and the Vault entry's. */
@@ -83,10 +85,37 @@ async function status(ctx: Ctx): Promise<Response> {
   const email = (
     await ctx.db.sql<{ email: string }>`select email from orbit.users where id = ${userId}::uuid`
   )[0]?.email;
-  const url = new URL(PAY_LINK);
-  url.searchParams.set('client_reference_id', userId);
-  if (email) url.searchParams.set('prefilled_email', email);
-  return json(200, { member, payUrl: url.toString() });
+  const forStudent = (link: string) => {
+    const url = new URL(link);
+    url.searchParams.set('client_reference_id', userId);
+    if (email) url.searchParams.set('prefilled_email', email);
+    return url.toString();
+  };
+  const rows = await ctx.db.sql<{
+    id: string;
+    months: number;
+    cents: number;
+    pay_url: string;
+    manage_url: string | null;
+    active: boolean;
+    mine: boolean;
+  }>`
+    select p.id, p.months, p.cents, p.pay_url, p.manage_url, p.active,
+           exists (select 1 from orbit.memberships m
+                    where m.user_id = ${userId}::uuid and m.plan = p.id and m.revoked_at is null) as mine
+      from orbit.membership_plans p order by p.months desc`;
+  const plans = rows
+    .filter((p) => p.active)
+    .map((p) => ({ id: p.id, months: p.months, cents: p.cents, payUrl: forStudent(p.pay_url) }));
+  const mine = rows.find((p) => p.mine);
+  return json(200, {
+    member,
+    payUrl: plans[0]?.payUrl ?? forStudent(PAY_LINK),
+    ...(plans.length ? { plans } : {}),
+    ...(mine
+      ? { plan: { months: mine.months, cents: mine.cents, manageUrl: mine.manage_url ?? undefined } }
+      : {}),
+  });
 }
 
 /** The hour's counter of tries at a code, for this student. */
@@ -116,10 +145,12 @@ async function redeem(ctx: Ctx): Promise<Response> {
   if (!verdict.allowed)
     throw new HttpError(429, 'too_many_tries', 'Too many tries at a code. Wait an hour, then try again.');
   if (!(await codeAccepted(ctx, code))) throw bad;
-  // a membership a refund took back comes back with a code; one that is already good stays as it is
+  // a membership a refund took back comes back with a code; one that is already good stays as it is. It has nothing to
+  // do with the old payment any more, so that refund told again does not end it
   await ctx.db.sql`
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
-    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null
+    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null,
+        stripe_subscription = null, stripe_customer = null, stripe_payment_intent = null, plan = null
       where orbit.memberships.revoked_at is not null`;
   // the first import of their mail starts now that they are a member, not when they signed in
   await queueFirstImport(ctx.db, userId).catch(() => false);

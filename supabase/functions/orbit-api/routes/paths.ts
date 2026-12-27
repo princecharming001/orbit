@@ -27,7 +27,7 @@ import { upsertTie } from '../../_shared/ingest/ties.ts';
 import { closeToTarget } from '../../_shared/paths/closeTo.ts';
 import { findPaths } from '../../_shared/paths/find.ts';
 import { deleteTies } from '../../_shared/paths/hopJob.ts';
-import { introHopFeatures } from '../../_shared/paths/outcomes.ts';
+import { askChannel, openIntroRequest } from '../../_shared/paths/outcomes.ts';
 import { offeredOf, sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, UUID, uuid } from './body.ts';
@@ -67,28 +67,21 @@ async function ask(ctx: Ctx): Promise<Response> {
   const introducer = await loadPerson(ctx.db, userId, introducerId);
   const target = await loadPerson(ctx.db, userId, targetId);
   if (target.do_not_contact) throw new HttpError(409, 'do_not_contact', 'they asked not to be contacted');
-  const channel = introducer.primary_email || !introducer.linkedin_member_id ? 'gmail' : 'linkedin';
-  const [row] = await ctx.db.sql<{ id: string }>`
-    insert into orbit.intro_requests (user_id, target_person_id, introducer_person_id, goal_id, path, path_score, rank,
-                                      status, asked_at, hop_features)
-    values (${userId}::uuid, ${targetId}::uuid, ${introducerId}::uuid, ${goalId}::uuid, ${b.path}::jsonb,
-            ${pathScore}::real, 1, 'asked', ${ctx.now()}::timestamptz,
-            ${introHopFeatures(b.path, pathScore)}::jsonb)
-    returning id`;
-  // how well the introducer knows the target, from the route as sent (the band is recomputed, never trusted)
-  const knows = introHopFeatures(b.path, pathScore).hops.find((h) => h.toId === targetId)?.band as
-    | 'close'
-    | 'know'
-    | 'connected'
-    | 'unclear'
-    | undefined;
-  const via = { introducerId, pathScore, introRequestId: row!.id, ...(knows ? { knows } : {}) };
+  const channel = await askChannel(ctx.db, userId, introducer);
+  const via = await openIntroRequest(ctx.db, userId, {
+    introducerId,
+    targetId,
+    goalId,
+    path: b.path,
+    pathScore,
+    now: ctx.now(),
+  });
   const common = { userId, personId: introducerId, channel, goalId, targetPersonId: targetId, via } as const;
   // one model call writes both messages (plan 35 C1)
   const { request, blurb } = await composeIntroPair(s, common);
   // an ask that carries its note is one draft; one that only offers a note keeps the note beside it
   const out: IntroAskResponse = {
-    introRequestId: row!.id,
+    introRequestId: via.introRequestId,
     draftIds: [request.draft.id, ...(blurb ? [blurb.draft.id] : [])],
   };
   return json(200, out);

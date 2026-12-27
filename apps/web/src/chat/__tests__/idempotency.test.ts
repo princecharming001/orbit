@@ -171,4 +171,46 @@ describe('idempotency on the tool_use id', () => {
     expect(spy).toHaveBeenCalledTimes(3);
     spy.mockRestore();
   });
+
+  it('what another device started or was asked to approve is never run here', async () => {
+    const person = (await db.people.where('userId').equals(user.id).toArray()).find(
+      (p) => p.isHuman && !p.hiddenAt,
+    )!;
+    const spy = vi.spyOn(factsEngine, 'addFact');
+    const input = { personId: person.id, action: 'add', type: 'personal', text: 'Sails' };
+    const at = NOW.toISOString();
+    const ctx = makeCtx(user, { toolUseId: 'toolu_away' });
+    await db.chatActions.add({
+      id: 'toolu_away',
+      userId: user.id,
+      conversationId: ctx.conversationId,
+      toolName: 'manage_fact',
+      input,
+      // running there when it was sent: the server hands it out as over
+      status: 'expired',
+      away: true,
+      createdAt: at,
+      updatedAt: at,
+    });
+    expect(await execute('manage_fact', input, ctx)).toMatchObject({ kind: 'error' });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+
+    const draft = (await db.outbound.where('userId').equals(user.id).toArray()).find(
+      (o) => o.status === 'draft',
+    )!;
+    const conf = {
+      ...{ id: 'conf_away', userId: user.id, conversationId: ctx.conversationId, toolName: 'discard_draft' },
+      ...{ input: { draftId: draft.id }, status: 'expired' as const, away: true as const },
+      ...{ createdAt: at, updatedAt: at },
+    };
+    await db.chatActions.add(conf);
+    const r = await execute(
+      'discard_draft',
+      { draftId: draft.id },
+      makeCtx(user, { toolUseId: 'toolu_x', confirmation: conf.id }),
+    );
+    expect(r.kind).toBe('error');
+    expect((await db.outbound.get(draft.id))?.status).toBe('draft');
+  });
 });

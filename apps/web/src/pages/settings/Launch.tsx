@@ -78,6 +78,10 @@ const FEATURE_NAMES: Record<string, { name: string; line: string; icon?: 'commen
     name: 'Gmail through Composio',
     line: 'New sign-ins give a name only, then connect Gmail and Calendar through Composio',
   },
+  assistants: {
+    name: 'Orbit in Claude',
+    line: 'Students can connect Orbit to Claude and other assistants',
+  },
 };
 
 /**

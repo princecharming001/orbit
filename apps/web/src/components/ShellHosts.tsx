@@ -4,7 +4,7 @@
  * downloads this once the first page is up, or at once when the address asks for one of them (`?prep=`). They are
  * mounted one after another, each in an idle moment, so they never add up to one long freeze.
  */
-import { type ReactNode, useEffect, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { idle } from '../lib/afterOpen';
 import { RatePrompt } from './account/RatePrompt';
 import { LinkedInProgressBanner } from './LinkedInProgressBanner';
@@ -33,20 +33,48 @@ export function OneByOne({ children, onDone }: { children: ReactNode[]; onDone?:
   return <>{children.slice(0, shown)}</>;
 }
 
+/** the new walkthrough, tried out on this computer only (`/walkthrough` starts it) */
+const Walk = import.meta.env.DEV ? lazy(() => import('./walk/Walk')) : undefined;
+const walking = () => {
+  try {
+    return !!sessionStorage.getItem('orbit:walk');
+  } catch {
+    return false;
+  }
+};
+
 export default function ShellHosts({ shortcut }: { shortcut: string }) {
+  // during the walkthrough nothing opens over the page by itself (the morning brief, the week's review, the old tour, the
+  // rating ask): it would cover the step and leave nothing to press. Prep stays, a lesson opens it
+  if (Walk && walking())
+    return (
+      <>
+        <Suspense fallback={null}>
+          <Walk />
+        </Suspense>
+        <OneByOne>{[<PrepHost key="prep" />, <OutboxScheduler key="outbox" />]}</OneByOne>
+      </>
+    );
   return (
-    <OneByOne>
-      {[
-        // a card asked for in the address first, then messages waiting out their undo window
-        <PrepHost key="prep" />,
-        <OutboxScheduler key="outbox" />,
-        <WarmUpPlanSheet key="plan" />,
-        <LinkedInProgressBanner key="linkedin" />,
-        <MorningBrief key="morning" />,
-        <TourHost key="tour" shortcut={shortcut} />,
-        <WeekReviewLauncher key="week" />,
-        <RatePrompt key="rate" />,
-      ]}
-    </OneByOne>
+    <>
+      {Walk && walking() && (
+        <Suspense fallback={null}>
+          <Walk />
+        </Suspense>
+      )}
+      <OneByOne>
+        {[
+          // a card asked for in the address first, then messages waiting out their undo window
+          <PrepHost key="prep" />,
+          <OutboxScheduler key="outbox" />,
+          <WarmUpPlanSheet key="plan" />,
+          <LinkedInProgressBanner key="linkedin" />,
+          <MorningBrief key="morning" />,
+          <TourHost key="tour" shortcut={shortcut} />,
+          <WeekReviewLauncher key="week" />,
+          <RatePrompt key="rate" />,
+        ]}
+      </OneByOne>
+    </>
   );
 }

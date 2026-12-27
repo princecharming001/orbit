@@ -1,0 +1,396 @@
+/* the walkthrough: the page dimmed with what is being shown cut out of it, and Orbi's words on a card beside it */
+.walk {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  pointer-events: none;
+  color: var(--color-ink);
+  --dim: rgb(12 14 13 / 0.56);
+}
+/* what every product tour does: the page goes dark and the part in question is cut out of the dark, sharp and bright.
+   The cutout is this box; its shadow is the dark. It glides from one step's place to the next */
+.walk-veil {
+  position: absolute;
+  left: var(--x, 50vw);
+  top: var(--y, 50vh);
+  width: var(--w, 0px);
+  height: var(--h, 0px);
+  /* square once closed: two round edges against each other let the page show through at the corners */
+  border-radius: calc(10px * min(1, var(--hole, 0) * 4));
+  /* closed, the opening is as dark as the rest */
+  background: rgb(12 14 13 / calc(0.56 * (1 - var(--hole, 0))));
+  box-shadow: 0 0 0 200vmax var(--dim);
+  transition: opacity 0.26s ease;
+  animation: walk-in 0.3s ease;
+}
+.walk-veil[data-off] {
+  opacity: 0;
+}
+.walk-block {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+.walk .mascot-lines {
+  display: none;
+}
+/* the card. Where it is, how tall and how much of its words can be read is set on every frame (stage.ts) */
+.walk-say {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: min(396px, calc(100vw - 28px));
+  pointer-events: none;
+  will-change: transform;
+}
+.walk-shell {
+  position: relative;
+  height: var(--h, 84px);
+  overflow: hidden;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.22);
+}
+.walk-text {
+  position: relative;
+  min-height: 96px;
+  padding: 22px 24px 22px 108px;
+  opacity: var(--now, 0);
+}
+.walk-text[data-orbi="right"] {
+  padding: 22px 108px 22px 24px;
+}
+.walk-old {
+  position: absolute;
+  inset: 0 0 auto;
+  opacity: var(--old, 0);
+}
+.walk-title {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.012em;
+}
+.walk-words {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+}
+.walk-acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 16px;
+}
+/* pressed only once it is there to be read */
+.walk[data-ready] .walk-text:not(.walk-old) .walk-acts,
+.walk-mid .walk-acts {
+  pointer-events: auto;
+}
+.walk-next {
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 17px;
+  line-height: 34px;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.walk-next:hover {
+  filter: brightness(0.86);
+}
+.walk-quiet {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 17px;
+  line-height: 34px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-ink-3);
+}
+.walk-quiet:first-child {
+  margin-left: -12px;
+}
+.walk-quiet:hover {
+  background: var(--color-canvas-2);
+  color: var(--color-ink);
+}
+.walk :is(button):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* the strip at the foot: where you are, and the way out */
+.walk-bar {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: calc(100vw - 20px);
+  height: 48px;
+  padding: 0 8px 0 20px;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 6px 28px rgb(12 20 16 / 0.13);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: auto;
+  transform: translateX(-50%);
+  transition:
+    opacity 0.2s ease,
+    visibility 0.2s;
+  animation: walk-in 0.3s ease;
+}
+.walk-bar:is([data-aside], [data-off]) {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.walk-bar b {
+  font-weight: 600;
+}
+.walk-parts {
+  display: flex;
+  gap: 4px;
+}
+.walk-parts button {
+  position: relative;
+  width: 26px;
+  height: 28px;
+}
+.walk-parts i {
+  position: absolute;
+  inset: 12.5px 0;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--color-line);
+}
+.walk-parts button:hover i {
+  background: var(--color-ink-3);
+}
+.walk-parts i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--color-accent);
+  transform: scaleX(var(--done));
+  transform-origin: left;
+  transition: transform var(--move, 0.5s) cubic-bezier(0.5, 0, 0.15, 1);
+}
+
+/* the list */
+.walk-list {
+  position: absolute;
+  right: 22px;
+  bottom: 22px;
+  width: min(348px, calc(100vw - 24px));
+  padding: 26px 12px 14px;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 10px 44px rgb(12 20 16 / 0.15);
+  pointer-events: auto;
+  animation: walk-up var(--move, 0.5s) cubic-bezier(0.5, 0, 0.15, 1);
+}
+.walk-list h2 {
+  padding: 0 14px;
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+}
+.walk-list h2 + p {
+  padding: 3px 14px 14px;
+  font-size: 13px;
+  color: var(--color-ink-3);
+}
+.walk-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 58px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  text-align: left;
+}
+.walk-item:hover,
+.walk-item[data-next="true"] {
+  background: var(--color-canvas-2);
+}
+.walk-item > span:last-of-type {
+  flex: 1;
+  min-width: 0;
+}
+.walk-item b,
+.walk-item small {
+  display: block;
+}
+.walk-item b {
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.walk-item small {
+  font-size: 12.5px;
+  color: var(--color-ink-3);
+}
+.walk-tick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--color-line);
+  color: #fff;
+}
+.walk-tick[data-done="true"] {
+  background: var(--color-accent);
+  box-shadow: none;
+}
+.walk-foot {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 4px 0 14px;
+}
+
+/* hello and goodbye */
+.walk-mid {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: grid;
+  justify-items: center;
+  width: min(432px, calc(100vw - 32px));
+  padding: 142px 40px 36px;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 16px 50px rgb(0 0 0 / 0.26);
+  text-align: center;
+  pointer-events: auto;
+  transform: translate(-50%, -52%);
+  animation: walk-in 0.5s ease;
+}
+.walk-mid h2 {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.024em;
+}
+.walk-mid p {
+  margin-top: 10px;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--color-ink-2);
+  text-wrap: balance;
+}
+.walk-mid .walk-acts {
+  gap: 8px;
+  margin-top: 26px;
+}
+.walk-mid .walk-quiet:first-child {
+  margin-left: 0;
+}
+.walk-mid .walk-next {
+  height: 42px;
+  padding: 0 26px;
+  border-radius: 21px;
+  font-size: 14px;
+}
+/* a screen that is left */
+:is(.walk-mid, .walk-list)[data-out] {
+  pointer-events: none;
+  animation: walk-out 0.18s ease forwards;
+}
+@keyframes walk-out {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+@keyframes walk-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes walk-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* one veil at a time: the page's own dark backdrops step aside */
+html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\)\]).inset-0 {
+  background: transparent;
+}
+
+@media (max-width: 767px) {
+  .walk-say {
+    width: calc(100vw - 28px);
+  }
+  .walk-bar {
+    bottom: 10px;
+    gap: 6px;
+  }
+  .walk-bar b {
+    margin-right: 8px;
+  }
+  .walk-parts button {
+    width: 16px;
+    height: 40px;
+  }
+  .walk-parts i {
+    inset: 18.5px 0;
+  }
+  .walk-list {
+    right: 12px;
+    bottom: 12px;
+  }
+  .walk-next,
+  .walk-quiet {
+    height: 40px;
+    border-radius: 20px;
+    line-height: 40px;
+  }
+  .walk-text {
+    padding: 18px 18px 18px 100px;
+  }
+  .walk-text[data-orbi="right"] {
+    padding: 18px 100px 18px 18px;
+  }
+  .walk-acts {
+    margin-top: 12px;
+  }
+  .walk-mid {
+    padding: 138px 28px 30px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .walk,
+  .walk * {
+    animation: none !important;
+    transition: none !important;
+  }
+  :is(.walk-mid, .walk-list)[data-out] {
+    visibility: hidden;
+  }
+}
+/* during a step, the one thing to press is the button the step asks for: every other button and link does nothing.
+   Text the student can change stays as it is */
+html[data-walk-step]
+:is(button, a[href], [role="button"], select, summary, input:is([type="checkbox"], [type="radio"])):not(
+  [data-walk-press],
+  [data-walk-press] *,
+  :has([data-walk-press]),
+  .walk *,
+  .mascot-root *
+) {
+  pointer-events: none;
+  cursor: default;
+}
+html[data-walk-step] [data-walk-press] {
+  pointer-events: auto;
+}

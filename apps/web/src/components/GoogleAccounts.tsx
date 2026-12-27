@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { refreshSyncStatus } from '../engine/serverSync';
 import { callApi, type SyncIntegration } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 import { Button, relDate, Spinner, useToast } from '../ui';
 import { RowStatus } from './IntegrationRow';
 import { TextAction } from './settings/Connector';
@@ -43,6 +44,7 @@ export function useGoogleReturn(): void {
     if (!back) return;
     const say = GOOGLE_RETURN_TEXT[back] ?? GOOGLE_RETURN_TEXT.failed!;
     toast.push({ text: say.text, tone: say.tone, ttl: say.tone === 'bad' ? 8000 : undefined });
+    if (back === 'added') track('google_account_added');
     void refreshSyncStatus().catch(() => undefined);
     params.delete('google');
     setParams(params, { replace: true });

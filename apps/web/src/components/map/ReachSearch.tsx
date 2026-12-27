@@ -1,5 +1,5 @@
 import type { Person, User } from '@orbit/core';
-import { Building2, Search, Users } from 'lucide-react';
+import { Search, Users } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReachCandidate } from '../../engine/graph';
@@ -13,6 +13,7 @@ import { taglineOf } from '../../engine/tagline';
 import { linkedInProfileLink } from '../../integrations/postings';
 import { Avatar, cx, Working } from '../../ui';
 import { CometLoader } from '../../ui/CometLoader';
+import { CompanyLogo } from '../CompanyLogo';
 import { ProfileLinkNote, useProfileLink } from '../ProfileLink';
 
 /** LinkedIn is asked once typing pauses this long, and only from this many letters (LinkedIn limits searches a day). */
@@ -366,9 +367,8 @@ export function ReachSearch({
                       <Users size={16} />
                     </span>
                   ) : r.kind === 'network' && r.c.kind === 'company' ? (
-                    <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-canvas-2 text-ink-2">
-                      <Building2 size={16} />
-                    </span>
+                    // the company's own logo, as everywhere else (a plain building only when it has none)
+                    <CompanyLogo name={name} orgId={r.c.id} size={40} className="shrink-0" decorative />
                   ) : (
                     <Avatar
                       name={name}

@@ -22,6 +22,7 @@ import {
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   declineReengage,
+  emailHeldError,
   FIRST_TOUCH_KINDS,
   isColdPitch,
   LINKEDIN_NOTE_MAX,
@@ -61,6 +62,7 @@ import {
 } from '../integrations/google';
 import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { track, usageAvailable } from '../lib/analytics';
 import { keepFollowUpAfterRequest } from './afterAccept';
 import {
   type ApprovalJob,
@@ -1043,33 +1045,7 @@ export async function resumeApprovals(user: User, now = new Date()): Promise<voi
   }
 }
 
-export { linkedinSendError };
-
-/** Why an email the student sent did not go, from the server's reason. */
-export function emailHeldError(code: string | null | undefined): string {
-  if (code === 'email_invalid')
-    return 'The address Orbit had for them did not work. Add another on their page.';
-  if (code === 'no_email')
-    return 'Orbit has no email address for them yet. Add one on their page, then send.';
-  if (code === 'gmail_daily_cap') return linkedinSendError('email_daily_cap');
-  if (code === 'past_safe_expired') return 'This waited too long to go. Press Send again.';
-  if (code === 'gmail_unconfirmed')
-    return 'Gmail did not confirm the send. Check your Sent mail before sending again.';
-  if (code === 'attachment_missing') return 'A file attached to it is gone. Add it again, then send.';
-  if (code && EMAIL_SAYS_THE_SAME.has(code)) return linkedinSendError(code);
-  return 'Gmail did not take it just now. Try again in a moment.';
-}
-const EMAIL_SAYS_THE_SAME = new Set([
-  'do_not_contact',
-  'cold_pitch',
-  'hidden',
-  'minor',
-  'unanswered_limit',
-  'sensitive_category',
-  'replied',
-  'needs_input',
-  'sends_paused_tap',
-]);
+export { emailHeldError, linkedinSendError };
 
 /** Why the server would not keep or send an email the student wrote, in words; its own message otherwise. */
 export function emailWriteError(code: string | undefined, message: string): string {
@@ -1505,7 +1481,22 @@ export function pickedTimeProblem(
   return undefined;
 }
 
-export async function approveAndSend(
+/** Approve a message and send it. What the student approved is counted by its channel alone (lib/analytics.ts). */
+export async function approveAndSend(...args: Parameters<typeof approveMessage>): Promise<ApproveResult> {
+  const r = await approveMessage(...args);
+  // copied, or opened in the mail app or LinkedIn: not one Orbit sends
+  if (r.ok && r.status !== 'handed_off' && usageAvailable())
+    void db.outbound.get(args[1]).then(
+      (m) => {
+        if (m?.channel === 'gmail' || m?.channel === 'linkedin')
+          track('message_approved', { channel: m.channel });
+      },
+      () => undefined,
+    );
+  return r;
+}
+
+async function approveMessage(
   user: User,
   messageId: string,
   bodyFinal: string,

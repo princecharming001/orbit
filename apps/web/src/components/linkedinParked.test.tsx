@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wipeDatabase } from '../db/schema';
 import { LINKEDIN_PARKED, linkedInLiveStatus, refreshLinkedInFromServer } from '../engine/linkedinLive';
+import { forgetReads } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { LinkedInLiveCard } from './ConnectorCards';
@@ -53,6 +54,8 @@ describe('a parked LinkedIn link in Settings', () => {
     host.remove();
 
     api.state.linkedin = { status: 'active', relations: 120 };
+    // the sync status says LinkedIn moved (engine/serverSync.ts setStatus)
+    forgetReads('linkedin');
     await refreshLinkedInFromServer(user);
     expect(await linkedInLiveStatus(user)).toMatchObject({ connected: true, parked: false, rows: 120 });
   });

@@ -90,7 +90,8 @@ export async function noteSendForVoice(
  */
 export async function recordEdit(
   userId: string,
-  msg: Pick<OutboundMessage, 'id' | 'kind' | 'bodyDraft' | 'bodyFinal'>,
+  msg: Pick<OutboundMessage, 'id' | 'kind' | 'bodyDraft' | 'bodyFinal'> &
+    Partial<Pick<OutboundMessage, 'personId' | 'channel' | 'plan'>>,
   suggestion?: Pick<Suggestion, 'payload'>,
   now = new Date(),
 ): Promise<DraftEdit | undefined> {
@@ -108,6 +109,9 @@ export async function recordEdit(
     after,
     distance: wordEditDistance(before, after),
     createdAt: now.toISOString(),
+    ...(msg.personId ? { personId: msg.personId } : {}),
+    ...(msg.channel ? { channel: msg.channel } : {}),
+    ...(msg.plan?.stage ? { stage: msg.plan.stage, move: msg.plan.move, basis: msg.plan.basis } : {}),
   };
   // one row per draft: sent again after another edit, the newer words replace the older
   const had = await db.draftEdits.where('draftId').equals(msg.id).first();
@@ -278,7 +282,15 @@ export async function distillLocal(
   const edits = (await db.draftEdits.where('userId').equals(user.id).toArray())
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, VOICE_EDITS_FOR_DISTILL)
-    .map((e) => ({ id: e.id, kind: e.kind, before: e.before, after: e.after }));
+    .map((e) => ({
+      id: e.id,
+      kind: e.kind,
+      before: e.before,
+      after: e.after,
+      channel: e.channel,
+      stage: e.stage,
+      personId: e.personId,
+    }));
   if (edits.length < 2) return { by: 'too_few_edits', added: [] };
   const current = await storedVoiceNotes(user.id);
   const ids = new Set(edits.map((e) => e.id));

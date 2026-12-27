@@ -13,6 +13,7 @@ import { isAccountMode, isSignedIn, loadSession } from './integrations/orbitApi'
 import { loadPrefs } from './integrations/prefs';
 import { isKept, keepFiles } from './keepFiles';
 import { afterOpen, holdOpen } from './lib/afterOpen';
+import { startUsage } from './lib/analytics';
 import { appPath, OWN_PAGE, openedApp, rememberApp } from './openFirst';
 import { loadApp, loadLanding, preloadPage } from './pages/lazyPages';
 import { watchForNewVersion } from './staleTab';
@@ -42,6 +43,9 @@ function startup(): void {
 
   // How fast Orbit answers, kept in this browser for Settings, Stop buttons, Speed (lib/speed.ts)
   afterOpen(() => import('./lib/speed').then((m) => m.startSpeed()));
+
+  // How Orbit is used, counted only in a build with a PostHog key (lib/analytics.ts)
+  afterOpen(startUsage);
 
   // End-to-end tests drive live changes (someone new, a stage change) through the same database the app reads.
   if (navigator.webdriver) (window as unknown as { __orbitDb: typeof db }).__orbitDb = db;

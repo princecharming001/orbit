@@ -50,10 +50,14 @@ const TABLES = [
   'affiliations',
   'chats',
   'drafts',
+  'draft_edits',
   'facts',
   'recommendations',
   'memories',
   'action_dismissals',
+  'action_items',
+  'suggestions',
+  'send_batches',
   'dossiers',
   'intro_requests',
   'tie_labels',
@@ -106,6 +110,9 @@ async function seed(firstName: string) {
   await t.db.sql`
     update orbit.messages set cc_person_ids = ${[mail, li]}::uuid[] where id = ${th.messageIds[1]!}::uuid`;
   await t.db.sql`
+    insert into orbit.draft_edits (user_id, person_id, kind, before, after, distance)
+    values (${userId}::uuid, ${mail}::uuid, 'bump', 'a b', 'a', 1)`;
+  await t.db.sql`
     insert into orbit.calendar_events (user_id, external_id, title, start_at, attendee_person_ids, attendee_count)
     values (${userId}::uuid, ${`ev-${firstName}`}, 'Coffee', now() - interval '2 days', ${[mail, dan]}::uuid[], 2)`;
   await t.db.sql`
@@ -130,6 +137,15 @@ async function seed(firstName: string) {
       values (${userId}::uuid, ${id}::uuid, 'ready', ${{ about: id }}::jsonb)`;
   await t.db.sql`
     insert into orbit.tie_labels (user_id, person_id, closeness) values (${userId}::uuid, ${mail}::uuid, 4::smallint)`;
+  // a reminder, a card and a batch that name her mail record
+  await t.db.sql`
+    insert into orbit.action_items (user_id, person_id, text) values (${userId}::uuid, ${mail}::uuid, 'Call Avni')`;
+  await t.db.sql`
+    insert into orbit.suggestions (user_id, kind, person_id, reason_text, dedupe_key, expires_at)
+    values (${userId}::uuid, 'outreach', ${mail}::uuid, 'why', ${`k-${mail}`}, now() + interval '2 days')`;
+  await t.db.sql`
+    insert into orbit.send_batches (user_id, name, person_ids)
+    values (${userId}::uuid, 'Fair', ${[mail, dan]}::uuid[])`;
   return { userId, token, li, mail, dan, chatId: chat!.id, draftId: draft!.id, thread: th };
 }
 
@@ -146,6 +162,13 @@ describe('the student says two people are one', () => {
     const [ev] = await t.db.sql<{ ids: string[] }>`
       select attendee_person_ids as ids from orbit.calendar_events where user_id = ${c.userId}::uuid`;
     expect([...ev!.ids].sort()).toEqual([c.li, c.dan].sort());
+    // so do the reminder, the card and the batch
+    const [own] = await t.db.sql<{ item: string; card: string; batch: string[] }>`
+      select (select person_id from orbit.action_items where user_id = ${c.userId}::uuid) as item,
+             (select person_id from orbit.suggestions where user_id = ${c.userId}::uuid) as card,
+             (select person_ids from orbit.send_batches where user_id = ${c.userId}::uuid) as batch`;
+    expect(own).toMatchObject({ item: c.li, card: c.li });
+    expect([...own!.batch].sort()).toEqual([c.li, c.dan].sort());
     expect(await mergedForYou(t.db, c.userId, new Date())).toEqual([
       expect.objectContaining({ id: mergeId, personId: c.li, mergedId: c.mail, by: 'student' }),
     ]);

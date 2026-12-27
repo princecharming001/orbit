@@ -39,8 +39,8 @@ test.describe('Chat home on the real engine (no key)', () => {
     await expect(page.getByTestId('router-note').getByRole('link')).toHaveCount(0);
     await expect(page.getByTestId('composer-mode')).toContainText(/AI off/);
 
-    // the demo has messages waiting, so the greeting carries one small status line (the Drafts badge number, PL-5)
-    await expect(page.getByTestId('home-status')).toHaveText(/waiting for you in Drafts\.$/);
+    // what is waiting is the Drafts badge's to say, not the home's
+    await expect(page.getByTestId('home-status')).toHaveCount(0);
 
     // a chip runs a real tool: the brief's cards are the demo's own
     await page.getByTestId('chip-who-today').click();

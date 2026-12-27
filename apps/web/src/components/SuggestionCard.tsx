@@ -30,6 +30,7 @@ import { dismissSuggestion, restoreSuggestion, snoozeDismissed } from '../engine
 import { decideProposedStage } from '../engine/stages';
 import { RETIRED_CARD_KINDS, SUGGESTION_KIND_LABELS } from '../engine/today';
 import { orbitRunsWarmUp } from '../engine/warmupAuto';
+import { DISCARD_REASONS, learnFromChange } from '../engine/writingTo';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast, useWorking } from '../ui';
 import { runApproval } from './approve';
@@ -212,12 +213,27 @@ export function SuggestionCard({
       more: [
         { label: 'Wrong person', onClick: () => void because('wrong_person', draftWas) },
         // only a card with a message can have a bad draft
-        ...(draft ? [{ label: 'Bad draft', onClick: () => void because('bad_draft', draftWas) }] : []),
+        ...(draft ? [{ label: 'Bad draft', onClick: () => askWhatWasOff(draftWas) }] : []),
       ],
       ttl: 12_000,
     });
+  /** What was off in the draft: the new one is written with that in mind, and so is the next one to them. */
+  const askWhatWasOff = (draftWas?: OutboundStatus) => {
+    const [one, two, ...rest] = DISCARD_REASONS.filter((r) => r.reason !== 'not_now').map((r) => ({
+      label: r.label,
+      onClick: () => void because('bad_draft', draftWas, r.change),
+    }));
+    toast.push({
+      text: 'What was off?',
+      about: dismissAbout,
+      action: one,
+      also: two,
+      more: rest,
+      ttl: 12_000,
+    });
+  };
   /** The reason, said after the card was already removed. */
-  const because = async (reason: string, draftWas?: OutboundStatus) => {
+  const because = async (reason: string, draftWas?: OutboundStatus, change?: string) => {
     if (reason === 'not_now') {
       // put off, not gone: it comes back in Drafts tomorrow (the Snoozed tab lists it until then)
       await snoozeDismissed(user.id, s, 1, draftWas);
@@ -245,6 +261,7 @@ export function SuggestionCard({
         opening: draft!.opening,
       };
       await working.run('rewrite', `Writing a new draft for ${first}…`, async () => {
+        if (change) await learnFromChange(user, draft!.personId, change);
         const next = await regenerateDraft(user, draft!.id, {});
         toast.push(
           next

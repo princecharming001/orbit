@@ -38,10 +38,8 @@ grant all on table orbit.composio_calls to service_role;
 
 -- 4 -------------------------------------------------------------------------------------------------------------------
 
--- orbit-incremental (every 10 minutes): Gmail and the calendar once per connected Google account, the account id in the
--- payload and in the dedupe key so a second account's job is never dropped as the first one's. LinkedIn as before.
--- A Composio account: its mail every 6 hours (the app also asks when the student opens it), its calendar once a day
--- with the nightly jobs.
+-- orbit-incremental (every 10 minutes), as 20270202_orbit_fewer_calls.sql wrote it, and for a Composio account: its mail
+-- every 6 hours (the app also asks when the student opens it), its calendar once a day with the nightly jobs.
 create or replace function orbit.enqueue_incremental_syncs()
 returns integer
 language plpgsql
@@ -61,20 +59,27 @@ declare
   hour_left int := greatest(0, 3599 - floor(extract(epoch from utc - date_trunc('hour', utc)))::int);
 begin
   for r in
-    select a.id as account_id, a.user_id, a.scopes, a.via, a.watch_expires_at, a.last_synced_at, u.last_seen_at
+    select a.id as account_id, a.user_id, a.scopes, a.via, a.watch_expires_at, a.last_synced_at, u.last_seen_at,
+           -- mail read every 10 minutes: seen lately, or a send planned (nothing goes out over an unread reply)
+           (u.last_seen_at > now() - interval '14 days'
+             or exists (select 1 from orbit.drafts d
+                         where d.user_id = a.user_id and d.status in ('approved', 'scheduled', 'sending')))
+             and (a.watch_expires_at is null or a.watch_expires_at <= now()) as often
       from orbit.integration_accounts a
       join orbit.users u on u.id = a.user_id
      where a.provider = 'google' and a.status = 'active' and u.deleted_at is null
        and orbit.follows_student(a.user_id)
   loop
-    -- Gmail: pushed while a watch is active, polled otherwise
+    -- Gmail: every 10 minutes, or once an hour when Google pushes new mail (a net, in case a push is lost) and for an
+    -- away student who only waits for a reply. The key holds the slot, so the 10-minute cron cannot repeat the hour's
     if exists (select 1 from unnest(r.scopes) s where s like '%gmail.readonly')
-       and (r.watch_expires_at is null or r.watch_expires_at <= now())
-       and (r.last_synced_at is null or r.last_synced_at < now() - case when r.via = 'composio' then interval '6 hours' else interval '10 minutes' end) then
+       and (r.last_synced_at is null or r.last_synced_at < now()
+         - case when r.via = 'composio' then interval '6 hours' else interval '10 minutes' end) then
       if orbit.enqueue('orbit_sync', jsonb_build_object(
         'kind', 'sync.gmail.incremental', 'userId', r.user_id,
         'payload', jsonb_build_object('reason', 'poll', 'accountId', r.account_id),
-        'dedupeKey', 'gmail-poll:' || r.user_id || ':' || r.account_id || ':' || slot)) is not null then
+        'dedupeKey', 'gmail-poll:' || r.user_id || ':' || r.account_id || ':'
+          || case when r.often then slot else hour end)) is not null then
         n := n + 1;
       end if;
     end if;
@@ -115,8 +120,8 @@ $function$;
 revoke all on function orbit.enqueue_incremental_syncs() from public, anon, authenticated;
 grant execute on function orbit.enqueue_incremental_syncs() to service_role;
 
--- orbit-nightly: the score job once per user, the Gmail renewal, the calendar and the Sunday contacts sync once per
--- connected Google account. A Composio account has no watch to renew, and is left alone while its student is away.
+-- orbit-nightly, as the same migration wrote it. A Composio account has no watch to renew, and is left alone while its
+-- student is away.
 create or replace function orbit.enqueue_nightly()
 returns integer
 language plpgsql
@@ -159,7 +164,7 @@ begin
       if a.via <> 'composio' and exists (select 1 from unnest(a.scopes) s where s like '%gmail.readonly') then
         if orbit.enqueue('orbit_sync', jsonb_build_object(
           'kind', 'sync.gmail.incremental', 'userId', r.id,
-          'payload', jsonb_build_object('renewWatch', true, 'accountId', a.id),
+          'payload', jsonb_build_object('renewWatch', orbit.follows_student(r.id), 'accountId', a.id),
           'dedupeKey', 'nightly:gmail:' || r.id || ':' || a.id || ':' || day)) is not null then
           n := n + 1;
         end if;

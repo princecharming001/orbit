@@ -1,5 +1,5 @@
 /**
- * A draft's words as they are written (`stream: true` on /drafts/compose and /replies/draft), as server-sent events.
+ * A draft's words as they are written (`stream: true` on /drafts/compose, /drafts/words and /replies/draft), as server-sent events.
  * Each event is one `data: <json>` line and an empty line (DraftStreamEvent in @orbit/core server/api):
  *
  *   {"type":"delta","field":"body"|"subject","text"}   more of that text, to append
@@ -11,7 +11,7 @@
  * a preview: every check that rejects or rewrites runs on the whole text, and `done` has the result. A line starting
  * with `:` keeps the connection open. The tab going away stops nothing: the draft is finished, saved and pulled.
  */
-import type { DraftStreamEvent, ServerDraft } from '@orbit/core/server/api';
+import type { DraftStreamEvent, DraftWords, ServerDraft } from '@orbit/core/server/api';
 import type { Behind } from '../behind.ts';
 import { HttpError } from '../http.ts';
 import type { OnWords } from './compose.ts';
@@ -68,7 +68,7 @@ function unescaped(raw: string): string {
  * it fails before the first word.
  */
 export async function streamDraft(
-  write: (onWords: OnWords) => Promise<ServerDraft>,
+  write: (onWords: OnWords) => Promise<ServerDraft | DraftWords>,
   behind?: Behind,
 ): Promise<Response> {
   const encoder = new TextEncoder();
@@ -82,7 +82,7 @@ export async function streamDraft(
       // the tab is gone: the draft is still finished and saved
     }
   };
-  const send = (e: DraftStreamEvent) => put(`data: ${JSON.stringify(e)}\n\n`);
+  const send = (e: DraftStreamEvent<ServerDraft | DraftWords>) => put(`data: ${JSON.stringify(e)}\n\n`);
 
   let first: () => void = () => {};
   const begun = new Promise<void>((ok) => {

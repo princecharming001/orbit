@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { type NotifyStatus, notifyStatus, readinessFromSync } from '../engine/notify';
 import { subscribeSyncStatus, syncStatusNow } from '../engine/serverSync';
 import { isAccountMode, isSignedIn } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 
 export interface ReadinessView {
   readiness: Readiness;
@@ -61,7 +62,10 @@ function set(next: ReadinessView | undefined): void {
   const now = next?.readiness.state;
   if (now && now !== 'ready' && now !== 'nothing') sawNotReady = true;
   for (const l of listeners) l(view);
-  if (now === 'ready' && was !== 'ready' && sawNotReady) for (const l of readyListeners) l();
+  if (now === 'ready' && was !== 'ready' && sawNotReady) {
+    track('import_finished');
+    for (const l of readyListeners) l();
+  }
 }
 
 export function readinessNow(): ReadinessView | undefined {

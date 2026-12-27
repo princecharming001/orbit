@@ -11,7 +11,7 @@ import { primaryGoogleStatus, refreshSyncStatus, subscribeSyncStatus, syncStatus
 type Service = 'google' | 'mail' | 'calendar';
 
 /** Said before the student leaves: Google's screen names Composio, not Orbit. */
-export const COMPOSIO_LINE = 'Google will show Composio, the service Orbit uses to connect your mail.';
+export const COMPOSIO_LINE = 'Google will show Composio, the service Orbit connects through.';
 
 const PROBLEMS: Record<string, string> = {
   denied: 'Google did not give access, so nothing was connected.',

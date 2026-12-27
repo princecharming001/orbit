@@ -56,9 +56,7 @@ async function clipped(page: Page, root: string): Promise<string[]> {
 }
 
 test.describe('Chat home', () => {
-  test('home layout: rail, greeting, composer, chips, disclaimer, Temporary pill and tooltips', async ({
-    page,
-  }) => {
+  test('home layout: rail, greeting, composer, chips, Temporary pill and tooltips', async ({ page }) => {
     await home(page);
     await shot(page, 'e2e-laptop-home');
     const rail = page.getByTestId('rail');
@@ -105,9 +103,9 @@ test.describe('Chat home', () => {
       (els) => new Set(els.map((e) => e.getBoundingClientRect().top)).size,
     );
     expect(rows).toBe(1);
-    await expect(page.getByTestId('disclaimer')).toHaveText(
-      'Orbit can make mistakes. Nothing is sent without your approval.',
-    );
+    // no count of drafts and no small print: the greeting, the box and the chips are the page
+    await expect(page.getByTestId('disclaimer')).toHaveCount(0);
+    await expect(page.getByTestId('home-status')).toHaveCount(0);
     await expect(page.getByTestId('temporary-toggle')).toHaveText(/Temporary/);
     // the + menu lists the four attachments
     await page.getByTestId('composer-add').click();

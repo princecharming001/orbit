@@ -77,3 +77,65 @@ export async function introOutcomes(db: Db, userId: string): Promise<IntroOutcom
     hops: Array.isArray(r.hop_features?.hops) ? r.hop_features.hops : null,
   }));
 }
+
+/**
+ * Where an ask for an introduction goes: where the student and the one asked already talk; with nothing between them,
+ * by email when there is an address.
+ */
+export async function askChannel(
+  db: Db,
+  userId: string,
+  asked: { id: string; primary_email: string | null; linkedin_member_id: string | null },
+): Promise<'gmail' | 'linkedin'> {
+  const [last] = await db.sql<{ provider: 'gmail' | 'linkedin' }>`
+    select m.provider from orbit.messages m join orbit.threads t on t.id = m.thread_id
+     where m.user_id = ${userId}::uuid and m.provider in ('gmail', 'linkedin') and not m.is_automated
+       and coalesce(t.participant_count, 2) <= 3
+       and (m.from_person_id = ${asked.id}::uuid or m.to_person_ids @> array[${asked.id}]::uuid[])
+     order by m.sent_at desc limit 1`;
+  if (last?.provider === 'linkedin' && asked.linkedin_member_id) return 'linkedin';
+  return asked.primary_email || !asked.linkedin_member_id ? 'gmail' : 'linkedin';
+}
+
+export interface IntroVia {
+  introducerId: string;
+  pathScore: number;
+  introRequestId: string;
+  /** how well the introducer knows the target, as the route weighed it */
+  knows?: 'close' | 'know' | 'connected' | 'unclear';
+}
+
+/** An ask for an introduction, kept with the route it came from, and what the message about it is written from. */
+export async function openIntroRequest(
+  db: Db,
+  userId: string,
+  a: {
+    introducerId: string;
+    targetId: string;
+    goalId: string | null;
+    path: unknown;
+    pathScore: number;
+    now: Date;
+  },
+): Promise<IntroVia> {
+  const features = introHopFeatures(a.path, a.pathScore);
+  const [row] = await db.sql<{ id: string }>`
+    insert into orbit.intro_requests (user_id, target_person_id, introducer_person_id, goal_id, path, path_score, rank,
+                                      status, asked_at, hop_features)
+    values (${userId}::uuid, ${a.targetId}::uuid, ${a.introducerId}::uuid, ${a.goalId}::uuid,
+            ${JSON.stringify(a.path)}::jsonb, ${a.pathScore}::real, 1, 'asked', ${a.now}::timestamptz,
+            ${features}::jsonb)
+    returning id`;
+  const knows = introKnows(features, a.targetId);
+  return {
+    introducerId: a.introducerId,
+    pathScore: a.pathScore,
+    introRequestId: row!.id,
+    ...(knows ? { knows } : {}),
+  };
+}
+
+/** How well the introducer knows the target (the band is recomputed from the route, never trusted from the caller). */
+export function introKnows(features: IntroHopFeatures, targetId: string): IntroVia['knows'] {
+  return features.hops.find((h) => h.toId === targetId)?.band as IntroVia['knows'];
+}

@@ -103,7 +103,13 @@ describe('sector and seniority', () => {
     expect(sectorOf({ title: 'Associate Consultant', org: 'Bain & Company' })).toBe('consulting');
     expect(sectorOf({ title: 'Software Engineer', org: 'Stripe' })).toBe('tech');
     expect(sectorOf({ title: 'Software Engineer', org: 'Goldman Sachs' })).toBe('tech');
-    expect(sectorOf({ title: 'Marketing Manager', org: 'Acme' }, ['ib'])).toBe('finance');
+    // the student's own target stands in only where the title could be a job in that industry
+    expect(sectorOf({ title: 'Analyst', org: 'Harris Williams' }, ['ib'])).toBe('finance');
+    expect(sectorOf({ org: 'Harris Williams' }, ['ib'])).toBe('finance');
+    expect(sectorOf({ title: 'Marketing Manager', org: 'Acme' }, ['ib'])).toBe('general');
+    expect(sectorOf({ title: 'Attorney', org: 'Kirkland & Ellis' }, ['ib'])).toBe('general');
+    expect(sectorOf({ title: 'Partner', org: 'Kirkland & Ellis LLP' }, ['consulting'])).toBe('general');
+    expect(sectorOf({ title: 'Physician', org: 'Mass General Hospital' }, ['swe'])).toBe('general');
     expect(seniorityOf('Managing Director')).toBe('exec');
     expect(seniorityOf('Vice President, M&A')).toBe('senior');
     expect(seniorityOf('Analyst')).toBe('junior');

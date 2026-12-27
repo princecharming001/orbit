@@ -16,6 +16,11 @@ const load = {
   Landing: whenOnline(() => import('./Landing').then((m) => ({ default: m.Landing })), 'Landing'),
   LogInPage: whenOnline(() => import('./LogIn').then((m) => ({ default: m.LogInPage })), 'LogIn'),
   RemoveMePage: whenOnline(() => import('./RemoveMe').then((m) => ({ default: m.RemoveMePage })), 'RemoveMe'),
+  ConnectPage: whenOnline(() => import('./Connect').then((m) => ({ default: m.ConnectPage })), 'Connect'),
+  ConnectSendPage: whenOnline(
+    () => import('./ConnectSend').then((m) => ({ default: m.ConnectSendPage })),
+    'ConnectSend',
+  ),
   Onboarding: whenOnline(() => import('./Onboarding').then((m) => ({ default: m.Onboarding })), 'Onboarding'),
   MapPage: whenOnline(() => import('./MapPage').then((m) => ({ default: m.MapPage })), 'MapPage'),
   SettingsPage: whenOnline(() => import('./Settings').then((m) => ({ default: m.SettingsPage })), 'Settings'),
@@ -40,6 +45,8 @@ export const Landing = soon(load.Landing, PageComing);
 export const loadLanding = load.Landing;
 export const LogInPage = soon(load.LogInPage, PageComing);
 export const RemoveMePage = soon(load.RemoveMePage, PageComing);
+export const ConnectPage = soon(load.ConnectPage, PageComing);
+export const ConnectSendPage = soon(load.ConnectSendPage, PageComing);
 export const Onboarding = soon(load.Onboarding, PageComing);
 export const MapPage = soon(load.MapPage, PageComing);
 export const SettingsPage = soon(load.SettingsPage, PageComing);

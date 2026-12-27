@@ -8,8 +8,8 @@ import { InShellNotFound, STATIC_PAGES, StaticPageRedirect, staticPagePath } fro
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 describe('the plain HTML pages next to the app', () => {
-  it('are the privacy policy, the terms and the about page, served as folders with a slash at the end', () => {
-    expect([...STATIC_PAGES]).toEqual(['privacy', 'terms', 'about']);
+  it('are the privacy policy, the terms, the about page and the Claude page, served as folders with a slash at the end', () => {
+    expect([...STATIC_PAGES]).toEqual(['privacy', 'terms', 'about', 'claude']);
     expect(staticPagePath('privacy', '/orbit/')).toBe('/orbit/privacy/');
     expect(staticPagePath('terms', '/')).toBe('/terms/');
     // a base written without its last slash gives the same address

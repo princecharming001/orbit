@@ -3,7 +3,6 @@ import { recordUsage } from '../../functions/_shared/budget.ts';
 import { composeDraft } from '../../functions/_shared/compose/compose.ts';
 import { PROMPT_VERSION } from '../../functions/_shared/compose/prompts.ts';
 import { nextSendWindow, sendDayAllowed } from '../../functions/_shared/compose/window.ts';
-import { vec } from '../../functions/_shared/rows.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import {
   type AnthropicRequest,
@@ -13,7 +12,6 @@ import {
   anthropic,
   api,
   DAY,
-  fakeEmbed,
   fakeNet,
   iso,
   signedInUser,
@@ -75,15 +73,12 @@ async function janeWithDossier(userId: string, email = 'jane@northwind.example')
   return jane;
 }
 
-/** An outbound message of ≥ 25 words with its embedding, for the voice exemplars. */
-async function sentMessage(userId: string, to: string, body: string) {
-  const { messageIds } = await addThread(t, userId, to, [{ direction: 'out', at: iso(40 * DAY), body }]);
-  await t.db
-    .sql`update orbit.messages set embedding = ${vec(await fakeEmbed(body))}::vector where id = ${messageIds[0]!}::uuid`;
-}
+/** A message the student really sent, for the examples. */
+const sentMessage = (userId: string, to: string, body: string) =>
+  addThread(t, userId, to, [{ direction: 'out', at: iso(40 * DAY), body }]);
 
 describe('compose (§7)', () => {
-  it('writes in the user’s voice with Opus 5.5: the §7.6 prompt, research ids, exemplars by cosine, validated', async () => {
+  it('writes in the user’s voice with Opus 5.5: the rules every draft shares cached, research ids, their own messages as examples, validated', async () => {
     const claude = anthropic(() => GOOD_FIRST_TOUCH);
     const net = fakeNet(claude.answer);
     const call = api(t, net);
@@ -96,11 +91,6 @@ describe('compose (§7)', () => {
       userId,
       leo,
       `Hi Leo, ${words}. Could we talk for fifteen minutes next week about robots? Thanks again, Sam`,
-    );
-    await sentMessage(
-      userId,
-      jane,
-      `Hi Jane, ${words}. This one went to the same recipient and must not be used here.`,
     );
     const g = await call<{ goal: { id: string } }>('/goals/upsert', token, {
       goal: { kind: 'recruiting', title: 'Robotics internship', targets: { roles: ['robotics engineer'] } },
@@ -135,16 +125,32 @@ describe('compose (§7)', () => {
     expect(q.system[0]!.cache_control).toEqual({ type: 'ephemeral' });
     const sys = systemText(q);
     expect(sys).toContain('You write one message that Sam will send as themselves.');
-    expect(sys).toContain('- 50–110 words; one ask: call; subject 2–6 words.');
+    expect(sys).toContain('- 50–110 words; one ask: call; subject 2–6 words, at most 45 characters.');
     expect(sys).toContain(
-      "- Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
+      "Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
     );
+    // the cached rules say nothing about this student or this message
+    expect(q.system[0]!.text).not.toContain('Sam');
+    expect(q.system[1]!.cache_control).toBeUndefined();
     const u = userText(q);
-    for (const tag of ['user_context', 'goal', 'recipient', 'research', 'thread', 'via', 'voice', 'examples'])
+    for (const tag of [
+      'user_context',
+      'goal',
+      'recipient',
+      'research',
+      'via',
+      'voice',
+      'register',
+      'examples',
+      'relationship',
+      'conversation',
+      'open',
+    ])
       expect(u).toContain(`<${tag}>`);
     expect(u).toContain('[S2]');
-    expect(u).toContain('Hi [name], I would love to hear');
-    expect(u).not.toContain('must not be used here');
+    expect(u).toContain('Hi, I would love to hear');
+    expect(u).not.toContain('[name]');
+    expect(u).toContain('they have never written to each other');
     const [row] = await t.db.sql<{ prompt_version: string; generated_by: string }>`
       select prompt_version, generated_by from orbit.drafts where person_id = ${jane}::uuid`;
     expect(row).toEqual({ prompt_version: PROMPT_VERSION, generated_by: 'llm' });
@@ -170,16 +176,88 @@ describe('compose (§7)', () => {
     expect(r.status).toBe(200);
     expect(claude.requests).toHaveLength(2);
     expect(userText(claude.requests[1]!)).toContain('<issues>');
+    // "fix only these" means nothing to a writer who cannot see what it wrote
+    expect(userText(claude.requests[1]!)).toMatch(
+      /<first_attempt>[\s\S]*Priya Ahmed[\s\S]*<\/first_attempt>/,
+    );
     expect(userText(claude.requests[1]!)).toContain('unknown_detail: Priya Ahmed is not in the inputs');
     expect(r.body.draft.generatedBy).toBe('template');
     expect(r.body.draft.body).not.toContain('Priya');
   });
 
-  it('a hook must cite a research id; [ASK USER: …] becomes needsInput', async () => {
+  it('writes to someone nothing was researched about, instead of falling back to the fixed text', async () => {
+    const written = {
+      ...GOOD_FIRST_TOUCH,
+      subject: 'your work at Northwind',
+      // a talk nobody found would be made up, and is still refused
+      body: GOOD_FIRST_TOUCH.body.replace(/Your talk on .*? all week\./, 'I saw that you work at Northwind.'),
+      hooks: [],
+    };
+    const claude = anthropic(() => written);
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await addPerson(t, userId, {
+      name: 'Jane Doe',
+      email: 'jane@northwind.example',
+      org: 'Northwind',
+    });
+    const r = await call<{ draft: { generatedBy: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'gmail',
+    });
+    expect(r.status).toBe(200);
+    for (const q of claude.requests) expect(userText(q)).not.toContain('hook_missing');
+    expect(r.body.draft.generatedBy).toBe('llm');
+  });
+
+  it('a hook that names its source by another name costs no second try and is not stored', async () => {
+    const claude = anthropic(() => ({
+      ...GOOD_FIRST_TOUCH,
+      hooks: [...GOOD_FIRST_TOUCH.hooks, { text: 'VP Engineering at Northwind', sourceId: 'recipient' }],
+    }));
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    const r = await call<{ draft: { id: string; generatedBy: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'gmail',
+    });
+    expect(claude.requests).toHaveLength(1);
+    expect(r.body.draft.generatedBy).toBe('llm');
+    const [row] = await t.db.sql<{ hooks: { sourceId: string }[] }>`
+      select hooks from orbit.drafts where id = ${r.body.draft.id}::uuid`;
+    expect(row!.hooks.map((h) => h.sourceId)).toEqual(['S2']);
+  });
+
+  it("a first message that twice names no source for its opener is still the writer's, never the template", async () => {
+    const claude = anthropic(() => ({ ...GOOD_FIRST_TOUCH, hooks: [] }));
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    const r = await call<{ draft: { generatedBy: string; body: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'gmail',
+    });
+    expect(claude.requests).toHaveLength(2);
+    expect(userText(claude.requests[1]!)).toContain('hook_missing');
+    expect(r.body.draft.generatedBy).toBe('llm');
+    expect(r.body.draft.body).toContain('Your talk on warehouse robots');
+  });
+
+  it('a blank the model leaves is never stored', async () => {
     let n = 0;
     const claude = anthropic(() =>
       n++ === 0
-        ? { ...GOOD_FIRST_TOUCH, hooks: [{ text: 'Your talk', sourceId: 'S9' }] }
+        ? {
+            ...GOOD_FIRST_TOUCH,
+            body: GOOD_FIRST_TOUCH.body.replace(
+              'I build small robot arms in our club.',
+              'I build [what you build] in our club.',
+            ),
+          }
         : {
             ...GOOD_FIRST_TOUCH,
             body: GOOD_FIRST_TOUCH.body.replace(
@@ -192,12 +270,19 @@ describe('compose (§7)', () => {
     const { userId, token } = await signedInUser(t);
     const jane = await janeWithDossier(userId);
     const r = await call<{
-      draft: { generatedBy: string; needsInput: string[]; validator: { ok: boolean; issues: string[] } };
+      draft: {
+        generatedBy: string;
+        body: string;
+        needsInput: string[];
+        validator: { ok: boolean; issues: string[] };
+      };
     }>('/drafts/compose', token, { personId: jane, kind: 'first_touch', channel: 'gmail' });
-    expect(userText(claude.requests[1]!)).toContain('hook_source: S9');
+    expect(userText(claude.requests[1]!)).toContain('placeholder');
     expect(r.body.draft.generatedBy).toBe('llm');
-    expect(r.body.draft.needsInput).toEqual(['what you build in the club']);
-    expect(r.body.draft.validator.ok).toBe(false);
+    expect(r.body.draft.needsInput).toEqual([]);
+    expect(r.body.draft.body).not.toContain('[');
+    expect(r.body.draft.body).not.toContain('what you build');
+    expect(r.body.draft.validator.ok).toBe(true);
   });
 
   it('refuses do-not-contact people, and sales first touches before a postal address is set (§14.8 test 3)', async () => {

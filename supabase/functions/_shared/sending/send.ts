@@ -127,10 +127,11 @@ import {
 } from '../switches.ts';
 import { recordDraftEdit } from '../voice/voice.ts';
 import { validZone, zonedTime } from '../zones.ts';
+import { copyOf, envelopeHash } from './envelope.ts';
 import { draftFiles } from './files.ts';
 import { buildMime } from './mime.ts';
 import { linkedinReachOf, linkedinThreadFacts } from './reach.ts';
-import { markRequestSent, requestOut } from './requests.ts';
+import { markRequestSent, requestOut, studentWroteSince } from './requests.ts';
 import {
   gmailSend,
   gmailSentCopy,
@@ -298,11 +299,13 @@ export async function approveAndSend(
   userId: string,
   req: Partial<DraftApproveRequest>,
   behind?: Behind,
+  /** who it goes to and what goes with it, as the student was shown it (envelope.ts): checked again as it goes */
+  envelope?: string,
 ): Promise<{ draft: ServerDraft; pending?: true }> {
   // the draft changed under the approval (another tab saved other words): read again and checked again, once
   return (
-    (await tryApprove(s, userId, req, behind, false)) ??
-    (await tryApprove(s, userId, req, behind, true)) ?? {
+    (await tryApprove(s, userId, req, behind, false, envelope)) ??
+    (await tryApprove(s, userId, req, behind, true, envelope)) ?? {
       draft: toServerDraft(await loadDraft(s.db, userId, req.draftId)),
     }
   );
@@ -314,6 +317,7 @@ async function tryApprove(
   req: Partial<DraftApproveRequest>,
   behind: Behind | undefined,
   again: boolean,
+  envelope: string | undefined,
 ): Promise<{ draft: ServerDraft; pending?: true } | undefined> {
   const db = s.db;
   // past the safe amount only on a press that sends now, never for a time to come
@@ -369,6 +373,7 @@ async function tryApprove(
         ...(picked ? { picked_time: true } : {}),
         ...(heldForAccept ? { after_accept_wait: true } : {}),
         ...(pastSafe ? { past_safe: true } : {}),
+        ...(envelope ? { envelope } : {}),
       },
     },
     ...(isTap(d.channel)
@@ -1075,6 +1080,8 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   if (afterAccepted) {
     const stop = await pacedStop(db, userId, d);
     if (stop === 'replied') return readyAgain('replied');
+    if (await studentWroteSince(db, userId, d.person_id, new Date(meta.accepted_at!)))
+      return readyAgain('wrote');
     if (stop) {
       await settle('cancelled', { cancel_reason: stop }, [
         'draft.cancel',
@@ -1120,7 +1127,13 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     if (wait) return pacedLater(wait.at, wait.reason);
   }
 
-  // 5. send
+  // 5. send, and only to whom the approval showed
+  const shown = approvals.find((a) => a.action === 'draft.approve' && a.details?.hash === hash)?.details
+    ?.envelope;
+  if (shown && shown !== (await envelopeHash(d, person))) {
+    await settle('draft', { error: 'receiver_changed' }, ['draft.hold', { reason: 'receiver_changed' }]);
+    return { status: 'held', reason: 'receiver_changed' };
+  }
   let out: SendOutcome & { chatId?: string };
   let guessedAddress = false;
   if (d.channel === 'gmail') {
@@ -1178,7 +1191,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
     const subject = d.subject ?? threadsSubject ?? '';
     // a friend's intro passed on (plan 29 §A4) carries the friend in cc, so the reply reaches them without the
     // contact's address ever crossing to them
-    const forward = d.kind === 'forward_intro' ? (d.via as { cc?: string; ccName?: string } | null) : null;
+    const cc = copyOf(d);
     // an attached file that is gone stops the send rather than going without it
     if (!files) {
       await settle('failed', { error: 'attachment_missing' }, [
@@ -1192,7 +1205,7 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
       fromName: u.full_name ?? undefined,
       to: person.primary_email,
       toName: person.display_name,
-      ...(forward?.cc ? { cc: forward.cc, ccName: forward.ccName } : {}),
+      ...(cc ? { cc, ccName: (d.via as { ccName?: string } | null)?.ccName } : {}),
       subject: d.subject ? subject : subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject,
       body: d.body,
       inReplyTo: refs,
@@ -1579,6 +1592,7 @@ type Approval = {
   action: string;
   details: {
     hash?: string;
+    envelope?: string;
     paced?: boolean;
     clicked_at?: string;
     send_at?: string;

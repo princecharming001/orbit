@@ -28,7 +28,7 @@ const KEEP_FILES = 600;
 const root = new URL(self.registration.scope);
 const assets = `${root.pathname}assets/`;
 /** plain pages that live beside the app, each a file of its own */
-const PLAIN = ['about', 'privacy', 'terms', 'auth/google', 'demo-faces', 'logos'].map(
+const PLAIN = ['about', 'privacy', 'terms', 'claude', 'auth/google', 'demo-faces', 'logos'].map(
   (p) => root.pathname + p,
 );
 

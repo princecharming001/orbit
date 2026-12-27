@@ -82,7 +82,9 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
         join orbit.friend_shares s on s.owner_user_id = g.user_id
        where g.status = 'member' and g.user_id <> ${me}::uuid group by g.group_slug`,
     accountEmails(db, me),
-    db.sql<{ school: string | null }>`select school from orbit.users where id = ${me}::uuid`,
+    db.sql<{
+      school: string | null;
+    }>`select school from orbit.users where id = ${me}::uuid`,
   ]);
   const profileGroup = schoolGroupFor(user?.school)?.slug;
   const groups = SCHOOL_GROUPS.map((def) => {
@@ -242,9 +244,12 @@ async function members(ctx: Ctx): Promise<Response> {
   }>(
     `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
             (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
-            (select count(*) from orbit.people p
-              where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
-                and not coalesce(p.is_self, false))::int as network,
+            -- the count kept with their marks (sync.ts statusFor), or counted here for someone who has none yet
+            coalesce(
+              (select (um.counts->>'people')::int from orbit.user_marks um where um.user_id = u.id),
+              (select count(*) from orbit.people p
+                where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
+                  and not coalesce(p.is_self, false))::int) as network,
             exists (select 1 from orbit.friendships f
                      where f.status = 'active' and ((f.a = u.id and f.b = $1::uuid)
                                                  or (f.b = u.id and f.a = $1::uuid))) as is_friend,

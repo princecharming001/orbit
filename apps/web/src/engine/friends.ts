@@ -30,6 +30,7 @@ import { newId } from '@orbit/core';
 import { allPeople } from '../db/rows';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 import { forgetFriendPaths, forgetGroupPaths, keepPaths, type ServerPath } from './paths';
 import { queueChange, serverIdOf } from './serverSync';
 
@@ -498,6 +499,7 @@ export async function askFriendForIntro(
     ...(opts.linkedin ? { linkedin: true } : {}),
   });
   if (!r.ok) return fail(r);
+  track('intro_asked', { through: 'friend' });
   return keepAsk(user, r.value as { ask: FriendIntroAsk; notSent?: FriendAskNotSent });
 }
 

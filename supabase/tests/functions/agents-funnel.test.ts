@@ -206,6 +206,45 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
     expect(net.calls.filter((c) => c.url === GMAIL_SEND)).toEqual([]);
   });
 
+  it('a yes that also asks something keeps the answer with the group\u2019s link in it; an answer without the link is the group\u2019s words', async () => {
+    for (const [body, keeps] of [
+      [
+        'Hi Dana,\n\nI started in fintech last spring at a payments team. You can grab any time here: https://cal.com/sam/15\n\nThanks,\nSam',
+        true,
+      ],
+      ['Hi Dana,\n\nI started in fintech last spring at a payments team.\n\nThanks,\nSam', false],
+    ] as const) {
+      const claude = anthropic(() => ({ ...REPLY, body }));
+      const s = makeServices(agentConfig(fakeNet(claude.answer, google())), { db: t.db, now: () => NOW });
+      const r = await replyOf('interested', 'Sure, happy to talk. How did you get into fintech?', {
+        name: 'Dana Wells',
+      });
+      await t.db.sql`
+        update orbit.users set settings = settings || ${{
+          scheduling_link: 'https://cal.com/sam/15',
+          reply_funnels: [
+            {
+              id: 'g1',
+              name: 'Recruiters',
+              personIds: [r.personId],
+              interested: 'link',
+              createdAt: NOW.toISOString(),
+            },
+          ],
+        }}::jsonb where id = ${r.userId}::uuid`;
+      expect(await maybeAutoReply(t.db, r.userId, r.messageId, { services: s })).toMatchObject({
+        action: 'drafted',
+      });
+      // the writer was told what the group says and shown what was asked
+      expect(JSON.stringify(claude.requests[0])).toContain('How did you get into fintech?');
+      expect(JSON.stringify(claude.requests[0]!.system)).toContain('https://cal.com/sam/15');
+      const [d] = await drafts(r.userId);
+      const [row] = await t.db.sql<{ body: string }>`select body from orbit.drafts where id = ${d!.id}::uuid`;
+      expect(row!.body).toContain('https://cal.com/sam/15');
+      expect(row!.body.includes('payments team')).toBe(keeps);
+    }
+  });
+
   it('question: no draft, a Needs you card with the question quoted, a notification, and the bumps wait', async () => {
     const net = fakeNet(google());
     const s = makeServices(agentConfig(net), { db: t.db, now: () => NOW });
@@ -386,10 +425,11 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
 });
 
 describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
-  it('a draft that asks the student cannot be approved (409 needs_input); the answer drafts the reply around it', async () => {
+  it('a reply Orbit cannot fully answer is whole all the same and says so; the answer drafts it again', async () => {
     const asked = anthropic(() => ({
       ...REPLY,
-      body: 'Hi Daniel,\n\nThanks for getting back to me, and for the pointer on the portal. [ASK USER: Have you applied through the portal yet?] Either way I would love to compare notes on the team for fifteen minutes next week, whenever suits you.\n\nBest,\nSam',
+      body: 'Hi Daniel,\n\nThanks for getting back to me, and for the pointer on the portal. Is applying there first the usual way in? I would love to compare notes on the team for fifteen minutes next week, whenever suits you.\n\nBest,\nSam',
+      unanswered: ['whether you applied through the portal yet'],
     }));
     const net = fakeNet(asked.answer, google());
     const call = api(t, net);
@@ -398,7 +438,7 @@ describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
       name: 'Daniel Okafor',
     });
     await maybeAutoReply(t.db, q.userId, q.messageId, { services: s });
-    // the student asks for a draft before answering: the model asks, the draft says so as data
+    // the student asks for a draft before answering: nothing in it is left to fill in, and it can be sent as it is
     const drafted = await call<{ draft: { id: string; needsInput: string[]; body: string } }>(
       '/replies/draft',
       q.token,
@@ -406,18 +446,22 @@ describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
         messageId: q.messageId,
       },
     );
-    expect(drafted.body.draft.needsInput).toEqual(['Have you applied through the portal yet?']);
-    const [row] = await t.db.sql<{ needs: string[]; ask: { question?: string } }>`
-      select needs, ask from orbit.drafts where id = ${drafted.body.draft.id}::uuid`;
+    expect(drafted.body.draft.needsInput).toEqual([]);
+    expect(drafted.body.draft.body).not.toContain('[');
+    const [row] = await t.db.sql<{
+      needs: string[];
+      ask: { question?: string };
+      validator: { ok: boolean; note?: string };
+    }>`
+      select needs, ask, validator from orbit.drafts where id = ${drafted.body.draft.id}::uuid`;
     expect(row).toEqual({
-      needs: ['answer'],
-      ask: expect.objectContaining({ question: 'Have you applied through the portal yet?' }),
+      needs: [],
+      ask: expect.objectContaining({ question: 'whether you applied through the portal yet' }),
+      validator: expect.objectContaining({
+        ok: true,
+        note: "Orbit doesn't know whether you applied through the portal yet, so this leaves it open",
+      }),
     });
-    const approve = await call<{ error: { code: string } }>('/drafts/approve', q.token, {
-      draftId: drafted.body.draft.id,
-    });
-    expect(approve.status).toBe(409);
-    expect(approve.body.error.code).toBe('needs_input');
     // the answer: the model now writes it in; the old draft steps aside, the card is done
     asked.requests.length = 0;
     net.use((c) =>

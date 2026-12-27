@@ -16,6 +16,79 @@ const TECH_TITLE =
 const TECH_ORG =
   /\b(google|meta|apple|amazon|microsoft|netflix|stripe|figma|notion|anthropic|openai|airbnb|uber|lyft|doordash|snowflake|databricks|datadog|ramp|brex|linear|vercel|coinbase|robinhood|plaid|square|block|shopify|salesforce|adobe|nvidia|palantir|scale ai|rippling|ramp)\b/i;
 
+/** Titles a bank, a fund or a consulting firm uses that say nothing by themselves about the industry. */
+const GENERIC_FINANCE_TITLE =
+  /\b(analyst|associate|vice president|\bvp\b|director|principal|partner|banker|invest\w*|trader|research|intern|summer)\b/i;
+const GENERIC_CONSULTING_TITLE = /\b(analyst|associate|consult\w*|principal|partner|intern|summer)\b/i;
+
+/**
+ * A line of work with norms of its own that is none of finance, consulting or tech: what a physician, a lawyer, a
+ * Hill staffer or a reporter is asked has nothing to do with the industry the student is recruiting for. `peer` is a
+ * student like the user, whatever they study.
+ */
+export type OtherField = 'medicine' | 'law' | 'public_service' | 'creative' | 'education' | 'peer';
+
+const MEDICINE_TITLE =
+  /\b(physician|surgeon|surgery|hospitalist|attending|medical (resident|student|director|fellow)|resident physician|chief resident|cardiolog\w*|oncolog\w*|pediatric\w*|radiolog\w*|anesthesi\w*|dermatolog\w*|psychiatr\w*|neurolog\w*|obstetric\w*|ob-?gyn|internist|family medicine|internal medicine|emergency medicine|nurse|\brn\b|physician assistant|physician associate|\bpa-c\b|dentist|orthodontist|\bdds\b|\bdmd\b|pharmacist|physical therapist|occupational therapist|veterinarian|\bdvm\b|optometrist|clinician|paramedic|\bemt\b|m\.d\.|\bmd[,/ -]+phd\b|\bdo\b,)\b/i;
+const MEDICINE_ORG =
+  /\b(hospitals?|medical (center|centre|group|school|college)|clinics?|health (system|network|partners|care)|healthcare|school of medicine|college of medicine|children's|kaiser|mayo|cleveland clinic|mass general|johns hopkins medicine|mount sinai|cedars|dental|pharmacy|urgent care)\b/i;
+const LAW_TITLE =
+  /\b(attorney|lawyer|counsel|paralegal|law clerk|judicial clerk|clerk to|judge|justice|magistrate|litigat\w*|solicitor|barrister|prosecutor|public defender|district attorney|esq\.?|j\.?d\.? candidate|law student|legal (intern|fellow|assistant|aid|director|officer)|summer associate)\b/i;
+const LAW_ORG =
+  /\b(llp|l\.l\.p\.|law (firm|offices?|group|school|center|clinic)|school of law|attorneys|legal (aid|services|defense)|public defender|district attorney|court|aclu|kirkland|skadden|latham|cravath|wachtell|sullivan & cromwell|davis polk|simpson thacher|paul,? weiss|gibson,? dunn|sidley|jones day|white & case|ropes & gray|cooley|wilson sonsini|fenwick|orrick|covington|wilmerhale|debevoise|weil,? gotshal|quinn emanuel|baker mckenzie|dla piper|hogan lovells)\b/i;
+const PUBLIC_TITLE =
+  /\b(legislative (assistant|aide|director|correspondent|fellow|counsel)|staff assistant|press secretary|communications director|policy (analyst|advisor|adviser|associate|fellow|director|manager|lead|researcher)|program officer|research fellow|senior fellow|campaign (manager|staff|organizer)|field organizer|organizer|foreign service|diplomat|city council|council ?member|mayor|senator|congress(man|woman|ional)|state representative|assembly ?member|commissioner|city manager|executive director|development (director|associate|officer)|grant(s)? (manager|writer)|case ?worker|social worker)\b/i;
+const PUBLIC_ORG =
+  /\b(u\.?s\.? (senate|house)|senate|house of representatives|congress|white house|department of|dept\.? of|\bagency\b|administration|city of|state of|county of|town of|government|embassy|consulate|united nations|\bun\b|unicef|brookings|rand corporation|urban institute|cato|heritage foundation|\baei\b|csis|council on foreign relations|foundation|nonprofit|non-profit|\bngo\b|teach for america|peace corps|americorps|habitat for humanity|red cross|institute for)\b/i;
+const CREATIVE_TITLE =
+  /\b(reporter|journalist|editor|correspondent|columnist|producer|screenwriter|staff writer|writer|author|showrunner|film ?maker|director of photography|cinematographer|(film|creative|art|music|casting|artistic) director|photographer|illustrator|animator|(graphic|fashion|interior|motion|game|sound|costume|set) designer|musician|composer|songwriter|actor|actress|talent agent|literary agent|agent trainee|publicist|curator|copywriter|anchor|podcaster|architect|artist|stylist)\b/i;
+const NOT_CREATIVE =
+  /\b(underwriter|technical writer|solutions architect|software architect|cloud architect|data architect|enterprise architect|security architect|product director)\b/i;
+const CREATIVE_ORG =
+  /\b(the (new york|los angeles|financial) times|washington post|wall street journal|the atlantic|the new yorker|new yorker|vox|buzzfeed|politico|axios|reuters|associated press|bloomberg news|npr|bbc|cnn|msnbc|nbc|abc news|cbs|fox news|espn|vice|conde nast|condé nast|hearst|magazine|newspaper|news\b|gazette|tribune|herald|media|studios?|pictures|records|entertainment|publishing|publishers|press\b|broadcasting|productions|a24|pixar|disney|warner|paramount|universal|sony music|caa|wme|uta|theat(er|re)|gallery|museum)\b/i;
+const EDUCATION_TITLE =
+  /\b(teacher|school (principal|counselor|psychologist)|superintendent|headmaster|head of school|instructional coach|librarian|admissions (officer|counselor)|academic advis[oe]r|career (advis[oe]r|counselor|coach))\b/i;
+const EDUCATION_ORG =
+  /\b((elementary|middle|high|public|charter|prep|preparatory|day) schools?|school district|unified school|academy|kipp|k-12|board of education)\b/i;
+const PEER_TITLE =
+  /\b(student|undergraduate|undergrad|freshman|sophomore|class of ['’]?\d{2,4}|b\.?[sa]\.? candidate|mba candidate|graduate student|grad student|incoming\b[^,;|]{0,40}\b(analyst|intern|associate|consultant|engineer|swe|pm))\b/i;
+
+/**
+ * The other line of work a person is in, when their title or employer says so. Read before the student's own target
+ * industry is assumed: a banker-to-be who writes to a lawyer is not writing to a banker.
+ */
+export function fieldOf(person: { title?: string; org?: string; industry?: string }): OtherField | undefined {
+  const t = person.title ?? '';
+  const o = `${person.org ?? ''} ${person.industry ?? ''}`;
+  if (ACADEMIC_TITLE.test(t)) return undefined;
+  // a student first: a law or medical student is asked what a student is asked, not what a partner is
+  if (
+    PEER_TITLE.test(t) &&
+    !/\b(phd|ph\.d|doctoral)\b/i.test(t) &&
+    !/\b(affairs|services|success|life|programs?)\b/i.test(t)
+  )
+    return 'peer';
+  if (
+    LAW_TITLE.test(t) ||
+    (LAW_ORG.test(o) && !/\b(engineer|developer|recruit|marketing|analyst)\b/i.test(t))
+  )
+    return 'law';
+  if (
+    MEDICINE_TITLE.test(t) ||
+    (/\b(m\.?d\.?|doctor|dr\.?|resident|fellow)\b/i.test(t) && MEDICINE_ORG.test(o))
+  )
+    return 'medicine';
+  if (CREATIVE_TITLE.test(t) && !NOT_CREATIVE.test(t) && !TECH_ORG.test(o)) return 'creative';
+  if (PUBLIC_TITLE.test(t) && !/\bexecutive director\b/i.test(t)) return 'public_service';
+  if (PUBLIC_ORG.test(o) && !TECH_TITLE.test(t) && !FINANCE_TITLE.test(t)) return 'public_service';
+  if (/\bexecutive director\b/i.test(t) && !FINANCE_ORG.test(o) && !FINANCE_ORG_WORD.test(person.org ?? ''))
+    return 'public_service';
+  if (EDUCATION_TITLE.test(t) || (EDUCATION_ORG.test(o) && !TECH_TITLE.test(t))) return 'education';
+  if (CREATIVE_ORG.test(o) && !TECH_TITLE.test(t) && !FINANCE_TITLE.test(t) && !isRecruiter(t) && t.trim())
+    return 'creative';
+  return undefined;
+}
+
 export function sectorOf(
   person: { title?: string; org?: string; industry?: string },
   userFunctions: string[] = [],
@@ -37,6 +110,8 @@ export function sectorOf(
     return 'finance';
   }
   if (CONSULTING_ORG.test(o) || /\bconsulting\b/i.test(person.industry ?? '')) return 'consulting';
+  // a lawyer, a physician, a staffer, a reporter, a fellow student: none of the student's target industries
+  if (fieldOf(person)) return 'general';
   // "Vice President of Engineering" at Apple is an engineer, not a banker
   if (FINANCE_TITLE.test(t) && !TECH_TITLE.test(t) && !TECH_ORG.test(o)) return 'finance';
   if (CONSULTING_TITLE.test(t) && !TECH_TITLE.test(t)) return 'consulting';
@@ -48,10 +123,14 @@ export function sectorOf(
     return 'tech';
   // a professor is asked about their research, never in the register of the student's target industry
   if (ACADEMIC_TITLE.test(t)) return 'general';
+  // the student's own target stands in for someone whose firm Orbit does not recognise (a boutique bank is in no
+  // list), but only when their title could be a job in that industry: a brand manager is not a banker
   const f = userFunctions[0];
-  if (f === 'ib' || f === 'finance' || f === 'vc' || f === 'quant') return 'finance';
-  if (f === 'consulting') return 'consulting';
-  if (f === 'swe' || f === 'pm' || f === 'design' || f === 'data') return 'tech';
+  const none = !t.trim();
+  if (f === 'ib' || f === 'finance' || f === 'vc' || f === 'quant')
+    return none || GENERIC_FINANCE_TITLE.test(t) ? 'finance' : 'general';
+  if (f === 'consulting') return none || GENERIC_CONSULTING_TITLE.test(t) ? 'consulting' : 'general';
+  if (f === 'swe' || f === 'pm' || f === 'design' || f === 'data') return none ? 'tech' : 'general';
   return 'general';
 }
 

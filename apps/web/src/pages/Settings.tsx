@@ -50,6 +50,7 @@ import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow
 import { openMorningBrief } from '../components/morningAsk';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
 import { ResumeFacetList } from '../components/ResumeFacets';
+import { ConnectedApps } from '../components/settings/ConnectedApps';
 import {
   ConnectorPanels,
   ConnectorRow,
@@ -1675,6 +1676,7 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
           <ClaudeCard />
           <ResearchCard />
         </SettingsCard>
+        <ConnectedApps userId={user.id} />
       </SettingsStack>
     </div>
   );

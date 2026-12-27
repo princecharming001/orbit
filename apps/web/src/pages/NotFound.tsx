@@ -38,7 +38,7 @@ export function InShellNotFound() {
 }
 
 /** The pages that are plain HTML next to the app (public/privacy, public/terms, public/about), by their names. */
-export const STATIC_PAGES = ['privacy', 'terms', 'about'] as const;
+export const STATIC_PAGES = ['privacy', 'terms', 'about', 'claude'] as const;
 export type StaticPage = (typeof STATIC_PAGES)[number];
 
 /** The address a static page is served at: a folder with an index.html in it, so the slash at the end is part of it. */

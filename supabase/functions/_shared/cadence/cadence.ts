@@ -102,7 +102,8 @@ export async function loadCadence(
     // people whose reply asked the student something that is still unanswered (plan 29 §B2.3): no bump meanwhile
     db.sql<{ person_id: string }>`
       select distinct person_id from orbit.suggestions
-       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`,
+       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null
+         and deleted_at is null`,
   ]);
   const tz = validZone(u?.timezone) ?? 'America/New_York';
   const settings = u?.settings ?? {};
@@ -266,7 +267,10 @@ export async function cadenceLadder(
   const db = s.db;
   if (a.draftKind === 'bump') {
     const f = funnelFor(st.settings?.reply_funnels as ReplyFunnel[] | undefined, a.personId);
-    if (f?.followUp) {
+    // the group's words are for someone who has not answered: once they wrote back, the follow-up written from what
+    // they said stands
+    const wrote = st.input.messages.some((m) => m.direction === 'in' && m.personId === a.personId);
+    if (f?.followUp && !wrote) {
       const [who] = await db.sql<{ first_name: string | null; org: string | null; full_name: string | null }>`
         select p.first_name, p.org_raw as org, u.full_name
           from orbit.people p join orbit.users u on u.id = p.user_id where p.id = ${a.personId}::uuid`;
@@ -276,7 +280,7 @@ export async function cadenceLadder(
         link: typeof st.settings?.scheduling_link === 'string' ? st.settings.scheduling_link : undefined,
         signOff: (who?.full_name ?? '').split(/\s+/)[0] || undefined,
       });
-      await db.sql`update orbit.drafts set body = ${words} where id = ${draft.id}::uuid and status = 'draft'`;
+      await db.sql`update orbit.drafts set body = ${words}, plan = null where id = ${draft.id}::uuid and status = 'draft'`;
     }
   }
   return 'none';
@@ -366,6 +370,7 @@ export async function runCadence(s: Services, userId: string): Promise<CadenceSu
         chatId: a.chatId ?? null,
         reason: a.reason,
         actor: 'agent',
+        orbitStarted: true,
       };
       // nobody waits on a follow-up: the model's turn goes through Message Batches when it can (plan 35 C2), and
       // the draft and the ladder below run when the answer comes (batchJobs.ts `compose.cadence`)

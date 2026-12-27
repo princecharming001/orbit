@@ -2,13 +2,16 @@
  * The sync endpoints (§11.1, §11.4, §18):
  *
  *   POST /sync/status                      counts, integration states, backfill progress, pending jobs (during setup),
- *                                          and the marks: when pulled data, LinkedIn and autopilot last changed
+ *                                          and the marks: when pulled data, LinkedIn and autopilot last changed.
+ *                                          With {pull: {cursor, limit?, key?, tag?}} the first page of /sync/pull comes
+ *                                          along as `pull` (with that tag), unless the changed mark is still `key`
  *   POST /sync/pull {cursor?, tables?, limit?}
  *        → {changes: {table: rows[]}, deleted: {table: ids[]}, cursor, hasMore, again?}
  *        again: something changed in the last moments, so ask once more in a few seconds
  *        cursor = base64url JSON {table: {t: last cursor time, k: last key}, _audit: last audit_log id}
  *   POST /sync/push {changes: [{table, op: 'upsert'|'delete', id, row?}]}
- *        → {results: [{table, id, ok, row?, error?}]}; user-authored tables only, every change audited
+ *        → {results: [{table, id, ok, row?, error?}]}; user-authored tables only, every change audited. The row's id
+ *        may be another one than was sent: the same company, reminder, card or brief was there from another device
  *
  * People made in the browser are inserted with what the student typed (name, email, title, organization, LinkedIn,
  * location); the server derives name_norm and sources and adds the email and LinkedIn identities, so imports later
@@ -26,6 +29,8 @@ import { QUEUES } from '../_shared/queue.ts';
 import { NO_SOURCES, type SourcesInUse, sourcesFor } from '../_shared/sources/states.ts';
 import { pushDraftEdit, recordDraftEdit } from '../_shared/voice/voice.ts';
 import type { Ctx } from './api.ts';
+import { ChangeError, type ColType, dateS, obj, tsS, uuidS } from './change.ts';
+import { isOwnTable, type OwnKnown, ownTableJoins, pushOwn, readOwn } from './ownRecords.ts';
 import { PULL_BY_NAME, PULL_TABLES, type PullTable, shapeRow } from './tables.ts';
 
 // ---- status -------------------------------------------------------------------------------------------------------
@@ -33,10 +38,34 @@ import { PULL_BY_NAME, PULL_TABLES, type PullTable, shapeRow } from './tables.ts
 export async function syncStatus(ctx: Ctx): Promise<Response> {
   const s = await statusFor(ctx.db, ctx.userId!, await sourcesFor(ctx.db, ctx.userId!, ctx.offered));
   const { liveUrl, liveKey } = ctx.env;
+  const page = await pullBeside(ctx, s.marks.changed);
   return json(200, {
     ...s,
     live: s.live && liveUrl && liveKey ? { url: liveUrl, key: liveKey, topic: `orbit:${s.live}` } : null,
+    ...(page ? { pull: page } : {}),
   });
+}
+
+/**
+ * The first page of changes, sent with the status that says there are some, so a change costs the browser one request
+ * and not two. Read after the marks, as a pull that followed the status was: "pulled to the end for this mark" stays
+ * true. Only for a browser that already holds a cursor (a first pull is many big pages, and the status must not wait
+ * for one). A page that cannot be read is left out, and the browser pulls as it always did.
+ */
+async function pullBeside(ctx: Ctx, changed: string | null) {
+  if (ctx.req.method !== 'POST') return undefined;
+  const asked = (await readJson(ctx.req, { optional: true }).catch(() => ({}) as Record<string, unknown>))
+    .pull as { cursor?: unknown; limit?: unknown; key?: unknown; tag?: unknown } | undefined;
+  if (!asked || typeof asked !== 'object' || typeof asked.cursor !== 'string' || !asked.cursor)
+    return undefined;
+  // the key the browser last pulled to its end for (its pullKey: `m:` and the changed mark)
+  if (!changed || asked.key === `m:${changed}`) return undefined;
+  try {
+    const page = await pullPage(ctx, asked);
+    return typeof asked.tag === 'string' ? { ...page, tag: asked.tag.slice(0, 40) } : page;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A mark as the browser compares it: ISO time with microseconds, so two moves in one millisecond still differ. */
@@ -79,7 +108,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
            to_char(linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
            to_char(autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, graph_version,
            counts, (counts is not null and counts_at >= changed_at) as fresh,
-           (counts is not null and counts_at > now() - interval '1 hour') as recent, live_topic
+           (counts is not null and counts_at > now() - interval '1 day') as recent, live_topic
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db.sql<{
       id: string;
@@ -145,7 +174,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
           (i.backfill?.phase === 'recent' || i.backfill?.phase === 'deep')),
     );
   let mark = marks[0];
-  // only the setup screen shows the counts: after setup an hour-old count does, and the browser goes by the marks
+  // only the setup screen shows the counts: after setup a day-old count does, and the browser goes by the marks
   let counts = mark && (mark.fresh || (!setup && mark.recent)) ? (mark.counts ?? {}) : undefined;
   const [pending] = await Promise.all([
     setup
@@ -275,9 +304,15 @@ export const PULL_DEFAULT_LIMIT = 500;
 /** Where a table's first pull starts: before any row Orbit can hold. */
 export const PULL_FROM = '1970-01-01T00:00:00.000Z';
 export const PULL_MAX_LIMIT = 2000;
+/** About how much text one table's page may hold, for tables with long rows (PullTable.bytes). */
+const PAGE_BYTES = 4_000_000;
 
 export async function syncPull(ctx: Ctx): Promise<Response> {
-  const body = await readJson(ctx.req, { optional: true });
+  return json(200, await pullPage(ctx, await readJson(ctx.req, { optional: true })));
+}
+
+/** One page of /sync/pull for the signed-in student. */
+async function pullPage(ctx: Ctx, body: { cursor?: unknown; tables?: unknown; limit?: unknown }) {
   const cursor = decodeCursor(body.cursor);
   const limit = Math.min(
     PULL_MAX_LIMIT,
@@ -291,8 +326,7 @@ export async function syncPull(ctx: Ctx): Promise<Response> {
   }
   const upTo = new Date(ctx.now().getTime() - ctx.pullLagMs);
   const sources = await sourcesFor(ctx.db, ctx.userId!, ctx.offered);
-  const out = await pull(ctx.db, ctx.userId!, { cursor, tables, limit, upTo, sources });
-  return json(200, out);
+  return pull(ctx.db, ctx.userId!, { cursor, tables, limit, upTo, sources });
 }
 
 /** Binds a table's off-rule filter (plan 43 §3.2): each named parameter it uses becomes the next positional one. */
@@ -346,6 +380,8 @@ export async function pull(
   const settled: Record<string, string> = { ...seen };
   const asked = o.tables.filter((t) => !marks || !seen[t.table] || seen[t.table] !== marks.of(t));
 
+  const limitOf = (t: PullTable) => Math.min(o.limit, t.page ?? o.limit);
+
   // every table's page and the audit log go out together (the pool runs a few at a time), not one after another
   const names = o.tables.map((t) => t.table);
   const [pages, audits] = await Promise.all([
@@ -361,19 +397,32 @@ export async function pull(
         // by postgres.js first, which keeps milliseconds only, so a page of rows sharing one microsecond (a score
         // run writes thousands in one statement) came back again and again and the pull never got past it. A
         // table never pulled starts from a real date ('-infinity' is not one; every pull failed on it once).
-        const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', o.limit];
+        const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', limitOf(t)];
         const off = sourceFilter(t, src, params);
-        return db.query<{ row: Row; _ts: string; _k: string; _del: boolean }>(
-          `select ${row} as row,
+        // a page of long rows ends early (PAGE_BYTES), always with one row in it at least
+        const [head, foot] = t.bytes
+          ? [
+              `select row, _ts, _k, _del, _n from (
+                 select p.*, count(*) over () as _n,
+                        sum(_size) over (order by _ts, _at rows between unbounded preceding and 1 preceding) as _before
+                   from (`,
+              `) p) q where coalesce(_before, 0) < ${PAGE_BYTES} order by _ts, _at`,
+            ]
+          : ['', ''];
+        const size = t.bytes
+          ? `, ${t.bytes} as _size, row_number() over (order by t.${t.cursor}, ${key}) as _at`
+          : '';
+        return db.query<{ row: Row; _ts: string; _k: string; _del: boolean; _n?: number | string }>(
+          `${head} select ${row} as row,
                   to_char(t.${t.cursor} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as _ts,
-                  ${key} as _k, ${del} as _del
+                  ${key} as _k, ${del} as _del ${size}
              from orbit.${t.table} t
             where t.user_id = $1::uuid
               and (t.${t.cursor}, ${key}) > (($2::text)::timestamptz, $3::text)
               ${t.filter ? `and ${t.filter}` : ''}
               ${off}
             order by t.${t.cursor}, ${key}
-            limit $4`,
+            limit $4 ${foot}`,
           params,
         );
       }),
@@ -392,16 +441,19 @@ export async function pull(
   asked.forEach((t, i) => {
     const rows = pages[i]!;
     const old = rows.filter((r) => r._ts <= settledTo);
-    if (rows.length === o.limit && old.length) hasMore = true;
+    const full = rows.length === limitOf(t) || Number(rows[0]?._n ?? 0) > rows.length;
+    if (full && old.length) hasMore = true;
     // read to its end, unless its last change is newer than what this pull may return yet (upTo)
     const mark = marks?.of(t);
-    if (mark && rows.length < o.limit && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
+    if (mark && !full && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
     else {
       delete settled[t.table];
       if (mark) again = true;
     }
     const live = rows.filter((r) => !r._del).map((r) => shapeRow(t, r.row));
-    const gone = rows.filter((r) => r._del).map((r) => r._k);
+    // one removed and made again under the same name is there
+    const here = new Set(rows.filter((r) => !r._del).map((r) => r._k));
+    const gone = rows.filter((r) => r._del && !here.has(r._k)).map((r) => r._k);
     if (live.length) changes[t.table] = live;
     if (gone.length) deleted[t.table] = gone;
     const last = old.at(-1);
@@ -417,18 +469,6 @@ export async function pull(
 }
 
 // ---- push ---------------------------------------------------------------------------------------------------------
-
-type ColType =
-  | 'text'
-  | 'int'
-  | 'real'
-  | 'boolean'
-  | 'uuid'
-  | 'timestamptz'
-  | 'date'
-  | 'jsonb'
-  | 'text[]'
-  | 'uuid[]';
 
 interface Field {
   col: string;
@@ -469,13 +509,6 @@ interface PushSpec {
   afterInsert?: (db: Db, userId: string, id: string, v: Record<string, unknown>) => Promise<void>;
 }
 
-const uuidS = z.string().refine(isUuid, 'must be a uuid');
-const tsS = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'must be a date-time');
-const dateS = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
-const obj = (maxBytes: number) =>
-  z
-    .record(z.string(), z.unknown())
-    .refine((v) => JSON.stringify(v).length <= maxBytes, `must be under ${maxBytes} bytes`);
 const f = (col: string, type: ColType, schema: z.ZodType, owned?: Field['owned']): Field => ({
   col,
   type,
@@ -765,15 +798,6 @@ export const PUSH: Record<string, PushSpec> = {
   },
 };
 
-class ChangeError extends Error {
-  constructor(
-    readonly code: 'invalid' | 'not_found' | 'conflict' | 'not_allowed' | 'missing_ref',
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 const ChangeS = z.object({
   table: z.string(),
   op: z.enum(['upsert', 'delete']),
@@ -792,26 +816,32 @@ export async function syncPush(ctx: Ctx): Promise<Response> {
 }
 
 /**
- * Every change of a push, in order. A push of several goes as one transaction: what each change must look up first (is
+ * Every change of a push, in order. They go in short transactions, `TOGETHER` at a time, so the rows of a long push are
+ * not hidden from a pull for longer than it looks back (pullLagMs): what each change must look up first (is
  * the row there, are the people it names theirs) is read for all of them at once, changes to different rows of one
  * table share the wire, and the audit rows go in together. If any of them is refused, nothing of it is kept and they
  * are applied one by one, each on its own, so a bad change still fails alone.
  */
 export async function applyChanges(db: Db, userId: string, raws: unknown[]) {
-  if (raws.length > 1) {
-    const all = await applyTogether(db, userId, raws).catch(() => undefined);
-    if (all) return all;
-  }
   const results: Awaited<ReturnType<typeof applyChange>>[] = [];
-  for (const raw of raws) results.push(await applyChange(db, userId, raw));
+  for (let i = 0; i < raws.length; i += TOGETHER) {
+    const some = raws.slice(i, i + TOGETHER);
+    const all = some.length > 1 ? await applyTogether(db, userId, some).catch(() => undefined) : undefined;
+    if (all) results.push(...all);
+    else for (const raw of some) results.push(await applyChange(db, userId, raw));
+  }
   return results;
 }
+const TOGETHER = 100;
 
 /** What a push already knows, so a change need not ask again. Rows it writes are added as they go in. */
 interface Known {
   /** table → row key → whose it is */
   rows: Map<string, Map<string, string>>;
   audits: { action: string; table: string; id: string; fields: string[] }[];
+  /** the same for the student's own records, read when the first of them comes up */
+  own?: Promise<OwnKnown>;
+  changes: Change[];
 }
 const known = new WeakMap<Db, Known>();
 
@@ -834,7 +864,7 @@ async function readKnown(db: Db, userId: string, changes: Change[]): Promise<Kno
       for (const id of Array.isArray(v) ? v : [v]) ask(field.owned, id);
     }
   }
-  const out: Known = { rows: new Map([...want.keys()].map((t) => [t, new Map()])), audits: [] };
+  const out: Known = { rows: new Map([...want.keys()].map((t) => [t, new Map()])), audits: [], changes };
   const tables = [...want].filter(([, ids]) => ids.size);
   if (!tables.length) return out;
   const rows = await db.query<{ t: string; k: string; u: string }>(
@@ -861,7 +891,10 @@ async function applyTogether(db: Db, userId: string, raws: unknown[]) {
   const runs: { c: Change; i: number }[][] = [];
   changes.forEach((c, i) => {
     const run = runs.at(-1);
-    const alone = !!PUSH[c.table]?.beforeInsert || ONE_AT_A_TIME.has(c.table);
+    const alone =
+      !!PUSH[c.table]?.beforeInsert ||
+      ONE_AT_A_TIME.has(c.table) ||
+      (isOwnTable(c.table) && !ownTableJoins(c.table));
     const joins =
       !alone &&
       run &&
@@ -929,6 +962,14 @@ export async function applyChange(db: Db, userId: string, raw: unknown) {
 
 /** One change, inside a transaction. Throws when it is refused. */
 async function applyIn(tx: Db, userId: string, c: Change, dropped: string[]) {
+  // reminders, target companies, batches, cards, briefs and conversations: joined, not only written (ownRecords.ts)
+  if (isOwnTable(c.table)) {
+    const all = known.get(tx);
+    const own = all ? (all.own ??= readOwn(tx, userId, all.changes)) : readOwn(tx, userId, [c]);
+    const done = await pushOwn(tx, userId, c, dropped, await own);
+    if (done.audit) await audit(tx, userId, done.audit.action, c.table, done.audit.id, done.audit.fields);
+    return shape(c.table, done.row);
+  }
   const spec = PUSH[c.table];
   if (!spec) throw new ChangeError('not_allowed', `${c.table} cannot be changed from the app`);
   // plan 43 §6: a person may carry phone numbers (a friend known from texts); they become phone identities
@@ -1168,6 +1209,11 @@ const DraftPatchS = z.object({
   channel: z.enum(['gmail', 'linkedin', 'instagram', 'x', 'imessage']).optional(),
   // the student's star on a draft; null takes it off
   starredAt: z.string().datetime({ offset: true }).nullable().optional(),
+  // why the student threw it away, when they said
+  discardReason: z
+    .enum(['too_long', 'too_formal', 'too_casual', 'wrong_context', 'not_now'])
+    .nullable()
+    .optional(),
 });
 
 /**
@@ -1181,9 +1227,10 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
     body: row.body,
     channel: row.channel,
     starredAt: row.starredAt,
+    discardReason: row.discardReason,
   });
   if (!p.success) throw new ChangeError('invalid', p.error.issues[0]?.message ?? 'invalid draft change');
-  const { status, subject, body, channel, starredAt } = p.data;
+  const { status, subject, body, channel, starredAt, discardReason } = p.data;
   const hasSubject = 'subject' in row;
   const hasStar = starredAt !== undefined;
   if (!status && !hasSubject && body === undefined && !channel && !hasStar)
@@ -1197,6 +1244,7 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       channel = coalesce(${channel ?? null}::text, t.channel),
       starred_at = case when ${hasStar}::boolean then ${starredAt ?? null}::timestamptz else t.starred_at end,
       status = coalesce(${status ?? null}::text, t.status),
+      discard_reason = coalesce(${discardReason ?? null}::text, t.discard_reason),
       cancel_reason = case when ${status ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
      where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
        and (t.status = 'draft' or (t.status = 'failed' and ${dismissing}::boolean))
@@ -1206,8 +1254,13 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       select status, to_jsonb(t) as row from orbit.drafts t where id = ${id}::uuid and user_id = ${userId}::uuid`;
     if (!cur) throw new ChangeError('not_found', `drafts ${id} was not found`);
     // dismissing a draft that is already dismissed is the same answer, not a conflict: nothing is left to save
-    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status))
+    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status)) {
+      // the reason is pressed after the draft is gone
+      if (discardReason)
+        await db.sql`update orbit.drafts set discard_reason = ${discardReason}
+                      where id = ${id}::uuid and user_id = ${userId}::uuid`;
       return shape('drafts', cur.row);
+    }
     throw new ChangeError('conflict', `the draft is already ${cur.status}`);
   }
   const changed = ['status', 'subject', 'body', 'channel', 'starredAt'].filter((k) => k in row);
@@ -1226,6 +1279,11 @@ const DraftEditS = z.object({
   after: z.string().min(1).max(20_000),
   distance: z.number().int().min(0).max(100_000),
   createdAt: tsS.nullable().optional(),
+  personId: uuidS.nullable().optional(),
+  channel: z.string().max(20).nullable().optional(),
+  stage: z.string().max(20).nullable().optional(),
+  move: z.string().max(20).nullable().optional(),
+  basis: z.string().max(20).nullable().optional(),
 });
 
 /** An edit the browser recorded: a new row, or the server's own row for the same draft brought up to date. */

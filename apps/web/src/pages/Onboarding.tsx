@@ -1,6 +1,6 @@
 import { countryForTimeZone, isPersonalEmailDomain, OWN_WORDS_MAX, ownWordsOf } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Lock, Plus, Upload, X } from 'lucide-react';
+import { Check, Plus, Upload, X } from 'lucide-react';
 import {
   type FormEvent,
   type InputHTMLAttributes,
@@ -25,7 +25,9 @@ import {
   ObSecondary,
   ObSelect,
   OnboardingLayout,
+  RevealText,
 } from '../components/onboarding/OnboardingLayout';
+import { PayFeatures, PayPlans } from '../components/onboarding/PayOffer';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
 import { NotifyLine } from '../components/sync/ReadyChecklist';
 import { WEEKLY_TARGET_DEFAULT } from '../components/WeeklyTargetSlider';
@@ -56,13 +58,14 @@ import {
 } from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import { type MembershipState, membershipStatus, redeemMembershipCode } from '../engine/membership';
-import { bestPlan, dollars, perMonth, planLength, savedPercent } from '../engine/membershipPlans';
+import { bestPlan, planPrice } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
 import { saveOwnWords } from '../engine/ownWords';
 import { googleSignedOut, pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
 import { startGoogleSignIn } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 import { useAccount } from '../state/account';
 import { useReadiness, watchReadiness } from '../state/readiness';
 import { useSession } from '../state/session';
@@ -74,6 +77,7 @@ import {
   resolveStep,
   STEP,
   STEP_TITLES,
+  type StepKey,
   starFor,
   stepAddress,
   stepFromAddress,
@@ -130,6 +134,9 @@ export function Onboarding() {
   }, [user?.id]);
   // Gmail is a step of its own only while the sign-in does not bring it
   const mail = useFeature('google_via_composio', user?.id);
+  // Orbit has accounts and this student is not in theirs: Welcome, with Google, is the only step there is. Setup never
+  // goes on without an account, because the membership belongs to one.
+  const mustSignIn = account.mode && !signedIn && user?.id !== DEMO_USER_ID;
   const STEPS = visibleSteps(signedIn, mail);
   // a step is left once: a second press of the same button, before the next step is on the screen, does nothing
   const leaving = useRef(false);
@@ -141,6 +148,13 @@ export function Onboarding() {
     leaving.current = false;
     window.scrollTo(0, 0);
   }, [step]);
+  // counted once the step is one that is shown: an address that moves on to another step is not one
+  const shown =
+    user && (user.onboardingCompletedAt || step <= resolveStep(user.onboardingStep, signedIn, mail));
+  const stepKey = shown ? (Object.keys(STEP) as StepKey[]).find((k) => STEP[k] === step) : undefined;
+  useEffect(() => {
+    if (stepKey) track('onboarding_step_viewed', { step: stepKey });
+  }, [stepKey]);
   // a LinkedIn "connection" an older version saved for a file with nobody in it does not count: LinkedIn reads as
   // not connected again, here and on the first screen
   const userId = user?.id;
@@ -151,8 +165,10 @@ export function Onboarding() {
   const idx = STEPS.indexOf(step);
   const done = !!user.onboardingCompletedAt;
   // An unknown step (an old link, a typo) goes back to where the user actually is; after setup, to the chat.
-  if (done && idx === -1) return <Navigate to="/" replace />;
-  if (!done) {
+  if (mustSignIn) {
+    if (step !== STEP.welcome) return <Navigate to={`/onboarding/${stepAddress(STEP.welcome)}`} replace />;
+  } else if (done && idx === -1) return <Navigate to="/" replace />;
+  if (!done && !mustSignIn) {
     // a step of the older setup moves forward to the next one shown, but never past the furthest step reached: setup
     // is not skipped by typing an address. A step change made here carries `fromStep`, and the stored step is
     // written before it, so only addresses from outside are checked.
@@ -194,6 +210,7 @@ export function Onboarding() {
     void clearSetupDrafts(user.id).catch(() => undefined);
     nav('/');
     if (!fresh) return;
+    if (!done) track('onboarding_finished');
     void (async () => {
       if (signedIn) await pullNow(user.id).catch(() => undefined);
       await buildFirstBrief(fresh).catch((e) => console.warn('first brief', e));
@@ -232,6 +249,7 @@ export function Onboarding() {
       direction={direction}
       onBack={onBack}
       star={starFor(step)}
+      keepStar={step === STEP.pay}
     >
       {body}
     </OnboardingLayout>
@@ -312,7 +330,7 @@ function StepWelcome({
   signedIn,
 }: {
   onNext: () => void;
-  /** this build has an Orbit server: Google sign-in is offered first */
+  /** this build has an Orbit server: Google sign-in is the way on */
   accountMode?: boolean;
   signedIn?: boolean;
 }) {
@@ -323,31 +341,18 @@ function StepWelcome({
       <ObHeader title="Welcome to Orbit" />
       {terms.box && <div className="mb-4 flex justify-center">{terms.box}</div>}
       {offerGoogle ? (
-        <>
-          <ObPrimary
-            waiting={terms.waiting}
-            disabled={terms.reading}
-            onClick={async () => {
-              // signing in makes them the account's profile in this browser: the tick goes with them
-              await terms.confirm({ carry: true });
-              startGoogleSignIn();
-            }}
-            data-testid="ob-google-signin"
-          >
-            <GoogleMark /> Continue with Google
-          </ObPrimary>
-          <ObQuiet
-            onClick={async () => {
-              if (!terms.ok) return;
-              await terms.confirm();
-              onNext();
-            }}
-            disabled={!terms.ok}
-            data-testid="ob-without-google"
-          >
-            Get started without Google
-          </ObQuiet>
-        </>
+        <ObPrimary
+          waiting={terms.waiting}
+          disabled={terms.reading}
+          onClick={async () => {
+            // signing in makes them the account's profile in this browser: the tick goes with them
+            await terms.confirm({ carry: true });
+            startGoogleSignIn();
+          }}
+          data-testid="ob-google-signin"
+        >
+          <GoogleMark /> Continue with Google
+        </ObPrimary>
       ) : (
         <ObPrimary
           waiting={terms.waiting}
@@ -1164,9 +1169,13 @@ function StepMail({ onNext }: { onNext: () => void }) {
             : 'So Orbit knows who you already talk to and can send what you approve.'
         }
       />
-      <p className="mb-4 text-[14px] text-ink-3">{COMPOSIO_LINE}</p>
+      <p className="mb-4 text-balance text-center text-[14px] text-ink-3">{COMPOSIO_LINE}</p>
       {c.problem && (
-        <p className="mb-4 text-[14px] text-bad" role="alert" data-testid="ob-mail-problem">
+        <p
+          className="mb-4 text-balance text-center text-[14px] text-bad"
+          role="alert"
+          data-testid="ob-mail-problem"
+        >
           {c.problem}
         </p>
       )}
@@ -1181,20 +1190,16 @@ function StepMail({ onNext }: { onNext: () => void }) {
 }
 
 /**
- * The membership: $30 once, paid on Stripe's page, or a code that waives it. A member (everyone who joined before
+ * The membership: what it gives, the plans the server names (one price paid once where it names none) and Stripe's page
+ * for the picked one, or a code that waives it. A member (everyone who joined before
  * this, the owner, someone who already paid) goes straight on. Back from Stripe the address carries `?paid=`, and the
  * step waits a little for Stripe's word to reach the server.
  */
 function StepPay({ onNext }: { onNext: () => void }) {
   const location = useLocation();
   const back = new URLSearchParams(location.search).has('paid');
-  const user = useSession().user!;
   const [state, setState] = useState<MembershipState>();
   const [picked, setPicked] = useState<string>();
-  const companies = useLiveQuery(
-    async () => (await db.targetCompanies.where('userId').equals(user.id).toArray()).map((t) => t.nameRaw),
-    [user.id],
-  );
   const [waiting, setWaiting] = useState(back);
   const [codeOpen, setCodeOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -1209,6 +1214,8 @@ function StepPay({ onNext }: { onNext: () => void }) {
       const s = await membershipStatus();
       if (!live) return;
       if (s.member) {
+        // paid just now, not a member who only passes through
+        if (back) track('membership_started', { how: 'paid' });
         next.current();
         return;
       }
@@ -1228,9 +1235,15 @@ function StepPay({ onNext }: { onNext: () => void }) {
     setCodeError(undefined);
     const r = await redeemMembershipCode(code);
     setBusy(false);
-    if (r.ok) onNext();
-    else setCodeError(r.message);
+    if (r.ok) {
+      track('membership_started', { how: 'code' });
+      onNext();
+    } else setCodeError(r.message);
   };
+  const asked = !!state && !back;
+  useEffect(() => {
+    if (asked) track('membership_viewed');
+  }, [asked]);
   if (!state || waiting)
     return (
       <div className="py-10 text-center text-[14px] text-ink-3" data-testid="ob-pay-checking">
@@ -1240,100 +1253,53 @@ function StepPay({ onNext }: { onNext: () => void }) {
   const plans = state.plans ?? [];
   const plan = plans.find((p) => p.id === picked) ?? bestPlan(plans);
   const payUrl = plan?.payUrl ?? state.payUrl;
-  const price = plan ? dollars(plan.cents) : '$30';
-  const first = user.fullName.trim().split(/\s+/)[0];
-  const gains = [
-    companies?.length
-      ? `Find who can introduce you at ${companies.slice(0, 2).join(' and ')}`
-      : 'Find who can introduce you',
-    'A draft for every coffee chat ask',
-    'Follow-ups and thank-yous on time',
-  ];
   return (
-    <div data-testid="ob-pay">
-      <ObHeader title={first ? `Your orbit is almost ready, ${first}` : 'Your orbit is almost ready'} />
-      <ul className="mx-auto mb-6 w-fit max-w-full space-y-2.5 text-[14.5px] text-ink-2">
-        {gains.map((g) => (
-          <li key={g} className="flex items-start gap-2.5">
-            <Check size={16} strokeWidth={2.2} className="mt-[3px] shrink-0 text-ink" aria-hidden />
-            {g}
-          </li>
-        ))}
-      </ul>
+    <div className="md:-mx-4" data-testid="ob-pay">
+      <h1 className="text-balance text-center text-[25px] font-semibold leading-[1.12] tracking-[-0.035em] text-ink md:text-[34px]">
+        <RevealText text="Reach the right people" />
+      </h1>
+      <PayFeatures />
       {plans.length > 1 ? (
-        <fieldset className="mb-1 space-y-2" data-testid="ob-pay-plans">
-          <legend className="sr-only">How long to join for</legend>
-          {plans.map((p) => {
-            const saved = savedPercent(p, plans);
-            const on = p.id === plan?.id;
-            return (
-              <label
-                key={p.id}
-                className={cx(
-                  'flex cursor-pointer items-center gap-3 rounded-[16px] border bg-white px-4 py-3 transition-[border-color,box-shadow] has-focus-visible:ring-4 has-focus-visible:ring-ink/10',
-                  on
-                    ? 'border-ink shadow-[inset_0_0_0_1px_var(--color-ink)]'
-                    : 'border-line hover:border-[#d4d2ce]',
-                )}
-                data-testid={`ob-pay-plan-${p.id}`}
-              >
-                <input
-                  type="radio"
-                  name="ob-pay-plan"
-                  checked={on}
-                  onChange={() => setPicked(p.id)}
-                  className="h-4 w-4 shrink-0 accent-ink outline-none"
-                />
-                <span className="flex min-w-0 flex-1 items-center gap-2 text-[15px] font-medium text-ink">
-                  {planLength(p.months)}
-                  {saved > 0 ? (
-                    <span className="rounded-full bg-canvas-2 px-2 py-0.5 text-[12px] text-ink-2">
-                      Save {saved}%
-                    </span>
-                  ) : null}
-                </span>
-                <span className="text-right">
-                  <span className="block text-[15px] font-semibold text-ink">{dollars(p.cents)}</span>
-                  <span className="block text-[12.5px] text-ink-3">
-                    {dollars(Math.ceil(perMonth(p)))} a month
-                  </span>
-                </span>
-              </label>
-            );
-          })}
-        </fieldset>
-      ) : (
-        <p className="mb-1 text-center" data-testid="ob-pay-price">
-          <span className="text-[34px] font-semibold leading-none tracking-[-0.035em] text-ink">{price}</span>{' '}
-          <span className="text-[15px] text-ink-2">once</span>
-          <span className="mt-1.5 block text-[13.5px] text-ink-3">
-            About five coffees. Never a subscription.
-          </span>
+        <PayPlans plans={plans} picked={plan?.id} onPick={setPicked} />
+      ) : plan ? null : (
+        <p className="mt-4 text-center text-[14px] text-ink-2 md:mt-7" data-testid="ob-pay-price">
+          <b className="font-semibold text-ink">$30</b> once
         </p>
       )}
       {state.error && (
-        <p className="mb-3 text-center text-[13px] text-bad" role="alert">
+        <p className="mt-3 text-center text-[13px] text-bad" role="alert">
           {state.error}
         </p>
       )}
       {back && !state.member && (
-        <p className="mb-3 text-center text-[13px] text-ink-3" data-testid="ob-pay-pending">
+        <p className="mt-3 text-center text-[13px] text-ink-3" data-testid="ob-pay-pending">
           Stripe has not confirmed yet. If you paid, give it a minute and refresh.
         </p>
       )}
       <ObPrimary
-        className="mt-4"
+        className="pay-button md:mt-4"
         disabled={!payUrl}
         onClick={() => {
-          if (payUrl) window.location.assign(payUrl);
+          if (!payUrl) return;
+          track('checkout_started');
+          window.location.assign(payUrl);
         }}
         data-testid="ob-pay-go"
       >
-        Unlock Orbit for {price}
+        Unlock Orbit
       </ObPrimary>
-      <p className="mt-3 flex items-center justify-center gap-1.5 text-[12.5px] text-ink-3">
-        <Lock size={12} aria-hidden />
-        {plans.length > 1 ? 'One payment through Stripe. It does not renew.' : 'Secure checkout with Stripe'}
+      <p className="mt-3 flex flex-wrap items-center justify-center gap-x-3 text-[12.5px] text-ink-3">
+        {plan ? `${planPrice(plan)}, until you cancel` : 'Secure checkout with Stripe'}
+        {codeOpen ? null : (
+          <button
+            type="button"
+            onClick={() => setCodeOpen(true)}
+            className="font-medium text-ink hover:underline"
+            data-testid="ob-pay-have-code"
+          >
+            Have a code?
+          </button>
+        )}
       </p>
       {codeOpen ? (
         <form
@@ -1361,11 +1327,7 @@ function StepPay({ onNext }: { onNext: () => void }) {
             </ObSecondary>
           </div>
         </form>
-      ) : (
-        <ObQuiet onClick={() => setCodeOpen(true)} data-testid="ob-pay-have-code">
-          Have a code?
-        </ObQuiet>
-      )}
+      ) : null}
       {codeError && (
         <p className="mt-2 text-center text-[13px] text-bad" role="alert" data-testid="ob-pay-code-error">
           {codeError}

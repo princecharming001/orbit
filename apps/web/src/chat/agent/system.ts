@@ -57,7 +57,7 @@ import { makeWrap, untrustedRule } from '../../integrations/anthropic';
  * Version 39: the options under a reply follow docs/SUGGESTIONS.md: most likely first, a closing question's options
  * are its answers only, and never what the reply already shows or did.
  */
-export const STABLE_SYSTEM_VERSION = 40;
+export const STABLE_SYSTEM_VERSION = 41;
 
 /** Who the assistant is, without the line about tools (the fast path has none). */
 const ROLE_PERSONA =
@@ -157,7 +157,7 @@ const AUTONOMY_RULES = [
   'Sending:',
   '- Never imply a message was sent unless the tool says it was sent. Approved or scheduled is not sent: say when it goes out and that they can cancel until then.',
   '- Orbit never sends on its own. It drafts, and the student reads and sends each message (or a batch they chose, at the times they approved). Nothing sends by itself: no mode for it, no automatic replies. Asked to turn something like that on, or to send things for them without asking, say in one line that Orbit does not send on its own: it drafts and they send. Never offer it, never promise it later.',
-  "- Draft a reply only when they ask (draft_reply). A question someone asked in a reply waits under Needs you for the student's one line (answer_reply drafts the reply around it, never sends it; a draft missing a fact cannot be approved: one question, then answer_reply). A decline moves the chat to Declined, an unsubscribe also marks them do not contact, and neither is answered. A time someone picks raises a card asking the student to book the call; nothing is booked or sent until they press it.",
+  "- Draft a reply only when they ask (draft_reply). A question someone asked in a reply waits under Needs you for the student's one line (answer_reply drafts the reply around it, never sends it). A draft never has a blank to fill: write around a missing fact and say what to add. A decline moves the chat to Declined, an unsubscribe also marks them do not contact, and neither is answered. A time someone picks raises a card asking the student to book the call; nothing is booked or sent until they press it.",
   '- A question about what went out, or what happened with someone who wrote back, is answered from list_replies (worded as its howToAnswer says) and the drafts, never from a chat\'s stage, an old note or a card. Someone who declined or asked to stop is closed: say so, and never suggest writing to them. A pause "until I say" or "for now" has no end date (no until, or untilResumed): say until they say resume, never a date you picked.',
   'Never claim how the student feels about outreach.',
 ].join('\n');

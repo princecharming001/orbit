@@ -1,9 +1,13 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ChatEngineOverride } from './chat/engineOverride';
 import type { ChatEngine } from './chat/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MembershipRedirect } from './components/MembershipRedirect';
 import { StorageNotice } from './components/StorageNotice';
+import { UsageWatch } from './components/UsageWatch';
+import { isBrowserOnly } from './engine/ownProfile';
+import { isAccountMode } from './integrations/orbitApi';
 import { LegacyRedirect } from './legacyRoutes';
 import {
   AccountSync,
@@ -14,6 +18,8 @@ import {
   ChatWithPanel,
   CommentsPage,
   CompanyPage,
+  ConnectPage,
+  ConnectSendPage,
   Discover,
   FriendsPage,
   InboxPage,
@@ -31,10 +37,29 @@ import {
 } from './pages/lazyPages';
 import { InShellNotFound, NotFoundPage, STATIC_PAGES, StaticPageRedirect } from './pages/NotFound';
 import { onboardingPath } from './pages/onboardingPath';
+import { STEP } from './pages/onboardingSteps';
 import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
 import { useAccount } from './state/useAccount';
 import { Spinner, ToastProvider } from './ui';
+
+/** The new walkthrough while it is being tried out: on this computer only, never in a build. */
+const WalkStart = import.meta.env.DEV ? lazy(() => import('./components/walk/WalkStart')) : undefined;
+
+// on the server that only shows the walkthrough, the made-up student has Orbi too, to try once it is over
+if (import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1')
+  Object.assign(globalThis, { __ORBIT_DEMO_FEATURES__: ['mascot'] });
+
+/** On the server that only shows the walkthrough, every address starts it: nobody meets the landing or log in page. */
+function WalkOnly({ children }: { children: React.ReactNode }) {
+  const { loading, userId } = useSession();
+  const { pathname } = useLocation();
+  if (!import.meta.env.DEV || import.meta.env.VITE_ORBIT_WALK !== '1' || pathname === '/walkthrough')
+    return <>{children}</>;
+  if (loading) return null;
+  if (!userId || !sessionStorage.getItem('orbit:walk')) return <Navigate to="/walkthrough" replace />;
+  return <>{children}</>;
+}
 
 function Gate({ children }: { children: React.ReactNode }) {
   const { loading, user, userId } = useSession();
@@ -46,6 +71,10 @@ function Gate({ children }: { children: React.ReactNode }) {
       </div>
     );
   if (!userId) return <Navigate to="/" replace state={{ from: loc.pathname }} />;
+  // with Orbit accounts, a profile that never signed in goes to the Welcome step, where Google is the way on. Not from
+  // Settings: what this browser holds can still be downloaded or deleted there
+  if (isAccountMode() && isBrowserOnly(userId) && !/^\/(onboarding|settings)/.test(loc.pathname))
+    return <Navigate to={onboardingPath(STEP.welcome)} replace />;
   if (user && !user.onboardingCompletedAt && !loc.pathname.startsWith('/onboarding'))
     return <Navigate to={onboardingPath(user.onboardingStep)} replace />;
   return <>{children}</>;
@@ -117,59 +146,76 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
             <RouteTitle />
             {/* the browser ran out of space, or another tab changed the database: said plainly, with Reload */}
             <StorageNotice />
+            {/* who is here and which page is open, for the usage count (off without a PostHog key) */}
+            <UsageWatch />
             <RoutesBoundary>
-              <Routes>
-                {/* the landing page stays reachable for someone signed in (a bookmark, the demo's way back) */}
-                <Route path="/welcome" element={<Landing />} />
-                {/* Log in: Google with Orbit accounts, the profiles saved in this browser without them */}
-                <Route path="/login" element={<LogInPage />} />
-                {/* the plain HTML pages next to the app, written without the slash at the end */}
-                {STATIC_PAGES.map((page) => (
-                  <Route key={page} path={`/${page}`} element={<StaticPageRedirect page={page} />} />
-                ))}
-                {/* public: anyone can ask Orbit never to research them (docs/plan/20 §5) */}
-                <Route path="/remove-me" element={<RemoveMePage />} />
-                {/* Google sign-in comes back here in account mode (orbit-api redirects with #code or #error) */}
-                <Route path="/auth/done" element={<AuthDone />} />
-                <Route path="/auth/app" element={<AuthApp />} />
-                <Route
-                  path="/onboarding/:step"
-                  element={
-                    <Gate>
-                      <Onboarding />
-                    </Gate>
-                  }
-                />
-                <Route element={<Home />}>
-                  <Route index element={<ChatWithPanel />} />
-                  {/* Today's cards are in Drafts and its brief in the chat; the Pipeline is the People board */}
-                  <Route path="/today" element={<LegacyRedirect />} />
-                  <Route path="/pipeline" element={<LegacyRedirect />} />
-                  <Route path="/people" element={<People />} />
-                  <Route path="/people/:id" element={<PersonPage />} />
-                  <Route path="/companies/:id" element={<CompanyPage />} />
-                  <Route path="/map" element={<MapPage />} />
-                  <Route path="/discover" element={<Discover />} />
-                  {/* plan 44: roles that fit, behind the owner's feature switch (the page says so when it is off) */}
-                  <Route path="/roles" element={<RolesPage />} />
-                  {/* plan 46: comments on hiring posts, the owner's alone until it is launched */}
-                  <Route path="/comments" element={<CommentsPage />} />
-                  {/* plan 29 Part A: friends pool their networks; a join link lands here with its code */}
-                  <Route path="/friends" element={<FriendsPage />} />
-                  <Route path="/friends/join/:code" element={<FriendsPage />} />
-                  <Route path="/inbox" element={<InboxPage />} />
-                  <Route path="/chats" element={<ChatsPage />} />
-                  {/* the nav calls this page Drafts: a typed or bookmarked /drafts lands there too */}
-                  <Route path="/drafts" element={<Navigate to="/inbox" replace />} />
-                  <Route path="/notes/new" element={<NotesNew />} />
-                  {/* plan 38: many people, one review, one press */}
-                  <Route path="/send" element={<SendManyPage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="/settings/:section" element={<SettingsPage />} />
-                </Route>
-                {/* an address Orbit has no page for says so, instead of showing some other page */}
-                <Route path="*" element={<UnknownAddress />} />
-              </Routes>
+              <WalkOnly>
+                <Routes>
+                  {/* the landing page stays reachable for someone signed in (a bookmark, the demo's way back) */}
+                  <Route path="/welcome" element={<Landing />} />
+                  {WalkStart && (
+                    <Route
+                      path="/walkthrough"
+                      element={
+                        <Suspense fallback={null}>
+                          <WalkStart />
+                        </Suspense>
+                      }
+                    />
+                  )}
+                  {/* Log in: Google with Orbit accounts, the profiles saved in this browser without them */}
+                  <Route path="/login" element={<LogInPage />} />
+                  {/* the plain HTML pages next to the app, written without the slash at the end */}
+                  {STATIC_PAGES.map((page) => (
+                    <Route key={page} path={`/${page}`} element={<StaticPageRedirect page={page} />} />
+                  ))}
+                  {/* public: anyone can ask Orbit never to research them (docs/plan/20 §5) */}
+                  <Route path="/remove-me" element={<RemoveMePage />} />
+                  {/* an assistant asks to use this student's Orbit, and messages it wrote wait for a press */}
+                  <Route path="/connect" element={<ConnectPage />} />
+                  <Route path="/connect/send/:id" element={<ConnectSendPage />} />
+                  {/* Google sign-in comes back here in account mode (orbit-api redirects with #code or #error) */}
+                  <Route path="/auth/done" element={<AuthDone />} />
+                  <Route path="/auth/app" element={<AuthApp />} />
+                  <Route
+                    path="/onboarding/:step"
+                    element={
+                      <Gate>
+                        <Onboarding />
+                      </Gate>
+                    }
+                  />
+                  <Route element={<Home />}>
+                    <Route index element={<ChatWithPanel />} />
+                    {/* Today's cards are in Drafts and its brief in the chat; the Pipeline is the People board */}
+                    <Route path="/today" element={<LegacyRedirect />} />
+                    <Route path="/pipeline" element={<LegacyRedirect />} />
+                    <Route path="/people" element={<People />} />
+                    <Route path="/people/:id" element={<PersonPage />} />
+                    <Route path="/companies/:id" element={<CompanyPage />} />
+                    <Route path="/map" element={<MapPage />} />
+                    <Route path="/discover" element={<Discover />} />
+                    {/* plan 44: roles that fit, behind the owner's feature switch (the page says so when it is off) */}
+                    <Route path="/roles" element={<RolesPage />} />
+                    {/* plan 46: comments on hiring posts, the owner's alone until it is launched */}
+                    <Route path="/comments" element={<CommentsPage />} />
+                    {/* plan 29 Part A: friends pool their networks; a join link lands here with its code */}
+                    <Route path="/friends" element={<FriendsPage />} />
+                    <Route path="/friends/join/:code" element={<FriendsPage />} />
+                    <Route path="/inbox" element={<InboxPage />} />
+                    <Route path="/chats" element={<ChatsPage />} />
+                    {/* the nav calls this page Drafts: a typed or bookmarked /drafts lands there too */}
+                    <Route path="/drafts" element={<Navigate to="/inbox" replace />} />
+                    <Route path="/notes/new" element={<NotesNew />} />
+                    {/* plan 38: many people, one review, one press */}
+                    <Route path="/send" element={<SendManyPage />} />
+                    <Route path="/settings" element={<SettingsPage />} />
+                    <Route path="/settings/:section" element={<SettingsPage />} />
+                  </Route>
+                  {/* an address Orbit has no page for says so, instead of showing some other page */}
+                  <Route path="*" element={<UnknownAddress />} />
+                </Routes>
+              </WalkOnly>
             </RoutesBoundary>
           </ToastProvider>
         </ChatEngineOverride>

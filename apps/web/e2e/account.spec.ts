@@ -185,13 +185,16 @@ test.describe('account mode (mocked orbit-api)', () => {
     await expect(page.getByText('Priya Shah').locator('visible=true').first()).toBeVisible();
   });
 
-  test('access denied at Google says invite-only and offers Orbit without Google', async ({ page }) => {
+  test('access denied at Google says invite-only, and the way on is to try again, never without an account', async ({
+    page,
+  }) => {
     await withFakeApi(page);
     await page.goto('auth/done#error=access_denied');
-    await expect(page.getByTestId('auth-error')).toContainText('invite-only during the pilot');
+    await expect(page.getByTestId('auth-error')).toContainText('invite-only');
     expect(page.url()).not.toContain('error=');
-    await page.getByTestId('auth-without-google').click();
-    await expect(page).toHaveURL(/\/onboarding\/\d/);
+    await expect(page.getByText(/without Google/)).toHaveCount(0);
+    await page.getByTestId('auth-home').click();
+    await expect(page.getByTestId('landing-login')).toBeVisible();
   });
 
   test('Rate a few people is asked in a popup days after setup, and once only', async ({ page }) => {
@@ -636,7 +639,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       const panel = page.getByTestId('draft-panel');
       await expect(panel).toBeVisible({ timeout: 20_000 });
       await expect(panel.getByTestId('draft-panel-person')).toHaveText('Rhea');
-      await expect(panel).toContainText('Hi Rhea');
+      // an account's draft is written on the server once it is open (test/fakeOrbitApi.ts says these words)
+      await expect(panel).toContainText('Written from your conversation.');
       await expect(page).toHaveURL(/discover\?tab=find/);
       await expect(rows).toHaveCount(5);
     });

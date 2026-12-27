@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { accountStatus, decodePubSub, makeWebhookHandler } from '../../functions/orbit-webhooks/webhooks.ts';
+import { fakeGoogle } from '../helpers/google.ts';
 import { freshDb, makeUser, type TestDb } from '../helpers/pglite.ts';
 
 const BASE = 'https://ref.supabase.co/functions/v1/orbit-webhooks';
@@ -73,6 +74,41 @@ describe('configuration and secrets', () => {
 });
 
 describe('Gmail push', () => {
+  it('takes a push Google signed for this address as the right service account, and no other', async () => {
+    const u = await googleUser('signed.push@example.com');
+    const g = await fakeGoogle();
+    const sender = { audience: `${BASE}/gmail`, email: 'orbit-push@p.iam.gserviceaccount.com', jwks: g.jwks };
+    const h = makeWebhookHandler({
+      db: t.db,
+      pubsubToken: undefined,
+      unipileSecret: undefined,
+      pubsubSender: async () => sender,
+    });
+    const push = (token?: string) =>
+      h(
+        post(
+          '/gmail',
+          envelope({ emailAddress: 'signed.push@example.com', historyId: '901' }),
+          token ? { authorization: `Bearer ${token}` } : {},
+        ),
+      );
+    const good = { email: sender.email };
+    const refused = [
+      await g.idToken(good),
+      await g.idToken({ email: 'someone@example.com' }, { aud: sender.audience }),
+      await g.idToken({ ...good, email_verified: false }, { aud: sender.audience }),
+      await g.idToken(good, { aud: sender.audience, iss: 'https://evil.example' }),
+      await g.idToken(good, { aud: sender.audience, expSec: -600 }),
+      await (await fakeGoogle()).idToken(good, { aud: sender.audience }),
+      'not-a-token',
+      undefined,
+    ];
+    for (const token of refused) expect((await push(token)).status).toBe(403);
+    expect(await jobs('orbit_sync')).toEqual([]);
+    expect((await push(await g.idToken(good, { aud: sender.audience }))).status).toBe(204);
+    expect((await jobs('orbit_sync')).map((j) => j.message.userId)).toEqual([u]);
+  });
+
   it('decodes the Pub/Sub envelope', () => {
     expect(decodePubSub(envelope({ emailAddress: 'a@b.c', historyId: 12345 }))).toEqual({
       emailAddress: 'a@b.c',

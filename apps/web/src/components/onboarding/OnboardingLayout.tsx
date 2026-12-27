@@ -50,6 +50,7 @@ export function OnboardingLayout({
   direction = 'forward',
   onBack,
   star,
+  keepStar,
   children,
 }: {
   /** each shown step's title and state, in order */
@@ -66,6 +67,11 @@ export function OnboardingLayout({
   direction?: 'forward' | 'back';
   onBack?: () => void;
   star: StarTarget;
+  /**
+   * a step longer than the others: on a phone the star keeps the room it has beside them, and the page scrolls a little
+   * where the screen is short, instead of the star shrinking to make way
+   */
+  keepStar?: boolean;
   /** the step; on the last screen it is told whether the star has opened, so its words can wait for it */
   children: (opened: boolean) => ReactNode;
 }) {
@@ -126,7 +132,10 @@ export function OnboardingLayout({
         <div
           ref={slot}
           aria-hidden
-          className="mt-14 min-h-[220px] flex-1 md:sticky md:top-0 md:col-start-2 md:row-start-1 md:mt-0 md:h-dvh"
+          className={cx(
+            'mt-14 md:sticky md:top-0 md:col-start-2 md:row-start-1 md:mt-0 md:h-dvh',
+            keepStar ? 'h-[max(220px,calc(100dvh-484px))] shrink-0' : 'min-h-[220px] flex-1',
+          )}
         />
         <main
           className={cx(

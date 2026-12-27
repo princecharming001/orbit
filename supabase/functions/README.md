@@ -17,7 +17,8 @@ Plan: `docs/plan/16-network-agent-infrastructure.md` (§9, §11–§13, §16, §
 ## Layout and bundling
 
 - `_shared/` holds the pure modules every account-mode function uses: `db.ts` (postgres.js over `SUPABASE_DB_URL`,
-  `prepare: false`, behind a small `Db` interface; a PGlite adapter for tests), `http.ts` (CORS, JSON errors, request
+  through the dedicated pooler on the same host, port 6543, so many functions share a few of the database's 60
+  connections; behind a small `Db` interface; a PGlite adapter for tests; load test in `scripts/loadtest`), `http.ts` (CORS, JSON errors, request
   ids, the one-line JSON log of §16 with hashed user ids), `session.ts`, `google.ts`, `vault.ts`, `queue.ts`,
   `budget.ts`, `claude.ts`, `ratelimit.ts`, `crypto.ts`, `origins.ts` (the allowed-origin rule `orbit-claude` and
   `orbit-connectors` also import).
@@ -70,7 +71,8 @@ supabase functions deploy orbit-webhooks --no-verify-jwt
 | `ORBIT_ALLOW_LOCALHOST` | every function | no | Set to `1` on a project used for development only: `http://localhost:*` and `http://127.0.0.1:*` are then one of Orbit's origins (CORS) and a place a sign-in may return to (`_shared/origins.ts`). Leave it unset in production |
 | `ORBIT_ANON_DAILY_USD`, `ORBIT_LIMIT_ANON_GLOBAL_PER_DAY` | orbit-claude | no | The pool everyone without a signed-in session shares: dollars a day (default 3) and requests a day (default 20000). When either is used up they are told to sign in; signed-in students are not counted in it |
 | `UNIPILE_API_KEY`, `UNIPILE_BASE_URL` | orbit-api, orbit-worker | for LinkedIn (H5) | Hosted auth (`/linkedin/connect/start`), `/linkedin/sync`, the `sync.linkedin` job and account deletion. Without them LinkedIn routes answer unconfigured and LinkedIn jobs end `skipped` |
-| `GMAIL_PUBSUB_TOPIC` | orbit-worker | no (H3) | `projects/<gcp project>/topics/orbit-gmail`; without it no Gmail watch is registered and the 10-minute poll keeps mail current |
+| `GMAIL_PUBSUB_TOPIC` | orbit-worker | no (H3) | `projects/<gcp project>/topics/orbit-gmail`, a function secret or a row of `orbit_private.secrets`; without it no Gmail watch is registered and the 10-minute poll keeps mail current. With it a watched mailbox is read when Google says so, and once an hour |
+| `GMAIL_PUBSUB_SENDER` | orbit-webhooks | no (H3) | the service account the push subscription signs as (audience: the push address, `https://<ref>.supabase.co/functions/v1/orbit-webhooks/gmail`); then the address needs no token. Same two places |
 | `ORBIT_ANTHROPIC_API_KEY` | orbit-worker | no | Haiku for replies the heuristic classifier is unsure of (§8.6); without it the heuristic answer is kept |
 | `ORBIT_API_IP_PER_MINUTE`, `ORBIT_API_USER_PER_MINUTE`, `ORBIT_API_USER_PER_DAY` | orbit-api | no | Defaults 120, 240, 20000. The per-address one counts only calls without a valid session (sign-in, a refresh, a bad token): a whole campus can share one address, so a signed-in student is counted alone (counters in `public.orbit_proxy_take`) |
 | `ORBIT_CRON_SECRET` | orbit-worker | yes | Same value as the Vault secret `orbit_cron_secret` |

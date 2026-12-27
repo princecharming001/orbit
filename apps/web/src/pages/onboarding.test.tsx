@@ -9,7 +9,6 @@ import { AGE_TERMS_TEXT, adultConfirmedAt, confirmAdult } from '../engine/ageTer
 import { listGoals } from '../engine/goals';
 import type { LiveConnectResult } from '../engine/linkedinLive';
 import { saveOwnWords } from '../engine/ownWords';
-import { addTargetCompanies } from '../engine/targets';
 import { SessionProvider } from '../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
@@ -1370,7 +1369,6 @@ describe('the membership step', () => {
     const { api, user } = await signInToFakeApi();
     Object.assign(api.state, { member: false, ...state });
     await db.users.update(user.id, { onboardingStep: STEP.pay });
-    await addTargetCompanies(user.id, 'Stripe');
     const host = document.createElement('div');
     document.body.appendChild(host);
     const root = createRoot(host);
@@ -1390,28 +1388,43 @@ describe('the membership step', () => {
     return { host, q, done: () => act(() => root.unmount()) };
   };
 
-  it('says what they get, with the company they named, the whole price and that it is paid once', async () => {
+  it('says what they get, the whole price and that it is paid once where the server names no plans', async () => {
     const { q, done } = await open({});
     const page = q('ob-pay')!;
-    expect(page.textContent).toContain('Find who can introduce you at Stripe');
+    const features = [...q('ob-pay-features')!.querySelectorAll('li')];
+    expect(features).toHaveLength(5);
+    expect(features[0]!.textContent).toBe("Search your friends' networks all at once");
+    // each has its own turning star, which says nothing to a screen reader and stands still where motion is not wanted
+    const stars = features.map((f) => f.querySelector('img')!);
+    expect(new Set(stars.map((s) => s.getAttribute('src'))).size).toBe(5);
+    expect(stars.every((s) => s.alt === '')).toBe(true);
+    expect(
+      features.every((f) => f.querySelector('source')?.media === '(prefers-reduced-motion: reduce)'),
+    ).toBe(true);
     expect(q('ob-pay-price')?.textContent).toContain('$30 once');
-    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit');
     expect(q('ob-pay-plans')).toBeNull();
     expect(page.textContent).not.toMatch(/[\u2014!]/);
     done();
   });
 
-  it('offers the plans the server names, the cheaper a month picked, and the button follows the pick', async () => {
+  it('offers the plans the server names, the cheaper a month picked, and the terms follow the pick', async () => {
     const { q, done } = await open({
       plans: [
-        { id: 'half', months: 6, cents: 3000, payUrl: 'https://buy.stripe.com/a' },
-        { id: 'year', months: 12, cents: 5000, payUrl: 'https://buy.stripe.com/b' },
+        { id: 'half', months: 6, cents: 15000, payUrl: 'https://buy.stripe.com/a' },
+        { id: 'month', months: 1, cents: 3000, payUrl: 'https://buy.stripe.com/b' },
       ],
     });
-    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $50');
-    expect(q('ob-pay-plan-year')?.textContent).toContain('Save 16%');
-    await act(async () => q('ob-pay-plan-half')!.querySelector('input')!.click());
-    expect(q('ob-pay-go')?.textContent).toBe('Unlock Orbit for $30');
+    const picked = (id: string) => q(`ob-pay-plan-${id}`)!.querySelector('input')!.checked;
+    expect(q('ob-pay-price')).toBeNull();
+    expect([picked('half'), picked('month')]).toEqual([true, false]);
+    expect(q('ob-pay-plan-half')?.textContent).toBe('Save 17%6 months$25 a month');
+    expect(q('ob-pay-plan-month')?.textContent).toBe('Monthly$30 a month');
+    // what renews, and how often, is said where they pay
+    expect(q('ob-pay')?.textContent).toContain('$150 every 6 months, until you cancel');
+    await act(async () => q('ob-pay-plan-month')!.querySelector('input')!.click());
+    expect([picked('half'), picked('month')]).toEqual([false, true]);
+    expect(q('ob-pay')?.textContent).toContain('$30 a month, until you cancel');
     done();
   });
 });

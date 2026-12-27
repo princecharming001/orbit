@@ -3,6 +3,7 @@ import {
   asksIn,
   type ComposeContext,
   fleschKincaidGrade,
+  subjectLimits,
   syllables,
   validateComposed,
   wordRange,
@@ -13,6 +14,7 @@ import {
   composeFallback,
   composeInputsText,
 } from '../drafts/templates';
+import { unsupportedDetails } from '../drafts/validate';
 import { GOAL_KINDS, type GoalKind } from '../types';
 
 const PER_GOAL: Record<GoalKind, Partial<ComposeTemplateInput>> = {
@@ -169,6 +171,43 @@ describe('validateComposed (§7.8 test 1)', () => {
     expect(validateComposed({ ...good, hooks: [{ text: 'x', sourceId: '' }] }, ctx).ok).toBe(false);
   });
 
+  it('asks for no hook when nothing is known to take one from, or the student said what it is about', () => {
+    const codes = (x: object) =>
+      validateComposed({ ...good, hooks: [] }, { ...ctx, ...x }).issues.map((i) => i.code);
+    expect(codes({ researched: true })).toContain('hook_missing');
+    expect(codes({ researched: false })).not.toContain('hook_missing');
+    expect(codes({ changed: true })).not.toContain('hook_missing');
+    const note = {
+      ...good,
+      channel: 'linkedin' as const,
+      subject: null,
+      hooks: [],
+      body: 'Hey Jane, we met at the robotics fair last week.',
+    };
+    const told = validateComposed(note, {
+      ...ctx,
+      changed: true,
+      connectionNote: true,
+      inputs: `${ctx.inputs} robotics fair`,
+    });
+    expect(told.issues.map((i) => i.code)).not.toContain('no_ask');
+    const short = { ...note, body: 'we met at the robotics fair last week' };
+    const x = { ...ctx, changed: true, connectionNote: true, recipientFirstName: '' };
+    expect(validateComposed(short, x).issues.map((i) => i.code)).toContain('words_out_of_range');
+    expect(validateComposed(short, { ...x, told: true }).issues.map((i) => i.code)).not.toContain(
+      'words_out_of_range',
+    );
+  });
+
+  it('does not take an address for a name, nor the letters of a link for one', () => {
+    const at = { ...ctx, recipientFirstName: 'crameshk', recipientEmail: 'crameshk@northwind.example' };
+    const body = good.body.replaceAll('Jane', 'there');
+    expect(validateComposed({ ...good, body }, at).issues.map((i) => i.code)).not.toContain('missing_name');
+    expect(unsupportedDetails('Join: https://zoom.example/j/9?pwd=x.Bp_L', 'Join')).toEqual([]);
+    expect(unsupportedDetails('The passcode is L52BBS.', 'passcode L52BBS')).toEqual([]);
+    expect(unsupportedDetails('The passcode is L52BBS.', 'passcode')).toEqual(['L52BBS']);
+  });
+
   it('rejects LinkedIn messages over 400 characters and connection notes over 200', () => {
     const li = { ...good, channel: 'linkedin' as const, subject: null };
     const longer = `${GOOD_FIRST_TOUCH.replace('Best,', 'It would mean a lot to hear from you, even if the answer is no for now.\n\nBest,')}`;
@@ -279,5 +318,37 @@ describe('compose v2 template fallbacks', () => {
     expect(warm.body).toMatch(/I came across you through Lena/);
     expect(warm.via).toEqual({ introducerId: 'p2', pathScore: 0.4 });
     expect(warm.hooks).toEqual([{ text: 'your post on fraud models', sourceId: 'dossier:maya:1' }]);
+  });
+});
+
+describe('fields with a formal greeting and long names', () => {
+  const formal = (greeting: string) => GOOD_FIRST_TOUCH.replace('Hi Maya,', greeting);
+  const withLast = { ...ctx, recipientFullName: 'Maya Chen', inputs: `${ctx.inputs}\nMaya Chen` };
+
+  it('a title and the last name greet them as well as the first name does', () => {
+    for (const g of ['Dear Ms. Chen,', 'Dear Dr. Chen,', 'Dear Professor Chen,', 'Dear Judge Chen,']) {
+      const codes = validateComposed({ ...good, body: formal(g) }, withLast).issues.map((i) => i.code);
+      expect(codes, g).not.toContain('missing_name');
+      expect(codes, g).not.toContain('unknown_detail');
+    }
+    // a title before a name that is not theirs still fails
+    expect(
+      validateComposed({ ...good, body: formal('Dear Ms. Okoye,') }, withLast).issues.map((i) => i.code),
+    ).toContain('missing_name');
+  });
+
+  it('a name with a sign inside it ("M&A") in the subject is read as that name', () => {
+    const subject = 'Cornell and M&A law';
+    const codes = (inputs: string) =>
+      validateComposed({ ...good, subject }, { ...ctx, inputs }).issues.map((i) => i.code);
+    expect(codes(`${ctx.inputs}\nworks on private equity M&A deals`)).not.toContain('subject_case');
+    expect(codes(ctx.inputs)).toContain('subject_case');
+  });
+
+  it('a subject that names a role or a program in full may run longer', () => {
+    expect(subjectLimits()).toEqual([6, 45]);
+    expect(subjectLimits('ib_coffee_chat')).toEqual([6, 45]);
+    for (const n of ['recruiter', 'medicine', 'law', 'research_position'] as const)
+      expect(subjectLimits(n)).toEqual([8, 60]);
   });
 });

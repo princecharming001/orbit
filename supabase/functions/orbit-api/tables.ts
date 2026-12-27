@@ -31,10 +31,15 @@ function afterAcceptFields(ask: unknown): Record<string, unknown> {
   };
 }
 
-/** The off rule's people test over a person id column (plan 43 §3.2). */
+/**
+ * The off rule's people test over a person id column (plan 43 §3.2); a person who is not there passes. Asked row by row
+ * and written so that Postgres expects nearly every row to pass, which is so: as a "not exists" it expected one in
+ * three, and read all of a student's ties to send one page of them. "(x = any(…)) is not true" below, for "x <> all(…)",
+ * is for the same reason: a plan kept for everybody does not know the list, and expected it to leave next to nothing.
+ */
 const personInUse = (col: string) =>
-  `not exists (select 1 from orbit.people q where q.id = ${col}
-                and not orbit.person_in_use(q.sources, q.source_account, $hidden::text[]))`;
+  `(select orbit.person_in_use(q.sources, q.source_account, $hidden::text[])
+      from orbit.people q where q.id = ${col}) is distinct from false`;
 
 /**
  * What the browser needs on an attached account beyond the link itself (plan 43 §4, §5):
@@ -95,6 +100,27 @@ export interface PullTable {
   /** SQL (over alias t) giving a jsonb object of fields read from other tables, merged into the stored row */
   extra?: string;
   map?: (row: Record<string, unknown>) => Record<string, unknown>;
+  /** at most this many rows a page, for a table whose rows can be long */
+  page?: number;
+  /** SQL (over alias t) for how long a row is: a page ends early when they add up */
+  bytes?: string;
+}
+
+/**
+ * A chat action left waiting or running belongs to the device it was started on: to every reader it is over, so a card
+ * waiting for Approve there can never be approved, or run, from here.
+ */
+const LEFT_OPEN = new Set(['pending', 'running']);
+
+function own(table: string, o: Partial<PullTable>): PullTable {
+  return {
+    table,
+    key: 'id',
+    cursor: 'updated_at',
+    deletedWhen: 't.deleted_at is not null',
+    ...o,
+    omit: ['deleted_at', ...(o.omit ?? [])],
+  };
 }
 
 const TABLES: PullTable[] = [
@@ -126,7 +152,7 @@ const TABLES: PullTable[] = [
     table: 'person_identities',
     key: 'id',
     cursor: 'created_at',
-    sources: `t.kind <> all($identityKinds::text[]) and ${personInUse('t.person_id')}`,
+    sources: `(t.kind = any($identityKinds::text[])) is not true and ${personInUse('t.person_id')}`,
   },
   {
     table: 'affiliations',
@@ -155,7 +181,7 @@ const TABLES: PullTable[] = [
     key: 'id',
     cursor: 'updated_at',
     filter: "t.is_networking and coalesce(t.last_at, t.created_at) > now() - interval '180 days'",
-    sources: 't.provider <> all($providers::text[])',
+    sources: '(t.provider = any($providers::text[])) is not true',
     // which Google account brought the thread in is the server's (replies, per-account sync), not the browser's
     omit: ['account_id'],
     // LinkedIn threads carry their channel, as the browser's own LinkedIn reader writes them
@@ -173,7 +199,7 @@ const TABLES: PullTable[] = [
     cursor: 'updated_at',
     filter:
       "t.sent_at > now() - interval '180 days' and exists (select 1 from orbit.threads th where th.id = t.thread_id and th.is_networking)",
-    sources: 't.provider <> all($providers::text[])',
+    sources: '(t.provider = any($providers::text[])) is not true',
     omit: ['embedding', 'account_id'],
     map: (r) => ({
       ...r,
@@ -203,7 +229,7 @@ const TABLES: PullTable[] = [
     table: 'ties',
     key: 'id',
     cursor: 'updated_at',
-    sources: `t.kind <> all($tieKinds::text[]) and ${personInUse('t.a_person_id')} and ${personInUse('t.b_person_id')}`,
+    sources: `(t.kind = any($tieKinds::text[])) is not true and ${personInUse('t.a_person_id')} and ${personInUse('t.b_person_id')}`,
     // an Edge: type = kind, weight = w · c
     map: (r) => ({
       ...r,
@@ -259,12 +285,22 @@ const TABLES: PullTable[] = [
   { table: 'dossiers', key: 'id', cursor: 'updated_at' },
   { table: 'recommendations', key: 'id', cursor: 'updated_at' },
   { table: 'intro_requests', key: 'id', cursor: 'updated_at' },
-  // plan 29 §B2.3: the cards and notices the reply funnel raises, in the browser's own shapes
+  // plan 29 §B2.3: the cards and notices the reply funnel raises, in the browser's own shapes, and the browser's own
+  // cards (20270214). A card still open past its time has expired, whoever raised it.
   {
     table: 'suggestions',
     key: 'id',
     cursor: 'updated_at',
-    map: (r) => ({ ...r, outboundMessageId: r.draftId ?? undefined, carriedOver: r.carriedOver ?? 0 }),
+    deletedWhen: 't.deleted_at is not null',
+    omit: ['deleted_at'],
+    map: (r) => ({
+      ...r,
+      outboundMessageId: r.draftId ?? r.draftRef ?? undefined,
+      carriedOver: r.carriedOver ?? 0,
+      ...(r.status === 'pending' && Date.parse(String(r.expiresAt)) < Date.now()
+        ? { status: 'expired', expiredReason: r.expiredReason ?? 'the time has passed' }
+        : {}),
+    }),
   },
   { table: 'notifications', key: 'id', cursor: 'updated_at' },
   // plan 43: the student's optional sources, their attached accounts, the "same person" questions, the lookups (status
@@ -279,7 +315,7 @@ const TABLES: PullTable[] = [
     table: 'social_links',
     key: 'id',
     cursor: 'updated_at',
-    sources: `t.platform <> all($hidden::text[]) and ${personInUse('t.person_id')}`,
+    sources: `(t.platform = any($hidden::text[])) is not true and ${personInUse('t.person_id')}`,
     omit: ['accepts_dms_at', 'refreshed_at'],
     extra: SOCIAL_LINK_EXTRA,
     fromRow: (r) => ({ ...socialLinkFromRow(r as unknown as SourceRow.SocialLinks) }),
@@ -288,14 +324,14 @@ const TABLES: PullTable[] = [
     table: 'social_match_asks',
     key: 'id',
     cursor: 'updated_at',
-    sources: `t.platform <> all($hidden::text[]) and ${personInUse('t.person_id')}`,
+    sources: `(t.platform = any($hidden::text[])) is not true and ${personInUse('t.person_id')}`,
     fromRow: (r) => ({ ...socialMatchAskFromRow(r as unknown as SourceRow.SocialMatchAsks) }),
   },
   {
     table: 'social_lookups',
     key: 'id',
     cursor: 'updated_at',
-    sources: 't.platform <> all($hidden::text[])',
+    sources: '(t.platform = any($hidden::text[])) is not true',
     omit: ['state', 'quoted_usd', 'cost_usd', 'notified', 'target_account_id'],
     fromRow: (r) => ({ ...socialLookupFromRow(r as unknown as SourceRow.SocialLookups) }),
   },
@@ -304,7 +340,7 @@ const TABLES: PullTable[] = [
     key: 'day_key',
     keySql: "t.person_id::text || ':' || t.day::text",
     cursor: 'updated_at',
-    sources: `'imessage' <> all($hidden::text[]) and ${personInUse('t.person_id')}`,
+    sources: `('imessage' = any($hidden::text[])) is not true and ${personInUse('t.person_id')}`,
     fromRow: (r) => ({ ...textDayFromRow(r as unknown as SourceRow.TextDays) }),
   },
   // the automated LinkedIn warm-ups under way and over, each with its steps (a preview the student has not started
@@ -344,6 +380,30 @@ const TABLES: PullTable[] = [
     deletedWhen: 't.deleted_at is not null',
     omit: ['deleted_at'],
   },
+  // the student's own records the browser writes (ownRecords.ts), each removed by its deleted_at
+  own('action_items', { omit: ['match_key'] }),
+  own('target_companies', { map: (r) => ({ ...r, organizationId: r.orgId ?? undefined }) }),
+  // a plan's id in the browser is a phrase, and so is an action's: both are read by it
+  own('target_plans', {
+    keySql: 'coalesce(t.plan_key, t.id::text)',
+    map: ({ data, ...r }) => ({ ...(data as object), ...r, id: r.planKey ?? r.id }),
+  }),
+  own('send_batches', { map: ({ data, ...r }) => ({ ...(data as object), ...r }) }),
+  own('briefs', {
+    map: ({ data, ...r }) => ({ ...(data as object), ...r, briefDate: String(r.briefDate).slice(0, 10) }),
+  }),
+  own('chat_conversations', { map: ({ activeAt, ...r }) => ({ ...r, updatedAt: activeAt ?? r.updatedAt }) }),
+  own('chat_messages', { bytes: 'coalesce(octet_length(t.content::text), 0)' }),
+  own('chat_actions', {
+    keySql: 't.action_id',
+    page: 200,
+    bytes: 'coalesce(octet_length(t.input::text), 0) + coalesce(octet_length(t.envelope::text), 0)',
+    map: ({ actionId, ...r }) => ({
+      ...r,
+      id: actionId,
+      ...(LEFT_OPEN.has(String(r.status)) ? { status: 'expired' } : {}),
+    }),
+  }),
 ];
 
 export const PULL_TABLES: PullTable[] = TABLES.map((t) => {

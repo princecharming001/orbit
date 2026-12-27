@@ -36,7 +36,6 @@ const CurrentJobPlan = soon(() => loadPlan().then((m) => ({ default: m.CurrentJo
 const loadActivity = arrives(() => import('../../components/ActivityLine'), 'ActivityLine');
 const ActivityLine = soon(() => loadActivity().then((m) => ({ default: m.ActivityLine })));
 
-export const DISCLAIMER = 'Orbit can make mistakes. Nothing is sent without your approval.';
 export const TEMPORARY_LINE =
   'Not saved to your history, and Orbit won\u2019t remember anything from it. Gone when you close the tab.';
 // a temporary chat sits on a slightly warmer page (ChatGPT dims, Claude's incognito goes dashed: this does a little of
@@ -68,7 +67,7 @@ export function ChatHome() {
       )
     : [];
   const primaryChip = firstStepId(chips, status.empty && !status.demo);
-  const statusLine = homeStatusLine(status);
+  const firstLine = homeStatusLine(status);
   // nobody in the account yet (and not the sample student): one line that says what to do first
   const emptyLine = status.ready && status.empty && !status.demo ? EMPTY_HOME_LINE : undefined;
   // people who came in from a LinkedIn file mean LinkedIn is in, even before the saved record is read back (V-14)
@@ -247,13 +246,13 @@ export function ChatHome() {
             </h1>
           )}
           {/* a temporary chat keeps the page to the chat: no setup lines, plans or connect strip */}
-          {!thread.temporary && statusLine && (
+          {!thread.temporary && firstLine && (
             <p
               className="text-center text-[14px] text-ink-3 -mt-3 mb-5 sm:-mt-4 sm:mb-6"
               data-testid="home-status"
             >
               <Link to="/inbox" className="underline decoration-[#cfcdc9] underline-offset-4 hover:text-ink">
-                {statusLine}
+                {firstLine}
               </Link>
             </p>
           )}
@@ -346,12 +345,6 @@ export function ChatHome() {
           />
         </div>
         <div className="flex-1 min-h-[40px]" />
-        <p
-          className="text-center text-[12.5px] text-ink-3 max-w-[680px] mx-auto pb-5 sm:pb-7"
-          data-testid="disclaimer"
-        >
-          {DISCLAIMER}
-        </p>
       </div>
     );
   return (

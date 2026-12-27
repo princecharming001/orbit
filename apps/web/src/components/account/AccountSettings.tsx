@@ -1,8 +1,10 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { deleteAccount, exportAccount, signOutHere } from '../../engine/accountMode';
+import { type MembershipState, membershipStatus } from '../../engine/membership';
+import { planPrice } from '../../engine/membershipPlans';
 import { outreachSettings, setPostalAddress } from '../../engine/outreach';
 import {
   acceptResumeProposal,
@@ -10,9 +12,10 @@ import {
   dismissResumeProposal,
   resumeProposal,
 } from '../../engine/resume';
+import { setUsageOn, usageAvailable, usageOn } from '../../lib/analytics';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
-import { Button, Input, Modal, Spinner, Textarea, useToast, useWorking } from '../../ui';
+import { Button, Input, Modal, Spinner, Switch, Textarea, useToast, useWorking } from '../../ui';
 import { TextAction } from '../settings/Connector';
 import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
 
@@ -67,6 +70,16 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
   const [confirmText, setConfirmText] = useState('');
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
+  const [plan, setPlan] = useState<MembershipState['plan']>();
+  useEffect(() => {
+    let live = true;
+    void membershipStatus().then((s) => {
+      if (live) setPlan(s.plan);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
   const doExport = async () => {
     setBusy('export');
     setError(undefined);
@@ -125,6 +138,24 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
               </TextAction>
             }
           />
+          {plan ? (
+            <SettingsRow
+              label={<span data-testid="settings-plan">{planPrice(plan)}</span>}
+              control={
+                plan.manageUrl ? (
+                  <a
+                    href={plan.manageUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-[13px] font-medium text-ink hover:underline"
+                    data-testid="settings-plan-manage"
+                  >
+                    Change or cancel
+                  </a>
+                ) : undefined
+              }
+            />
+          ) : null}
           <SettingsRow
             label={
               <TextAction onClick={doExport} disabled={!!busy} testId="settings-account-export">
@@ -132,6 +163,7 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
               </TextAction>
             }
           />
+          <UsageRow />
         </SettingsCard>
         <PostalAddress />
         {more}
@@ -159,6 +191,24 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
           <p>
             It removes everything Orbit keeps for you and unlinks Gmail and LinkedIn, and it cannot be undone.
           </p>
+          {plan ? (
+            <p data-testid="settings-delete-plan">
+              It does not stop your payments.{' '}
+              {plan.manageUrl ? (
+                <a
+                  href={plan.manageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-ink underline"
+                >
+                  Cancel your plan first
+                </a>
+              ) : (
+                'Cancel your plan first'
+              )}
+              .
+            </p>
+          ) : null}
           <div>
             <label htmlFor="settings-delete-confirm" className="text-[12.5px] text-ink-3">
               Type DELETE to confirm
@@ -194,6 +244,29 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
         </form>
       </Modal>
     </div>
+  );
+}
+
+/** The switch for counting how Orbit is used. Not shown in a build that counts nothing, or where the browser says no. */
+function UsageRow() {
+  const [on, setOn] = useState(usageOn);
+  if (!usageAvailable()) return null;
+  return (
+    <SettingsRow
+      label="Count which features I use"
+      description="Never what you write, or who to. In this browser."
+      control={
+        <Switch
+          checked={on}
+          onChange={(next) => {
+            setUsageOn(next);
+            setOn(next);
+          }}
+          label="Count which features I use"
+          data-testid="settings-usage"
+        />
+      }
+    />
   );
 }
 
