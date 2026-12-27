@@ -573,9 +573,7 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await expect(page.getByTestId('friends-requests')).toHaveCount(0);
   });
 
-  test('people to invite: Invite turns to Invited, and the toast says how it went out', async ({
-    page,
-  }) => {
+  test('people to invite: Invite turns to Invited, and the toast says how it went out', async ({ page }) => {
     const api = await signedInWithAna(page);
     await page.goto('friends');
     const sam = page.getByTestId('friend-invitee').filter({ hasText: 'Sam Okafor' });
