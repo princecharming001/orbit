@@ -127,7 +127,7 @@ async function shot(ctx: Ctx): Promise<Response> {
     .strict()
     .safeParse(await readJson(ctx.req));
   if (!parsed.success) throw badRequest('id: not valid');
-  const [r] = await ctx.db.sql<FeedbackShot>`
+  const [r] = await ctx.db.sql<Pick<FeedbackShot, keyof FeedbackShot>>`
     select mime_type as type, w, h, translate(encode(bytes, 'base64'), E'\\n', '') as data
       from orbit.feedback_shots where id = ${parsed.data.id}::uuid`;
   if (!r) throw new HttpError(404, 'not_found', 'not found');
