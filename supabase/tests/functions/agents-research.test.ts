@@ -155,9 +155,9 @@ describe('research (§5)', () => {
     const ids = new Set(d.sources.map((x) => x.id));
     for (const o of d.content.openers) for (const id of o.source_ids) expect(ids.has(id)).toBe(true);
     expect(d.costUsd).toBeLessThanOrEqual(0.25);
-    // one Opus call with the cached system prompt and medium effort
+    // one call to the mid model with the cached system prompt and medium effort
     expect(claude.requests).toHaveLength(1);
-    expect(claude.requests[0]!.model).toBe('claude-opus-5-5');
+    expect(claude.requests[0]!.model).toBe('claude-sonnet-5-6');
     expect(claude.requests[0]!.output_config.effort).toBe('medium');
     expect(claude.requests[0]!.system[0]!.cache_control).toEqual({ type: 'ephemeral' });
     // §13.8 test 2: every call is a ledger row with its cost

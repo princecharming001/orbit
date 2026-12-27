@@ -64,6 +64,30 @@ export function dealsWith(body: string, item: OpenItem): boolean {
   }
 }
 
+/**
+ * The writer's own account of an item stands in for a matching word, when the message bears it out. Its line in
+ * `addresses` ("What to say: the Coursewise line") counts when a telling word of how it was dealt with is in the
+ * message; its line in `unanswered` counts when it names the item, since what the inputs do not hold is said under
+ * the draft and asking the writer again cannot find it.
+ */
+function vouchedFor(
+  body: string,
+  item: OpenItem,
+  d: { addressed?: readonly string[]; unanswered?: readonly string[] },
+): boolean {
+  const asked = new Set(contentWords(item.text).map(stem));
+  const names = (line: string) => contentWords(line).some((w) => asked.has(stem(w)));
+  if ((d.unanswered ?? []).some(names)) return true;
+  const said = new Set(contentWords(body).map(stem));
+  return (d.addressed ?? []).some((line) => {
+    // "label: how": the label says which item, the rest how it was dealt with
+    const cut = line.indexOf(':');
+    const how = contentWords(cut >= 0 ? line.slice(cut + 1) : line).map(stem);
+    const hits = how.filter((w) => said.has(w));
+    return hits.length >= 2 || hits.some((w) => w.length >= 6);
+  });
+}
+
 const sentences = (t: string) =>
   t
     .split(/\n+|(?<=[.!?])\s+/)
@@ -79,7 +103,7 @@ const plain = (s: string) =>
 const short = (s: string) => (s.length > 80 ? `${s.slice(0, 79).trimEnd()}…` : s);
 
 export function fitCheck(
-  d: { body: string; addressed?: readonly string[] },
+  d: { body: string; addressed?: readonly string[]; unanswered?: readonly string[] },
   c: {
     brief: RelationshipBrief;
     plan: DraftPlan;
@@ -107,7 +131,7 @@ export function fitCheck(
   }
   if (!third)
     for (const item of plan.addresses.slice(0, 3))
-      if (dealsWith(body, item)) continue;
+      if (dealsWith(body, item) || vouchedFor(body, item, d)) continue;
       else if (c.told)
         notes.push(
           item.kind === 'promise'

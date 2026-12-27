@@ -105,8 +105,8 @@ describe('claude helper (§13.1)', () => {
 
   it('uses Opus 5.5 for drafting and Haiku 5.5 for bulk work', () => {
     expect(TASKS.compose.model).toBe('claude-opus-5-5');
-    expect(TASKS.reply.model).toBe('claude-opus-5-5');
-    expect(TASKS.dossier.model).toBe('claude-opus-5-5');
+    expect(TASKS.reply.model).toBe('claude-sonnet-5-6');
+    expect(TASKS.dossier.model).toBe('claude-sonnet-5-6');
     expect(TASKS.fit.model).toBe('claude-haiku-5-5');
     expect(TASKS.judge.model).toBe('claude-sonnet-5-5');
     expect(costUsd('claude-opus-5-5', { input_tokens: 1_000_000, output_tokens: 0 })).toBe(4);

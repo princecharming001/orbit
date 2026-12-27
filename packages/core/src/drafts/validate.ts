@@ -244,11 +244,15 @@ export function unsupportedDetails(text: string, context: string): string[] {
     if (hit && !p.anchor.test(context)) out.push(`${p.what} ("${hit[0]}")`);
   }
   // figures: percentages, decimals, money and large numbers must come from the data
-  for (const f of body.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+  // "2,300" in the data is the "2300" a casual message writes, and the other way round
+  const ctxPlain = ctx.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
+  for (const raw of body.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+    // the comma after a figure ("$3,400, up from") is the sentence's, not the figure's
+    const f = raw.replace(/,+$/, '');
     const plain = f.replace(/[$,%]/g, '');
     const interesting = /[%$.]/.test(f) || Number(plain) >= 100;
     if (!interesting || /^(19|20)\d\d$/.test(plain)) continue;
-    if (!ctx.includes(plain) && !ctx.includes(f.toLowerCase())) out.push(f);
+    if (!ctxPlain.includes(plain) && !ctx.includes(f.toLowerCase())) out.push(f);
   }
   return [...new Set(out)];
 }

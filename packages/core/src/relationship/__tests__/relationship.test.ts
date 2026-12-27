@@ -431,6 +431,38 @@ describe('the fit check', () => {
   it('sends back a draft that skips what they asked', () => {
     expect(check('hey could you intro me to theo at ramp?').rewrite[0]).toMatch(/^skipped/);
   });
+  it("takes the writer's word for how it answered, when the message bears it out", () => {
+    const kai = brief([
+      msg(3, true, 'random q, is ur team taking interns next summer'),
+      msg(1, false, 'yeah i think so. i can tell my manager about u, what should i say'),
+    ]);
+    const reply = plan('reply', kai);
+    const body = 'say i built coursewise, 2,300 students at tech used it';
+    const on = { brief: kai, plan: reply, first: 'Kai' };
+    expect(fitCheck({ body }, on).rewrite[0]).toMatch(/^skipped/);
+    expect(fitCheck({ body, addressed: ['What to say: the Coursewise line'] }, on).rewrite).toEqual([]);
+    // an account the message does not bear out changes nothing
+    expect(
+      fitCheck({ body: 'lol ok. u free friday', addressed: ['What to say: the Coursewise line'] }, on)
+        .rewrite[0],
+    ).toMatch(/^skipped/);
+  });
+  it('does not ask again for what the writer said the inputs do not hold', () => {
+    const dan = brief([
+      msg(5, true, 'Would you have 15 minutes for a call?'),
+      msg(1, false, 'Happy to. I can do Thursday after 3pm or Friday before 10. Which works?'),
+    ]);
+    const on = { brief: dan, plan: plan('reply', dan), first: 'Daniel' };
+    const body = 'Thank you, a call sounds good. I will confirm which of the two after I check my schedule';
+    const before = fitCheck({ body }, on).rewrite.filter((x) => x.includes('Which works'));
+    expect(before).toHaveLength(1);
+    expect(
+      fitCheck(
+        { body, unanswered: ['which of Thursday after 3pm or Friday before 10 works for you'] },
+        on,
+      ).rewrite.filter((x) => x.includes('Which works')),
+    ).toEqual([]);
+  });
   it('only points at what is left out when the student said what the message says', () => {
     const r = check('hey could you intro me to theo at ramp?', { told: true });
     expect(r.rewrite).toEqual([]);

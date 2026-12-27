@@ -975,13 +975,13 @@ export async function prepareCompose(
         ? [`private: "${quotesThem(out.body, theirWords)}" is from a private conversation; leave it out`]
         : [],
     );
-  const fitOf = (body: string, addressed?: string[]) =>
-    fitCheck({ body, addressed }, { brief, plan, register, first, told: told && !strict });
+  const fitOf = (body: string, addressed?: string[], unanswered?: string[]) =>
+    fitCheck({ body, addressed, unanswered }, { brief, plan, register, first, told: told && !strict });
 
   return {
     req,
-    // someone they already know, where the history between them carries the message: the mid model. A reply answers
-    // what was asked and a note that is passed on is read by a stranger, so both keep the writing model
+    // someone they already know, where the history between them carries the message: the mid model, and a reply is
+    // on it too (claude.ts TASKS). A first message to a stranger keeps the writing model
     task: req.kind === 'reply' ? 'reply' : known ? 'compose_known' : 'compose',
     system: COMPOSE_RULES,
     systemTail,
@@ -992,7 +992,7 @@ export async function prepareCompose(
     blocks,
     check,
     // an approved sample is the student's own word on how it reads, and a fixed confirmation has nothing to fit
-    fit: (out) => (sample || confirms || third ? [] : fitOf(out.body, out.addresses).rewrite),
+    fit: (out) => (sample || confirms || third ? [] : fitOf(out.body, out.addresses, out.unanswered).rewrite),
     plan,
     brief,
     basis: register.basis,
@@ -1102,7 +1102,7 @@ export async function prepareCompose(
         ? undefined
         : unanswered
           ? `Orbit doesn't know ${unanswered}, so this leaves it open`
-          : fitOf(composed.body, output?.addresses).notes[0];
+          : fitOf(composed.body, output?.addresses, output?.unanswered).notes[0];
     // "Answers Sam's question first" is said only of a draft that does
     const reason = unanswered || plan.addresses.some((x) => !dealsWith(composed.body, x)) ? '' : plan.reason;
     const validator = {

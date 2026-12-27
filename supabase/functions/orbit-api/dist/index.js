@@ -806,8 +806,11 @@ var TASKS = {
   // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
   // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
   compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
-  reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
-  dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
+  // an answer to what they wrote: on nine reply cases the mid model answered as well as the writing model, invented
+  // nothing and left no blank (draft-matrix-scenarios.ts, the reply block)
+  reply: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
+  // the research profile is written from sources it must cite; the live brief already ran on the mid model
+  dossier: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
   memory_extract: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
   goal_infer: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
@@ -12553,11 +12556,13 @@ function unsupportedDetails(text7, context) {
     const hit = body3.match(p2.re);
     if (hit && !p2.anchor.test(context)) out.push(`${p2.what} ("${hit[0]}")`);
   }
-  for (const f3 of body3.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+  const ctxPlain = ctx.replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
+  for (const raw of body3.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+    const f3 = raw.replace(/,+$/, "");
     const plain5 = f3.replace(/[$,%]/g, "");
     const interesting = /[%$.]/.test(f3) || Number(plain5) >= 100;
     if (!interesting || /^(19|20)\d\d$/.test(plain5)) continue;
-    if (!ctx.includes(plain5) && !ctx.includes(f3.toLowerCase())) out.push(f3);
+    if (!ctxPlain.includes(plain5) && !ctx.includes(f3.toLowerCase())) out.push(f3);
   }
   return [...new Set(out)];
 }
@@ -15423,6 +15428,18 @@ function dealsWith(body3, item) {
       );
   }
 }
+function vouchedFor(body3, item, d) {
+  const asked = new Set(contentWords(item.text).map(stem));
+  const names = (line) => contentWords(line).some((w) => asked.has(stem(w)));
+  if ((d.unanswered ?? []).some(names)) return true;
+  const said2 = new Set(contentWords(body3).map(stem));
+  return (d.addressed ?? []).some((line) => {
+    const cut = line.indexOf(":");
+    const how = contentWords(cut >= 0 ? line.slice(cut + 1) : line).map(stem);
+    const hits = how.filter((w) => said2.has(w));
+    return hits.length >= 2 || hits.some((w) => w.length >= 6);
+  });
+}
 var sentences2 = (t) => t.split(/\n+|(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 var plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 var short = (s) => s.length > 80 ? `${s.slice(0, 79).trimEnd()}…` : s;
@@ -15445,7 +15462,7 @@ function fitCheck(d, c) {
   }
   if (!third)
     for (const item of plan2.addresses.slice(0, 3))
-      if (dealsWith(body3, item)) continue;
+      if (dealsWith(body3, item) || vouchedFor(body3, item, d)) continue;
       else if (c.told)
         notes2.push(
           item.kind === "promise" ? `Leaves out what you said you'd do: "${short(item.text)}"` : `Does not answer ${c.first}: "${short(item.text)}"`
@@ -17666,11 +17683,11 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     // the note that is passed on never repeats what the person asked wrote to the student
     third && quotesThem(out.body, theirWords2) ? [`private: "${quotesThem(out.body, theirWords2)}" is from a private conversation; leave it out`] : []
   );
-  const fitOf2 = (body3, addressed) => fitCheck({ body: body3, addressed }, { brief, plan: plan2, register, first, told: told2 && !strict });
+  const fitOf2 = (body3, addressed, unanswered) => fitCheck({ body: body3, addressed, unanswered }, { brief, plan: plan2, register, first, told: told2 && !strict });
   return {
     req,
-    // someone they already know, where the history between them carries the message: the mid model. A reply answers
-    // what was asked and a note that is passed on is read by a stranger, so both keep the writing model
+    // someone they already know, where the history between them carries the message: the mid model, and a reply is
+    // on it too (claude.ts TASKS). A first message to a stranger keeps the writing model
     task: req.kind === "reply" ? "reply" : known2 ? "compose_known" : "compose",
     system: COMPOSE_RULES,
     systemTail,
@@ -17681,7 +17698,7 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     blocks: blocks2,
     check,
     // an approved sample is the student's own word on how it reads, and a fixed confirmation has nothing to fit
-    fit: (out) => sample || confirms || third ? [] : fitOf2(out.body, out.addresses).rewrite,
+    fit: (out) => sample || confirms || third ? [] : fitOf2(out.body, out.addresses, out.unanswered).rewrite,
     plan: plan2,
     brief,
     basis: register.basis,
@@ -17759,7 +17776,7 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     const v = validateComposed(composed, ctx);
     const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
     const unanswered = output && plan2.addresses.length ? tidyUnknown(output.unanswered?.[0]) ?? "" : "";
-    const note2 = sample || confirms || third || asNote ? void 0 : unanswered ? `Orbit doesn't know ${unanswered}, so this leaves it open` : fitOf2(composed.body, output?.addresses).notes[0];
+    const note2 = sample || confirms || third || asNote ? void 0 : unanswered ? `Orbit doesn't know ${unanswered}, so this leaves it open` : fitOf2(composed.body, output?.addresses, output?.unanswered).notes[0];
     const reason2 = unanswered || plan2.addresses.some((x) => !dealsWith(composed.body, x)) ? "" : plan2.reason;
     const validator = {
       ok: v.ok,
@@ -44184,9 +44201,9 @@ var INVESTIGATE_MS = 55e3;
 var INVESTIGATE_PAGES = 16;
 var DOSSIER_REUSE_MS = 30 * 864e5;
 var EXA_CACHE_MS = 7 * 864e5;
-var DOSSIER_MODEL = "claude-opus-5-5";
-var SYNTH_OUT_USD = 2e3 * 2e-5;
-var synthEstimateUsd = (promptChars) => promptChars / 4 * 4e-6 + SYNTH_OUT_USD;
+var DOSSIER_MODEL = "claude-sonnet-5-6";
+var SYNTH_OUT_USD = 2e3 * 1e-5;
+var synthEstimateUsd = (promptChars) => promptChars / 4 * 2e-6 + SYNTH_OUT_USD;
 var iso6 = (ms2) => new Date(ms2).toISOString();
 async function buildDossier(deps2, input) {
   const now = deps2.clock();

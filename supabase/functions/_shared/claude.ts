@@ -89,8 +89,11 @@ export const TASKS: Record<Task, TaskSetting> = {
   // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
   // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
   compose_known: { model: 'claude-sonnet-5-6', effort: 'medium', maxTokens: 4000 },
-  reply: { model: 'claude-opus-5-5', effort: 'medium', maxTokens: 4000 },
-  dossier: { model: 'claude-opus-5-5', effort: 'medium', maxTokens: 8000, flatNullable: true },
+  // an answer to what they wrote: on nine reply cases the mid model answered as well as the writing model, invented
+  // nothing and left no blank (draft-matrix-scenarios.ts, the reply block)
+  reply: { model: 'claude-sonnet-5-6', effort: 'medium', maxTokens: 4000 },
+  // the research profile is written from sources it must cite; the live brief already ran on the mid model
+  dossier: { model: 'claude-sonnet-5-6', effort: 'medium', maxTokens: 8000, flatNullable: true },
   reply_classify: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1000 },
   memory_extract: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1500 },
   goal_infer: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1500 },
