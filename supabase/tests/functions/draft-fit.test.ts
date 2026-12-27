@@ -165,6 +165,40 @@ describe('a draft to someone the student already talks to', () => {
     expect(r.draft.body).toContain('theo at ramp');
   });
 
+  it('is written by the mid model; a reply, and a first message to a stranger, keep the writing model', async () => {
+    const { s, claude, userId } = await setup(() =>
+      said('lets get food this week', { ask: { kind: 'none', text: '' } }),
+    );
+    const maya = await addPerson(t, userId, { name: 'Maya Lin', score: 60 });
+    await thread(userId, maya, CASUAL);
+    await composeDraft(s, { userId, personId: maya, kind: 'nurture', channel: 'linkedin' });
+    const known = claude.requests.at(-1)!;
+    expect(known.model).toBe('claude-sonnet-5-6');
+    expect(known.output_config.effort).toBe('medium');
+    const rows = await t.db.sql<{ operation: string; cost_usd: string }>`
+      select operation, cost_usd from orbit.usage_ledger
+       where user_id = ${userId}::uuid and provider = 'anthropic' order by id`;
+    expect(rows[0]!.operation).toBe('compose_known');
+    // priced, so it counts against the student's cap
+    expect(Number(rows[0]!.cost_usd)).toBeGreaterThan(0);
+
+    const ada = await addPerson(t, userId, { name: 'Ada Moss', score: 60 });
+    await thread(userId, ada, [...CASUAL, [1, 'in', 'what did you think of the talk?']]);
+    await composeDraft(s, { userId, personId: ada, kind: 'reply', channel: 'linkedin' });
+    expect(claude.requests.at(-1)!.model).toBe('claude-opus-5-5');
+    // a check-in that has a question to answer is the reply, so it is the writing model's too
+    const ben = await addPerson(t, userId, { name: 'Ben Moss', score: 60 });
+    await thread(userId, ben, [...CASUAL, [1, 'in', 'are you free thursday at 4?']]);
+    await composeDraft(s, { userId, personId: ben, kind: 'nurture', channel: 'linkedin' });
+    expect(claude.requests.at(-1)!.model).toBe('claude-opus-5-5');
+
+    const cole = await addPerson(t, userId, { name: 'Cole Reed', org: 'Ramp' });
+    const before = claude.requests.length;
+    await composeDraft(s, { userId, personId: cole, kind: 'first_touch', channel: 'linkedin' });
+    expect(claude.requests.length).toBeGreaterThan(before);
+    for (const q of claude.requests.slice(before)) expect(q.model).toBe('claude-opus-5-5');
+  });
+
   it('turns a check-in to someone who is waiting into the reply, kept with the kind that was asked', async () => {
     const { s, userId } = await setup(() => said('yeah 4 works for me', { ask: { kind: 'none', text: '' } }));
     const maya = await addPerson(t, userId, { name: 'Maya Lin', score: 60 });

@@ -787,6 +787,8 @@ var round = (n) => Math.round(n * 1e5) / 1e5;
 var PRICES = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  // the same prices as Sonnet 5.5
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
 };
 var BATCH_DISCOUNT = 0.5;
@@ -799,6 +801,9 @@ function costUsd(model, u2) {
 // supabase/functions/_shared/claude.ts
 var TASKS = {
   compose: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
+  // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
+  // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
+  compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
   reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
   dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
@@ -934,6 +939,10 @@ function makeClaude(deps2) {
         return { ok: false, refused: true, category: details?.category ?? null };
       }
       const parsed = msg.parsed_output;
+      if (msg.stop_reason === "schema_enforcement_failed") {
+        if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) continue;
+        return { ok: false, error: "invalid_output", detail: "schema_enforcement_failed" };
+      }
       if (msg.stop_reason === "max_tokens") {
         if (parsed?.ok) return { ok: true, data: parsed.value, model: setting.model, costUsd: cost, usage };
         if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) {
@@ -17658,7 +17667,9 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
   const fitOf2 = (body3, addressed) => fitCheck({ body: body3, addressed }, { brief, plan: plan2, register, first, told: told2 && !strict });
   return {
     req,
-    task: req.kind === "reply" ? "reply" : "compose",
+    // someone they already know, where the history between them carries the message: the mid model. A reply answers
+    // what was asked and a note that is passed on is read by a stranger, so both keep the writing model
+    task: req.kind === "reply" ? "reply" : known2 ? "compose_known" : "compose",
     system: COMPOSE_RULES,
     systemTail,
     user: userBlocks,

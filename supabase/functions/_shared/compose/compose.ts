@@ -201,7 +201,8 @@ export interface ComposeFrozen {
 /** A compose with its inputs built: the model's prompt, the check its answer must pass, and the step that stores it. */
 export interface PreparedCompose {
   req: ComposeRequest;
-  task: 'compose' | 'reply';
+  /** which writer: a reply's, a first message's, or the one for someone the student already knows (claude.ts TASKS) */
+  task: 'compose' | 'compose_known' | 'reply';
   /** the rules every draft shares, read from the cache */
   system: string;
   /** the rules of this one */
@@ -979,7 +980,9 @@ export async function prepareCompose(
 
   return {
     req,
-    task: req.kind === 'reply' ? 'reply' : 'compose',
+    // someone they already know, where the history between them carries the message: the mid model. A reply answers
+    // what was asked and a note that is passed on is read by a stranger, so both keep the writing model
+    task: req.kind === 'reply' ? 'reply' : known ? 'compose_known' : 'compose',
     system: COMPOSE_RULES,
     systemTail,
     user: userBlocks,

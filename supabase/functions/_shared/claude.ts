@@ -25,6 +25,8 @@ import { BATCH_DISCOUNT, costUsd, type Usage } from './prices.ts';
 
 export type Task =
   | 'compose'
+  /** a draft to someone the student already knows (not a reply, not a note passed on): the mid model writes it */
+  | 'compose_known'
   | 'reply'
   | 'dossier'
   | 'reply_classify'
@@ -81,9 +83,12 @@ export interface TaskSetting {
   flatNullable?: boolean;
 }
 
-/** §13.1. Claude Opus 5.5 and Haiku 5.5 think adaptively on their own; effort is the only dial. */
+/** §13.1. Every model here thinks adaptively on its own; effort is the only dial. */
 export const TASKS: Record<Task, TaskSetting> = {
   compose: { model: 'claude-opus-5-5', effort: 'medium', maxTokens: 4000 },
+  // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
+  // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
+  compose_known: { model: 'claude-sonnet-5-6', effort: 'medium', maxTokens: 4000 },
   reply: { model: 'claude-opus-5-5', effort: 'medium', maxTokens: 4000 },
   dossier: { model: 'claude-opus-5-5', effort: 'medium', maxTokens: 8000, flatNullable: true },
   reply_classify: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1000 },
@@ -347,6 +352,12 @@ export function makeClaude(deps: ClaudeDeps) {
         return { ok: false, refused: true, category: details?.category ?? null };
       }
       const parsed = msg.parsed_output as Safe<z.infer<S>> | null;
+      // the newer models can end an answer that never came to match the schema (a 200, not an error): nothing of it
+      // is used, and asking once more can succeed
+      if ((msg.stop_reason as string) === 'schema_enforcement_failed') {
+        if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) continue;
+        return { ok: false, error: 'invalid_output', detail: 'schema_enforcement_failed' };
+      }
       if (msg.stop_reason === 'max_tokens') {
         // a cut answer that still parses is kept; a cheap task is not paid for twice
         if (parsed?.ok) return { ok: true, data: parsed.value, model: setting.model, costUsd: cost, usage };
