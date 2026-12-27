@@ -30,7 +30,10 @@ first: their work shows up in the times.
 | Database connections, of 60 | 58, and refused | 16 |
 | Answers with another student's data | 0 | 0 |
 
-The times were taken on a busy computer, so read `pages_read` instead:
+Nobody was refused, but the rush of everybody arriving within 20 seconds still queues: with the live pooler's 15
+connections half the openings took over 7 seconds, with 30 connections 2 seconds, and once the rush was over pages took
+0.2 seconds. That was on a computer with ten processors; the live database is smaller, so more connections alone may
+not help there. `pages_read` does not depend on the computer:
 
 - A page of ties: 14,529 to 2,044, and of a person's addresses 4,527 to 897. Postgres expected the hidden-source test
   to leave few rows, so it read all of a student's to send 500 (`tables.ts`). Through the pooler it may keep one plan for
