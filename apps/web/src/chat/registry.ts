@@ -145,6 +145,12 @@ async function claim(
     const now = ctx.now.toISOString();
     if (row && (row.status === 'done' || row.status === 'error') && row.envelope)
       return { state: 'done', envelope: row.envelope };
+    // waiting or running on another of the student's devices: it is that device's to finish, never done twice
+    if (row?.away)
+      return {
+        state: 'done',
+        envelope: err('This was started on another of your devices. Ask again here to do it from this one.'),
+      };
     if (row?.status === 'running') {
       const p = inflight.get(key);
       if (p) return { state: 'wait', promise: p };

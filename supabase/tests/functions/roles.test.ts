@@ -328,6 +328,7 @@ describe('the feature switch', () => {
     expect(listed.body.features).toEqual([
       { feature: 'roles', offered: false },
       { feature: 'comments', offered: false },
+      { feature: 'assistants', offered: false },
     ]);
     expect((await h.call('/admin/features/roles', owner.token, { offered: true }, 'PUT')).body).toEqual({
       ok: true,
@@ -348,12 +349,18 @@ describe('the feature switch', () => {
     type Me = { isOwner: boolean; features: string[] };
     const me = (token: string) => h.call<Me>('/auth/me', token, undefined, 'GET');
     // the public switch is off: the owner's own account still carries the feature, to try it
-    expect((await me(owner.token)).body).toMatchObject({ isOwner: true, features: ['roles', 'comments'] });
+    expect((await me(owner.token)).body).toMatchObject({
+      isOwner: true,
+      features: ['roles', 'comments', 'assistants'],
+    });
     expect((await me(u.token)).body).toMatchObject({ isOwner: false, features: [] });
     // the same on sign-in
     const signIn = async (userId: string) =>
       (await h.call<Me>('/auth/session', '', { code: await createLoginCode(t.db, userId, now()) })).body;
-    expect(await signIn(owner.userId)).toMatchObject({ isOwner: true, features: ['roles', 'comments'] });
+    expect(await signIn(owner.userId)).toMatchObject({
+      isOwner: true,
+      features: ['roles', 'comments', 'assistants'],
+    });
     expect(await signIn(u.userId)).toMatchObject({ isOwner: false, features: [] });
     // the Launch row still reads the public switch, which the preview never moved
     const listed = () =>
@@ -366,18 +373,20 @@ describe('the feature switch', () => {
     expect((await listed()).body.features).toEqual([
       { feature: 'roles', offered: false },
       { feature: 'comments', offered: false },
+      { feature: 'assistants', offered: false },
     ]);
     // launched: everyone has it, and the owner's list names it once
     await h.call('/admin/features/roles', owner.token, { offered: true }, 'PUT');
-    expect((await me(owner.token)).body.features).toEqual(['roles', 'comments']);
+    expect((await me(owner.token)).body.features).toEqual(['roles', 'comments', 'assistants']);
     expect((await me(u.token)).body.features).toEqual(['roles']);
     expect((await listed()).body.features).toEqual([
       { feature: 'roles', offered: true },
       { feature: 'comments', offered: false },
+      { feature: 'assistants', offered: false },
     ]);
     // taken away again: back to the owner alone, and the routes follow
     await h.call('/admin/features/roles', owner.token, { offered: false }, 'PUT');
-    expect((await me(owner.token)).body.features).toEqual(['roles', 'comments']);
+    expect((await me(owner.token)).body.features).toEqual(['roles', 'comments', 'assistants']);
     expect((await me(u.token)).body.features).toEqual([]);
     expect((await h.call('/roles/list', owner.token, {})).status).toBe(200);
     expect((await h.call('/roles/list', u.token, {})).status).toBe(404);

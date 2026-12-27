@@ -383,6 +383,8 @@ export interface PushResult {
   id: string | null;
   ok: boolean;
   row?: Record<string, unknown>;
+  /** fields left out of the write (a person the server does not have yet, say); the rest was saved */
+  dropped?: string[];
   error?: { code: string; message: string };
 }
 
@@ -699,6 +701,61 @@ export interface ApiRoutes {
   '/warmups/comment': [{ warmupId: string; comment: string | null }, WarmUpCommentResult];
   '/warmups/stop': [{ warmupId?: string; personId?: string }, { stopped: boolean; run?: WarmUpRun }];
   '/warmups/told': [{ warmupId: string }, { ok: boolean }];
+  // Orbit inside other assistants: the question a new one is asked with, the list in Settings, and a Send box
+  '/connect/request': [{ request: string }, ConnectRequest];
+  '/connect/decide': [{ request: string; allow: boolean }, { url: string }];
+  '/connect/apps': [Record<string, never>, { apps: ConnectedApp[] }];
+  '/connect/apps/disconnect': [{ id: string }, { ok: boolean }];
+  '/connect/sends/get': [{ id: string }, SendBox];
+  '/connect/sends/edit': [{ id: string; draftId: string; body: string; subject?: string | null }, SendBox];
+  '/connect/sends/approve': [{ id: string; pastSafe?: boolean }, SendBox];
+  '/connect/sends/cancel': [{ id: string }, SendBox];
+}
+
+export type ConnectScope = 'read' | 'draft' | 'send';
+/** An app asking to use the student's Orbit (supabase/functions/_shared/connect/apps.ts). */
+export interface ConnectRequest {
+  app: string;
+  host: 'claude' | 'chatgpt' | 'other';
+  returnsTo: string;
+  scopes: ConnectScope[];
+  email: string | null;
+}
+export interface ConnectedApp {
+  id: string;
+  name: string;
+  host: 'claude' | 'chatgpt' | 'other';
+  scopes: ConnectScope[];
+  connectedAt: string;
+  lastUsedAt: string | null;
+}
+/** Messages an assistant wrote, waiting for the student's press (supabase/functions/_shared/connect/sends.ts). */
+export interface SendBox {
+  id: string;
+  state: 'open' | 'sending' | 'done' | 'cancelled' | 'expired';
+  sendAt: string | null;
+  expiresAt: string;
+  results: {
+    draftId: string;
+    status: 'sent' | 'scheduled' | 'sending' | 'changed' | 'refused' | 'failed';
+    message?: string;
+    past?: true;
+  }[];
+  cards: {
+    draftId: string;
+    personId: string;
+    name: string;
+    about: string;
+    channel: string;
+    /** the email address, or the LinkedIn profile, it goes to */
+    to: string | null;
+    cc: string | null;
+    files: string[];
+    kind: string;
+    subject: string | null;
+    body: string;
+    status: string;
+  }[];
 }
 export type ClientRoute = keyof ApiRoutes;
 
@@ -1238,6 +1295,8 @@ const NOT_CONNECTED_KEEP_MS = 3_000;
  * taken for a change and is never shared.
  */
 const OTHER_READS = new Set([
+  '/connect/request',
+  '/connect/apps',
   '/friends/routes',
   '/friends/preview',
   '/friends/search',
@@ -1476,9 +1535,33 @@ export function googleSignInUrl(appUrl = appBaseUrl()): string | undefined {
   return `${base}/auth/google/start?redirect=${encodeURIComponent(appUrl)}`;
 }
 
+const RETURN_PAGE = 'orbit.afterSignIn';
+
+/** The page to come back to once signed in, for this tab only: an app asking to connect, or messages to approve. */
+function keepReturnPage(path: string | undefined): void {
+  try {
+    if (path) sessionStorage.setItem(RETURN_PAGE, path);
+    else sessionStorage.removeItem(RETURN_PAGE);
+  } catch {
+    // storage is off: the sign-in ends on Orbit's first page, as before
+  }
+}
+
+/** Takes that page, once. Only a page of Orbit's own connect pages counts, whatever is stored. */
+export function takeReturnPage(): string | undefined {
+  try {
+    const path = sessionStorage.getItem(RETURN_PAGE);
+    sessionStorage.removeItem(RETURN_PAGE);
+    return path && /^\/connect(?=[/?]|$)/.test(path) ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Leave for Google. The page unloads; the sign-in finishes at /auth/done. */
-export function startGoogleSignIn(): void {
+export function startGoogleSignIn(opts: { backTo?: string } = {}): void {
   const url = googleSignInUrl();
+  keepReturnPage(opts.backTo);
   if (url) window.location.assign(url);
 }
 

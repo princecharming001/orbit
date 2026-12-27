@@ -66,7 +66,7 @@ declare global {
         get(id: string): Promise<unknown>;
         update(id: string, changes: Record<string, unknown>): Promise<number>;
       };
-      outbox: { count(): Promise<number> };
+      outbox: { count(): Promise<number>; toArray(): Promise<{ table: string }[]> };
       settings: { toArray(): Promise<{ userId: string; adultConfirmedAt?: string }[]> };
     };
   }
@@ -99,7 +99,11 @@ test.describe('the wifi goes out', () => {
     await expect(banner).toHaveText(
       "You're offline. Orbit keeps your changes and sends them when you're back. 1 change waiting.",
     );
-    expect(await page.evaluate(() => window.__orbitDb.outbox.count())).toBe(1);
+    // the edit is the only change of the student's; today's brief, which Orbit keeps by itself, may wait beside it
+    const tables = await page.evaluate(() =>
+      window.__orbitDb.outbox.toArray().then((rows) => rows.map((r) => r.table)),
+    );
+    expect(tables.filter((t) => t !== 'briefs')).toEqual(['people']);
     expect(api.state.pushed.length).toBe(pushedBefore);
     await shot(page, 'offline-banner-1280');
 
@@ -131,11 +135,9 @@ test.describe('the wifi goes out', () => {
     await expect(banner).toContainText('Back online.');
     await shot(page, 'back-online-1280');
     await expect.poll(() => api.state.pushed.length, { timeout: 8_000 }).toBeGreaterThan(pushedBefore);
-    expect(api.state.pushed.at(-1)).toMatchObject({
-      table: 'people',
-      id: KELLY,
-      row: { tags: ['met at the career fair'] },
-    });
+    await expect
+      .poll(() => api.state.pushed.slice(pushedBefore).find((c) => c.table === 'people'))
+      .toMatchObject({ id: KELLY, row: { tags: ['met at the career fair'] } });
     await expect.poll(() => page.evaluate(() => window.__orbitDb.outbox.count())).toBe(0);
     // and the line goes
     await expect(banner).toHaveCount(0, { timeout: 10_000 });
@@ -284,7 +286,11 @@ test.describe('a change the server will not take', () => {
       'One change was not saved to your account: your edit to Kelly Gieryn. It is still in this browser.',
       { timeout: 30_000 },
     );
-    expect(await page.evaluate(() => window.__orbitDb.outbox.count())).toBe(1);
+    // the edit is the only change of the student's; today's brief, which Orbit keeps by itself, may wait beside it
+    const tables = await page.evaluate(() =>
+      window.__orbitDb.outbox.toArray().then((rows) => rows.map((r) => r.table)),
+    );
+    expect(tables.filter((t) => t !== 'briefs')).toEqual(['people']);
     await expect(page.getByTestId('unsaved-retry')).toHaveText('Try again');
     await expect(page.getByTestId('unsaved-discard')).toHaveText('Discard');
     await shot(page, 'unsaved-notice-1280');

@@ -862,7 +862,7 @@ describe('the switch', () => {
     const user = await signIn(owner.userId);
     // what the real sign-in handed the browser
     const session = s.calls('/auth/session')[0]!.json as { isOwner: boolean; features: string[] };
-    expect(session).toMatchObject({ isOwner: true, features: ['roles', 'comments'] });
+    expect(session).toMatchObject({ isOwner: true, features: ['roles', 'comments', 'assistants'] });
     expect(featureOn('roles', user.id)).toBe(true);
     expect(rolesMode(user.id)).toBe('server');
     // the public switch is still off, and the Launch row reads that
@@ -870,6 +870,7 @@ describe('the switch', () => {
     expect(launch.ok && launch.value.features).toEqual([
       { feature: 'roles', offered: false },
       { feature: 'comments', offered: false },
+      { feature: 'assistants', offered: false },
     ]);
     await seedResume(user.id);
     const read = await readProfile(user, { resume: true, linkedin: false });

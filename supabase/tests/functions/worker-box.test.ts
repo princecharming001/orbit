@@ -646,8 +646,8 @@ describe('the box as it is shipped', () => {
     expect(host).toContain('type: worker');
     expect(host).toContain('supabase/functions/orbit-worker/Dockerfile');
     expect(host).toContain('supabase/functions/orbit-worker/dist/box.js');
-    // no value of a secret is ever in the host file
+    // no value of a secret is ever in the host file: only numbers, versions and yes or no
     for (const line of host.split('\n').filter((l) => /^\s+value:/.test(l)))
-      expect(line).toMatch(/value: ("?\d+"?|true|false)$/);
+      expect(line).toMatch(/value: ("?\d+(\.\d+)*"?|true|false)$/);
   });
 });

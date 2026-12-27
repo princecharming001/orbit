@@ -95,6 +95,25 @@ export interface PullTable {
   /** SQL (over alias t) giving a jsonb object of fields read from other tables, merged into the stored row */
   extra?: string;
   map?: (row: Record<string, unknown>) => Record<string, unknown>;
+  /** at most this many rows a page, for a table whose rows can be long */
+  page?: number;
+}
+
+/**
+ * A chat action left waiting or running belongs to the device it was started on: to every reader it is over, so a card
+ * waiting for Approve there can never be approved, or run, from here.
+ */
+const LEFT_OPEN = new Set(['pending', 'running']);
+
+function own(table: string, o: Partial<PullTable>): PullTable {
+  return {
+    table,
+    key: 'id',
+    cursor: 'updated_at',
+    deletedWhen: 't.deleted_at is not null',
+    ...o,
+    omit: ['deleted_at', ...(o.omit ?? [])],
+  };
 }
 
 const TABLES: PullTable[] = [
@@ -259,12 +278,22 @@ const TABLES: PullTable[] = [
   { table: 'dossiers', key: 'id', cursor: 'updated_at' },
   { table: 'recommendations', key: 'id', cursor: 'updated_at' },
   { table: 'intro_requests', key: 'id', cursor: 'updated_at' },
-  // plan 29 §B2.3: the cards and notices the reply funnel raises, in the browser's own shapes
+  // plan 29 §B2.3: the cards and notices the reply funnel raises, in the browser's own shapes, and the browser's own
+  // cards (20270214). A card still open past its time has expired, whoever raised it.
   {
     table: 'suggestions',
     key: 'id',
     cursor: 'updated_at',
-    map: (r) => ({ ...r, outboundMessageId: r.draftId ?? undefined, carriedOver: r.carriedOver ?? 0 }),
+    deletedWhen: 't.deleted_at is not null',
+    omit: ['deleted_at'],
+    map: (r) => ({
+      ...r,
+      outboundMessageId: r.draftId ?? r.draftRef ?? undefined,
+      carriedOver: r.carriedOver ?? 0,
+      ...(r.status === 'pending' && Date.parse(String(r.expiresAt)) < Date.now()
+        ? { status: 'expired', expiredReason: r.expiredReason ?? 'the time has passed' }
+        : {}),
+    }),
   },
   { table: 'notifications', key: 'id', cursor: 'updated_at' },
   // plan 43: the student's optional sources, their attached accounts, the "same person" questions, the lookups (status
@@ -344,6 +373,29 @@ const TABLES: PullTable[] = [
     deletedWhen: 't.deleted_at is not null',
     omit: ['deleted_at'],
   },
+  // the student's own records the browser writes (ownRecords.ts), each removed by its deleted_at
+  own('action_items', { omit: ['match_key'] }),
+  own('target_companies', { map: (r) => ({ ...r, organizationId: r.orgId ?? undefined }) }),
+  // a plan's id in the browser is a phrase, and so is an action's: both are read by it
+  own('target_plans', {
+    keySql: 'coalesce(t.plan_key, t.id::text)',
+    map: ({ data, ...r }) => ({ ...(data as object), ...r, id: r.planKey ?? r.id }),
+  }),
+  own('send_batches', { map: ({ data, ...r }) => ({ ...(data as object), ...r }) }),
+  own('briefs', {
+    map: ({ data, ...r }) => ({ ...(data as object), ...r, briefDate: String(r.briefDate).slice(0, 10) }),
+  }),
+  own('chat_conversations', { map: ({ activeAt, ...r }) => ({ ...r, updatedAt: activeAt ?? r.updatedAt }) }),
+  own('chat_messages', { page: 100 }),
+  own('chat_actions', {
+    keySql: 't.action_id',
+    page: 200,
+    map: ({ actionId, ...r }) => ({
+      ...r,
+      id: actionId,
+      ...(LEFT_OPEN.has(String(r.status)) ? { status: 'expired' } : {}),
+    }),
+  }),
 ];
 
 export const PULL_TABLES: PullTable[] = TABLES.map((t) => {

@@ -231,8 +231,17 @@ describe('pull', () => {
 });
 
 describe('the loop (plan 35 B3)', () => {
-  /** The first read is over and both timers are set (the poll's and the outbox's): moving the clock before is no tick. */
-  const settled = () => vi.waitFor(() => expect(vi.getTimerCount()).toBe(2));
+  /**
+   * The first look is over, its pull written down as read to the end, and both timers are set (the poll's and the
+   * outbox's). They are set before that look ends, and a tick while it is under way is no look of its own.
+   */
+  const settled = async () => {
+    await vi.waitFor(async () => {
+      expect(vi.getTimerCount()).toBe(2);
+      expect(await db.kv.get('serverSync.pulled')).toBeTruthy();
+    });
+    await new Promise((r) => setTimeout(r, 30));
+  };
 
   let hidden = false;
   let stop: (() => void) | undefined;

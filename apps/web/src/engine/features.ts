@@ -21,7 +21,7 @@ import {
 /** engine/demo DEMO_USER_ID (not imported: demo.ts imports most of the engine) */
 const DEMO_ID = 'demo-user';
 
-export const FEATURES = ['roles', 'comments', 'mascot'] as const;
+export const FEATURES = ['roles', 'comments', 'mascot', 'assistants'] as const;
 export type Feature = (typeof FEATURES)[number];
 
 /** What a visitor trying the demo sees: none while a feature waits on the owner's account. */
