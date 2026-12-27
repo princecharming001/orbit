@@ -1,5 +1,5 @@
 /**
- * POST /feedback and GET /admin/feedback (20270222_orbit_feedback.sql): what a student says about Orbit with "/fb",
+ * POST /feedback and GET /admin/feedback (20270223_orbit_feedback.sql): what a student says about Orbit with "/fb",
  * kept once however often it is sent, and read back with who said it and when, by the owner and nobody else.
  */
 import { FEEDBACK_LIMITS } from '@orbit/core/server/api';

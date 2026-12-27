@@ -1,6 +1,6 @@
 /**
  * What students tell Orbit about the app, typed to Orbi or in the chat as "/fb the map is slow"
- * (20270222_orbit_feedback.sql):
+ * (20270223_orbit_feedback.sql):
  *   POST /feedback {id, text, page?, at?} → {saved}   any signed-in student, membership or not
  *   GET /admin/feedback → {rows: [{id, text, page, at, name, email}]}   the owner's list, newest first; 404 otherwise
  *
