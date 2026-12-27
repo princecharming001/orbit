@@ -285,9 +285,13 @@ describe('the morning brief on screen', () => {
       expect(q(row, 'morning-reply-theirs')?.textContent).toContain('Would love to hear');
       expect(all()?.getAttribute('aria-expanded')).toBe('false');
       await click(all()!);
-      expect(all()).toBeNull();
+      expect(all()?.getAttribute('aria-expanded')).toBe('true');
       await click(q(dialog, 'thread-context-collapse')!);
-      expect(all()).not.toBeNull();
+      expect(all()?.getAttribute('aria-expanded')).toBe('false');
+      // the last message is the way in and the way out
+      await click(all()!);
+      await click(all()!);
+      expect(all()?.getAttribute('aria-expanded')).toBe('false');
 
       // done with them: the card becomes one line, they are hidden and off the list, and Undo brings the card back
       await click(q(dialog, 'morning-reply-menu')!);

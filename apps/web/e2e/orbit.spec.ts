@@ -3056,6 +3056,8 @@ test.describe('Morning brief', () => {
     expect(page.url()).toBe(url);
     const done = brief.getByTestId('morning-done');
     await expect(done).toContainText("That's your morning");
+    // it ends on the scene it began with, the sun now up over the hills
+    await expect(brief.getByTestId('morning-sky')).toHaveAttribute('data-sun', 'up');
     // the last button puts it away for the day: a reload does not bring it back
     await done.getByTestId('morning-finish').click();
     await expect(brief).toBeHidden();
@@ -3153,8 +3155,14 @@ test.describe('Morning brief', () => {
     // the conversation opens above their message, and folds away again
     await reply.getByTestId('thread-context-toggle').click();
     await expect(reply.getByTestId('thread-context-all').locator('li').first()).toBeVisible();
+    const toggle = reply.getByTestId('thread-context-toggle');
     await reply.getByTestId('thread-context-collapse').click();
-    await expect(reply.getByTestId('thread-context-toggle')).toBeVisible();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // pressing their latest message again does the same
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 
     const name = (await reply.getByTestId('morning-reply-name').innerText()).trim();
     await reply.getByTestId('morning-reply-menu').click();
