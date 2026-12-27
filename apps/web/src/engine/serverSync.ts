@@ -1808,8 +1808,15 @@ async function pullAsk(): Promise<{ pull?: PullAsk }> {
 const askedWith = new Map<string, Pick<GivenPage, 'from' | 'pushes'>>();
 let asks = 0;
 const askPull = () => pullAsk().catch(() => ({}));
-// the app's opening request asks the same, whichever part of the page starts it
-askWithOpening(askPull);
+// the app's opening request asks the same, whichever part of the page starts it; one tab of a browser does the syncing,
+// and the opening waits only a moment to know whether it is this one
+askWithOpening(async () => {
+  const leads = await Promise.race([
+    leaderKnown(),
+    new Promise<boolean>((r) => setTimeout(() => r(false), OPENING_WAIT_MS)),
+  ]);
+  return leads ? askPull() : undefined;
+});
 
 /** Ask the server where the import is; the answer is kept for the Setup line and the progress card. */
 export async function refreshSyncStatus(): Promise<SyncStatus | undefined> {
@@ -1921,6 +1928,9 @@ export const IDLE_AFTER_MS = 15 * 60_000;
 export const IDLE_LOOK_EVERY = 6;
 /** A tab that asked the leading tab to look does it itself when no answer came in this long. */
 export const LEADER_ANSWER_MS = 10_000;
+
+/** How long the app's opening request waits to know whether this tab does the syncing. */
+const OPENING_WAIT_MS = 300;
 
 /** This many live signals are followed at once; after that one look each LIVE_LOOK_EVERY_MS (an import signals each second). */
 export const LIVE_LOOKS_AT_ONCE = 3;

@@ -1256,9 +1256,12 @@ interface Opening {
   gone: Set<string>;
 }
 let opening: Opening | undefined;
-let openingBody: (() => Promise<ApiRoutes['/sync/status'][0]>) | undefined;
+let openingBody: (() => Promise<ApiRoutes['/sync/status'][0] | undefined>) | undefined;
 
-/** What the opening asks /sync/status with (engine/serverSync.ts: where this browser's last pull ended). */
+/**
+ * What the opening asks /sync/status with (engine/serverSync.ts: where this browser's last pull ended). Undefined: it
+ * is left out, for a tab that will not use it (another tab of this browser does the syncing).
+ */
 export function askWithOpening(body: typeof openingBody): void {
   openingBody = body;
 }
@@ -1286,8 +1289,9 @@ function startOpening(first: string, body: unknown): Opening {
   const mine: Opening = { answer: Promise.resolve(undefined), gone: new Set() };
   mine.answer = (async () => {
     const asks: Record<string, unknown> = Object.fromEntries(Object.keys(OPEN_READS).map((r) => [r, {}]));
-    asks['/sync/status'] =
-      first === '/sync/status' ? (body ?? {}) : ((await openingBody?.().catch(() => undefined)) ?? {});
+    const status = first === '/sync/status' || !openingBody ? body : await openingBody().catch(() => undefined);
+    if (first === '/sync/status' || status) asks['/sync/status'] = status ?? {};
+    else delete asks['/sync/status'];
     const r = await callServer('/open', { asks }, {});
     mine.landed = Date.now();
     // not signed in (yet): the opening is still to come
