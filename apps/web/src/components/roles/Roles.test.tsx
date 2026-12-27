@@ -49,7 +49,7 @@ import {
 import { SAMPLE_JOBS, SAMPLE_MORE, type SampleJob } from '../../engine/rolesSample';
 import { createRolesSim, NOT_READ_NOTE } from '../../engine/rolesSim';
 import { forgetIntros } from '../../engine/rolesWayIn';
-import { refreshAccount, setOrbitApiFetchForTests } from '../../integrations/orbitApi';
+import { forgetReads, refreshAccount, setOrbitApiFetchForTests } from '../../integrations/orbitApi';
 import { RolesPage } from '../../pages/Roles';
 import { forgetViews } from '../../state/viewState';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
@@ -250,6 +250,9 @@ async function show(path = '/roles') {
 }
 
 /** The first visit through to the table: read the resume, accept what Orbit read, Find roles, every role read. */
+/** LinkedIn changed on the server since Orbit opened: the sync status says so, and the app asks again. */
+const linkedInMoved = () => forgetReads('linkedin');
+
 async function buildAndSearch() {
   await show();
   await until(() => $('roles-first-visit') && $('profile-use-resume'));
@@ -805,6 +808,7 @@ describe('one role, opened', () => {
         { memberId: 'li_max', name: 'Max Ode', headline: 'Recruiter at Google' },
       ],
     };
+    linkedInMoved();
     await click($('role-title', stripe));
     await until(() => $('role-panel'));
   }
@@ -959,6 +963,7 @@ describe('one role, opened', () => {
 
   it('LinkedIn has nobody there: says so, with the Map as the way on and Search again', async () => {
     api.state.linkedin = { status: 'active', relations: 120, found: [] };
+    linkedInMoved();
     await buildAndSearch();
     const ramp = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Ramp')!;
     await click($('role-title', ramp));
@@ -974,6 +979,7 @@ describe('one role, opened', () => {
 
   it('at the daily limit, and when LinkedIn does not answer: Search again looks again', async () => {
     api.state.linkedin = { status: 'active', relations: 120, searchReason: 'limit' };
+    linkedInMoved();
     await buildAndSearch();
     const figma = $$('role-row').find((r) => $('role-company', r)!.textContent === 'Figma')!;
     await click($('role-title', figma));
@@ -986,6 +992,7 @@ describe('one role, opened', () => {
     await click($('role-drawer-close'));
     await db.kv.delete(`discoverFeed:${user.id}`);
     api.state.linkedin = { status: 'active', relations: 120, searchReason: 'error' };
+    linkedInMoved();
     const other = $$('role-row').find((r) => $('role-company', r)!.textContent !== 'Figma')!;
     const company = $('role-company', other)!.textContent!;
     await click($('role-title', other));
@@ -996,6 +1003,7 @@ describe('one role, opened', () => {
       relations: 120,
       found: [{ memberId: 'li_noa', name: 'Noa Reed', headline: `Recruiter at ${company}` }],
     };
+    linkedInMoved();
     await click($('role-find-again'));
     await until(() => $$('role-panel-found').length === 1);
     expect($('role-panel-found')!.textContent).toContain('Noa Reed');

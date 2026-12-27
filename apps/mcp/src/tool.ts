@@ -167,6 +167,8 @@ export class Call {
       take: deps.take,
       services: () => this.services,
       offered: [],
+      // none of the routes run here asks how a student can be told
+      secret: async () => undefined,
       waitUntil: (p) => deps.behind(p),
     };
     const res = await ROUTES[path]!.run(ctx);

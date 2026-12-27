@@ -119,6 +119,10 @@ export async function nextRefreshToken(cfg: SessionConfig, refreshToken: string)
  * Rotates a refresh token. The current token is replaced by its derived successor; the token it replaced stays good
  * for REFRESH_GRACE_DAYS and gives back that same successor (so a lost answer or a second tab costs nothing). Null when
  * the token is unknown, older than that, expired, revoked, or its user is gone.
+ *
+ * An open app refreshes on every load and every hour, so this is also when a student is seen (users.last_seen_at, which
+ * decides who is still followed). Sign-in alone set it before, and a student who stayed signed in read as gone two
+ * weeks later.
  */
 export async function refreshSession(
   db: Db,
@@ -134,6 +138,7 @@ export async function refreshSession(
   const graceFrom = new Date(now.getTime() - REFRESH_GRACE_DAYS * 86_400_000);
   // the current token rotates; the one just replaced (asked again within the grace) only renews the same successor
   const [row] = await db.sql<{ id: string; user_id: string }>`
+    with kept as (
     update orbit.sessions s
        set prev_refresh_hash = case when s.refresh_hash = ${oldHash} then ${oldHash} else s.prev_refresh_hash end,
            rotated_at = case when s.refresh_hash = ${oldHash} then ${now}::timestamptz else s.rotated_at end,
@@ -144,7 +149,12 @@ export async function refreshSession(
                 and s.rotated_at > ${graceFrom}::timestamptz))
        and s.revoked_at is null and s.expires_at > ${now}::timestamptz
        and u.id = s.user_id and u.deleted_at is null
-    returning s.id, s.user_id`;
+    returning s.id, s.user_id),
+    seen as (
+      update orbit.users u set last_seen_at = ${now}::timestamptz from kept
+       where u.id = kept.user_id
+         and (u.last_seen_at is null or u.last_seen_at < ${now}::timestamptz - interval '10 minutes'))
+    select id, user_id from kept`;
   if (!row) return null;
   const access = await signAccess(cfg, { userId: row.user_id, sessionId: row.id });
   return {

@@ -15,19 +15,23 @@ import { sha256Hex } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import type { GoogleConfig } from '../_shared/google.ts';
 import {
+  badRequest,
   corsHeaders,
   errorResponse,
   type Headers_,
   HttpError,
+  json,
   type Logger,
   notFound,
   originPolicy,
   preflight,
+  readJson,
   requestId,
   silentLogger,
   unconfigured,
 } from '../_shared/http.ts';
 import { MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
+import { notifyStatusOf, type Secret } from '../_shared/notifyStatus.ts';
 import { clientIp } from '../_shared/origins.ts';
 import { ipBuckets, memoryTake, sqlTake, type Take, userBuckets } from '../_shared/ratelimit.ts';
 import type { RoleSources } from '../_shared/roles/contracts.ts';
@@ -165,6 +169,8 @@ export interface ApiDeps {
   refreshProviderSecrets?: () => Promise<Pick<ApiEnv, 'unipileKey' | 'unipileBase'>>;
   /** plan 44: where roles come from (tests pass fakes); the source side's by default */
   roleSources?: RoleSources;
+  /** a provider key by name (orbit-notify's own lookup), for the ways a student can be told; unset is none */
+  secret?: Secret;
   /** EdgeRuntime.waitUntil: work that carries on after the answer has gone (Roles reads); absent in tests */
   waitUntil?: (p: Promise<unknown>) => void;
 }
@@ -201,6 +207,8 @@ export interface Ctx {
   offered: OptionalSource[];
   /** plan 44: where roles come from, when not the source side's own (tests) */
   roleSources?: RoleSources;
+  /** a provider key by name */
+  secret: Secret;
   /** work that carries on after the answer has gone, when the runtime allows it */
   waitUntil?: (p: Promise<unknown>) => void;
 }
@@ -222,6 +230,8 @@ export const ROUTES: Record<string, Route> = {
   '/auth/refresh': { method: 'POST', auth: false, run: refresh },
   '/auth/logout': { method: 'POST', auth: true, run: logout },
   '/auth/me': { method: 'GET', auth: true, run: me },
+  '/open': { method: 'POST', auth: true, run: openOrbit },
+  '/notify/status': { method: 'POST', auth: true, run: notifyStatus },
   '/sync/status': { method: 'GET|POST', auth: true, run: syncStatus },
   '/sync/pull': { method: 'POST', auth: true, run: syncPull },
   '/sync/push': { method: 'POST', auth: true, run: syncPush },
@@ -284,6 +294,8 @@ export const ROUTES: Record<string, Route> = {
 export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/auth/logout',
   '/auth/me',
+  // each read inside it keeps its own rule
+  '/open',
   '/sync/status',
   '/sync/pull',
   '/sync/push',
@@ -322,6 +334,60 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/connect/sends/approve',
   '/connect/sends/cancel',
 ]);
+
+/**
+ * What the app asks as it opens, answered by one request (plan 56): POST /open {asks: {route: body}} →
+ * {answers: {route: {status, body}}}. Only these plain reads; anything else asked for is left out of the answer, and the
+ * browser asks it by itself. Each runs its own handler under its own rules: a paid read answers 402 to someone without a
+ * membership, and one that fails fails alone.
+ */
+export const OPEN_READS = [
+  '/auth/me',
+  '/sync/status',
+  '/notify/status',
+  '/replies/list',
+  '/linkedin/status',
+  '/zoom/status',
+  '/meet/status',
+] as const;
+
+async function openOrbit(ctx: Ctx): Promise<Response> {
+  const { asks } = (await readJson(ctx.req, { optional: true })) as { asks?: unknown };
+  if (!asks || typeof asks !== 'object' || Array.isArray(asks)) throw badRequest('asks is required');
+  const wanted = OPEN_READS.filter((r) => Object.hasOwn(asks, r));
+  const member = wanted.every(freeRoute) ? undefined : isMember(ctx, ctx.userId!);
+  const answers = await Promise.all(
+    wanted.map(async (path) => {
+      const res = await (async () => {
+        if (!freeRoute(path) && !(await member))
+          throw new HttpError(402, 'membership_required', MEMBERSHIP_REQUIRED);
+        const post = ROUTES[path]!.method.includes('POST');
+        const body = post ? JSON.stringify((asks as Record<string, unknown>)[path] ?? {}) : undefined;
+        const headers = { 'content-type': 'application/json' };
+        const req = new Request(ctx.req.url, { method: post ? 'POST' : 'GET', headers, body });
+        return ROUTES[path]!.run({ ...ctx, req });
+      })().catch((e) => {
+        // what a request of its own would have logged as an exception
+        if (!(e instanceof HttpError))
+          console.error(
+            JSON.stringify({
+              fn: 'orbit-api',
+              route: `/open${path}`,
+              error: e instanceof Error ? e.name : 'error',
+            }),
+          );
+        return errorResponse(e, {});
+      });
+      return [path, { status: res.status, body: await res.json().catch(() => ({})) }] as const;
+    }),
+  );
+  return json(200, { answers: Object.fromEntries(answers) });
+}
+
+/** POST /notify/status here as well as in orbit-notify, for /open: the same rows, the same answer. */
+async function notifyStatus(ctx: Ctx): Promise<Response> {
+  return json(200, await notifyStatusOf(ctx.secret, ctx.db, ctx.userId!));
+}
 
 /** Whether a signed-in route is free (FREE_ROUTES, and PUT /sources/:source, which switches a source off). */
 export function freeRoute(path: string): boolean {
@@ -491,6 +557,7 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         services: () => (services ??= makeServices(agent, { db, now, behind: behindOf(deps.waitUntil) })),
         take,
         offered,
+        secret: deps.secret ?? (async () => undefined),
         ...(deps.roleSources ? { roleSources: deps.roleSources } : {}),
         ...(deps.waitUntil ? { waitUntil: deps.waitUntil } : {}),
       };

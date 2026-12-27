@@ -477,7 +477,7 @@ async function connectViaServer(
     await sleep(poll.everyMs, opts.signal);
     if (opts.signal?.aborted)
       return { ok: false, reason: 'cancelled', message: 'Stopped connecting LinkedIn.' };
-    const st = await callApi('/linkedin/status', {}, { signal: opts.signal });
+    const st = await callApi('/linkedin/status', {}, { signal: opts.signal, live: true });
     if (st.ok && st.value.status === 'active') {
       closeQuietly(win);
       // a "not connected" answer kept from before the sign-in no longer stands: mutuals and photos read at once
@@ -497,7 +497,7 @@ async function connectViaServer(
         opts.onProgress?.(rows);
         await sleep(2000, opts.signal);
         if (opts.signal?.aborted) break;
-        const next = await callApi('/linkedin/status', {}, { signal: opts.signal });
+        const next = await callApi('/linkedin/status', {}, { signal: opts.signal, live: true });
         const n = next.ok ? next.value.relations : rows;
         still = n > 0 && n === rows ? still + 1 : 0;
         rows = n;

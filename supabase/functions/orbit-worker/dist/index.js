@@ -60486,6 +60486,7 @@ async function runLogoSweep(db, deps, now) {
 }
 var USER_SHARE = 0.7;
 var PROFILE_SHARE = 0.54;
+var SHARED_READ_MS = 30 * 864e5;
 var USER_MAX_PARTS = 24;
 var USER_CANDIDATES = 4e3;
 var PICK_LOGO_RETRY_MS = 7 * 864e5;
@@ -60576,13 +60577,18 @@ function positionFor(experience, orgName) {
 async function settle(cache4, accountId, pick2) {
   await cache4.putPick?.(accountId, pick2);
 }
+async function logosForIds(db, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const rows = await db.sql`
+    select company_id as id, logo_url from orbit_private.linkedin_company_picks
+     where company_id = any(${ids}::text[]) and logo_url is not null
+    union
+    select company_id, logo_url from orbit_private.linkedin_companies
+     where company_id = any(${ids}::text[]) and logo_url is not null`;
+  return new Map(rows.map((r) => [r.id, r.logo_url]));
+}
 async function logoForId(db, id, deps) {
-  const [row] = await db.sql`
-    select logo_url from orbit_private.linkedin_companies where company_id = ${id} and logo_url is not null
-    union all
-    select logo_url from orbit_private.linkedin_company_picks where company_id = ${id} and logo_url is not null
-    limit 1`;
-  return row?.logo_url ?? await keptLogoFor(id, deps.fetch, deps.logosBase);
+  return (await logosForIds(db, [id])).get(id) ?? await keptLogoFor(id, deps.fetch, deps.logosBase);
 }
 async function runUserLogos(db, userId, deps, now) {
   const deadline = deps.clock() + SWEEP_JOB_MS;
@@ -60602,6 +60608,7 @@ async function runUserLogos(db, userId, deps, now) {
     accounts: acct ? 1 : 0,
     withLogo: 0,
     fromReads: 0,
+    fromShared: 0,
     peopleRead: 0
   };
   if (!acct) {
@@ -60613,34 +60620,50 @@ async function runUserLogos(db, userId, deps, now) {
     candidates.map((c) => c.key)
   ) ?? {};
   const reads = await db.sql`
-    select coalesce(o.name, p.org_raw) as name, r.experience
-      from orbit.profile_reads r
-      join orbit.people p on p.id = r.person_id and p.deleted_at is null
+    select coalesce(o.name, p.org_raw) as name, x.shared,
+           (select jsonb_agg(jsonb_build_object('company', e->>'company', 'companyId', e->>'companyId', 'current', true)
+                             order by i)
+              from jsonb_array_elements(x.experience) with ordinality j(e, i)
+             where e->>'companyId' is not null and e->'current' = 'true'::jsonb) as experience
+      from orbit.people p
       left join orbit.organizations o on o.id = p.org_id
-     where r.user_id = ${userId}::uuid and r.status = 'ok' and coalesce(o.name, p.org_raw) is not null
-       and jsonb_typeof(r.experience) = 'array'`;
+      left join orbit.profile_reads r
+        on r.person_id = p.id and r.user_id = p.user_id and r.status = 'ok' and jsonb_typeof(r.experience) = 'array'
+      left join orbit_private.profile_pages g
+        on r.person_id is null and g.member_id = p.linkedin_member_id and g.status = 'ok'
+       and jsonb_typeof(g.experience) = 'array'
+     cross join lateral (select coalesce(r.experience, g.experience) as experience, r.person_id is null as shared) x
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and x.experience is not null
+       and coalesce(o.name, p.org_raw) is not null
+     order by x.shared`;
+  const named2 = /* @__PURE__ */ new Map();
   for (const r of reads) {
     const key2 = companyNameKey(r.name);
-    if (!key2 || picks[key2]) continue;
-    const pos = positionFor(
-      r.experience,
-      r.name
-    );
-    if (!pos) continue;
+    if (!key2 || picks[key2] || named2.has(key2) || !Array.isArray(r.experience)) continue;
+    const pos = positionFor(r.experience, r.name);
+    if (pos) named2.set(key2, { pos, shared: r.shared });
+  }
+  const logos = await logosForIds(db, [...new Set([...named2.values()].map((n) => n.pos.companyId))]);
+  for (const [key2, { pos, shared: shared2 }] of named2) {
+    if (deps.clock() >= deadline) {
+      result.stopped = "time";
+      break;
+    }
     const pick2 = {
       key: key2,
       companyId: pos.companyId,
       name: pos.company,
-      logoUrl: await logoForId(db, pos.companyId, deps),
+      logoUrl: logos.get(pos.companyId) ?? await keptLogoFor(pos.companyId, deps.fetch, deps.logosBase),
       source: "position"
     };
     await settle(cache4, acct.id, pick2);
     picks[key2] = pick2;
-    result.fromReads++;
+    if (shared2) result.fromShared++;
+    else result.fromReads++;
   }
   const u2 = { base: deps.baseUrl.replace(/\/+$/, ""), key: deps.apiKey };
   let companyLimit = false;
-  for (const c of candidates) {
+  for (const c of result.stopped ? [] : candidates) {
     const pk2 = picks[c.key];
     if (!pk2 || pk2.logoUrl || !((c.now ?? 0) > 0 || c.target)) continue;
     if (pk2.pickedAt && now.getTime() - Date.parse(pk2.pickedAt) < PICK_LOGO_RETRY_MS) continue;
@@ -60736,7 +60759,10 @@ async function runUserLogos(db, userId, deps, now) {
         from orbit.people p
         left join orbit.organizations o on o.id = p.org_id
         left join orbit.profile_reads r on r.person_id = p.id and r.user_id = p.user_id
+        left join orbit_private.profile_pages g on g.member_id = p.linkedin_member_id and g.status = 'ok'
+             and g.read_at > ${new Date(now.getTime() - SHARED_READ_MS).toISOString()}::timestamptz
        where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+         and g.member_id is null
          and p.hidden_at is null and p.linkedin_member_id is not null and coalesce(o.name, p.org_raw) is not null
          and (r.person_id is null or r.status <> 'ok')
        order by k, p.updated_at desc`;
@@ -62444,12 +62470,13 @@ async function wireWorker(get, connections, connect = connectDb) {
     linkedinTarget
   };
   const cronSecret = await resolveSecret(env, db, "ORBIT_CRON_SECRET", "orbit_cron_secret");
-  const [claudeKey, unipileKey, unipileBase, ownerId, parkRaw] = await Promise.all([
+  const [claudeKey, unipileKey, unipileBase, ownerId, parkRaw, gmailTopic] = await Promise.all([
     providerSecret(env, db, "ORBIT_ANTHROPIC_API_KEY"),
     providerSecret(env, db, "UNIPILE_API_KEY"),
     providerSecret(env, db, "UNIPILE_BASE_URL"),
     providerSecret(env, db, "ORBIT_OWNER_ID"),
-    providerSecret(env, db, "ORBIT_LINKEDIN_PARK_DAYS")
+    providerSecret(env, db, "ORBIT_LINKEDIN_PARK_DAYS"),
+    providerSecret(env, db, "GMAIL_PUBSUB_TOPIC")
   ]);
   const limit = (name, fallback) => {
     const v = Number(env(name));
@@ -62469,7 +62496,7 @@ async function wireWorker(get, connections, connect = connectDb) {
       { clientId: googleId, clientSecret: googleSecret, redirectUri: "" },
       { db, vault: sqlVault(db) }
     ) : void 0,
-    gmailTopic: env("GMAIL_PUBSUB_TOPIC"),
+    gmailTopic,
     unipile: { apiKey: unipileKey, baseUrl: unipileBase },
     storage: { url: env("SUPABASE_URL"), serviceKey: env("SUPABASE_SERVICE_ROLE_KEY") },
     // the background reading pass (search_reading) batches through it too (plan 35 C2)

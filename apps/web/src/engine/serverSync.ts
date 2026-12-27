@@ -45,12 +45,16 @@ import { type ActionDismissalRow, db, type OutboxRow, QUIET_TABLES, type TieLabe
 import { buildId, reportError } from '../errorReport';
 import {
   accountUser,
+  askWithOpening,
   callApi,
+  forgetReads,
   googleRows,
   isAccountMode,
   isSignedIn,
+  type PullAsk,
   type PushChange,
   primaryGoogle,
+  type SyncPullResponse,
   type SyncStatus,
   worstGoogle,
 } from '../integrations/orbitApi';
@@ -726,14 +730,22 @@ export async function keepServerDraft(draft: unknown, userId: string): Promise<v
   await writeFromServer('drafts', [draft as Record<string, unknown>], userId).catch(() => 0);
 }
 
-/** Pull every page of changes since the stored cursor. One pull at a time, in this tab and across tabs. */
-export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Promise<PullOutcome> {
+/**
+ * Pull every page of changes since the stored cursor. One pull at a time, in this tab and across tabs. `given`: the first
+ * page, when the status brought it along; used only while it still carries on from the cursor here.
+ */
+export function pullNow(
+  userId: string,
+  opts: { signal?: AbortSignal; given?: GivenPage } = {},
+): Promise<PullOutcome> {
   pulling ??= withPullLock(async () => {
     // what this browser alone held goes up once, before anything comes down over it
     await queueEarlierRows(userId).catch((e) => console.warn('[orbit sync] earlier rows', e));
     // local edits go up first, so the rows that come down already carry them
     await pushOutbox().catch(() => undefined);
     await openCursorToOwnRows();
+    // a page read before one of them went up may still hold that row as it was
+    let given = opts.given?.pushes === pushes ? opts.given : undefined;
     // the cursor belongs to the account it was saved for: one saved for another account (or before cursors said whose
     // they were) is dropped, so this account's pull starts from the beginning and nothing older than it is skipped
     const owner = (await db.kv.get(CURSOR_OWNER_KEY))?.value;
@@ -748,7 +760,11 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
     const tables = new Set<string>();
     for (; pages < MAX_PAGES && more; ) {
       const cursor = (await db.kv.get(CURSOR_KEY))?.value as string | undefined;
-      const r = await callApi('/sync/pull', { cursor, limit: PULL_LIMIT }, opts);
+      const page = given?.from === cursor ? given?.page : undefined;
+      given = undefined;
+      const r = page
+        ? { ok: true as const, value: page }
+        : await callApi('/sync/pull', { cursor, limit: PULL_LIMIT }, { signal: opts.signal });
       if (!r.ok) return { ok: false, changed, pages, tables: [...tables], message: r.message };
       pages++;
       const { changes, deleted, hasMore } = r.value;
@@ -987,6 +1003,8 @@ export async function flushQueue(): Promise<void> {
 }
 
 let hooksInstalled = false;
+/** how many times this tab has sent edits up (GivenPage) */
+let pushes = 0;
 
 /** Watch the student's tables for changes to send up. Installed once; does nothing outside account mode. */
 export function installOutboxHooks(): void {
@@ -1632,6 +1650,7 @@ async function pushOnce(opts: {
   if (!changes.length) return { ok: true, sent: 0, failed: 0, dropped: unsendable.length, waits };
   changes.sort((a, b) => PUSH_ORDER.indexOf(a.change.table) - PUSH_ORDER.indexOf(b.change.table));
   await rememberAliases(pairs);
+  pushes++;
   const r = await callApi('/sync/push', { changes: changes.map((c) => c.change) });
   if (!r.ok) {
     // the server answered and refused the request as a whole (too big, or a shape it does not take): the next
@@ -1916,6 +1935,9 @@ function setStatus(s: SyncStatus | undefined, from: 'server' | 'tab' = 'server')
   const json = JSON.stringify(s ?? null);
   if (json === lastStatusJson) return;
   lastStatusJson = json;
+  // LinkedIn moved: an answer about it from before (a look's, or the opening's) is out of date
+  if (lastStatus?.marks && s?.marks && s.marks.linkedin !== lastStatus.marks.linkedin)
+    forgetReads('linkedin');
   lastStatus = s;
   // what the server still has queued is shown by the setup chip (plan 40: components/sync/ReadinessChip), which
   // says it per step; the activity line keeps to what this browser is doing
@@ -1958,12 +1980,60 @@ export async function pulledOnce(userId: string): Promise<boolean> {
   return !!cursor?.value && owner?.value === userId;
 }
 
+/** The first page of a pull that came with the status, and what was true when it was asked for. */
+interface GivenPage {
+  /** the cursor it carries on from */
+  from: string;
+  /** how many times this tab had sent edits up */
+  pushes: number;
+  page: SyncPullResponse;
+}
+
+/**
+ * What a status is asked with, so the changes it tells of come with it: where this browser's pull of this account
+ * ended, and the key it was pulled to its end for. Nothing while hidden, or before the first pull.
+ */
+async function pullAsk(): Promise<{ pull?: PullAsk }> {
+  if (typeof document !== 'undefined' && document.hidden) return {};
+  const [cursor, owner, kept] = await db.kv.bulkGet([CURSOR_KEY, CURSOR_OWNER_KEY, PULLED_KEY]);
+  const at = cursor?.value;
+  if (typeof at !== 'string' || !at || !owner?.value || owner.value !== accountUser()?.id) return {};
+  const v = kept?.value as { key?: string; cursor?: string } | undefined;
+  const tag = String(++asks);
+  askedWith.set(tag, { from: at, pushes });
+  // the few asked last: an older page is not used
+  for (const old of [...askedWith.keys()].slice(0, -4)) askedWith.delete(old);
+  return {
+    pull: { cursor: at, limit: PULL_LIMIT, tag, ...(v?.cursor === at && v.key ? { key: v.key } : {}) },
+  };
+}
+/** what was true when each page was asked for, by the tag it comes back with (one request can answer several looks) */
+const askedWith = new Map<string, Pick<GivenPage, 'from' | 'pushes'>>();
+let asks = 0;
+const askPull = () => pullAsk().catch(() => ({}));
+// the app's opening request asks the same, whichever part of the page starts it; one tab of a browser does the syncing,
+// and the opening waits only a moment to know whether it is this one
+askWithOpening(async () => {
+  const leads = await Promise.race([
+    leaderKnown(),
+    new Promise<boolean>((r) => setTimeout(() => r(false), OPENING_WAIT_MS)),
+  ]);
+  return leads ? askPull() : undefined;
+});
+
 /** Ask the server where the import is; the answer is kept for the Setup line and the progress card. */
 export async function refreshSyncStatus(): Promise<SyncStatus | undefined> {
-  const r = await callApi('/sync/status', {});
-  if (!r.ok) return lastStatus;
-  setStatus(r.value);
-  return r.value;
+  return (await lookForChanges()).status;
+}
+
+/** The status, and the first page of what changed when the server sent it along. */
+async function lookForChanges(): Promise<{ status: SyncStatus | undefined; given?: GivenPage }> {
+  const r = await callApi('/sync/status', await askPull());
+  if (!r.ok) return { status: lastStatus };
+  const { pull: page, ...status } = r.value;
+  setStatus(status);
+  const asked = page?.tag ? askedWith.get(page.tag) : undefined;
+  return { status, ...(page && asked ? { given: { ...asked, page } } : {}) };
 }
 
 /**
@@ -2061,6 +2131,50 @@ export const IDLE_AFTER_MS = 15 * 60_000;
 export const IDLE_LOOK_EVERY = 6;
 /** A tab that asked the leading tab to look does it itself when no answer came in this long. */
 export const LEADER_ANSWER_MS = 10_000;
+
+/** How long the app's opening request waits to know whether this tab does the syncing. */
+const OPENING_WAIT_MS = 300;
+
+/** This many live signals are followed at once; after that one look each LIVE_LOOK_EVERY_MS (an import signals each second). */
+export const LIVE_LOOKS_AT_ONCE = 3;
+export const LIVE_LOOK_EVERY_MS = 15_000;
+
+/**
+ * Follows live signals without a look for each: LIVE_LOOKS_AT_ONCE at once, then one every LIVE_LOOK_EVERY_MS, and the
+ * last signal is always followed by a look (unless something else has looked since). `hurry`: every one is followed.
+ */
+export function paceSignals(o: { look: () => void; lookedAt: () => number; hurry: () => boolean }): {
+  signal: () => void;
+  stop: () => void;
+} {
+  let left = LIVE_LOOKS_AT_ONCE;
+  let refilledAt = Date.now();
+  let signalAt = 0;
+  let later: ReturnType<typeof setTimeout> | undefined;
+  const signal = () => {
+    const now = Date.now();
+    signalAt = now;
+    const back = Math.floor((now - refilledAt) / LIVE_LOOK_EVERY_MS);
+    if (back > 0) {
+      left = Math.min(LIVE_LOOKS_AT_ONCE, left + back);
+      refilledAt += back * LIVE_LOOK_EVERY_MS;
+    }
+    if (o.hurry()) o.look();
+    else if (left > 0) {
+      left--;
+      o.look();
+    } else {
+      later ??= setTimeout(
+        () => {
+          later = undefined;
+          if (o.lookedAt() <= signalAt) signal();
+        },
+        Math.max(0, refilledAt + LIVE_LOOK_EVERY_MS - now),
+      );
+    }
+  };
+  return { signal, stop: () => clearTimeout(later) };
+}
 
 let wantNews: (() => void) | undefined;
 /**
@@ -2160,13 +2274,13 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   let againTimer: ReturnType<typeof setTimeout> | undefined;
   // the status key a pull was made for and has not yet reached the end of (the server asked to be pulled from again)
   let owedKey: string | undefined;
-  const pull = async (forKey?: string) => {
+  const pull = async (forKey?: string, given?: GivenPage) => {
     if (stopped) return;
     const key = forKey ?? owedKey;
     // a pull already on its way may have read the server before the status that asked for this one: it is waited
     // for, and this one starts after, so "pulled to the end for this key" is true when it is written down
     if (forKey !== undefined && pulling) await pulling.catch(() => undefined);
-    let out = await pullNow(o.user.id).catch(() => undefined);
+    let out = await pullNow(o.user.id, { given }).catch(() => undefined);
     // a first pull of a big network runs past the page cap: carry on until the server has nothing more
     for (let changed = out?.changed ?? 0; out?.ok && out.more && !stopped; ) {
       const next = await pullNow(o.user.id).catch(() => undefined);
@@ -2233,9 +2347,12 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     live?.close();
     live = next && to ? openLiveChannel(to, news) : undefined;
   };
-  // a change that lands while a poll is under way may be too late for it: one more follows
+  // A change that lands while a poll is under way may be too late for it: one more follows. An import signals about
+  // once a second for minutes: a few looks go at once (a reply, a send), then one every LIVE_LOOK_EVERY_MS, and the
+  // last signal is always followed by a look. While the student waits for something they did, none waits.
   let newsWaiting = false;
-  const news = () => {
+  let lookedAt = 0;
+  const lookNow = () => {
     if (!polling) void poll();
     else if (!newsWaiting) {
       newsWaiting = true;
@@ -2245,6 +2362,8 @@ export function startServerSync(o: SyncLoopOptions): () => void {
       });
     }
   };
+  const paced = paceSignals({ look: lookNow, lookedAt: () => lookedAt, hurry: () => Date.now() < newsUntil });
+  const news = paced.signal;
   let newsTimer: ReturnType<typeof setInterval> | undefined;
   let newsUntil = 0;
   wantNews = () => {
@@ -2284,7 +2403,11 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   };
   const look = (): Promise<SyncStatus | undefined> => {
     polling ??= (async () => {
-      const s = await refreshSyncStatus().catch(() => undefined);
+      lookedAt = Date.now();
+      const { status: s, given } = await lookForChanges().catch(() => ({
+        status: undefined,
+        given: undefined,
+      }));
       // the import is in (or the server says setup is over): no need to watch it every 3 seconds
       if (every !== STATUS_EVERY_MS && s && (backfillDone(s) || s.setup === false)) {
         every = STATUS_EVERY_MS;
@@ -2296,7 +2419,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
         if (key !== lastKey) {
           lastKey = key;
           // already pulled to its end for this key (before a reload, or by another tab): nothing to ask for
-          if (!(await pulledFor(o.user.id, key).catch(() => false))) await pull(key);
+          if (!(await pulledFor(o.user.id, key).catch(() => false))) await pull(key, given);
           else if (!retriedStuck && !stopped) {
             // what the first pull of a visit does besides pulling: this build's one try at what is stuck
             retriedStuck = true;
@@ -2367,7 +2490,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     if (m.t === 'status') {
       asked = false;
       setStatus(m.status as SyncStatus, 'tab');
-    } else if (m.t === 'poll' && isLeader()) news();
+    } else if (m.t === 'poll' && isLeader()) lookNow();
     else if (m.t === 'news' && isLeader()) myNews();
   });
   const touches = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
@@ -2389,6 +2512,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
     stopTimer();
     listen(undefined);
     clearTimeout(againTimer);
+    paced.stop();
     clearTimeout(unanswered);
     clearInterval(newsTimer);
     if (wantNews === myNews) wantNews = undefined;

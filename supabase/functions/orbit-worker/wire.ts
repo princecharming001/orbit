@@ -78,12 +78,14 @@ export async function wireWorker(get: Env, connections: number, connect = connec
   // Unipile (LinkedIn sync) the same way.
   // ORBIT_LINKEDIN_PARK_DAYS (plan 35 E5): days away before a student's LinkedIn link is parked; unset is 21, 0 is off.
   // A function secret, else orbit_private.secrets, so it can be turned off without a redeploy.
-  const [claudeKey, unipileKey, unipileBase, ownerId, parkRaw] = await Promise.all([
+  // GMAIL_PUBSUB_TOPIC (plan 56): the topic Gmail tells about new mail, read the same way; unset, mail is polled.
+  const [claudeKey, unipileKey, unipileBase, ownerId, parkRaw, gmailTopic] = await Promise.all([
     providerSecret(env, db, 'ORBIT_ANTHROPIC_API_KEY'),
     providerSecret(env, db, 'UNIPILE_API_KEY'),
     providerSecret(env, db, 'UNIPILE_BASE_URL'),
     providerSecret(env, db, 'ORBIT_OWNER_ID'),
     providerSecret(env, db, 'ORBIT_LINKEDIN_PARK_DAYS'),
+    providerSecret(env, db, 'GMAIL_PUBSUB_TOPIC'),
   ]);
 
   // the daily cost digest (plan 34 E2): thresholds from the environment, the owner's email through Resend when set
@@ -110,7 +112,7 @@ export async function wireWorker(get: Env, connections: number, connect = connec
             { db, vault: sqlVault(db) },
           )
         : undefined,
-    gmailTopic: env('GMAIL_PUBSUB_TOPIC'),
+    gmailTopic,
     unipile: { apiKey: unipileKey, baseUrl: unipileBase },
     storage: { url: env('SUPABASE_URL'), serviceKey: env('SUPABASE_SERVICE_ROLE_KEY') },
     // the background reading pass (search_reading) batches through it too (plan 35 C2)
