@@ -9,6 +9,20 @@ import { taglineOf } from '../../engine/tagline';
 import { matchActions, type PaletteAction } from '../commandActions';
 import { type Look, matchName, telling } from './find';
 
+/** Hello, thanks, or what it is for: answered on the spot. */
+export function smallTalk(text: string): 'hello' | 'thanks' | 'help' | undefined {
+  const t = text
+    .trim()
+    .toLowerCase()
+    .replace(/[?.!, ]+$/, '');
+  if (/^(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening))(?:,? (?:there|orbi|orbit))?$/.test(t))
+    return 'hello';
+  if (/^(?:thanks|thank you|thx|ty|great|perfect|nice|cool)(?:,? (?:so much|a lot|orbi|orbit))?$/.test(t))
+    return 'thanks';
+  if (/^(?:help|what (?:can|do) you do|what are you|who are you|how do you work)$/.test(t)) return 'help';
+  return undefined;
+}
+
 export type Local =
   | { kind: 'action'; action: PaletteAction }
   | { kind: 'setting'; spot: SettingSpot }
@@ -148,7 +162,7 @@ export function matchesFor(
   const rows = (pageFirst ? [...pages, ...who, ...spots] : [...who, ...pages, ...spots]).slice(0, 6);
   const first = rows[0];
   const near = first?.person ? (matchRank(first.person, terms) ?? 9) <= 4 : pageFirst;
-  return { rows, sure: !!first && near && terms.length <= 4 };
+  return { rows, sure: !!first && near && said.length > 2 && terms.length <= 4 };
 }
 
 export const hrefOf = (l: Local): string | undefined =>

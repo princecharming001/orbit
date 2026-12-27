@@ -1,5 +1,5 @@
 /**
- * The guided walkthrough: Orbi shows six things Orbit does, on Orbit's own pages, with a made-up student's people. The
+ * The guided walkthrough: Orbi shows three things Orbit does, on Orbit's own pages, with a made-up student's people. The
  * student presses the real buttons; Orbi says what to press and then what the page answered. The page stays in view
  * in the dark that is open over what is being shown. The opening, the card and Orbi move as one (stage.ts).
  */
@@ -13,6 +13,7 @@ import { inSight, measure } from '../mascot/find';
 import { type Box, clamp, shared } from '../mascot/geometry';
 import { setGuiding } from '../mascot/guiding';
 import { reduced, useMotion, viewNow } from '../mascot/useMotion';
+import { onStartTour } from '../tour/startTour';
 import { LESSONS, type WalkStep } from './lessons';
 import { placeWords, type Side } from './place';
 import { cardAt, makeStage, ORBI, ORBI_SCALE, orbiOn, type Pose, sideOf, timeFor } from './stage';
@@ -42,16 +43,29 @@ const savedDone = (): string[] => {
 /** A press on the covered page does nothing, not even take the cursor out of the field being used. */
 const keepCursor = (e: React.MouseEvent) => e.preventDefault();
 
-/** Something stuck to the top of the page (a map that stays put) sits over the top of `el`. */
-function coveredTop(el: HTMLElement): boolean {
-  const r = el.getBoundingClientRect();
-  const x = Math.min(Math.max(r.left + r.width / 2, 1), window.innerWidth - 1);
-  const y = r.top + 6;
-  if (y < 0 || y > window.innerHeight) return false;
-  const top = document
-    .elementsFromPoint(x, y)
-    .find((e) => !(e as HTMLElement).closest('.walk, .mascot-root'));
-  return !!top && !el.contains(top) && !top.contains(el);
+/** What the page keeps over the top or the bottom edge of `box`, where `el` is: a map that stays put, the chat's field. */
+function coverAt(el: HTMLElement, box: Box, edge: 'top' | 'bottom'): HTMLElement | undefined {
+  const x = clamp(box.x + box.w / 2, 1, window.innerWidth - 1);
+  // a little further in as well: what stays there may leave a gap at the very edge
+  let over = [6, 44, 90]
+    .filter((d) => d === 6 || d < box.h / 2)
+    .map((d) => (edge === 'top' ? box.y + d : box.y + box.h - d))
+    .filter((y) => y >= 0 && y <= window.innerHeight)
+    .map((y) => document.elementsFromPoint(x, y).find((e) => !e.closest('.walk, .mascot-root')))
+    .find((e): e is HTMLElement => !!e && !el.contains(e) && !e.contains(el));
+  // all of what stays there, not only the part the point fell on
+  while (over?.parentElement && !over.parentElement.contains(el)) over = over.parentElement;
+  return over;
+}
+/** The part of `box` nothing is over. */
+function clear(box: Box, over: { top?: HTMLElement; bottom?: HTMLElement }): Box {
+  const top = Math.max(box.y, over.top?.isConnected ? over.top.getBoundingClientRect().bottom + PAD : box.y);
+  const end = Math.min(
+    box.y + box.h,
+    over.bottom?.isConnected ? over.bottom.getBoundingClientRect().top - PAD : box.y + box.h,
+  );
+  // hardly anything of it left: better all of it, partly covered
+  return end - top < 40 ? box : { ...box, y: top, h: end - top };
 }
 
 /** Puts words in a field the way typing does, so the page hears every letter. */
@@ -150,14 +164,20 @@ export default function Walk() {
   useEffect(() => {
     // a reload in the middle comes back to the list, not to the hello
     const first = setTimeout(() => sessionStorage.setItem(WALK_KEY, 'on'), 500);
+    return () => clearTimeout(first);
+  }, []);
+  // put away, the page is the student's and Orbi goes back to its corner and to sleep; asked to show them round, it
+  // comes back with the list
+  const gone = where.is === 'list' && away;
+  useEffect(() => {
+    if (gone) return onStartTour(() => setAway(false));
     setGuiding(true);
     setWalking(true);
     return () => {
-      clearTimeout(first);
       setGuiding(false);
       setWalking(false);
     };
-  }, []);
+  }, [gone]);
   useEffect(() => sessionStorage.setItem(DONE_KEY, JSON.stringify(done)), [done]);
 
   /** Opens a step on its page. A step with no page of its own goes on from what is open, or from the one before it. */
@@ -223,8 +243,11 @@ export default function Walk() {
     let frame = 0;
     let set = false;
     let typed = false;
+    let played = false;
     // a question still being typed cannot be sent half way
     let typedAll = !step.type;
+    // room was kept under a field for its answers: once they are there, the card looks for its place once more
+    let settled = !step.type;
     let pressed = false;
     let marked: HTMLElement | undefined;
     let litEl: HTMLElement | undefined;
@@ -267,6 +290,9 @@ export default function Walk() {
     let rolling = false;
     /** where what is lit will be once it has */
     let rollTo: Box | undefined;
+    /** what the page keeps over the edges of what is lit, looked up now and then */
+    let over: { top?: HTMLElement; bottom?: HTMLElement } = {};
+    let overAt = 0;
 
     const mark = (target: HTMLElement | undefined) => {
       if (target === marked) return;
@@ -300,20 +326,48 @@ export default function Walk() {
         if (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) up.push(n);
       const was = up.map((n) => ({ el: n, x0: n.scrollLeft, y0: n.scrollTop }));
       const h = el.getBoundingClientRect().height;
-      if (!inSight(el) && h < viewH * 0.8)
+      if (!inSight(el) && h < viewH * 0.55)
         el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-      else if (coveredTop(el) && h < viewH * 0.6) el.scrollIntoView({ block: 'end', behavior: 'instant' });
+      // something tall is read from its first line
+      else if (!inSight(el) && measure(el).box.y > el.getBoundingClientRect().top + 4)
+        el.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+      // out from under what stays in place over it
+      const top = coverAt(el, measure(el).box, 'top');
+      const roll =
+        up.find((n) => /auto|scroll/.test(getComputedStyle(n).overflowY)) ?? document.scrollingElement;
+      if (top) {
+        const under = top.getBoundingClientRect().bottom + PAD * 2 - el.getBoundingClientRect().top;
+        if (under > 0) roll?.scrollBy({ top: -under, behavior: 'instant' });
+      } else {
+        const box = measure(el).box;
+        const low = coverAt(el, box, 'bottom');
+        const hid = low ? el.getBoundingClientRect().bottom + PAD * 2 - low.getBoundingClientRect().top : 0;
+        const spare = box.y - (roll?.getBoundingClientRect().top ?? 0) - PAD * 2;
+        if (hid > 0 && spare > 0) roll?.scrollBy({ top: Math.min(hid, spare), behavior: 'instant' });
+      }
       rolls = was
         .map((r) => ({ ...r, x: r.el.scrollLeft, y: r.el.scrollTop }))
         .filter((r) => Math.abs(r.x - r.x0) + Math.abs(r.y - r.y0) > 1);
       if (reduced()) rolls = [];
       // read at the end of the way: from here, part of it may still be cut off by the edge of what scrolls
-      rollTo = measure(el).box;
+      const there = measure(el).box;
+      over = { top: coverAt(el, there, 'top'), bottom: coverAt(el, there, 'bottom') };
+      overAt = performance.now();
+      rollTo = clear(there, over);
       for (const r of rolls) r.el.scrollTo({ left: r.x0, top: r.y0, behavior: 'instant' });
       rolling = rolls.length > 0;
     };
     /** What is lit, with its margin, where it will be once the page has scrolled. */
-    const read = (el: HTMLElement): Box => grown((rolling && rollTo) || measure(el).box, PAD);
+    const read = (el: HTMLElement): Box => {
+      if (rolling && rollTo) return grown(rollTo, PAD);
+      const box = measure(el).box;
+      const t = performance.now();
+      if (t - overAt > 200) {
+        overAt = t;
+        over = { top: coverAt(el, box, 'top'), bottom: coverAt(el, box, 'bottom') };
+      }
+      return grown(clear(box, over), PAD);
+    };
     const cardSize = () => ({ w: say.current!.offsetWidth, h: Math.max(text.current!.offsetHeight, 84) });
     const roomNow = () => {
       const v = viewNow();
@@ -329,7 +383,11 @@ export default function Walk() {
       const size = cardSize();
       const room = roomNow();
       // what is typed is answered under the field: the card leaves that room free from the start
-      const p = placeWords(step.type && !typedAll ? { ...box, h: box.h + 130 } : box, size, room);
+      const p = placeWords(
+        step.type && !typedAll ? { ...box, h: box.h + (step.type.room ?? 130) } : box,
+        size,
+        room,
+      );
       // Orbi stays at the end of the card it is at: changing ends would take it across the words
       const orbi = seat?.side ?? p.orbi;
       seat = {
@@ -436,6 +494,8 @@ export default function Walk() {
       }
 
       if (!set) {
+        // gone back to: what it asks for was done already, so it is put back to be done again
+        if (step.undo && el && step.press?.until()) step.undo();
         // the page is about to change, or is slow to: everything closes at once and opens again on the new place.
         // A step on the same page is glided to, with nothing closing on the way
         if (!close || waited > 200 || !before?.isConnected) stage.shut(t, reduced());
@@ -459,7 +519,15 @@ export default function Walk() {
         }
       }
       if (el) {
+        // it was moved to another place on the page (a card to its next column): the page goes along if it has to
+        const moved = !!litEl && litEl !== el && !held && !rolling;
         light(el);
+        if (moved && !inSight(el)) {
+          planScroll(el, viewNow().h);
+          lit = read(el);
+          sit(lit);
+          leave(t, goal(lit), false);
+        }
         const now = read(el);
         // what was pressed is on its way somewhere else: nothing chases it, the light and the card close together
         if (held && clickedOn && apart(now, clickedOn) > 12) {
@@ -498,7 +566,12 @@ export default function Walk() {
           };
           const is = how(at, size, now);
           // the card stays put while it can; when it would be in the way, or left behind, it goes to a better place
-          const off = is.cover > seat.cover + 0.04 || (typedAll && is.gap > seat.gap + 110);
+          still = last && apart(last, now) < 1 ? still + 1 : 0;
+          last = now;
+          const again = typedAll && !settled && still > 6;
+          if (again) settled = true;
+          const off =
+            (again && is.cover > 0) || is.cover > seat.cover + 0.04 || (typedAll && is.gap > seat.gap + 110);
           if (seat.as !== `${size.w} ${room.w} ${room.h}`) {
             // the window is being resized: everything follows it, and only a real change of place is a move
             sit(now);
@@ -538,7 +611,7 @@ export default function Walk() {
       mark(target);
       // the strip gives way to what it would cover
       const strip = bar.current?.getBoundingClientRect();
-      const over = (hit: { left: number; top: number; right: number; bottom: number } | undefined) =>
+      const under = (hit: { left: number; top: number; right: number; bottom: number } | undefined) =>
         !!hit &&
         !!strip &&
         hit.bottom > strip.top &&
@@ -547,9 +620,13 @@ export default function Walk() {
         hit.left < strip.right;
       bar.current?.toggleAttribute(
         'data-aside',
-        over(target?.getBoundingClientRect()) ||
-          (!!lit && over({ left: lit.x, top: lit.y, right: lit.x + lit.w, bottom: lit.y + lit.h })),
+        under(target?.getBoundingClientRect()) ||
+          (!!lit && under({ left: lit.x, top: lit.y, right: lit.x + lit.w, bottom: lit.y + lit.h })),
       );
+      if (step.play && !played && landed && el) {
+        played = true;
+        void Promise.resolve(step.play()).catch(() => undefined);
+      }
       if (step.type && !typed && landed && el) {
         typed = true;
         void typeInto(step.type.into, step.type.text, () => live).then(() => {
@@ -779,8 +856,8 @@ export default function Walk() {
             type="button"
             className="walk-quiet"
             onClick={list}
-            aria-label="All six"
-            title="All six"
+            aria-label="All three"
+            title="All three"
             data-testid="walk-list-open"
           >
             <List size={17} aria-hidden />
@@ -800,8 +877,8 @@ export default function Walk() {
           <h2>{f === 'hello' ? 'Hi, I’m Orbi' : 'That’s Orbit'}</h2>
           <p>
             {f === 'hello'
-              ? 'Let’s try six things together. The people are made up and nothing gets sent.'
-              : 'You found a way in, wrote to someone, and got ready for a call. Now do it with people you know.'}
+              ? 'Let’s try three things together. The people are made up and nothing gets sent.'
+              : 'I’ll be asleep in the corner. Tap me to ask something, or to have me do it for you.'}
           </p>
           <div className="walk-acts">
             {f === 'hello' ? (
@@ -823,7 +900,15 @@ export default function Walk() {
                 >
                   Play it again
                 </button>
-                <button type="button" className="walk-quiet" onClick={list}>
+                <button
+                  type="button"
+                  className="walk-quiet"
+                  onClick={() => {
+                    setAway(true);
+                    list();
+                  }}
+                  data-testid="walk-leave"
+                >
                   Look around
                 </button>
               </>
@@ -841,7 +926,11 @@ export default function Walk() {
           inert={up !== 'list'}
         >
           <h2>
-            {done.length === LESSONS.length ? 'All six done' : done.length ? 'What next?' : 'Pick one to try'}
+            {done.length === LESSONS.length
+              ? 'All three done'
+              : done.length
+                ? 'What next?'
+                : 'Pick one to try'}
           </h2>
           <p>
             {done.length} of {LESSONS.length} done
@@ -876,17 +965,12 @@ export default function Walk() {
           </div>
         </div>
       )}
-      {where.is === 'list' && away && (
-        <button
-          type="button"
-          onClick={() => setAway(false)}
-          aria-label="Show the list"
-          data-testid="walk-return"
-          style={{ position: 'absolute', right: 12, bottom: 8, width: 96, height: 84, pointerEvents: 'auto' }}
-        />
-      )}
-
-      <div className="mascot-root" data-guide data-up="true">
+      <div
+        className="mascot-root"
+        data-guide
+        data-up="true"
+        style={gone ? { visibility: 'hidden' } : undefined}
+      >
         <svg ref={lines} className="mascot-lines" aria-hidden />
         <div ref={none} />
         <Body ref={bot} mood={mood} id="walk-orbi" />

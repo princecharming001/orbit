@@ -899,8 +899,12 @@ export function MapPage() {
       setParams(next, { replace: true });
       return;
     }
-    if (userId && reachParam === '1' && companyParam && !companyFocus && !choices)
+    // another company in the address (Back, or a link followed from here) takes the place of the one that is open
+    const other = !!companyFocus && companyAsked.current?.label !== companyParam;
+    if (userId && reachParam === '1' && companyParam && (!companyFocus || other)) {
+      if (other) setQuery(companyParam);
       void openCompany(companyParam, companyParam);
+    }
   }, [userId, reachParam, companyParam]);
   /**
    * Someone found on LinkedIn, picked from the search: the map shows the routes to them. Looking is not adding: they
@@ -1556,8 +1560,15 @@ export function MapPage() {
               web={webSpec}
               connections={connections}
               introducerOf={introducerOf}
-              onSelect={(id) => (reachMode ? setParams({ reach: id }) : nav(`/people/${id}`))}
-              onSelectCluster={openCluster}
+              onSelect={(id) => {
+                // while the walkthrough shows the map, a face says who it is and opens nothing
+                if (document.documentElement.hasAttribute('data-walk-step')) return;
+                if (reachMode) setParams({ reach: id });
+                else nav(`/people/${id}`);
+              }}
+              onSelectCluster={(node) => {
+                if (!document.documentElement.hasAttribute('data-walk-step')) openCluster(node);
+              }}
               personCard
               question={webFocus}
               onHover={(id, place) => {

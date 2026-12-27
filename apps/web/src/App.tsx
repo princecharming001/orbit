@@ -40,6 +40,10 @@ import { Spinner, ToastProvider } from './ui';
 /** The new walkthrough while it is being tried out: on this computer only, never in a build. */
 const WalkStart = import.meta.env.DEV ? lazy(() => import('./components/walk/WalkStart')) : undefined;
 
+// on the server that only shows the walkthrough, the made-up student has Orbi too, to try once it is over
+if (import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1')
+  Object.assign(globalThis, { __ORBIT_DEMO_FEATURES__: ['mascot'] });
+
 /** On the server that only shows the walkthrough, every address starts it: nobody meets the landing or log in page. */
 function WalkOnly({ children }: { children: React.ReactNode }) {
   const { loading, userId } = useSession();

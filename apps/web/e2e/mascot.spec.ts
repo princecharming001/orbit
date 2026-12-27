@@ -263,33 +263,48 @@ test('steps off a button that is where it sleeps', async ({ page }) => {
   expect(overlap(await box(page.getByTestId('mascot-button')), await box(page.locator('#surprise')))).toBe(0);
 });
 
-test('says what is new once, and the list opens on a phone', async ({ page }) => {
+test('sleeps though replies are waiting, and tells them only when asked', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
     if (!localStorage.getItem('orbit:mascot:demo-user'))
       localStorage.setItem('orbit:mascot:demo-user', JSON.stringify({ seen: '2020-01-01', told: [] }));
   });
   await open(page);
-  // it waits for the morning brief to be put away before it says anything
   const brief = page.getByTestId('morning-minimize');
   if (await brief.isVisible().catch(() => false)) await brief.click();
-  await expect(page.getByTestId('mascot-line')).toContainText(/wrote back|need you/, { timeout: 15_000 });
-  await page.waitForTimeout(700);
-  await page.screenshot({ path: 'test-results/mascot-news.png' });
-  await page.getByTestId('mascot-line').getByRole('button', { name: 'Later' }).click();
+  await page.waitForTimeout(4000);
   await expect(page.getByTestId('mascot-line')).toHaveCount(0);
-  await page.waitForTimeout(3500);
-  await expect(page.getByTestId('mascot-line')).toHaveCount(0);
-  await expect(page.getByTestId('mascot-button')).toHaveAttribute('data-mood', 'peek');
+  await expect(page.getByTestId('mascot-button')).toHaveAttribute('data-mood', 'sleep');
+  // pressed, it offers what it can do: no list of who to answer
   await page.getByTestId('mascot-button').click();
-  await page.waitForTimeout(600);
-  await page.screenshot({ path: 'test-results/mascot-phone.png' });
+  await expect(page.getByTestId('mascot-idea')).toHaveCount(3);
+  await expect(page.getByTestId('mascot-notice')).toHaveCount(0);
+  await ask(page, 'what did I miss?');
+  await expect(page.getByTestId('mascot-notice').first()).toBeVisible();
+  await page.waitForTimeout(400);
   const panel = await box(page.getByTestId('mascot-panel'));
   expect(panel.x).toBeGreaterThanOrEqual(0);
   expect(panel.x + panel.width).toBeLessThanOrEqual(390);
   expect(overlap(await box(page.getByTestId('mascot-button')), await box(page.getByTestId('tab-bar')))).toBe(
     0,
   );
+});
+
+test('a talk: what was asked and answered stays, and is still there after a trip', async ({ page }) => {
+  await open(page);
+  await ask(page, 'hi');
+  const said = page.getByTestId('mascot-said');
+  await expect(said).toHaveCount(1);
+  await ask(page, 'who do I know at Stripe?');
+  await expect(said.last()).toContainText('Stripe', { timeout: 20_000 });
+  await expect(page.getByTestId('mascot-input')).toBeVisible();
+  await expect(said).toHaveCount(2);
+  await ask(page, 'show me the map');
+  await expect(page).toHaveURL(/\/map$/);
+  await expect(page.getByTestId('mascot-line')).toBeVisible({ timeout: 10_000 });
+  await page.keyboard.press('Escape');
+  await page.getByTestId('mascot-button').click();
+  await expect(said).toHaveCount(3);
 });
 
 test('with less motion asked for, it is simply there', async ({ page }) => {
