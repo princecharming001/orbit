@@ -50,11 +50,24 @@ export function toParam(v: unknown): unknown {
 
 type PgSql = postgres.Sql | postgres.TransactionSql;
 
-function wrapPostgres(sql: PgSql, inTx: boolean): Db {
+/**
+ * Sends a statement and its values in one go. postgres.js otherwise asks the server first which types the values have,
+ * and through a pooler every statement then holds one of the few database connections for a second trip across regions:
+ * 500 students at once used all 15 for waiting and most requests failed (scripts/loadtest). The question is not needed,
+ * since toParam writes every value as Postgres's own text. postgres.js has no option for this and sets `describeFirst`
+ * itself just before sending, so the property is held at false; functions/db-pooler.test.ts watches the wire, and
+ * the version is pinned.
+ */
+function inOneTrip<Q extends object>(query: Q): Q {
+  return Object.defineProperty(query, 'describeFirst', { get: () => false, set: () => {} });
+}
+
+function wrapPostgres(sql: PgSql, inTx: boolean, oneTrip: boolean): Db {
   const run = async <T extends Row>(text: string, params: unknown[]): Promise<T[]> => {
-    const rows = await sql.unsafe(text, params.map(toParam) as postgres.ParameterOrJSON<never>[], {
+    const query = sql.unsafe(text, params.map(toParam) as postgres.ParameterOrJSON<never>[], {
       prepare: true,
     });
+    const rows = await (oneTrip ? inOneTrip(query) : query);
     return Array.from(rows) as unknown as T[];
   };
   return {
@@ -63,9 +76,9 @@ function wrapPostgres(sql: PgSql, inTx: boolean): Db {
     begin: async (fn) => {
       if (inTx)
         return (await (sql as postgres.TransactionSql).savepoint((tx) =>
-          fn(wrapPostgres(tx, true)),
+          fn(wrapPostgres(tx, true, oneTrip)),
         )) as never;
-      return (await (sql as postgres.Sql).begin((tx) => fn(wrapPostgres(tx, true)))) as never;
+      return (await (sql as postgres.Sql).begin((tx) => fn(wrapPostgres(tx, true, oneTrip)))) as never;
     },
   };
 }
@@ -167,8 +180,9 @@ export const BEHIND_IDLE_SEC = 30;
  * How a function reaches the database.
  * - `direct`: Postgres itself (port 5432). Each connection is one of the database's own 60.
  * - `dedicated`: PgBouncer beside the database (db.<project>.supabase.co:6543, Supabase's Pro plan). Many functions share
- *   a few of the database's connections. It keeps prepared statements, and holds a connection for a client until every
- *   statement it sent is answered, so several may share the wire (functions/db-pooler.test.ts, scripts/loadtest).
+ *   a few of the database's connections. It keeps no prepared statements: Supabase's docs say it does from PgBouncer
+ *   1.21 on, but on this project a prepared one failed with "does not exist" and left requests hanging (tried live
+ *   December 27 2026). It holds a connection for a client until every statement it sent is answered.
  * - `shared`: Supabase's pooler for every project (*.pooler.supabase.com:6543). It keeps no prepared statements, and
  *   hands the connection on after the first answer: with a second statement already on the wire, one student's rows
  *   could answer another's. Only one statement at a time may use a connection there.
@@ -224,17 +238,15 @@ function oneAtATime(db: Db, max: number): Db {
 
 /**
  * The production database: one small pool per function instance, through the pooler where there is one. A statement
- * with parameters takes two round trips the first time a connection sees it (what types are they, then run it) and one
- * from then on, and only then can several share the wire: four carry more than they did.
+ * with parameters takes one round trip through a pooler (inOneTrip). A direct connection keeps it prepared: two round
+ * trips the first time a connection sees it, one from then on. Several can share the wire either way.
  */
 export function connectDb(address: string, max = 4, idleSec = BEHIND_IDLE_SEC): Db {
   const url = pooledUrl(address);
   const route = dbRoute(url);
   const sql = postgres(url, {
-    prepare: route !== 'shared',
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
-    // A pooler takes no such setting from a client: there Postgres may keep one plan for everybody, so a statement over
-    // a student's big tables must read well with one (scripts/loadtest shows it as pages_read).
+    prepare: route === 'direct',
+    // planned for the values given, as an unprepared statement always is: students' tables differ a hundredfold in size
     ...(route === 'direct'
       ? {
           connection: { plan_cache_mode: 'force_custom_plan' } as Record<string, string>,
@@ -247,7 +259,7 @@ export function connectDb(address: string, max = 4, idleSec = BEHIND_IDLE_SEC): 
     connect_timeout: 10,
     onnotice: () => {},
   });
-  const db = wrapPostgres(sql, false);
+  const db = wrapPostgres(sql, false, route !== 'direct');
   return route === 'shared' ? oneAtATime(db, max) : db;
 }
 
@@ -255,17 +267,32 @@ export function connectDb(address: string, max = 4, idleSec = BEHIND_IDLE_SEC): 
 
 /** The part of PGlite's API the adapter uses; structural, so this module never imports PGlite. */
 export interface PgliteLike {
-  query<T>(text: string, params?: unknown[]): Promise<{ rows: T[] }>;
+  query<T>(
+    text: string,
+    params?: unknown[],
+    options?: { serializers: Record<number, (x: unknown) => string> },
+  ): Promise<{ rows: T[] }>;
 }
 export interface PgliteRoot extends PgliteLike {
   transaction<T>(fn: (tx: PgliteLike) => Promise<T>): Promise<T>;
 }
 
+/**
+ * PGlite asks which type each value has and tidies it to suit (a number becomes a time, say). Live, the text goes as it
+ * is (inOneTrip), so it does here too: a value Postgres would refuse live fails its test.
+ */
+const asText = {
+  serializers: Object.fromEntries(
+    // boolean, bigint, smallint, integer, json, real, double, date, timestamp, timestamptz, numeric, jsonb
+    [16, 20, 21, 23, 114, 700, 701, 1082, 1114, 1184, 1700, 3802].map((oid) => [oid, String]),
+  ),
+};
+
 let savepoints = 0;
 
 function wrapPglite(pg: PgliteLike, root: PgliteRoot | null): Db {
   const run = async <T extends Row>(text: string, params: unknown[]): Promise<T[]> =>
-    (await pg.query<T>(text, params.map(toParam))).rows;
+    (await pg.query<T>(text, params.map(toParam), asText)).rows;
   const db: Db = {
     sql: (strings, ...values) => run(toText(strings), values),
     query: (text, params = []) => run(text, params),

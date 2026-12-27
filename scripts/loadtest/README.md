@@ -1,7 +1,7 @@
 # Load test: 500 students with Orbit open at once
 
 A private copy of Orbit on one computer: the real `orbit-api` bundle, every migration, a Postgres with the live
-database's limits (60 connections) and PgBouncer set as Supabase's dedicated pooler is. The students, their people and
+database's limits (60 connections) and PgBouncer set as the live pooler behaves: 15 connections, no prepared statements kept. The students, their people and
 their messages are made up. Nothing here calls Claude, Google or LinkedIn, and nothing reaches the live project:
 Supabase does not allow load tests against hosted projects.
 
@@ -24,19 +24,23 @@ first: their work shows up in the times.
 
 ## What it found (December 27 2026, 500 students, 24 function copies)
 
-| | Before | After |
+| | Before (direct) | After (pooler, one trip) |
 | --- | --- | --- |
-| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 2,420 |
-| Database connections, of 60 | 58, and refused | 16 |
+| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 3,142 |
+| Typical answer, and the slowest 1% | | 0.19 s, 0.39 s |
+| Database connections, of 60 | 58, and refused | 16, at most 6 busy |
 | Answers with another student's data | 0 | 0 |
 
-Nobody was refused, but the rush of everybody arriving within 20 seconds still queues: with the live pooler's 15
-connections half the openings took over 7 seconds, with 30 connections 2 seconds, and once the rush was over pages took
-0.2 seconds. That was on a computer with ten processors; the live database is smaller, so more connections alone may
-not help there. `pages_read` does not depend on the computer:
+With 24 students and nothing queueing, opening Orbit took 1.4 s directly and 0.2 s this way.
 
-- A page of ties: 14,529 to 2,044, and of a person's addresses 4,527 to 897. Postgres expected the hidden-source test
-  to leave few rows, so it read all of a student's to send 500 (`tables.ts`). Through the pooler it may keep one plan for
-  everybody, which made this worse: write a filter most rows pass so that Postgres expects them to.
+- The live pooler keeps no prepared statements, though Supabase's docs say it does. The first copy here did, so the
+  test passed and the first go-live failed within minutes ("prepared statement does not exist", hanging requests) and
+  was rolled back. `setup.sh` now sets `max_prepared_statements = 0`; leave it so.
+- Turning prepared statements off was not enough: postgres.js then asks for the types of the values before every
+  statement, and each one held a connection for that extra trip. 755 of 1,170 requests failed with the database idle.
+  `inOneTrip` in `functions/_shared/db.ts` sends the whole statement at once.
+- A page of ties read 14,529 database pages and now 2,044, a person's addresses 4,527 and now 897. Postgres expected the
+  hidden-source test to leave few rows, so it read all of a student's to send 500 (`tables.ts`): write a filter most rows
+  pass so that Postgres expects them to.
 - Friend suggestions: 151,734 to 5,399 at worst. The student's own contacts were worked out again for every other
   student (`friendsDiscover.ts`).

@@ -1014,11 +1014,16 @@ function toParam(v) {
   if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
-function wrapPostgres(sql, inTx) {
+function inOneTrip(query2) {
+  return Object.defineProperty(query2, "describeFirst", { get: () => false, set: () => {
+  } });
+}
+function wrapPostgres(sql, inTx, oneTrip) {
   const run = async (text6, params) => {
-    const rows = await sql.unsafe(text6, params.map(toParam), {
+    const query2 = sql.unsafe(text6, params.map(toParam), {
       prepare: true
     });
+    const rows = await (oneTrip ? inOneTrip(query2) : query2);
     return Array.from(rows);
   };
   return {
@@ -1027,9 +1032,9 @@ function wrapPostgres(sql, inTx) {
     begin: async (fn) => {
       if (inTx)
         return await sql.savepoint(
-          (tx) => fn(wrapPostgres(tx, true))
+          (tx) => fn(wrapPostgres(tx, true, oneTrip))
         );
-      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
+      return await sql.begin((tx) => fn(wrapPostgres(tx, true, oneTrip)));
     }
   };
 }
@@ -1154,10 +1159,8 @@ function connectDb(address2, max = 4, idleSec = BEHIND_IDLE_SEC) {
   const url = pooledUrl(address2);
   const route = dbRoute(url);
   const sql = postgres(url, {
-    prepare: route !== "shared",
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
-    // A pooler takes no such setting from a client: there Postgres may keep one plan for everybody, so a statement over
-    // a student's big tables must read well with one (scripts/loadtest shows it as pages_read).
+    prepare: route === "direct",
+    // planned for the values given, as an unprepared statement always is: students' tables differ a hundredfold in size
     ...route === "direct" ? {
       connection: { plan_cache_mode: "force_custom_plan" }
     } : {},
@@ -1169,9 +1172,15 @@ function connectDb(address2, max = 4, idleSec = BEHIND_IDLE_SEC) {
     onnotice: () => {
     }
   });
-  const db = wrapPostgres(sql, false);
+  const db = wrapPostgres(sql, false, route !== "direct");
   return route === "shared" ? oneAtATime(db, max) : db;
 }
+var asText = {
+  serializers: Object.fromEntries(
+    // boolean, bigint, smallint, integer, json, real, double, date, timestamp, timestamptz, numeric, jsonb
+    [16, 20, 21, 23, 114, 700, 701, 1082, 1114, 1184, 1700, 3802].map((oid) => [oid, String])
+  )
+};
 
 // supabase/functions/_shared/google.ts
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";

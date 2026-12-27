@@ -3,8 +3,9 @@
  * and never two statements at once on a connection of the shared pooler, where one student's rows could answer
  * another's.
  */
+import { createServer } from 'node:net';
 import { describe, expect, it } from 'vitest';
-import { dbRoute, gate, pooledUrl } from '../../functions/_shared/db.ts';
+import { connectDb, dbRoute, gate, pooledUrl } from '../../functions/_shared/db.ts';
 
 const PROJECT = 'abcdefghijklmnopqrst';
 
@@ -64,5 +65,68 @@ describe('one statement to a connection', () => {
     expect(out.map((r) => r.status === 'fulfilled')).toEqual(order.map((i) => i % 3 !== 0));
     // and it is free again after
     await expect(turn(async () => 'later')).resolves.toBe('later');
+  });
+});
+
+describe('what goes over the wire through a pooler', () => {
+  /** Just enough of Postgres to answer a statement that gives no rows; it notes each message and when it answered. */
+  const fakePooler = async (seen: string[]) => {
+    const message = (type: string, body: Buffer = Buffer.alloc(0)) => {
+      const head = Buffer.alloc(5);
+      head.write(type);
+      head.writeInt32BE(body.length + 4, 1);
+      return Buffer.concat([head, body]);
+    };
+    const ready = message('Z', Buffer.from('I'));
+    const server = createServer((socket) => {
+      let greeted = false;
+      let rest = Buffer.alloc(0);
+      socket.on('error', () => {});
+      socket.on('data', (chunk) => {
+        rest = Buffer.concat([rest, chunk]);
+        if (!greeted) {
+          const size = rest.length >= 4 ? rest.readInt32BE(0) : Infinity;
+          if (rest.length < size) return;
+          rest = rest.subarray(size);
+          greeted = true;
+          socket.write(Buffer.concat([message('R', Buffer.alloc(4)), ready]));
+        }
+        while (rest.length >= 5 && rest.length >= rest.readInt32BE(1) + 1) {
+          const size = rest.readInt32BE(1) + 1;
+          const type = String.fromCharCode(rest[0] ?? 0);
+          // a prepared statement is one with a name
+          seen.push(type === 'P' && rest[5] !== 0 ? 'P named' : type);
+          rest = rest.subarray(size);
+          if (type !== 'S') continue;
+          seen.push('answered');
+          socket.write(
+            Buffer.concat([
+              message('1'),
+              message('t', Buffer.from([0, 1, 0, 0, 0, 25])),
+              message('n'),
+              message('2'),
+              message('C', Buffer.from('UPDATE 0\0')),
+              ready,
+            ]),
+          );
+        }
+      });
+    });
+    await new Promise<void>((done) => server.listen(6543, '127.0.0.1', done));
+    return server;
+  };
+
+  it('a statement with values goes whole, unnamed, in one trip, every time', async () => {
+    const seen: string[] = [];
+    const server = await fakePooler(seen);
+    try {
+      const db = connectDb('postgres://u:x@127.0.0.1:6543/postgres', 1, 1);
+      for (const id of ['a', 'b']) expect(await db.sql`update t set x = 1 where id = ${id}`).toEqual([]);
+      // parse, describe, bind, execute, sync: nothing waits for an answer in between
+      const whole = ['P', 'D', 'B', 'E', 'S', 'answered'];
+      expect(seen.filter((x) => x !== 'X')).toEqual([...whole, ...whole]);
+    } finally {
+      server.close();
+    }
   });
 });
