@@ -15,7 +15,8 @@
   top: var(--y, 50vh);
   width: var(--w, 0px);
   height: var(--h, 0px);
-  border-radius: 10px;
+  /* square once closed: two round edges against each other let the page show through at the corners */
+  border-radius: calc(10px * min(1, var(--hole, 0) * 4));
   /* closed, the opening is as dark as the rest */
   background: rgb(12 14 13 / calc(0.56 * (1 - var(--hole, 0))));
   box-shadow: 0 0 0 200vmax var(--dim);
