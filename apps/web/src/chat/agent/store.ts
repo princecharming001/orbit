@@ -299,7 +299,6 @@ export function sinceCompaction<R extends Pick<ChatMessage, 'content'>>(rows: R[
   return rows;
 }
 
-/** The `tool_use` blocks of an assistant message's content, in order. */
 const NOT_FINISHED = JSON.stringify({ kind: 'error', summary: 'Not finished: this was cut off.' });
 
 /**
@@ -333,6 +332,7 @@ function answeredTools(rows: ChatMessage[]): ChatMessage[] {
   return out;
 }
 
+/** The `tool_use` blocks of an assistant message's content, in order. */
 export function toolUsesOf(content: unknown): Anthropic.Beta.BetaToolUseBlockParam[] {
   if (!Array.isArray(content)) return [];
   return content.filter((b): b is Anthropic.Beta.BetaToolUseBlockParam => b?.type === 'tool_use');
