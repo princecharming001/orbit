@@ -6,7 +6,7 @@ import { tool } from '../tool.ts';
 
 interface Dossier {
   who?: string;
-  now?: string;
+  now?: string | { role?: string; org?: string };
   recently?: unknown[];
   in_common?: unknown[];
   openers?: unknown[];
@@ -131,7 +131,12 @@ export const getPerson = tool<{ person: string; detail?: boolean }>({
         `Research from ${day(dossier!.updated_at, now)}${dossier!.expires_at && new Date(dossier!.expires_at) < now ? ' (old, worth checking again)' : ''}:\n${theirs(
           joined(
             d.who && line(d.who, 400),
-            d.now && line(d.now, 400),
+            d.now &&
+              line(
+                typeof d.now === 'string' ? d.now : [d.now.role, d.now.org].filter(Boolean).join(' at '),
+                400,
+              ),
+            list('Openers', d.openers, 3),
             list('Recently', d.recently),
             list('In common', d.in_common),
             list('Careful', d.careful),

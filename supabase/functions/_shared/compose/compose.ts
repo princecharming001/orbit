@@ -66,6 +66,7 @@ import {
 } from './context.ts';
 import type { DraftMeta, DraftRow } from './drafts.ts';
 import {
+  type AskKind,
   ASK_USER,
   askKindFor,
   askUserMarkers,
@@ -169,6 +170,12 @@ export interface PreparedCompose {
   words(r: ModelRun): Promise<ComposedMessage>;
   /** an intro request that carries the note to forward in the same message (core drafts/introAsk.ts) */
   noteInline: boolean;
+  /** the note on a LinkedIn connection request, not a message: they are not connected yet */
+  asNote: boolean;
+  /** what the message asks for */
+  askKind: AskKind;
+  /** the ids in <research> a hook may cite */
+  sourceIds: string[];
 }
 
 /** What the model did for one compose: its answer that passed the check (none: the template), attempts, issues. */
@@ -342,7 +349,7 @@ export async function composeIntroPair(
  * The pair as it is kept. An ask that carries its note is one message: the note goes inside the request and no second
  * draft is made. An ask that only offers a note (a thin tie, a LinkedIn connection note) keeps the note beside it.
  */
-async function introPair(
+export async function introPair(
   a: PreparedCompose,
   b: PreparedCompose,
   runs: Record<'request' | 'blurb', ModelRun>,
@@ -726,6 +733,9 @@ export async function prepareCompose(
     },
     words: async (run) => (await finishCompose(run, { dry: true })).composed,
     noteInline,
+    asNote,
+    askKind,
+    sourceIds: research.ids,
   };
 
   async function finishCompose(

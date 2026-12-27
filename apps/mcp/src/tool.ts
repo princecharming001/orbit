@@ -6,6 +6,7 @@ import { sqlQueue } from '../../../supabase/functions/_shared/queue.ts';
 import { userBuckets } from '../../../supabase/functions/_shared/ratelimit.ts';
 import { googleConfigOf, makeServices, type Services } from '../../../supabase/functions/_shared/services.ts';
 import { type Ctx, ROUTES } from '../../../supabase/functions/orbit-api/api.ts';
+import { applyChanges } from '../../../supabase/functions/orbit-api/sync.ts';
 import { type Db, HttpError, sha256Hex } from './db.ts';
 import type { Caller, Deps } from './deps.ts';
 import { loadWorld, type World } from './network/world.ts';
@@ -106,6 +107,19 @@ export class Call {
   /** After a change: the next read sees it. */
   changed(): void {
     this.#world = undefined;
+  }
+
+  /** Saves rows the way the app's own changes are saved: the same checks, the same tables, seen on every device. */
+  async save(changes: { table: string; id: string; row: Record<string, unknown> }[]): Promise<void> {
+    const out = await applyChanges(
+      this.db,
+      this.userId,
+      changes.map((x) => ({ ...x, op: 'upsert' })),
+    );
+    this.changed();
+    const bad = out.find((r) => !r.ok);
+    if (bad && !bad.ok)
+      throw new HttpError(400, bad.error.code, `Orbit did not save that: ${bad.error.message}.`);
   }
 
   member(): Promise<boolean> {

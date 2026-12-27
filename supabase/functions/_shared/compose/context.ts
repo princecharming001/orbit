@@ -269,7 +269,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Three of the user's sent messages most like the situation (§7.3): outbound, ≥ 25 words, not to this recipient,
- * recipients' names replaced by [name]. `replies` prefers their own replies (§8.3). Empty without embeddings.
+ * recipients' names replaced by [name]. `replies` prefers their own replies (§8.3). Without an embedding, the latest.
  */
 export async function exemplars(
   s: Pick<Services, 'db' | 'embed'>,
@@ -291,7 +291,8 @@ export async function exemplars(
   } catch {
     q = null;
   }
-  if (!q?.length) return [];
+  // no embedding here (the connector runs outside the edge): the student's latest messages show their style as well
+  const like = q?.length ? vec(q) : null;
   const limit = opts.limit ?? 3;
   const pick = (onlyReplies: boolean) => s.db.sql<{ id: string; body_text: string; to_person_ids: string[] }>`
     select m.id, m.body_text, m.to_person_ids from orbit.messages m
@@ -300,10 +301,18 @@ export async function exemplars(
        and m.body_text is not null and not (${personId}::uuid = any(m.to_person_ids))
        and coalesce(array_length(regexp_split_to_array(btrim(m.body_text), '\\s+'), 1), 0) >= 25
        and (${onlyReplies}::boolean = false or m.in_reply_to is not null)
-     order by m.embedding <=> ${vec(q)}::vector
+     order by m.embedding <=> ${like}::vector
      limit ${limit}::int`;
-  let rows = await pick(!!opts.replies);
-  if (opts.replies && rows.length < limit) {
+  const recent = () => s.db.sql<{ id: string; body_text: string; to_person_ids: string[] }>`
+    select m.id, m.body_text, m.to_person_ids from orbit.messages m
+     where m.user_id = ${userId}::uuid and m.direction = 'out'
+       and m.provider <> all(${excluded}::text[])
+       and m.body_text is not null and not (${personId}::uuid = any(m.to_person_ids))
+       and coalesce(array_length(regexp_split_to_array(btrim(m.body_text), '\\s+'), 1), 0) >= 25
+     order by (${!!opts.replies}::boolean and m.in_reply_to is not null) desc, m.sent_at desc
+     limit ${limit}::int`;
+  let rows = like ? await pick(!!opts.replies) : await recent();
+  if (like && opts.replies && rows.length < limit) {
     const more = await pick(false);
     rows = [...rows, ...more.filter((m) => !rows.some((r) => r.id === m.id))].slice(0, limit);
   }
@@ -355,7 +364,8 @@ interface DossierContent {
   recently?: { date?: string | null; text: string; source_ids?: string[] }[];
   in_common?: { text: string; kind?: string; source_ids?: string[] }[];
   openers?: { text: string; source_ids?: string[] }[];
-  careful?: string[];
+  /** plain text before research v2, cited items since */
+  careful?: (string | { text: string; source_ids?: string[] })[];
 }
 
 /** The dossier (ready or partial) and the person's facts as numbered research for the prompt. */
@@ -390,7 +400,8 @@ export async function loadResearch(db: Db, userId: string, personId: string): Pr
     lines.push(`opener: ${o.text}${cite(o.source_ids)}`);
     if (o.source_ids?.[0]) openers.push({ id: o.source_ids[0], text: o.text, kind: 'opener' });
   }
-  for (const x of c.careful ?? []) lines.push(`careful: ${x}`);
+  for (const x of c.careful ?? [])
+    lines.push(`careful: ${typeof x === 'string' ? x : `${x.text}${cite(x.source_ids)}`}`);
   facts.forEach((f, i) => {
     const id = `F${i + 1}`;
     ids.add(id);
