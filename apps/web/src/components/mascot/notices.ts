@@ -43,7 +43,7 @@ const clip = (s: string, n = 70) => {
 /** when a failed message was meant to go */
 const triedAt = (o: OutboundMessage) => o.sendAt ?? o.createdAt;
 
-const inWords = (ms: number) => {
+export const inWords = (ms: number) => {
   const m = Math.round(ms / MIN);
   if (m < 1) return 'starting now';
   if (m < 60) return `in ${m} ${m === 1 ? 'minute' : 'minutes'}`;

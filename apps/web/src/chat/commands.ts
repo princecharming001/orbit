@@ -14,6 +14,8 @@ export interface SlashContext {
   goalKinds?: readonly GoalKind[];
   /** start an outreach with what the student asked for */
   openOutreach(ask: OutreachAsk): Promise<void>;
+  /** keep what the student thinks of Orbit, or read it back to the owner */
+  leaveFeedback(words: string): Promise<void>;
 }
 
 export interface SlashCommand {
@@ -76,6 +78,16 @@ const outreachCommand = (
 export const SLASH_COMMANDS: readonly SlashCommand[] = [
   outreachCommand('email', 'Email outreach', 'Find people, email many'),
   outreachCommand('linkedin', 'LinkedIn outreach', 'Find people, message many'),
+  {
+    name: 'fb',
+    title: 'Feedback',
+    description: 'Tell us about Orbit',
+    argHint: 'the map is slow on my laptop',
+    needsArgs: true,
+    async run(ctx, args) {
+      if (args.trim()) await ctx.leaveFeedback(args.trim());
+    },
+  },
 ];
 
 /** The command a message starts with. A path, a typo or a stray slash is an ordinary message: undefined. */

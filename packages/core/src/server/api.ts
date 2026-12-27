@@ -1927,6 +1927,31 @@ export interface ChatFeedbackResponse {
   rating: -1 | 0 | 1;
 }
 
+/** What a student tells Orbit about the app with "/fb": the longest note, the page it names, and the owner's list. */
+export const FEEDBACK_LIMITS = { text: 2000, page: 200, rows: 100 } as const;
+/** POST /feedback: `id` is made by the browser, so a note sent twice is kept once. */
+export interface AppFeedbackRequest {
+  id: string;
+  text: string;
+  page?: string;
+  at?: string;
+}
+export interface AppFeedbackResponse {
+  saved: boolean;
+}
+/** GET /admin/feedback, the owner's alone: who said what, when and where, newest first. */
+export interface AppFeedbackRow {
+  id: string;
+  text: string;
+  page?: string;
+  at: string;
+  name: string;
+  email?: string;
+}
+export interface AppFeedbackList {
+  rows: AppFeedbackRow[];
+}
+
 /** The longest each part of a rating may be: the route refuses more, the browser cuts to it before sending. */
 export const CHAT_FEEDBACK_LIMITS = {
   id: 200,
@@ -2048,6 +2073,8 @@ export const API_ROUTES = [
   '/voice/relearn',
   // the thumbs under a chat answer
   '/chat/feedback',
+  // "/fb" typed to Orbi or in the chat
+  '/feedback',
   // plan 32: network search
   '/companies/facts',
   '/search/facets',

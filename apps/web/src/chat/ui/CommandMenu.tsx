@@ -12,6 +12,7 @@ export const COMMAND_LOOK = 'font-semibold text-accent';
 const SAYS: Record<string, string> = {
   email: 'Email a list of people',
   linkedin: 'Message a list on LinkedIn',
+  fb: 'Tell us what you think of Orbit',
 };
 
 /** the id of a row, for the box's aria-activedescendant */

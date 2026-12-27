@@ -92,8 +92,11 @@ describe('the list of commands', () => {
     expect(rows().map((r) => r.textContent)).toEqual([
       '/emailEmail a list of people',
       '/linkedinMessage a list on LinkedIn',
+      '/fbTell us what you think of Orbit',
     ]);
-    expect(menu()!.textContent).toBe('/emailEmail a list of people/linkedinMessage a list on LinkedIn');
+    expect(menu()!.textContent).toBe(
+      '/emailEmail a list of people/linkedinMessage a list on LinkedIn/fbTell us what you think of Orbit',
+    );
     expect(menu()!.querySelector('svg')).toBeNull();
     expect(menu()!.textContent).not.toMatch(/[—–!]/);
     expect(activeRow()).toBe('command-row-email');
@@ -146,9 +149,11 @@ describe('the list of commands', () => {
     expect($('command-row-linkedin')!.className).toContain('bg-canvas-2');
     expect($('command-row-email')!.className).not.toContain('bg-canvas-2');
     press('ArrowDown');
+    expect(activeRow()).toBe('command-row-fb');
+    press('ArrowDown');
     expect(activeRow()).toBe('command-row-email');
     press('ArrowUp');
-    expect(activeRow()).toBe('command-row-linkedin');
+    expect(activeRow()).toBe('command-row-fb');
     type('/l');
     expect(activeRow()).toBe('command-row-linkedin');
     type('');
@@ -244,7 +249,7 @@ describe('the "+" menu', () => {
   it('words already in the box become the words of the command', () => {
     type('20 investors');
     openFromPlus();
-    expect(rows()).toHaveLength(2);
+    expect(rows()).toHaveLength(3);
     expect(box().selectionStart).toBe(1);
     press('Enter');
     expect(stored()).toBe('/email 20 investors');

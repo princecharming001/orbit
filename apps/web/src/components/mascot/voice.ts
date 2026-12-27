@@ -67,6 +67,37 @@ export const LINES = {
   call: ['Your call with {who} is {when}.', 'Heads up, your call with {who} is {when}.'],
   notSentTo: ["Ugh, your message to {who} didn't send.", "Heads up, {who}'s message didn't send."],
   notSentToSomeone: ["Heads up, one of your messages didn't send."],
+  // who it is, not what it does (engine/orbiMind.ts): each only when it is true
+  dayOff: ["Nah, take today off. I'll be here.", "You've had a rough one. Take today off, I'll be here."],
+  cameTrueCall: [
+    "Remember when you were scared to talk to {who}? You've got a call {when}. Wild.",
+    'You were so nervous about {who}. And now you have a call {when}. Look at you.',
+  ],
+  cameTrueReply: [
+    'Remember when you were nervous about {who}? They wrote back. Told you.',
+    'You were stressing about {who}, and they answered. Look at you.',
+  ],
+  calledIt: ['Called it. {who} wrote back.', '{who} answered. I had a feeling about that one.'],
+  effort: [
+    "No replies yet, but dude, you wrote on {n} days this week. That's the hard part.",
+    "It's quiet right now, but you showed up {n} days this week. That's the part you control.",
+  ],
+  fave: ['Lowkey got a good feeling about {who}.', "Can't explain it, but I'm rooting for {who}."],
+  firstReply: [
+    'Dude. {who} wrote back. Your first reply ever.',
+    '{who} wrote back. First one ever. I did a lap.',
+  ],
+  notNow: ['All good. Forget I asked.', 'Fair enough.'],
+  wrongPage: ['Yeah so that was the wrong page. My bad.', 'Oops. Wrong spot, my bad. Where to?'],
+  fbAsk: ["What's up? Tell me what's good or what's busted.", 'Go for it. What should we fix?'],
+  upToNew: [
+    "Practicing my landings. I've bumped into {n} so far.",
+    'Learning to land without hitting stuff. {n} bumped so far. Working on it.',
+  ],
+  upToGood: [
+    '{landings} landings, {n} bumped. I am getting so good at this.',
+    'Napping, mostly. And landing. {landings} landings now, {n} bumped.',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 export type Says = keyof typeof LINES;
 
@@ -78,11 +109,30 @@ const fill = (line: string, f: Fill) => {
 /** Every way a thing may be said, filled in. */
 export const waysTo = (what: Says, f: Fill = {}): string[] => LINES[what].map((l) => fill(l, f));
 
+/** How the student has been writing lately: a few words at a time, or a lot. It answers in kind. */
+let heard: number[] = [];
+export const hearWords = (text: string): void => {
+  heard = [...heard, text.trim().split(/\s+/).filter(Boolean).length].slice(-5);
+};
+export const forgetWords = (): void => {
+  heard = [];
+};
+const pace = (): 'short' | 'long' | undefined => {
+  if (heard.length < 2) return undefined;
+  const mean = heard.reduce((a, b) => a + b, 0) / heard.length;
+  return mean <= 3 ? 'short' : mean >= 14 ? 'long' : undefined;
+};
+
 let turn = 0;
 const lastSaid = new Map<string, number>();
 /** Says it the way that was said longest ago; among ways never said, any of them. */
 export function says(what: Says, f: Fill = {}, any: () => number = Math.random): string {
-  const lines: readonly string[] = LINES[what];
+  const all: readonly string[] = LINES[what];
+  const p = pace();
+  // short with someone short, chattier with someone chatty: the half of the wordings that fits, never fewer than two
+  const byLength = [...all].sort((a, b) => a.length - b.length);
+  const half = Math.max(2, Math.ceil(all.length / 2));
+  const lines = p === 'short' ? byLength.slice(0, half) : p === 'long' ? byLength.slice(-half) : all;
   const age = (l: string) => lastSaid.get(l) ?? 0;
   const oldest = Math.min(...lines.map(age));
   const free = lines.filter((l) => age(l) === oldest);

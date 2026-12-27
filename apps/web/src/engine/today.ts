@@ -309,7 +309,7 @@ export function firstsThisWeek<T extends Pick<OutboundMessage, 'status' | 'kind'
 }
 
 /** A message from them that answers something: not an automated one, not an out-of-office. */
-const isAnswer = (m: Pick<EmailMessage, 'direction' | 'isAutomated' | 'signal' | 'replyClass'>) =>
+export const isAnswer = (m: Pick<EmailMessage, 'direction' | 'isAutomated' | 'signal' | 'replyClass'>) =>
   m.direction === 'inbound' &&
   !m.isAutomated &&
   m.signal !== 'out_of_office' &&

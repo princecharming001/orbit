@@ -19,6 +19,9 @@
 import type {
   ActionResultRequest,
   ActionResultResponse,
+  AppFeedbackList,
+  AppFeedbackRequest,
+  AppFeedbackResponse,
   BookRequest,
   BookResponse,
   BountiesMineResponse,
@@ -669,6 +672,9 @@ export interface ApiRoutes {
   '/voice/relearn': [Record<string, never>, VoiceRelearnResponse];
   // the thumbs under a chat answer
   '/chat/feedback': [ChatFeedbackRequest, ChatFeedbackResponse];
+  // "/fb": what a student says about the app, and the owner's list of it
+  '/feedback': [AppFeedbackRequest, AppFeedbackResponse];
+  '/admin/feedback': [Record<string, never>, AppFeedbackList];
   // network search (plan 32 §6)
   '/companies/facts': [{ since?: string }, CompanyFactsResponse];
   '/search/facets': [{ since?: string } | SearchFacetsWrite, SearchFacetsResponse | { written: number }];
@@ -888,7 +894,8 @@ export function methodOf(route: string): HttpMethod {
     route === '/zoom/status' ||
     route === '/meet/status' ||
     route === '/admin/features' ||
-    route === '/admin/switches'
+    route === '/admin/switches' ||
+    route === '/admin/feedback'
   )
     return 'GET';
   if (route.startsWith('/admin/features/') || route.startsWith('/admin/switches/')) return 'PUT';
