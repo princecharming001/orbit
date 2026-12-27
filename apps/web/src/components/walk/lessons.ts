@@ -145,7 +145,7 @@ export const LESSONS: Lesson[] = [
       {
         on: draft,
         title: 'It remembers for you',
-        say: 'It already has the call you had, the work you talked about and the referral you were offered. You can change any word before you send.',
+        say: 'Your call, the work you talked about and the referral Maya offered are already in it. Change any word you like.',
       },
       {
         on: one('draft-send'),
@@ -232,7 +232,7 @@ export const LESSONS: Lesson[] = [
       {
         on: one('chats-thank-you'),
         title: 'Say thank you today',
-        say: 'It is already written. Press Thank-you to read it.',
+        say: 'It is already written. Press Thank‑you to read it.',
         press: { on: one('chats-thank-you'), until: open('draft-sheet') },
       },
       {

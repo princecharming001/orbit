@@ -1,6 +1,8 @@
 /** Where Orbi and its words go: beside what is lit, off it, wholly on screen. Worked out from the boxes alone. */
 import { type Box, shared } from '../mascot/geometry';
 
+/** The least room between the card and what is lit, where the screen allows it. */
+export const AIR = 14;
 export type Side = 'left' | 'right';
 export interface Placed {
   x: number;
@@ -35,12 +37,14 @@ export function placeWords(lit: Box, size: { w: number; h: number }, view: Box, 
     [view.x, low, 'left'],
     [midX, low, 'left'],
   ];
+  const aired = { x: lit.x - AIR, y: lit.y - AIR, w: lit.w + AIR * 2, h: lit.h + AIR * 2 };
   let best: Placed | undefined;
   let least = Number.POSITIVE_INFINITY;
   for (const [i, [tx, ty, orbi]] of tries.entries()) {
     const x = Math.max(view.x, Math.min(tx, view.x + view.w - size.w));
     const y = Math.max(view.y, Math.min(ty, view.y + view.h - size.h));
-    const covers = shared({ x, y, ...size }, lit) / (size.w * size.h);
+    // touching it is as bad as covering a little of it: there is always air between the two
+    const covers = shared({ x, y, ...size }, aired) / (size.w * size.h);
     const away =
       Math.max(0, lit.x - x - size.w, x - lit.x - lit.w) + Math.max(0, lit.y - y - size.h, y - lit.y - lit.h);
     const cost = covers * 900 + (Math.abs(x - tx) + Math.abs(y - ty)) * 0.35 + i * 3 + away * 0.18;

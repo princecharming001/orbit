@@ -66,6 +66,28 @@ function step(b: Body, to: Spot, scale: number, dt: number): Body {
   };
 }
 
+/** The body carried to `to` by something else (the walkthrough's card): only how it leans and stretches is its own. */
+export function carry(b: Body, to: Spot, scale: number, dt: number): Body {
+  const vx = (to.x - b.x[0]) / dt;
+  const vy = (to.y - b.y[0]) / dt;
+  const v = Math.hypot(vx, vy);
+  const much = Math.min(0.12, v / 14_000);
+  const ux = v > 1 ? vx / v : 0;
+  const uy = v > 1 ? vy / v : 0;
+  let { lean, ring, p, q } = b;
+  const steps = Math.max(1, Math.ceil(dt * FPS * SUB));
+  for (let i = 0; i < steps; i++) {
+    const d = dt / steps;
+    lean = pull(lean, clamp(vx / 110, -13, 13), 13, 0.62, d);
+    ring = pull(ring, clamp(-vx / 130 + vy / 180, -12, 12), 10, 0.42, d);
+    p = pull(p, much * (ux * ux - uy * uy), 21, 0.6, d);
+    q = pull(q, much * 2 * ux * uy, 21, 0.6, d);
+  }
+  const x: Sprung = [to.x, vx];
+  const y: Sprung = [to.y, vy];
+  return { lead: { x, y }, x, y, scale: [scale, 0], lean, ring, p, q };
+}
+
 const quiet = (b: Body, scale: number) =>
   Math.abs(b.lean[0]) < 0.25 &&
   Math.abs(b.ring[0]) < 0.35 &&

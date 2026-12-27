@@ -1,27 +1,34 @@
 /**
  * The guided walkthrough: Orbi shows six things Orbit does, on Orbit's own pages, with a made-up student's people. The
  * student presses the real buttons; Orbi says what to press and then what the page answered. The page stays in view
- * under a light veil that opens softly over what is being shown.
+ * in the dark that is open over what is being shown. The opening, the card and Orbi move as one (stage.ts).
  */
 import { Check, List } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Body } from '../mascot/Body';
 import type { Mood } from '../mascot/Face';
 import { inSight, measure } from '../mascot/find';
-import { type Box, far } from '../mascot/geometry';
+import { type Box, clamp, shared } from '../mascot/geometry';
 import { setGuiding } from '../mascot/guiding';
 import { reduced, useMotion, viewNow } from '../mascot/useMotion';
 import { LESSONS, type WalkStep } from './lessons';
-import { type Placed, placeWords } from './place';
+import { placeWords, type Side } from './place';
+import { cardAt, makeStage, ORBI, ORBI_SCALE, orbiOn, type Pose, sideOf, timeFor } from './stage';
 import { setWalking, WALK_KEY } from './walking';
 import './walk.css';
 
-type Where = { is: 'hello' | 'list' | 'end' } | { is: 'step'; lesson: number; step: number };
+type Where = { is: 'hello' | 'list' | 'end' } | { is: 'step'; lesson: number; step: number; run: number };
+type Face = 'hello' | 'list' | 'end';
+type At = { lesson: number; step: number };
+type Said = { title: string; text: string; side: Side; next?: string; back: boolean };
 const DONE_KEY = `${WALK_KEY}:done`;
 const PAD = 8;
 const BAR = 70;
+const apart = (a: Box, b: Box) =>
+  Math.abs(a.x - b.x) + Math.abs(a.y - b.y) + Math.abs(a.w - b.w) + Math.abs(a.h - b.h);
+const grown = (b: Box, by: number): Box => ({ x: b.x - by, y: b.y - by, w: b.w + by * 2, h: b.h + by * 2 });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const savedDone = (): string[] => {
@@ -71,9 +78,12 @@ export default function Walk() {
     is: sessionStorage.getItem(WALK_KEY) === 'start' ? 'hello' : 'list',
   }));
   const [done, setDone] = useState(savedDone);
-  const [ready, setReady] = useState(false);
   const [missing, setMissing] = useState(false);
-  const [placed, setPlaced] = useState<Placed>();
+  const [side, setSide] = useState<Side>('left');
+  /** the step whose words are on the card; behind `where` until everything sets off for the next one */
+  const [shown, setShown] = useState<At>();
+  /** what the card said before, on its way out */
+  const [old, setOld] = useState<Said>();
   const [mood, setMood] = useState<Mood>('idle');
   const [away, setAway] = useState(false);
 
@@ -84,18 +94,56 @@ export default function Walk() {
   const veil = useRef<HTMLDivElement>(null);
   const block = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLElement>(null);
-  // the opening glides from one step's place to the next; Orbi stays where it last stood until it has somewhere to go
-  const lastBox = useRef<Box | undefined>(undefined);
-  const lastSpot = useRef<{ x: number; y: number } | undefined>(undefined);
-  const [glide, setGlide] = useState(false);
   const [words, setWords] = useState('');
   const say = useRef<HTMLDivElement>(null);
+  const text = useRef<HTMLDivElement>(null);
+  const eyes = useRef<{ x: number; y: number } | undefined>(undefined);
+  /** what the last step lit, and whether the next one is on the same page and can be glided to */
+  const wasLit = useRef<HTMLElement | undefined>(undefined);
+  const near = useRef(false);
+  /** what is on the card, as it is drawn now; and how much of it could be read when it was left */
+  const onCard = useRef<Said | undefined>(undefined);
+  const carried = useRef(0);
+  const runs = useRef(0);
+  /** the keyboard was on the card: it goes on from the next Next */
+  const refocus = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const motion = useMotion({ bot, lines, float: none }, { guide: true });
+
+  const stage = useMemo(
+    () =>
+      makeStage((p, words) => {
+        const v = veil.current;
+        const c = say.current;
+        if (!v || !c) return;
+        for (const k of ['x', 'y', 'w', 'h'] as const)
+          v.style.setProperty(`--${k}`, `${p.box[k].toFixed(1)}px`);
+        v.style.setProperty('--hole', p.hole.toFixed(3));
+        c.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
+        c.style.opacity = p.card.toFixed(3);
+        c.style.visibility = p.card > 0.01 ? 'visible' : 'hidden';
+        c.style.setProperty('--h', `${p.h.toFixed(1)}px`);
+        c.style.setProperty('--old', words.old.toFixed(3));
+        c.style.setProperty('--now', words.now.toFixed(3));
+        // its buttons can be pressed once they can be read
+        const ready = words.now > 0.6;
+        if (root.current && ready !== root.current.hasAttribute('data-ready')) {
+          root.current.toggleAttribute('data-ready', ready);
+          if (ready && refocus.current) {
+            refocus.current = false;
+            if (document.activeElement === document.body)
+              text.current?.querySelector<HTMLElement>('.walk-next')?.focus({ preventScroll: true });
+          }
+        }
+        motion.carry(orbiOn(p, c.offsetWidth), p.scale, eyes.current);
+      }),
+    [motion],
+  );
 
   const lesson = where.is === 'step' ? LESSONS[where.lesson]! : undefined;
   const step: WalkStep | undefined = where.is === 'step' ? lesson!.steps[where.step] : undefined;
   const key = where.is === 'step' ? `${where.lesson}.${where.step}` : where.is;
+  const run = where.is === 'step' ? where.run : 0;
   const path = useRef('');
   path.current = loc.pathname + loc.search;
 
@@ -114,7 +162,7 @@ export default function Walk() {
 
   /** Opens a step on its page. A step with no page of its own goes on from what is open, or from the one before it. */
   const go = useCallback(
-    (l: number, s: number, back = false) => {
+    (l: number, s: number, back = false, close = false) => {
       const steps = LESSONS[l]!.steps;
       let to = s;
       if (back) while (to > 0 && !steps[to]!.at) to--;
@@ -124,13 +172,17 @@ export default function Walk() {
         document
           .querySelector<HTMLElement>('[data-tour="new-chat"], [data-testid="mobile-new-chat"]')
           ?.click();
-      setReady(false);
+      // the words on the card go out from how far in they were; a step skipped before it could be read leaves the ones
+      // before it to finish going
+      const w = stage.words;
+      if (w.now > 0.05) setOld(onCard.current);
+      carried.current = w.now > 0.05 ? w.now : w.old;
+      refocus.current = !!text.current?.contains(document.activeElement);
+      near.current = close && (!at || path.current === at) && at !== '/';
       setMissing(false);
-      setPlaced(undefined);
-      setGlide(false);
-      setWhere({ is: 'step', lesson: l, step: to });
+      setWhere({ is: 'step', lesson: l, step: to, run: ++runs.current });
     },
-    [nav],
+    [nav, stage],
   );
   const list = useCallback(() => {
     setWhere({ is: 'list' });
@@ -139,7 +191,8 @@ export default function Walk() {
   }, [nav]);
   const next = useCallback(() => {
     if (where.is !== 'step') return;
-    if (where.step + 1 < LESSONS[where.lesson]!.steps.length) return go(where.lesson, where.step + 1);
+    if (where.step + 1 < LESSONS[where.lesson]!.steps.length)
+      return go(where.lesson, where.step + 1, false, !step?.press);
     const now = [...new Set([...done, LESSONS[where.lesson]!.id])];
     setDone(now);
     setMood('happy');
@@ -147,114 +200,343 @@ export default function Walk() {
       nav('/');
       setWhere({ is: 'end' });
     } else list();
-  }, [where, done, go, list, nav]);
-  const back = () => where.is === 'step' && where.step > 0 && go(where.lesson, where.step - 1, true);
+  }, [where, step, done, go, list, nav]);
+  const back = () => where.is === 'step' && where.step > 0 && go(where.lesson, where.step - 1, true, true);
 
-  // the step itself: find what it is about, keep the opening, and the words on it, and see when it is done
+  // new words wait unseen on the card until it sets off with them
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once for every step
+  useLayoutEffect(() => {
+    if (where.is !== 'step') return;
+    stage.wait(carried.current);
+  }, [run]);
+
+  // the step itself: find what it is about, take everything there together, and see when it is done
   const nextRef = useRef(next);
   nextRef.current = next;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new step starts this, not each redraw
   useEffect(() => {
-    if (!step) return;
+    if (!step || where.is !== 'step') return;
+    const here: At = { lesson: where.lesson, step: where.step };
+    const close = near.current;
+    const before = wasLit.current;
     let live = true;
     let frame = 0;
+    let set = false;
     let typed = false;
+    // a question still being typed cannot be sent half way
+    let typedAll = !step.type;
     let pressed = false;
     let marked: HTMLElement | undefined;
     let litEl: HTMLElement | undefined;
     let heldToast: HTMLElement | undefined;
-    // a question still being typed cannot be sent half way
-    let typedAll = !step.type;
-    // once the button is pressed the page is on its way to the next step: Orbi and the words hold still until then
-    // (a press that led nowhere lets them go again after a moment)
+    let said = false;
+    let lostAt = 0;
+    let calm: ReturnType<typeof setTimeout> | undefined;
+    // once the button is pressed the page is on its way to the next step: the card holds still until then
+    // (a press that led nowhere lets it go again after a moment)
     let clickedAt = 0;
+    let clickedOn: Box | undefined;
+    let clicked: HTMLElement | undefined;
+    let closed = false;
     const onPress = () => {
       clickedAt = performance.now();
+      clickedOn = lit;
+      clicked = marked;
     };
-    let said = false;
-    let box: Box | undefined;
-    let put: { p: Placed; box: Box; w: number; h: number; vw: number; vh: number } | undefined;
-    let scrolled: HTMLElement | undefined;
+    // the finger was scrolling, not pressing
+    const onCancel = () => {
+      clickedAt = 0;
+    };
+    window.addEventListener('pointercancel', onCancel, true);
+    let scrolledAt = 0;
+    const onScroll = () => {
+      scrolledAt = performance.now();
+    };
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true });
     const began = performance.now();
     let still = 0;
     let last: Box | undefined;
-    setMood('talk');
-    const calm = setTimeout(() => live && setMood('idle'), 1700);
+    /** what is lit, with its margin, as of the last frame */
+    let lit: Box | undefined;
+    /** where the card sits, what it covers there and how far off it is */
+    let seat:
+      | { x: number; y: number; side: Side; cover: number; gap: number; as: string; h: number }
+      | undefined;
+    /** the page scrolling to what is lit, on the same clock as everything else */
+    let rolls: { el: Element; x0: number; y0: number; x: number; y: number }[] = [];
+    let rolling = false;
+    /** where what is lit will be once it has */
+    let rollTo: Box | undefined;
+
+    const mark = (target: HTMLElement | undefined) => {
+      if (target === marked) return;
+      marked?.removeAttribute('data-walk-press');
+      marked?.removeEventListener('click', onPress, true);
+      marked?.removeEventListener('pointerdown', onPress, true);
+      target?.setAttribute('data-walk-press', '');
+      target?.addEventListener('click', onPress, true);
+      // some controls answer as the finger goes down, before there is a click
+      target?.addEventListener('pointerdown', onPress, true);
+      marked = target;
+    };
+    const light = (el: HTMLElement) => {
+      if (el === litEl) return;
+      litEl?.removeAttribute('data-walk-lit');
+      el.setAttribute('data-walk-lit', '');
+      litEl = el;
+      wasLit.current = el;
+      // a notice that is being explained does not go away while it is read
+      const toast =
+        el.closest<HTMLElement>('[role="status"]') ?? el.querySelector<HTMLElement>('[role="status"]');
+      if (toast && toast !== heldToast) {
+        heldToast = toast;
+        toast.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+      }
+    };
+    /** Works out how the page has to scroll for `el` to be seen, without scrolling it yet. */
+    const planScroll = (el: HTMLElement, viewH: number) => {
+      const up: Element[] = [];
+      for (let n = el.parentElement; n; n = n.parentElement)
+        if (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) up.push(n);
+      const was = up.map((n) => ({ el: n, x0: n.scrollLeft, y0: n.scrollTop }));
+      const h = el.getBoundingClientRect().height;
+      if (!inSight(el) && h < viewH * 0.8)
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+      else if (coveredTop(el) && h < viewH * 0.6) el.scrollIntoView({ block: 'end', behavior: 'instant' });
+      rolls = was
+        .map((r) => ({ ...r, x: r.el.scrollLeft, y: r.el.scrollTop }))
+        .filter((r) => Math.abs(r.x - r.x0) + Math.abs(r.y - r.y0) > 1);
+      if (reduced()) rolls = [];
+      // read at the end of the way: from here, part of it may still be cut off by the edge of what scrolls
+      rollTo = measure(el).box;
+      for (const r of rolls) r.el.scrollTo({ left: r.x0, top: r.y0, behavior: 'instant' });
+      rolling = rolls.length > 0;
+    };
+    /** What is lit, with its margin, where it will be once the page has scrolled. */
+    const read = (el: HTMLElement): Box => grown((rolling && rollTo) || measure(el).box, PAD);
+    const cardSize = () => ({ w: say.current!.offsetWidth, h: Math.max(text.current!.offsetHeight, 84) });
+    const roomNow = () => {
+      const v = viewNow();
+      return { x: v.x + 14, y: v.y + 14, w: v.w - 28, h: v.h - 28 - BAR };
+    };
+    const how = (at: { x: number; y: number }, size: { w: number; h: number }, box: Box) => ({
+      cover: shared({ ...at, ...size }, box) / (size.w * size.h),
+      gap:
+        Math.max(0, box.x - at.x - size.w, at.x - box.x - box.w) +
+        Math.max(0, box.y - at.y - size.h, at.y - box.y - box.h),
+    });
+    const sit = (box: Box) => {
+      const size = cardSize();
+      const room = roomNow();
+      // what is typed is answered under the field: the card leaves that room free from the start
+      const p = placeWords(step.type && !typedAll ? { ...box, h: box.h + 130 } : box, size, room);
+      // Orbi stays at the end of the card it is at: changing ends would take it across the words
+      const orbi = seat?.side ?? p.orbi;
+      seat = {
+        x: p.x,
+        y: p.y,
+        side: orbi,
+        ...how(p, size, box),
+        as: `${size.w} ${room.w} ${room.h}`,
+        h: size.h,
+      };
+      setSide(orbi);
+    };
+    /** The whole picture as it should be for `box`. With nothing to light, the card stands alone in the dark. */
+    const goal = (box: Box | undefined): Pose => {
+      const size = cardSize();
+      const room = roomNow();
+      const at = seat ?? {
+        x: room.x + (room.w - size.w) / 2,
+        y: room.y + (room.h - size.h) / 2,
+        side: 'left' as Side,
+      };
+      return {
+        box: box ?? stage.pose!.box,
+        x: clamp(at.x, room.x, room.x + room.w - size.w),
+        y: clamp(at.y, room.y, room.y + room.h - size.h),
+        h: size.h,
+        side: sideOf(at.side),
+        scale: ORBI_SCALE,
+        card: 1,
+        hole: box ? 1 : 0,
+      };
+    };
+    const leave = (t: number, to: Pose, fresh: boolean) => {
+      const ms = reduced() ? 1 : timeFor(stage.pose!, to);
+      // a scroll still under way goes on from where it is
+      for (const r of rolls) {
+        r.x0 = r.el.scrollLeft;
+        r.y0 = r.el.scrollTop;
+      }
+      root.current?.style.setProperty('--move', `${Math.round(ms)}ms`);
+      stage.leave(t, ms, fresh);
+    };
+    /** Everything sets off for this step in this one frame: the light, the card, its words, Orbi, the strip. */
+    const setOff = (t: number, el: HTMLElement | undefined) => {
+      set = true;
+      if (el) {
+        planScroll(el, viewNow().h);
+        lit = read(el);
+        light(el);
+      }
+      if (lit) sit(lit);
+      const to = goal(lit);
+      const now = stage.pose!;
+      if (now.card < 0.02) {
+        stage.wait(0);
+        // the card was closed: it opens out of Orbi, whichever end of it Orbi is going to be at
+        const w = say.current!.offsetWidth;
+        const orbi = orbiOn(now, w);
+        stage.set({
+          ...now,
+          x: orbi.x - (to.side ? w - ORBI.x : ORBI.x),
+          y: orbi.y - ORBI.y,
+          h: to.h,
+          side: to.side,
+          box: now.hole < 0.02 && !now.box.w ? grown(to.box, 24) : now.box,
+        });
+      }
+      leave(t, to, true);
+      setShown(here);
+      setMood('talk');
+      calm = setTimeout(() => live && setMood('idle'), 1700);
+    };
 
     const tick = () => {
       if (!live) return;
       frame = requestAnimationFrame(tick);
+      const t = performance.now();
       const el = step.on();
-      const view = viewNow();
+      const waited = t - began;
       if (el && typeof step.say === 'function') setWords(step.say());
+      // what was pressed may take the lit thing away with it (a panel that closes): still a press that worked
+      if (set && step.press && !pressed && step.press.until()) {
+        pressed = true;
+        mark(undefined);
+        setMood('happy');
+        setTimeout(() => live && nextRef.current(), 60);
+      }
+      if (pressed) {
+        stage.shut(t, reduced());
+        return;
+      }
       // with nothing to press in sight for a while, Next stands in, so a step can never leave the student stuck
-      const lost = !el || (!!step.press && !pressed && !step.press.on());
-      if (lost) {
-        if (!said && performance.now() - began > 6000) {
-          said = true;
-          setMissing(true);
-        }
-        if (!el) return;
-      } else if (said) {
+      const lost = !el || (!!step.press && !step.press.on());
+      const held = clickedAt > 0 && t - clickedAt < 2500;
+      if (!lost) lostAt = 0;
+      else lostAt ||= t;
+      if (lost && !said && !held && t - lostAt > 6000) {
+        said = true;
+        setMissing(true);
+        if (!set) setOff(t, el);
+      } else if (!lost && said) {
         said = false;
         setMissing(false);
       }
-      if (scrolled !== el) {
-        scrolled = el;
-        const r = el.getBoundingClientRect();
-        if (!inSight(el) && r.height < view.h * 0.8)
-          el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-        else if (coveredTop(el) && r.height < view.h * 0.6)
-          el.scrollIntoView({ block: 'end', behavior: 'instant' });
+
+      if (!set) {
+        // the page is about to change, or is slow to: everything closes at once and opens again on the new place.
+        // A step on the same page is glided to, with nothing closing on the way
+        if (!close || waited > 200 || !before?.isConnected) stage.shut(t, reduced());
+        if (!el) return;
+        const m = measure(el).box;
+        still = last && apart(m, last) < 1 ? still + 1 : 0;
+        last = m;
+        // a step that asks for a press waits for its button too: what is lit often changes as the button comes in
+        const whole = !step.press || !!step.type || !!step.press.on() || waited > 2600;
+        if ((still >= (close ? 3 : 10) && whole) || waited > 3200) setOff(t, el);
+        else return;
       }
-      const m = measure(el).box;
-      still =
-        last &&
-        Math.abs(m.x - last.x) + Math.abs(m.y - last.y) + Math.abs(m.w - last.w) + Math.abs(m.h - last.h) < 1
-          ? still + 1
-          : 0;
-      last = m;
-      if (still < 4 && !box) return;
-      const want: Box = { x: m.x - PAD, y: m.y - PAD, w: m.w + PAD * 2, h: m.h + PAD * 2 };
-      // the opening grows out of what is lit, then stays on it
-      const from = box ??
-        lastBox.current ?? { x: want.x - 30, y: want.y - 30, w: want.w + 60, h: want.h + 60 };
-      const k = reduced() ? 1 : 0.2;
-      const near = (a: number, b: number) => (Math.abs(b - a) < 0.4 ? b : a + (b - a) * k);
-      box = {
-        x: near(from.x, want.x),
-        y: near(from.y, want.y),
-        w: near(from.w, want.w),
-        h: near(from.h, want.h),
-      };
-      lastBox.current = box;
-      const v = veil.current;
-      if (v)
-        for (const p of ['x', 'y', 'w', 'h'] as const)
-          v.style.setProperty(`--${p}`, `${box[p].toFixed(1)}px`);
-      const b = want;
-      if (block.current)
-        block.current.style.clipPath = `path(evenodd, "M0 0H${view.w + 40}V${view.h + 40}H0ZM${b.x} ${b.y}h${b.w}v${b.h}h${-b.w}Z")`;
-      // the strip gives way to a button it would cover
-      if (el !== litEl) {
-        litEl?.removeAttribute('data-walk-lit');
-        el.setAttribute('data-walk-lit', '');
-        litEl = el;
-        // a notice that is being explained does not go away while it is read
-        const toast =
-          el.closest<HTMLElement>('[role="status"]') ?? el.querySelector<HTMLElement>('[role="status"]');
-        if (toast && toast !== heldToast) {
-          heldToast = toast;
-          toast.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+
+      if (rolling) {
+        const k = stage.along(t);
+        for (const r of rolls)
+          r.el.scrollTo({ left: r.x0 + (r.x - r.x0) * k, top: r.y0 + (r.y - r.y0) * k, behavior: 'instant' });
+        if (k >= 1) {
+          rolling = false;
+          rolls = [];
         }
       }
-      const target = typedAll ? step.press?.on() : undefined;
-      if (target !== marked) {
-        marked?.removeAttribute('data-walk-press');
-        marked?.removeEventListener('click', onPress, true);
-        target?.setAttribute('data-walk-press', '');
-        target?.addEventListener('click', onPress, true);
-        marked = target;
+      if (el) {
+        light(el);
+        const now = read(el);
+        // what was pressed is on its way somewhere else: nothing chases it, the light and the card close together
+        if (held && clickedOn && apart(now, clickedOn) > 12) {
+          closed = true;
+          still = last && apart(now, last) < 1 ? still + 1 : 0;
+          last = now;
+          // a step of two presses goes on as soon as its second button is there
+          const more = step.press?.on();
+          if (!(more && more !== clicked && still >= 10)) {
+            stage.shut(t, reduced());
+            return;
+          }
+          clickedAt = 0;
+        }
+        if (closed && !(clickedAt && held)) {
+          // the press led nowhere: everything opens again on where the thing is now
+          closed = false;
+          lit = undefined;
+          seat = undefined;
+        }
+        if (lit && seat && !rolling) {
+          const dx = now.x - lit.x;
+          const dy = now.y - lit.y;
+          const grew = Math.abs(now.w - lit.w) + Math.abs(now.h - lit.h);
+          // it moved as it is: the card goes with it
+          if (grew < 1) {
+            seat.x += dx;
+            seat.y += dy;
+          }
+          const jumped = Math.max(Math.abs(dx), Math.abs(dy), grew) > 24;
+          const size = cardSize();
+          const room = roomNow();
+          const at = {
+            x: clamp(seat.x, room.x, room.x + room.w - size.w),
+            y: clamp(seat.y, room.y, room.y + room.h - size.h),
+          };
+          const is = how(at, size, now);
+          // the card stays put while it can; when it would be in the way, or left behind, it goes to a better place
+          const off = is.cover > seat.cover + 0.04 || (typedAll && is.gap > seat.gap + 110);
+          if (seat.as !== `${size.w} ${room.w} ${room.h}`) {
+            // the window is being resized: everything follows it, and only a real change of place is a move
+            sit(now);
+            const to = goal(now);
+            if (!stage.moving && Math.hypot(to.x - stage.pose!.x, to.y - stage.pose!.y) > 60)
+              leave(t, to, false);
+          } else if (seat.h !== size.h) {
+            // the card says more or less than it did: it grows, it does not snap
+            seat.h = size.h;
+            leave(t, goal(now), false);
+          } else if (off && !held) {
+            sit(now);
+            leave(t, goal(now), false);
+          } else if (jumped && !(grew < 1 && t - scrolledAt < 120)) leave(t, goal(now), false);
+        } else if (!seat) {
+          sit(now);
+          leave(t, goal(now), false);
+        }
+        lit = now;
+        eyes.current = { x: now.x + now.w / 2, y: now.y + now.h / 2 };
+      } else if (held) {
+        closed = true;
+        stage.shut(t, reduced());
+        return;
+      } else if (closed) {
+        closed = false;
+        lit = undefined;
+        seat = undefined;
+        leave(t, goal(undefined), false);
       }
+      const landed = stage.draw(t, goal(lit));
+
+      const view = viewNow();
+      if (block.current && lit)
+        block.current.style.clipPath = `path(evenodd, "M0 0H${view.w + 40}V${view.h + 40}H0ZM${lit.x} ${lit.y}h${lit.w}v${lit.h}h${-lit.w}Z")`;
+      const target = typedAll ? step.press?.on() : undefined;
+      mark(target);
+      // the strip gives way to what it would cover
       const strip = bar.current?.getBoundingClientRect();
       const over = (hit: { left: number; top: number; right: number; bottom: number } | undefined) =>
         !!hit &&
@@ -266,92 +548,90 @@ export default function Walk() {
       bar.current?.toggleAttribute(
         'data-aside',
         over(target?.getBoundingClientRect()) ||
-          over({ left: want.x, top: want.y, right: want.x + want.w, bottom: want.y + want.h }),
+          (!!lit && over({ left: lit.x, top: lit.y, right: lit.x + lit.w, bottom: lit.y + lit.h })),
       );
-      const words = say.current;
-      // placed once what is lit has come to rest (or after a moment, for something that never rests): placed while
-      // the page was still moving, the words and Orbi went to one place and then to another
-      const waited = performance.now() - began;
-      // a step that asks for a press waits for its button too: what is lit often changes as the button comes in
-      const settled = still >= 14 && (!step.press || !!marked || waited > 2600);
-      const held = pressed || (clickedAt > 0 && performance.now() - clickedAt < 2500);
-      if (words && typedAll && !held && (settled || (!put && waited > 3200))) {
-        const w = words.offsetWidth;
-        const h = Math.max(words.offsetHeight, 62);
-        if (
-          !put ||
-          put.w !== w ||
-          put.h !== h ||
-          put.vw !== view.w ||
-          put.vh !== view.h ||
-          far(put.box, want) > 20 ||
-          Math.abs(put.box.w - want.w) + Math.abs(put.box.h - want.h) > 30
-        ) {
-          const room = { x: view.x + 14, y: view.y + 14, w: view.w - 28, h: view.h - 28 - BAR };
-          setGlide(!!put);
-          put = { p: placeWords(want, { w, h }, room), box: want, w, h, vw: view.w, vh: view.h };
-          setPlaced(put.p);
-          setReady(true);
-          const p = put.p;
-          const spot = { x: p.orbi === 'left' ? p.x + 44 : p.x + w - 44, y: p.y + 36 };
-          lastSpot.current = spot;
-          void motion.spot(() => spot, 0.82);
-        }
-      }
-      if (step.type && !typed) {
+      if (step.type && !typed && landed && el) {
         typed = true;
         void typeInto(step.type.into, step.type.text, () => live).then(() => {
           typedAll = true;
         });
       }
-      if (step.press && !pressed && step.press.until()) {
-        pressed = true;
-        setMood('happy');
-        setTimeout(() => live && nextRef.current(), 380);
-      }
     };
     frame = requestAnimationFrame(tick);
-    // what was pressed may take the lit thing away with it (a panel that closes): still a press that worked
-    const gone = setInterval(() => {
-      if (live && box && !pressed && step.press && !step.on() && step.press.until()) {
-        pressed = true;
-        setMood('happy');
-        nextRef.current();
-      }
-    }, 150);
     return () => {
       live = false;
       cancelAnimationFrame(frame);
       clearTimeout(calm);
-      clearInterval(gone);
-      marked?.removeAttribute('data-walk-press');
-      marked?.removeEventListener('click', onPress, true);
+      window.removeEventListener('scroll', onScroll, { capture: true });
+      window.removeEventListener('pointercancel', onCancel, true);
+      mark(undefined);
       litEl?.removeAttribute('data-walk-lit');
+      if (block.current) block.current.style.clipPath = '';
       heldToast?.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body }));
     };
-  }, [step, motion]);
+  }, [run, stage]);
 
-  // on the screens of its own, Orbi stands by what it says
+  // on the screens of its own, Orbi stands by what it says; it goes there on the same clock, as the card closes
   // biome-ignore lint/correctness/useExhaustiveDependencies: the screen decides, not each redraw
   useEffect(() => {
     if (where.is === 'step') return;
-    lastBox.current = undefined;
     const big = where.is !== 'list';
+    wasLit.current = undefined;
+    eyes.current = undefined;
+    setShown(undefined);
     setMood(where.is === 'end' ? 'happy' : 'talk');
     const calm = setTimeout(() => setMood('idle'), 2200);
-    void motion.spot(
-      () => {
-        const r = panel.current?.getBoundingClientRect();
-        // its panel has gone (a step is starting): it waits where it was, never off to a corner and back
-        if (!r) return lastSpot.current ?? { x: window.innerWidth - 60, y: window.innerHeight - 50 };
-        const at = big ? { x: r.left + r.width / 2, y: r.top + 62 } : { x: r.right - 50, y: r.top - 14 };
-        lastSpot.current = at;
-        return at;
-      },
-      big ? 1.5 : 0.9,
-    );
-    return () => clearTimeout(calm);
-  }, [key, away, motion]);
+    const goal = (): Pose => {
+      // measured without its own coming in, so Orbi heads for where it is going to be
+      const p = panel.current;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const at = !p
+        ? { x: w - 60, y: h - 50 }
+        : big
+          ? { x: w / 2, y: p.getBoundingClientRect().top + 72 }
+          : { x: p.offsetLeft + p.offsetWidth - 54, y: p.offsetTop - 16 };
+      const now = stage.pose;
+      return {
+        box: now?.box ?? { x: w / 2, y: h / 2, w: 0, h: 0 },
+        ...cardAt(at),
+        h: now?.h ?? 0,
+        side: 0,
+        scale: big ? 1.5 : 0.9,
+        card: 0,
+        // over the list the dark lifts as a whole (walk.css); closing it first would be a flash of black
+        hole: big ? 0 : (now?.hole ?? 0),
+      };
+    };
+    let frame = 0;
+    let rest = 0;
+    const tick = () => {
+      const t = performance.now();
+      if (stage.draw(t, goal())) rest++;
+      // the lean and the ring come to rest a little after the rest of it
+      if (rest < 70) frame = requestAnimationFrame(tick);
+    };
+    const go = () => {
+      rest = 0;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(tick);
+    };
+    if (!stage.pose) stage.set(goal());
+    else {
+      const ms = reduced() ? 1 : timeFor(stage.pose, goal());
+      root.current?.style.setProperty('--move', `${Math.round(ms)}ms`);
+      stage.leave(performance.now(), ms, false);
+    }
+    go();
+    window.addEventListener('resize', go);
+    return () => {
+      clearTimeout(calm);
+      cancelAnimationFrame(frame);
+      window.removeEventListener('resize', go);
+      // a lesson started from the list opens from the dark, not from where the last one ended
+      if (stage.pose) stage.set({ ...stage.pose, card: 0, hole: 0, box: { x: 0, y: 0, w: 0, h: 0 } });
+    };
+  }, [key, away, stage]);
 
   // During a step the page has one thing to press: the button the step asks for. Every other button and link is faded
   // and does nothing (walk.css), so a step that explains has only Next, and one that asks has only its button.
@@ -388,142 +668,178 @@ export default function Walk() {
   });
 
   const upNext = LESSONS.findIndex((l) => !done.includes(l.id));
-  const lastStep = where.is === 'step' && where.step === lesson!.steps.length - 1;
+
+  // a screen that is left fades out while everything sets off from it
+  const out = where.is === 'step';
+  const up = where.is === 'step' || (where.is === 'list' && away) ? undefined : where.is;
+  const faces = useRef<{ up?: Face; left?: Face }>({});
+  if (faces.current.up !== up) faces.current = { up, left: faces.current.up };
+  const leaving = faces.current.left;
+  const bigs = (['hello', 'end'] as const).filter((f) => f === up || f === leaving);
+  // the card keeps its words while it closes
+  const lastAt = useRef<At | undefined>(undefined);
+  if (where.is === 'step') lastAt.current = { lesson: where.lesson, step: where.step };
+  const card = lastAt.current;
+  const cardStep = card && LESSONS[card.lesson]!.steps[card.step];
+  const bars = shown ?? card;
+  if (card && cardStep)
+    onCard.current = {
+      title: cardStep.title,
+      text: typeof cardStep.say === 'string' ? cardStep.say : words,
+      side,
+      next:
+        !cardStep.press || missing
+          ? card.step === LESSONS[card.lesson]!.steps.length - 1
+            ? 'Done'
+            : 'Next'
+          : undefined,
+      back: card.step > 0,
+    };
 
   return createPortal(
-    <div
-      className="walk"
-      ref={root}
-      data-mascot
-      data-testid="walk"
-      data-at={key}
-      data-ready={ready || undefined}
-    >
-      {where.is === 'step' && (
-        <>
-          <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />
-          <div className="walk-veil" ref={veil} aria-hidden />
-          <div
-            ref={say}
-            className="walk-say"
-            data-testid="walk-say"
-            data-orbi={placed?.orbi}
-            data-glide={glide || undefined}
-            style={{
-              transform: placed && `translate(${placed.x}px,${placed.y}px)`,
-              visibility: placed || missing ? undefined : 'hidden',
-            }}
-          >
-            <div key={key}>
-              <div aria-live="polite">
-                <h2 className="walk-title">{step!.title}</h2>
-                <p className="walk-words">{typeof step!.say === 'string' ? step!.say : words}</p>
-              </div>
-              <div className="walk-acts">
-                {/* a step that asks for a press has one thing to press: the real button, lit on the page. Next shows
-                    only on a step that explains, or if the button cannot be found */}
-                {(!step!.press || missing) && (
-                  <button type="button" className="walk-next" onClick={next} data-testid="walk-next">
-                    {lastStep ? 'Done' : 'Next'}
-                  </button>
-                )}
-                {where.step > 0 && (
-                  <button type="button" className="walk-quiet" onClick={back} data-testid="walk-back">
-                    Back
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-          <nav ref={bar} className="walk-bar" aria-label="Walkthrough" data-testid="walk-bar">
-            <b>{lesson!.name}</b>
-            <span className="walk-parts">
-              {LESSONS.map((l, i) => (
-                <button
-                  key={l.id}
-                  type="button"
-                  title={l.name}
-                  aria-label={l.name}
-                  aria-current={i === where.lesson || undefined}
-                  onClick={() => go(i, 0)}
-                >
-                  <i
-                    style={
-                      {
-                        '--done':
-                          i === where.lesson
-                            ? (where.step + 1) / l.steps.length
-                            : done.includes(l.id)
-                              ? 1
-                              : 0,
-                      } as React.CSSProperties
-                    }
-                  />
-                </button>
-              ))}
-            </span>
-            <button
-              type="button"
-              className="walk-quiet"
-              onClick={list}
-              aria-label="All six"
-              title="All six"
-              data-testid="walk-list-open"
-            >
-              <List size={17} aria-hidden />
-            </button>
-          </nav>
-        </>
-      )}
-
-      {(where.is === 'hello' || where.is === 'end') && (
-        <>
-          <div className="walk-block" aria-hidden />
-          <div className="walk-veil" data-whole="true" aria-hidden />
-          <div className="walk-mid" ref={panel} key={where.is} data-testid={`walk-${where.is}`}>
-            <h2>{where.is === 'hello' ? 'Hi, I’m Orbi' : 'That’s Orbit'}</h2>
-            <p>
-              {where.is === 'hello'
-                ? 'Let’s try six things together. The people are made up and nothing gets sent.'
-                : 'You found a way in, wrote to someone, and got ready for a call. Now do it with people you know.'}
-            </p>
-            <div className="walk-acts">
-              {where.is === 'hello' ? (
-                <>
-                  <button
-                    type="button"
-                    className="walk-next"
-                    onClick={() => go(0, 0)}
-                    data-testid="walk-start"
-                  >
-                    Start
-                  </button>
-                  <button type="button" className="walk-quiet" onClick={list}>
-                    Let me pick
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="walk-next"
-                    onClick={() => nav('/walkthrough')}
-                    data-testid="walk-again"
-                  >
-                    Play it again
-                  </button>
-                  <button type="button" className="walk-quiet" onClick={list}>
-                    Look around
-                  </button>
-                </>
+    <div className="walk" ref={root} data-mascot data-testid="walk" data-at={key}>
+      {where.is !== 'list' && <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />}
+      <div className="walk-veil" ref={veil} data-off={where.is === 'list' || undefined} aria-hidden />
+      <div
+        ref={say}
+        className="walk-say"
+        data-testid="walk-say"
+        inert={!out}
+        style={{ visibility: 'hidden' }}
+      >
+        <div className="walk-shell">
+          {old && (
+            <div className="walk-text walk-old" data-orbi={old.side} aria-hidden inert>
+              <h2 className="walk-title">{old.title}</h2>
+              <p className="walk-words">{old.text}</p>
+              {(old.next || old.back) && (
+                <div className="walk-acts">
+                  {old.next && <span className="walk-next">{old.next}</span>}
+                  {old.back && <span className="walk-quiet">Back</span>}
+                </div>
               )}
             </div>
-          </div>
-        </>
+          )}
+          {card && cardStep && (
+            <div className="walk-text" ref={text} data-orbi={side} key={`${card.lesson}.${card.step}`}>
+              <h2 className="walk-title">{cardStep.title}</h2>
+              <p className="walk-words">{typeof cardStep.say === 'string' ? cardStep.say : words}</p>
+              {/* a step that asks for a press has one thing to press: the real button, lit on the page. Next shows
+                  only on a step that explains, or if the button cannot be found */}
+              {(!cardStep.press || missing || card.step > 0) && (
+                <div className="walk-acts">
+                  {(!cardStep.press || missing) && (
+                    <button type="button" className="walk-next" onClick={next} data-testid="walk-next">
+                      {card.step === LESSONS[card.lesson]!.steps.length - 1 ? 'Done' : 'Next'}
+                    </button>
+                  )}
+                  {card.step > 0 && (
+                    <button type="button" className="walk-quiet" onClick={back} data-testid="walk-back">
+                      Back
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      {bars && (
+        <nav
+          ref={bar}
+          className="walk-bar"
+          aria-label="Walkthrough"
+          data-testid="walk-bar"
+          data-off={!out || !shown || undefined}
+          inert={!out || !shown}
+        >
+          <b>{LESSONS[bars.lesson]!.name}</b>
+          <span className="walk-parts">
+            {LESSONS.map((l, i) => (
+              <button
+                key={l.id}
+                type="button"
+                title={l.name}
+                aria-label={l.name}
+                aria-current={i === bars.lesson || undefined}
+                onClick={() => go(i, 0)}
+              >
+                <i
+                  style={
+                    {
+                      '--done':
+                        i === bars.lesson ? (bars.step + 1) / l.steps.length : done.includes(l.id) ? 1 : 0,
+                    } as React.CSSProperties
+                  }
+                />
+              </button>
+            ))}
+          </span>
+          <button
+            type="button"
+            className="walk-quiet"
+            onClick={list}
+            aria-label="All six"
+            title="All six"
+            data-testid="walk-list-open"
+          >
+            <List size={17} aria-hidden />
+          </button>
+        </nav>
       )}
 
-      {where.is === 'list' && !away && (
-        <div className="walk-list" ref={panel} data-testid="walk-list">
+      {bigs.map((f) => (
+        <div
+          className="walk-mid"
+          ref={f === up ? panel : undefined}
+          key={f}
+          data-testid={`walk-${f}`}
+          data-out={f !== up || undefined}
+          inert={f !== up}
+        >
+          <h2>{f === 'hello' ? 'Hi, I’m Orbi' : 'That’s Orbit'}</h2>
+          <p>
+            {f === 'hello'
+              ? 'Let’s try six things together. The people are made up and nothing gets sent.'
+              : 'You found a way in, wrote to someone, and got ready for a call. Now do it with people you know.'}
+          </p>
+          <div className="walk-acts">
+            {f === 'hello' ? (
+              <>
+                <button type="button" className="walk-next" onClick={() => go(0, 0)} data-testid="walk-start">
+                  Start
+                </button>
+                <button type="button" className="walk-quiet" onClick={list}>
+                  Let me pick
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="walk-next"
+                  onClick={() => nav('/walkthrough')}
+                  data-testid="walk-again"
+                >
+                  Play it again
+                </button>
+                <button type="button" className="walk-quiet" onClick={list}>
+                  Look around
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      ))}
+
+      {(up === 'list' || leaving === 'list') && (
+        <div
+          className="walk-list"
+          ref={up === 'list' ? panel : undefined}
+          data-testid="walk-list"
+          data-out={up !== 'list' || undefined}
+          inert={up !== 'list'}
+        >
           <h2>
             {done.length === LESSONS.length ? 'All six done' : done.length ? 'What next?' : 'Pick one to try'}
           </h2>
