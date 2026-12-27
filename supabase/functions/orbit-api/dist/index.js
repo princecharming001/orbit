@@ -342,9 +342,9 @@ var silentLogger = { log: async () => {
 var DEFAULT_TARGET_LIMITS = { accountsPerDay: 3, gapSeconds: 1200 };
 var SWARM_KIND = "swarm";
 var normTarget = (id) => id.trim().toLowerCase();
-function targetLimitsFrom(get2) {
+function targetLimitsFrom(get3) {
   const num6 = (name, fallback) => {
-    const v = Number(get2(name));
+    const v = Number(get3(name));
     return Number.isFinite(v) && v > 0 ? Math.floor(v) : fallback;
   };
   return {
@@ -936,7 +936,7 @@ function makeClaude(deps2) {
         format: { type: base2.type, schema: base2.schema }
       }
     };
-    const request2 = {
+    const request3 = {
       system: req.system,
       ...req.systemTail ? { systemTail: req.systemTail } : {},
       user: req.user,
@@ -945,7 +945,7 @@ function makeClaude(deps2) {
     const rows = await deps2.db.sql`
       insert into orbit.claude_batch_requests (user_id, person_id, task, model, request, params, handler, payload,
                                                dedupe_key, created_at)
-      values (${req.userId}::uuid, ${job.personId ?? null}::uuid, ${req.task}, ${setting.model}, ${request2}::jsonb,
+      values (${req.userId}::uuid, ${job.personId ?? null}::uuid, ${req.task}, ${setting.model}, ${request3}::jsonb,
               ${params}::jsonb, ${job.handler}, ${job.payload}::jsonb, ${job.dedupeKey ?? null}, ${now()}::timestamptz)
       on conflict (dedupe_key) where dedupe_key is not null and status in ('queued', 'submitted') do nothing
       returning id::text as id`;
@@ -1431,8 +1431,8 @@ function stableJson(value) {
   }
   return JSON.stringify(value);
 }
-function cacheKey(provider, request2) {
-  return sha256Hex2(`${provider}:${stableJson(request2)}`);
+function cacheKey(provider, request3) {
+  return sha256Hex2(`${provider}:${stableJson(request3)}`);
 }
 
 // apps/web/src/zod.ts
@@ -2878,9 +2878,9 @@ var AGENT_SECRET_NAMES = [
   "SERPER_API_KEY",
   "PARALLEL_API_KEY"
 ];
-async function agentEnvWithSecrets(get2, db2) {
+async function agentEnvWithSecrets(get3, db2) {
   const stored2 = /* @__PURE__ */ new Map();
-  const missing = AGENT_SECRET_NAMES.filter((n) => !get2(n));
+  const missing = AGENT_SECRET_NAMES.filter((n) => !get3(n));
   if (db2 && missing.length) {
     try {
       const rows = await db2.sql`
@@ -2889,31 +2889,31 @@ async function agentEnvWithSecrets(get2, db2) {
     } catch {
     }
   }
-  return agentEnvFrom((name) => get2(name) || stored2.get(name));
+  return agentEnvFrom((name) => get3(name) || stored2.get(name));
 }
-function agentEnvFrom(get2) {
-  const supabaseUrl2 = get2("SUPABASE_URL");
+function agentEnvFrom(get3) {
+  const supabaseUrl2 = get3("SUPABASE_URL");
   return {
-    anthropicKey: get2("ORBIT_ANTHROPIC_API_KEY") ?? get2("ANTHROPIC_API_KEY"),
-    exaKey: get2("EXA_API_KEY"),
-    unipileKey: get2("UNIPILE_API_KEY"),
-    unipileBase: get2("UNIPILE_BASE_URL"),
-    apolloKey: get2("APOLLO_API_KEY"),
-    hunterKey: get2("HUNTER_API_KEY"),
-    enrowKey: get2("ENROW_API_KEY"),
-    icypeasKey: get2("ICYPEAS_API_KEY"),
-    reoonKey: get2("REOON_API_KEY"),
-    claudeBatch: get2("ORBIT_CLAUDE_BATCH") ?? "on",
-    semanticScholarKey: get2("SEMANTIC_SCHOLAR_API_KEY"),
-    villageKey: get2("VILLAGE_SECRET_KEY"),
-    villageBase: get2("VILLAGE_BASE_URL"),
-    googleClientId: get2("ORBIT_GOOGLE_CLIENT_ID"),
-    googleClientSecret: get2("ORBIT_GOOGLE_CLIENT_SECRET"),
-    googleRedirectUri: get2("ORBIT_GOOGLE_REDIRECT_URI") ?? (supabaseUrl2 ? `${supabaseUrl2}/functions/v1/orbit-api/auth/google/callback` : void 0),
-    resendKey: get2("RESEND_API_KEY"),
-    resendFrom: get2("RESEND_FROM"),
-    serperKey: get2("SERPER_API_KEY"),
-    parallelKey: get2("PARALLEL_API_KEY")
+    anthropicKey: get3("ORBIT_ANTHROPIC_API_KEY") ?? get3("ANTHROPIC_API_KEY"),
+    exaKey: get3("EXA_API_KEY"),
+    unipileKey: get3("UNIPILE_API_KEY"),
+    unipileBase: get3("UNIPILE_BASE_URL"),
+    apolloKey: get3("APOLLO_API_KEY"),
+    hunterKey: get3("HUNTER_API_KEY"),
+    enrowKey: get3("ENROW_API_KEY"),
+    icypeasKey: get3("ICYPEAS_API_KEY"),
+    reoonKey: get3("REOON_API_KEY"),
+    claudeBatch: get3("ORBIT_CLAUDE_BATCH") ?? "on",
+    semanticScholarKey: get3("SEMANTIC_SCHOLAR_API_KEY"),
+    villageKey: get3("VILLAGE_SECRET_KEY"),
+    villageBase: get3("VILLAGE_BASE_URL"),
+    googleClientId: get3("ORBIT_GOOGLE_CLIENT_ID"),
+    googleClientSecret: get3("ORBIT_GOOGLE_CLIENT_SECRET"),
+    googleRedirectUri: get3("ORBIT_GOOGLE_REDIRECT_URI") ?? (supabaseUrl2 ? `${supabaseUrl2}/functions/v1/orbit-api/auth/google/callback` : void 0),
+    resendKey: get3("RESEND_API_KEY"),
+    resendFrom: get3("RESEND_FROM"),
+    serperKey: get3("SERPER_API_KEY"),
+    parallelKey: get3("PARALLEL_API_KEY")
   };
 }
 
@@ -7906,15 +7906,15 @@ function fmt(tz) {
 var DOW_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function zonedParts(instant, tz) {
   const parts = fmt(tz).formatToParts(instant);
-  const get2 = (type) => parts.find((p2) => p2.type === type)?.value ?? "0";
+  const get3 = (type) => parts.find((p2) => p2.type === type)?.value ?? "0";
   return {
-    y: Number(get2("year")),
-    m: Number(get2("month")),
-    d: Number(get2("day")),
-    h: Number(get2("hour")) % 24,
-    min: Number(get2("minute")),
-    s: Number(get2("second")),
-    dow: DOW_SHORT.indexOf(get2("weekday"))
+    y: Number(get3("year")),
+    m: Number(get3("month")),
+    d: Number(get3("day")),
+    h: Number(get3("hour")) % 24,
+    min: Number(get3("minute")),
+    s: Number(get3("second")),
+    dow: DOW_SHORT.indexOf(get3("weekday"))
   };
 }
 function offsetMs(instant, tz) {
@@ -12844,8 +12844,8 @@ function wallClock(ms2, tz) {
     minute: "2-digit",
     second: "2-digit"
   }).formatToParts(new Date(ms2));
-  const get2 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
-  return Date.UTC(get2("year"), get2("month") - 1, get2("day"), get2("hour") % 24, get2("minute"), get2("second"));
+  const get3 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
+  return Date.UTC(get3("year"), get3("month") - 1, get3("day"), get3("hour") % 24, get3("minute"), get3("second"));
 }
 function atLocalHour(key2, hour, tz, minute = 0) {
   const target = Date.parse(`${key2}T${pad2(hour)}:${pad2(minute)}:00Z`);
@@ -12966,14 +12966,14 @@ function zoneOffsetMs(d, tz) {
     minute: "2-digit",
     second: "2-digit"
   }).formatToParts(d);
-  const get2 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
+  const get3 = (t) => Number(parts.find((p2) => p2.type === t)?.value ?? 0);
   const asUtc = Date.UTC(
-    get2("year"),
-    get2("month") - 1,
-    get2("day"),
-    get2("hour"),
-    get2("minute"),
-    get2("second")
+    get3("year"),
+    get3("month") - 1,
+    get3("day"),
+    get3("hour"),
+    get3("minute"),
+    get3("second")
   );
   return asUtc - Math.floor(d.getTime() / 1e3) * 1e3;
 }
@@ -13157,12 +13157,12 @@ function zonedParts2(d, tz) {
     minute: "2-digit",
     weekday: "short"
   }).formatToParts(d);
-  const get2 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
+  const get3 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
   return {
-    key: `${get2("year")}-${get2("month")}-${get2("day")}`,
-    hour: Number(get2("hour")) % 24,
-    minute: Number(get2("minute")),
-    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get2("weekday"))
+    key: `${get3("year")}-${get3("month")}-${get3("day")}`,
+    hour: Number(get3("hour")) % 24,
+    minute: Number(get3("minute")),
+    weekday: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get3("weekday"))
   };
 }
 function offsetMs2(d, tz) {
@@ -13375,18 +13375,18 @@ function localParts(d, tz) {
     minute: "2-digit",
     weekday: "short"
   }).formatToParts(d);
-  const get2 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
-  const year = Number(get2("year"));
-  const month = Number(get2("month"));
-  const day3 = Number(get2("day"));
-  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get2("weekday"));
+  const get3 = (t) => parts.find((p2) => p2.type === t)?.value ?? "";
+  const year = Number(get3("year"));
+  const month = Number(get3("month"));
+  const day3 = Number(get3("day"));
+  const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(get3("weekday"));
   return {
-    key: `${get2("year")}-${get2("month")}-${get2("day")}`,
+    key: `${get3("year")}-${get3("month")}-${get3("day")}`,
     year,
     month,
     day: day3,
-    hour: Number(get2("hour")) % 24,
-    minute: Number(get2("minute")),
+    hour: Number(get3("hour")) % 24,
+    minute: Number(get3("minute")),
     weekday
   };
 }
@@ -16568,30 +16568,30 @@ function createUnipileSync(opts) {
   const base2 = trimBase(opts.baseUrl ?? "");
   const headers2 = () => ({ "X-API-KEY": opts.apiKey ?? "" });
   const no2 = () => unconfigured2("unipile", "API key or base URL");
-  const get2 = (path, schema4) => requestJson(opts, { provider: "unipile", url: `${base2}${path}`, headers: headers2(), schema: schema4 });
+  const get3 = (path, schema4) => requestJson(opts, { provider: "unipile", url: `${base2}${path}`, headers: headers2(), schema: schema4 });
   return {
     configured: configured2,
     async me(accountId) {
       if (!configured2) return no2();
-      return get2(`/api/v1/users/me${query({ account_id: accountId })}`, unipileMeSchema);
+      return get3(`/api/v1/users/me${query({ account_id: accountId })}`, unipileMeSchema);
     },
     async relations(accountId, cursor) {
       if (!configured2) return no2();
-      return get2(
+      return get3(
         `/api/v1/users/relations${query({ account_id: accountId, limit: RELATIONS_LIMIT, cursor: cursor ?? void 0 })}`,
         page(unipileRelationSchema)
       );
     },
     async chats(accountId, o) {
       if (!configured2) return no2();
-      return get2(
+      return get3(
         `/api/v1/chats${query({ account_id: accountId, limit: CHATS_LIMIT, after: o.after, cursor: o.cursor ?? void 0 })}`,
         page(unipileChatSchema)
       );
     },
     async attendees(chatId) {
       if (!configured2) return no2();
-      const r = await get2(
+      const r = await get3(
         `/api/v1/chats/${encodeURIComponent(chatId)}/attendees`,
         page(unipileAttendeeSchema)
       );
@@ -16599,7 +16599,7 @@ function createUnipileSync(opts) {
     },
     async messages(chatId) {
       if (!configured2) return no2();
-      const r = await get2(
+      const r = await get3(
         `/api/v1/chats/${encodeURIComponent(chatId)}/messages${query({ limit: MESSAGES_LIMIT })}`,
         page(unipileMessageSchema)
       );
@@ -17123,19 +17123,19 @@ var METADATA_HEADERS = [
   "Precedence"
 ];
 function gmailApi(client, userId, accountId) {
-  const get2 = (path, units) => client.request(userId, { url: `${GMAIL_BASE}${path}`, units }, accountId);
+  const get3 = (path, units) => client.request(userId, { url: `${GMAIL_BASE}${path}`, units }, accountId);
   return {
-    list: (q, o = {}) => get2(`/messages${qs({ q, maxResults: o.maxResults ?? 500, pageToken: o.pageToken })}`, GMAIL_UNITS.list),
-    metadata: (id) => get2(
+    list: (q, o = {}) => get3(`/messages${qs({ q, maxResults: o.maxResults ?? 500, pageToken: o.pageToken })}`, GMAIL_UNITS.list),
+    metadata: (id) => get3(
       `/messages/${encodeURIComponent(id)}${qs({ format: "metadata", metadataHeaders: METADATA_HEADERS })}`,
       GMAIL_UNITS.get
     ),
-    thread: (id) => get2(`/threads/${encodeURIComponent(id)}${qs({ format: "full" })}`, GMAIL_UNITS.thread),
-    history: (startHistoryId, pageToken) => get2(
+    thread: (id) => get3(`/threads/${encodeURIComponent(id)}${qs({ format: "full" })}`, GMAIL_UNITS.thread),
+    history: (startHistoryId, pageToken) => get3(
       `/history${qs({ startHistoryId, historyTypes: "messageAdded", maxResults: 500, pageToken })}`,
       GMAIL_UNITS.history
     ),
-    profile: () => get2("/profile", GMAIL_UNITS.profile),
+    profile: () => get3("/profile", GMAIL_UNITS.profile),
     watch: (topicName) => client.request(
       userId,
       {
@@ -17146,7 +17146,7 @@ function gmailApi(client, userId, accountId) {
       },
       accountId
     ),
-    sendAs: async () => (await get2("/settings/sendAs", GMAIL_UNITS.sendAs)).sendAs ?? []
+    sendAs: async () => (await get3("/settings/sendAs", GMAIL_UNITS.sendAs)).sendAs ?? []
   };
 }
 function headerMap(part2) {
@@ -22065,12 +22065,12 @@ async function tryApprove(s, userId, req, behind, again) {
   if (!done3) return void 0;
   const { queued: _, ...rest } = done3;
   const row = rest;
-  const edit2 = () => recordDraftEdit(db2, row);
+  const edit3 = () => recordDraftEdit(db2, row);
   if (due2 && behind) {
-    behind(Promise.all([edit2().catch(() => false), sendNow(s, row, now)]));
+    behind(Promise.all([edit3().catch(() => false), sendNow(s, row, now)]));
     return { draft: toServerDraft(row), pending: true };
   }
-  await Promise.all([behindOrNow(behind, edit2), due2 ? sendNow(s, row, now) : void 0]);
+  await Promise.all([behindOrNow(behind, edit3), due2 ? sendNow(s, row, now) : void 0]);
   return { draft: toServerDraft(due2 ? await draftById(db2, row.id) : row) };
 }
 async function sendNow(s, row, now) {
@@ -25032,8 +25032,8 @@ async function thread(ctx) {
   );
   const answered = new Set(all.filter((p2) => !p2.deleted_at && p2.parent_id).map((p2) => p2.parent_id));
   const rows = all.filter((p2) => !p2.deleted_at || answered.has(p2.id));
-  const [[view2], posts] = await Promise.all([threadViews(ctx.db, [t]), postViews(ctx.db, me2, rows)]);
-  const out = { thread: view2, posts };
+  const [[view3], posts] = await Promise.all([threadViews(ctx.db, [t]), postViews(ctx.db, me2, rows)]);
+  const out = { thread: view3, posts };
   return json(200, out);
 }
 async function underPostLimit(ctx, me2) {
@@ -25076,11 +25076,11 @@ async function startThread(ctx) {
         returning id`;
       return { threadId: t3.id, postId: await addPost(tx, t3.id, def.slug, me2, bodyText, now) };
     });
-    const [[t2], view3] = await Promise.all([
+    const [[t2], view4] = await Promise.all([
       threadIn(ctx.db, def.slug, made2.threadId).then((x) => threadViews(ctx.db, [x])),
       postViewOf(ctx.db, me2, made2.postId)
     ]);
-    const out2 = { thread: t2, post: view3 };
+    const out2 = { thread: t2, post: view4 };
     return json(200, out2);
   }
   const company = text3(b, "company", 80);
@@ -25104,11 +25104,11 @@ async function startThread(ctx) {
     const postId = await addPost(tx, t2.id, def.slug, me2, bodyText, now);
     return { threadId: t2.id, postId };
   });
-  const [[t], view2] = await Promise.all([
+  const [[t], view3] = await Promise.all([
     threadIn(ctx.db, def.slug, made.threadId).then((x) => threadViews(ctx.db, [x])),
     postViewOf(ctx.db, me2, made.postId)
   ]);
-  const out = { thread: t, post: view2 };
+  const out = { thread: t, post: view3 };
   return json(200, out);
 }
 async function livePost(db2, me2, slug, id) {
@@ -25118,8 +25118,8 @@ async function livePost(db2, me2, slug, id) {
   return row;
 }
 async function postResponse(ctx, me2, id, extra = {}) {
-  const [view2, standing] = await Promise.all([postViewOf(ctx.db, me2, id), standingOf(ctx.db, me2)]);
-  const out = { post: view2, standing, ...extra };
+  const [view3, standing] = await Promise.all([postViewOf(ctx.db, me2, id), standingOf(ctx.db, me2)]);
+  const out = { post: view3, standing, ...extra };
   return json(200, out);
 }
 async function reply(ctx) {
@@ -28860,14 +28860,14 @@ async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
 }
 function samePeople(shares2) {
   const parent = /* @__PURE__ */ new Map();
-  const find2 = (x) => {
+  const find3 = (x) => {
     let r = x;
     while (parent.get(r) !== r) r = parent.get(r);
     parent.set(x, r);
     return r;
   };
   const join2 = (a, b) => {
-    const [x, y] = [find2(a), find2(b)];
+    const [x, y] = [find3(a), find3(b)];
     if (x === y) return;
     if (x < y) parent.set(y, x);
     else parent.set(x, y);
@@ -28887,7 +28887,7 @@ function samePeople(shares2) {
     }
   }
   const out = /* @__PURE__ */ new Map();
-  for (const s of shares2) out.set(s.person_id, find2(s.person_id));
+  for (const s of shares2) out.set(s.person_id, find3(s.person_id));
   return out;
 }
 var CLOSENESS_P = { 1: 0.35, 2: 0.6, 3: 0.85 };
@@ -30209,17 +30209,17 @@ async function readPeople(db2, claude, userId, limit, personIds, opts = {}) {
     const { texts, worth } = peopleTexts(part2);
     let res;
     if (claude?.configured && worth.some(Boolean)) {
-      const request2 = peopleRequest(userId, texts, worth);
+      const request3 = peopleRequest(userId, texts, worth);
       if (opts.batch && claude.structuredBatch && claude.batching) {
         const ids = part2.map((r) => r.person_id);
-        const q = await claude.structuredBatch(request2, {
+        const q = await claude.structuredBatch(request3, {
           handler: "reading.people",
           payload: { personIds: ids },
           dedupeKey: partKey("reading.people", userId, ids)
         });
         if (q.queued || q.reason === "duplicate") continue;
       }
-      res = await claude.structured(request2);
+      res = await claude.structured(request3);
       if (!res.ok && "budgetExceeded" in res) return n;
     }
     n += await writePeople(
@@ -30291,7 +30291,7 @@ async function readCompanies(db2, claude, userId, limit, now, opts = {}) {
     const { texts, worth } = companyTexts(part2);
     let res;
     if (claude?.configured && worth.some(Boolean)) {
-      const request2 = {
+      const request3 = {
         task: "reading",
         system: COMPANY_READING_SYSTEM,
         user: part2.map((_, k) => worth[k] ? block2("company", `C${k + 1}`, texts[k]) : "").filter(Boolean).join("\n\n"),
@@ -30300,14 +30300,14 @@ async function readCompanies(db2, claude, userId, limit, now, opts = {}) {
       };
       if (opts.batch && claude.structuredBatch && claude.batching) {
         const ids = part2.map((c) => c.linkedin_id);
-        const q = await claude.structuredBatch(request2, {
+        const q = await claude.structuredBatch(request3, {
           handler: "reading.companies",
           payload: { linkedinIds: ids },
           dedupeKey: partKey("reading.companies", null, ids)
         });
         if (q.queued || q.reason === "duplicate") continue;
       }
-      res = await claude.structured(request2);
+      res = await claude.structured(request3);
       if (!res.ok && "budgetExceeded" in res) return n;
     }
     n += await writeCompanies(
@@ -34821,12 +34821,12 @@ async function feedRows(db2, userId, o) {
   const page3 = rows.slice(0, limit);
   return { rows: page3, ...rows.length > limit ? { next: feedCursor(page3[page3.length - 1]) } : {} };
 }
-async function listCards(db2, userId, view2, now, page3 = {}) {
+async function listCards(db2, userId, view3, now, page3 = {}) {
   const cards2 = async () => {
-    if (view2 === "feed") return feedRows(db2, userId, page3);
+    if (view3 === "feed") return feedRows(db2, userId, page3);
     const rows2 = await db2.sql`
       select * from orbit.comment_posts
-       where user_id = ${userId}::uuid and status = any(${VIEW[view2]}::text[])
+       where user_id = ${userId}::uuid and status = any(${VIEW[view3]}::text[])
        order by case when status = 'queued' then 0 else 1 end,
                 case when status = 'posted' then posted_at_ts end desc nulls last,
                 case when status in ('ready','posting','failed') then score end desc nulls last,
@@ -34868,7 +34868,7 @@ async function listCards(db2, userId, view2, now, page3 = {}) {
       focusSet: !!settings5.focusSet
     },
     ...next ? { nextCursor: next } : {},
-    ...view2 === "feed" && !next && (c?.fresh ?? 0) > 0 ? { refilling: true } : {},
+    ...view3 === "feed" && !next && (c?.fresh ?? 0) > 0 ? { refilling: true } : {},
     counts: {
       ready: c?.ready ?? 0,
       drafted: c?.drafted ?? 0,
@@ -35739,15 +35739,15 @@ var gated = (run) => async (ctx) => {
 var VIEWS = ["feed", "ready", "posted", "skipped"];
 async function list3(ctx) {
   const b = await body(ctx, true);
-  const view2 = VIEWS.find((v) => v === b.view) ?? "ready";
+  const view3 = VIEWS.find((v) => v === b.view) ?? "ready";
   if (b.cursor !== void 0 && typeof b.cursor !== "string") throw badRequest("cursor is text");
   if (b.limit !== void 0 && (typeof b.limit !== "number" || !Number.isFinite(b.limit)))
     throw badRequest("limit is a number");
   const now = ctx.now();
-  if (view2 === "feed" && !b.cursor) await settleQueuedDms(ctx.db, ctx.userId, now);
+  if (view3 === "feed" && !b.cursor) await settleQueuedDms(ctx.db, ctx.userId, now);
   return json(
     200,
-    await listCards(ctx.db, ctx.userId, view2, now, {
+    await listCards(ctx.db, ctx.userId, view3, now, {
       ...typeof b.cursor === "string" ? { cursor: b.cursor } : {},
       ...typeof b.limit === "number" ? { limit: b.limit } : {}
     })
@@ -35948,6 +35948,333 @@ var commentsRoutes = {
   "/comments/act": { method: "POST", auth: true, run: gated(act) },
   "/comments/settings": { method: "POST", auth: true, run: gated(settings2) },
   "/comments/look": { method: "POST", auth: true, run: gated(look) }
+};
+
+// supabase/functions/_shared/connect/apps.ts
+var CONNECT_SCOPES = ["read", "draft", "send"];
+var REQUEST_TTL_MS = 15 * 6e4;
+var TICKET_TTL_MS = 2 * 6e4;
+function hostOf2(redirectUri2) {
+  let u2;
+  try {
+    u2 = new URL(redirectUri2);
+  } catch {
+    return "other";
+  }
+  if (u2.protocol !== "https:" || u2.port || u2.username || u2.password) return "other";
+  if ((u2.hostname === "claude.ai" || u2.hostname === "claude.com") && u2.pathname === "/api/mcp/auth_callback")
+    return "claude";
+  if (u2.hostname === "chatgpt.com" && (u2.pathname === "/connector_platform_oauth_redirect" || /^\/connector\/oauth\/[A-Za-z0-9_-]+$/.test(u2.pathname)))
+    return "chatgpt";
+  return "other";
+}
+var scopesOf = (list13) => CONNECT_SCOPES.filter((s) => list13.includes(s));
+var GONE = () => new HttpError(
+  404,
+  "request_expired",
+  "This page has expired. Start again from the app you were connecting."
+);
+async function openRow(db2, uid, now) {
+  if (typeof uid !== "string" || !/^[A-Za-z0-9_-]{10,100}$/.test(uid)) throw GONE();
+  const [r] = await db2.sql`
+    select uid, client_name, redirect_uri, scopes from orbit_private.connect_requests
+     where uid = ${uid} and decision is null and expires_at > ${now}::timestamptz`;
+  if (!r) throw GONE();
+  return r;
+}
+async function viewRequest(db2, uid, now) {
+  const r = await openRow(db2, uid, now);
+  return {
+    app: r.client_name,
+    host: hostOf2(r.redirect_uri),
+    returnsTo: new URL(r.redirect_uri).hostname,
+    scopes: scopesOf(r.scopes)
+  };
+}
+async function decideRequest(db2, userId, uid, allow, now) {
+  await openRow(db2, uid, now);
+  const ticket = randomToken();
+  const [done3] = await db2.sql`
+    update orbit_private.connect_requests
+       set user_id = ${userId}::uuid, decision = ${allow ? "allowed" : "denied"},
+           ticket_hash = ${await sha256Hex(ticket)},
+           ticket_expires_at = ${new Date(now.getTime() + TICKET_TTL_MS)}::timestamptz
+     where uid = ${uid} and decision is null
+    returning uid`;
+  if (!done3) throw GONE();
+  return { uid: done3.uid, ticket };
+}
+async function listApps(db2, userId) {
+  const rows = await db2.sql`
+    select id, client_name, host, scopes, connected_at, last_used_at from orbit.connected_apps
+     where user_id = ${userId}::uuid and disconnected_at is null
+     order by connected_at desc limit 50`;
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.client_name,
+    host: r.host,
+    scopes: scopesOf(r.scopes),
+    connectedAt: new Date(r.connected_at).toISOString(),
+    lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null
+  }));
+}
+async function disconnectApp(db2, userId, id) {
+  const [row] = await db2.sql`
+    with app as (
+      update orbit.connected_apps set disconnected_at = now()
+       where id = ${id}::uuid and user_id = ${userId}::uuid and disconnected_at is null
+      returning id, grant_id, host),
+    tokens as (
+      delete from orbit_private.connect_oauth o using app where o.grant_id = app.grant_id),
+    boxes as (
+      update orbit_private.connect_sends s set state = 'cancelled', finished_at = now()
+        from app where s.app_id = app.id and s.state = 'open'),
+    logged as (
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      select ${userId}::uuid, 'user', 'connect.disconnect', 'connected_apps', app.id::text,
+             jsonb_build_object('host', app.host) from app)
+    select id from app`;
+  return !!row;
+}
+
+// supabase/functions/_shared/connect/sends.ts
+var SEND_TTL_MS = 15 * 6e4;
+var hashOf2 = (d) => messageHash({ channel: d.channel, subject: d.subject ?? "", body: d.body });
+function view(r, now) {
+  const expired = r.state === "open" && new Date(r.expires_at).getTime() <= now.getTime();
+  return {
+    id: r.id,
+    state: expired ? "expired" : r.state,
+    sendAt: r.send_at ? new Date(r.send_at).toISOString() : null,
+    expiresAt: new Date(r.expires_at).toISOString(),
+    items: r.items,
+    results: r.results ?? []
+  };
+}
+async function find(db2, userId, key2) {
+  let row;
+  if ("code" in key2) {
+    const hash = await sha256Hex(key2.code);
+    [row] = await db2.sql`
+      select * from orbit_private.connect_sends where code_hash = ${hash} and user_id = ${userId}::uuid`;
+  } else if (isUuid(key2.id)) {
+    [row] = await db2.sql`
+      select * from orbit_private.connect_sends where id = ${key2.id}::uuid and user_id = ${userId}::uuid`;
+  }
+  if (!row) throw new HttpError(404, "send_not_found", "This Send box is no longer open. Ask for a new one.");
+  return row;
+}
+async function getSend(db2, userId, key2, now) {
+  return view(await find(db2, userId, key2), now);
+}
+async function cancelSend(db2, userId, key2, now) {
+  const r = await find(db2, userId, key2);
+  const [done3] = await db2.sql`
+    update orbit_private.connect_sends set state = 'cancelled', finished_at = ${now}::timestamptz
+     where id = ${r.id}::uuid and state = 'open' returning *`;
+  return view(done3 ?? await find(db2, userId, { id: r.id }), now);
+}
+async function editSend(db2, userId, key2, edit3, now) {
+  const r = await find(db2, userId, key2);
+  const closed = () => new HttpError(409, "send_closed", "This Send box is no longer open. Ask for a new one.");
+  if (view(r, now).state !== "open" || !r.items.some((i) => i.draftId === edit3.draftId)) throw closed();
+  const body3 = edit3.body.replace(/\r\n?/g, "\n").trim();
+  if (!body3) throw new HttpError(400, "empty", "The message is empty.");
+  if (body3.length > 2e4) throw new HttpError(400, "too_long", "The message is too long.");
+  const setSubject = edit3.subject !== void 0 && edit3.subject !== null;
+  const subject = (edit3.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  return db2.begin(async (tx) => {
+    const [d] = await tx.sql`
+      update orbit.drafts set body = ${body3},
+             subject = case when ${setSubject}::boolean and channel = 'gmail' then ${subject}::text else subject end
+       where id = ${edit3.draftId}::uuid and user_id = ${userId}::uuid
+         and (status in ('draft', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
+      returning *`;
+    if (!d) throw closed();
+    await recordDraftEdit(tx, d);
+    const hash = hashOf2(d);
+    const [done3] = await tx.sql`
+      update orbit_private.connect_sends set items = (
+               select jsonb_agg(case when i->>'draftId' = ${d.id}
+                                     then jsonb_build_object('draftId', ${d.id}::text, 'hash', ${hash}::text) else i end
+                                order by n)
+                 from jsonb_array_elements(items) with ordinality as t(i, n))
+       where id = ${r.id}::uuid and state = 'open' returning *`;
+    if (!done3) throw closed();
+    return view(done3, now);
+  });
+}
+async function pressSend(s, userId, key2, opts) {
+  const now = s.now();
+  const found = await find(s.db, userId, key2);
+  const [claimed] = await s.db.sql`
+    update orbit_private.connect_sends
+       set state = 'sending', via = ${opts.via}, approved_at = ${now}::timestamptz, progress_at = ${now}::timestamptz,
+           past_safe = ${opts.pastSafe === true}::boolean
+     where id = ${found.id}::uuid and state = 'open' and expires_at > ${now}::timestamptz returning *`;
+  if (!claimed) return view(await find(s.db, userId, { id: found.id }), now);
+  return carryOn(s, userId, claimed, opts.behind);
+}
+var STALLED_MS = 9e4;
+var RESUME_MS = 60 * 6e4;
+async function pollSend(s, userId, key2, behind) {
+  const r = await find(s.db, userId, key2);
+  const now = s.now();
+  const last = r.progress_at ? new Date(r.progress_at).getTime() : 0;
+  if (r.state !== "sending" || now.getTime() - last < STALLED_MS) return view(r, now);
+  const [claimed] = await s.db.sql`
+    update orbit_private.connect_sends set progress_at = ${now}::timestamptz
+     where id = ${r.id}::uuid and state = 'sending'
+       and progress_at <= ${new Date(now.getTime() - STALLED_MS)}::timestamptz returning *`;
+  if (!claimed) return view(await find(s.db, userId, { id: r.id }), now);
+  return carryOn(s, userId, claimed, behind);
+}
+async function carryOn(s, userId, r, behind) {
+  if (r.items.length > 1 && behind) {
+    behind(sendAll(s, userId, r));
+    return view(r, s.now());
+  }
+  await sendAll(s, userId, r);
+  return view(await find(s.db, userId, { id: r.id }), s.now());
+}
+async function sendAll(s, userId, r) {
+  const done3 = new Set((r.results ?? []).map((x) => x.draftId));
+  for (const item of r.items) {
+    if (done3.has(item.draftId)) continue;
+    const late = s.now().getTime() - new Date(r.approved_at ?? s.now()).getTime() > RESUME_MS;
+    const result2 = late ? { draftId: item.draftId, status: "failed", error: "interrupted" } : await sendOne(s, userId, r, item);
+    await s.db.sql`
+      update orbit_private.connect_sends
+         set results = results || ${JSON.stringify([result2])}::jsonb, progress_at = ${s.now()}::timestamptz
+       where id = ${r.id}::uuid`;
+  }
+  await s.db.sql`
+    update orbit_private.connect_sends set state = 'done', finished_at = ${s.now()}::timestamptz
+     where id = ${r.id}::uuid`;
+}
+async function sendOne(s, userId, r, item) {
+  const { draftId } = item;
+  try {
+    const d = await loadDraft(s.db, userId, draftId);
+    if (d.status === "sent" || d.status === "sending") return resultOf(toServerDraft(d));
+    if (hashOf2(d) !== item.hash) return { draftId, status: "changed" };
+    const work = [];
+    await approveAndSend(
+      s,
+      userId,
+      {
+        draftId,
+        confirm: true,
+        // the words the box showed: a change saved between the check above and here is written over, not sent
+        body: d.body,
+        ...d.channel === "gmail" && d.subject !== null ? { subject: d.subject } : {},
+        ...r.send_at ? { sendAt: new Date(r.send_at).toISOString(), pickedTime: true } : {},
+        ...r.past_safe ? { pastSafe: true } : {}
+      },
+      (p2) => void work.push(p2)
+    );
+    await Promise.allSettled(work);
+    return resultOf(toServerDraft(await loadDraft(s.db, userId, draftId)));
+  } catch (e) {
+    if (e instanceof HttpError) return { draftId, status: "refused", error: e.code, message: e.message };
+    console.error("[orbit connect send]", e instanceof Error ? e.name : "error");
+    return { draftId, status: "failed", error: "failed" };
+  }
+}
+function resultOf(d) {
+  if (d.status === "sent") return { draftId: d.id, status: "sent" };
+  if (d.status === "sending") return { draftId: d.id, status: "sending" };
+  if ((d.status === "approved" || d.status === "scheduled") && !d.error)
+    return { draftId: d.id, status: "scheduled" };
+  return { draftId: d.id, status: "failed", ...d.error ? { error: d.error } : {} };
+}
+async function sendCards(db2, userId, draftIds) {
+  const rows = await db2.sql`
+    select d.id, d.person_id, p.display_name as name, p.title, coalesce(o.name, p.org_raw) as org, d.channel, d.kind,
+           d.subject, d.body, d.status
+      from orbit.drafts d
+      join orbit.people p on p.id = d.person_id
+      left join orbit.organizations o on o.id = p.org_id
+     where d.user_id = ${userId}::uuid and d.id = any(${[...draftIds]}::uuid[])`;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return draftIds.flatMap((id) => {
+    const r = byId.get(id);
+    if (!r) return [];
+    const { id: draftId, person_id, title, org, ...rest } = r;
+    return [{ draftId, personId: person_id, about: [title, org].filter(Boolean).join(", "), ...rest }];
+  });
+}
+
+// supabase/functions/orbit-api/routes/connect.ts
+var CONNECT_URL = "https://mcp.tryorbit.today";
+async function request(ctx) {
+  const b = await body(ctx);
+  const [r, [u2]] = await Promise.all([
+    viewRequest(ctx.db, b.request, ctx.now()),
+    ctx.db.sql`select email from orbit.users where id = ${ctx.userId}::uuid`
+  ]);
+  return json(200, { ...r, email: u2?.email ?? null });
+}
+async function decide(ctx) {
+  const b = await body(ctx);
+  if (typeof b.allow !== "boolean") throw badRequest("allow is required");
+  const { uid, ticket } = await decideRequest(ctx.db, ctx.userId, b.request, b.allow, ctx.now());
+  const base2 = (ctx.env.connectUrl || CONNECT_URL).replace(/\/+$/, "");
+  return json(200, { url: `${base2}/connect/i/${uid}/finish?ticket=${ticket}` });
+}
+var apps = async (ctx) => json(200, { apps: await listApps(ctx.db, ctx.userId) });
+async function disconnect(ctx) {
+  const id = uuid(await body(ctx), "id");
+  await disconnectApp(ctx.db, ctx.userId, id);
+  return json(200, { ok: true });
+}
+var shown = async (ctx, v) => json(200, {
+  ...v,
+  items: void 0,
+  cards: await sendCards(
+    ctx.db,
+    ctx.userId,
+    v.items.map((i) => i.draftId)
+  )
+});
+async function get(ctx) {
+  const id = uuid(await body(ctx), "id");
+  const v = await getSend(ctx.db, ctx.userId, { id }, ctx.now());
+  if (v.state !== "sending") return shown(ctx, v);
+  return shown(ctx, await pollSend(ctx.services(), ctx.userId, { id }, behindOf(ctx.waitUntil)));
+}
+async function edit2(ctx) {
+  const b = await body(ctx);
+  if (typeof b.body !== "string") throw badRequest("body is required");
+  if (b.subject !== void 0 && b.subject !== null && typeof b.subject !== "string")
+    throw badRequest("subject must be text");
+  const change = {
+    draftId: uuid(b, "draftId"),
+    body: b.body,
+    subject: b.subject
+  };
+  return shown(ctx, await editSend(ctx.db, ctx.userId, { id: uuid(b, "id") }, change, ctx.now()));
+}
+async function approve(ctx) {
+  const b = await body(ctx);
+  const v = await pressSend(
+    ctx.services(),
+    ctx.userId,
+    { id: uuid(b, "id") },
+    { via: "page", pastSafe: b.pastSafe === true, behind: behindOf(ctx.waitUntil) }
+  );
+  return shown(ctx, v);
+}
+var cancel2 = async (ctx) => shown(ctx, await cancelSend(ctx.db, ctx.userId, { id: uuid(await body(ctx), "id") }, ctx.now()));
+var connectRoutes = {
+  "/connect/request": { method: "POST", auth: true, run: request },
+  "/connect/decide": { method: "POST", auth: true, run: decide },
+  "/connect/apps": { method: "POST", auth: true, run: apps },
+  "/connect/apps/disconnect": { method: "POST", auth: true, run: disconnect },
+  "/connect/sends/get": { method: "POST", auth: true, run: get },
+  "/connect/sends/edit": { method: "POST", auth: true, run: edit2 },
+  "/connect/sends/approve": { method: "POST", auth: true, run: approve },
+  "/connect/sends/cancel": { method: "POST", auth: true, run: cancel2 }
 };
 
 // supabase/functions/orbit-api/routes/discover.ts
@@ -36396,7 +36723,7 @@ function writtenDraft(b) {
     ...inReplyTo ? { inReplyTo } : {}
   };
 }
-async function approve(ctx) {
+async function approve2(ctx) {
   const b = await body(ctx);
   const draftId = uuid(b, "draftId");
   const write2 = writtenDraft(b);
@@ -36433,7 +36760,7 @@ async function approve(ctx) {
   const behind = b.background === true ? behindOf(ctx.waitUntil) : void 0;
   return json(200, await approveAndSend(ctx.services(), ctx.userId, req, behind));
 }
-async function cancel2(ctx) {
+async function cancel3(ctx) {
   return json(200, { draft: await cancelDraft(ctx.db, ctx.userId, uuid(await body(ctx), "draftId")) });
 }
 async function discard(ctx) {
@@ -36441,8 +36768,8 @@ async function discard(ctx) {
 }
 var draftRoutes = {
   "/drafts/compose": { method: "POST", auth: true, run: compose },
-  "/drafts/approve": { method: "POST", auth: true, run: approve },
-  "/drafts/cancel": { method: "POST", auth: true, run: cancel2 },
+  "/drafts/approve": { method: "POST", auth: true, run: approve2 },
+  "/drafts/cancel": { method: "POST", auth: true, run: cancel3 },
   "/drafts/discard": { method: "POST", auth: true, run: discard }
 };
 
@@ -37946,7 +38273,7 @@ async function ask(ctx) {
     ]
   );
   const went = b.linkedin === true ? await sendAsk(ctx, row) : { row };
-  const [view2] = await Promise.all([
+  const [view3] = await Promise.all([
     askView(db2, went.row),
     logAudit(ctx, "friends.ask", "friend_intro_asks", row.id, { friendUserId }),
     // a card that suggested this ask, if one is still open, is done
@@ -37954,7 +38281,7 @@ async function ask(ctx) {
     // the two are in a bounty chat: a line there leads to the ask
     noteIntroAsk(db2, row, target.display_name, now).catch(() => void 0)
   ]);
-  const out = { ask: view2, ...went.notSent ? { notSent: went.notSent } : {} };
+  const out = { ask: view3, ...went.notSent ? { notSent: went.notSent } : {} };
   return json(200, out);
 }
 async function respond(ctx, askId, b) {
@@ -37973,11 +38300,11 @@ async function respond(ctx, askId, b) {
   if (action === "decline") {
     await db2.sql`
       update orbit.friend_intro_asks set status = 'declined', answered_at = ${now}::timestamptz where id = ${askId}::uuid`;
-    const [view3] = await Promise.all([
+    const [view4] = await Promise.all([
       askView(db2, { ...r, status: "declined", answered_at: now }),
       logAudit(ctx, "friends.ask.decline", "friend_intro_asks", askId, {})
     ]);
-    const out2 = { ask: view3, draft: null };
+    const out2 = { ask: view4, draft: null };
     return json(200, out2);
   }
   const [target] = await db2.sql`
@@ -38017,7 +38344,7 @@ async function respond(ctx, askId, b) {
        where id = ${askId}::uuid`;
     return d.id;
   });
-  const [view2, [draft2]] = await Promise.all([
+  const [view3, [draft2]] = await Promise.all([
     askView(db2, { ...r, status: "forwarded", answered_at: now, forwarded_message_id: draftId }),
     db2.sql`select * from orbit.drafts where id = ${draftId}::uuid`,
     logAudit(ctx, "friends.ask.forward", "friend_intro_asks", askId, { draftId }),
@@ -38025,7 +38352,7 @@ async function respond(ctx, askId, b) {
     settleBountyForAsk(db2, r, now).catch(() => void 0)
   ]);
   const out = {
-    ask: view2,
+    ask: view3,
     draft: toServerDraft(draft2)
   };
   return json(200, out);
@@ -38168,7 +38495,7 @@ function reasonFor(c) {
   if (c.same_org && c.current_org) return `Also at ${c.current_org}`;
   return "On Orbit";
 }
-function view(c, me2) {
+function view2(c, me2) {
   const headline = c.current_title && c.current_org ? `${c.current_title} at ${c.current_org}` : c.current_org || (c.school ? `${c.school}${yy(c.grad_year)}` : null);
   const pending = c.rel_status === "pending";
   const reason2 = reasonFor(c);
@@ -38240,7 +38567,7 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
   );
   return { rows: page3, more: ranked.length > skip + SUGGEST_TO_INVITE };
 }
-function shown(b, key2) {
+function shown2(b, key2) {
   const v = Number(b[key2]);
   return Number.isInteger(v) && v > 0 ? Math.min(v, SUGGEST_SHOWN_MAX) : 0;
 }
@@ -38249,12 +38576,12 @@ async function suggest(ctx) {
   const now = ctx.now();
   const u2 = await userLite(ctx.db, me2);
   const b = ctx.req.method === "POST" ? await body(ctx, true) : {};
-  const skipOrbit = shown(b, "onOrbitShown");
-  const skipInvite = shown(b, "toInviteShown");
+  const skipOrbit = shown2(b, "onOrbitShown");
+  const skipInvite = shown2(b, "toInviteShown");
   const { hidden } = await sourcesFor(ctx.db, me2, ctx.offered);
   const found = await candidates(ctx.db, me2, { tied: true, limit: skipOrbit + SUGGEST_ON_ORBIT + 1, hidden });
   const ranked = found.filter((c) => !(c.rel_status === "pending" && c.requested_by !== me2)).map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || b2.c.connections - a.c.connections || a.c.id.localeCompare(b2.c.id));
-  const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map(({ c }) => view(c, me2));
+  const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map(({ c }) => view2(c, me2));
   const invite2 = await toInvite(ctx.db, me2, u2.school, now, skipInvite, hidden);
   const out = {
     onOrbit,
@@ -38283,11 +38610,11 @@ async function search(ctx) {
     limit: SEARCH_RESULTS,
     hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden
   });
-  const results = found.map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || nameOf2(a.c).localeCompare(nameOf2(b2.c))).slice(0, SEARCH_RESULTS).map(({ c }) => view(c, me2));
+  const results = found.map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || nameOf2(a.c).localeCompare(nameOf2(b2.c))).slice(0, SEARCH_RESULTS).map(({ c }) => view2(c, me2));
   const out = { results };
   return json(200, out);
 }
-async function request(ctx) {
+async function request2(ctx) {
   const b = await body(ctx);
   const me2 = ctx.userId;
   const otherId = uuid(b, "userId");
@@ -38346,7 +38673,7 @@ async function link(ctx) {
 var friendDiscoverRoutes = {
   "/friends/suggest": { method: "GET|POST", auth: true, run: suggest },
   "/friends/search": { method: "POST", auth: true, run: search },
-  "/friends/request": { method: "POST", auth: true, run: request },
+  "/friends/request": { method: "POST", auth: true, run: request2 },
   "/friends/link": { method: "POST", auth: true, run: link }
 };
 
@@ -38704,7 +39031,7 @@ async function members(ctx) {
     me2,
     rows.map((r) => r.id)
   );
-  const view2 = (r) => ({
+  const view3 = (r) => ({
     userId: r.id,
     name: nameOf2(r),
     avatarUrl: r.avatar_url,
@@ -38720,8 +39047,8 @@ async function members(ctx) {
   const self = rows.find((r) => r.id === me2);
   const out = {
     slug: def.slug,
-    members: rows.filter((r) => r.id !== me2).map(view2),
-    ...self ? { self: view2(self) } : {},
+    members: rows.filter((r) => r.id !== me2).map(view3),
+    ...self ? { self: view3(self) } : {},
     total: Math.max(0, rows[0]?.total ?? 0)
   };
   return json(200, out);
@@ -38996,8 +39323,8 @@ async function readEmail(deps2, userId, o, self) {
     deps2.hidden
   );
   const account = own2 ? `?authuser=${encodeURIComponent(own2)}` : "";
-  const shown2 = o.query ? threads : threads.filter(([, t]) => !known2.get(t.row.from.email)?.coldPitch);
-  const items = shown2.map(([threadId, t]) => {
+  const shown3 = o.query ? threads : threads.filter(([, t]) => !known2.get(t.row.from.email)?.coldPitch);
+  const items = shown3.map(([threadId, t]) => {
     const p2 = known2.get(t.row.from.email);
     return {
       key: `gmail:${threadId}`,
@@ -39675,7 +40002,7 @@ function introHopFeatures(path, pathScore) {
 }
 
 // supabase/functions/orbit-api/routes/paths.ts
-async function find(ctx) {
+async function find2(ctx) {
   const b = await body(ctx);
   const target = b.target;
   if (!target || typeof target !== "object" || Array.isArray(target)) throw badRequest("target is required");
@@ -39716,10 +40043,10 @@ async function ask2(ctx) {
   const knows = introHopFeatures(b.path, pathScore).hops.find((h) => h.toId === targetId)?.band;
   const via = { introducerId, pathScore, introRequestId: row.id, ...knows ? { knows } : {} };
   const common = { userId, personId: introducerId, channel, goalId, targetPersonId: targetId, via };
-  const { request: request2, blurb } = await composeIntroPair(s, common);
+  const { request: request3, blurb } = await composeIntroPair(s, common);
   const out = {
     introRequestId: row.id,
-    draftIds: [request2.draft.id, ...blurb ? [blurb.draft.id] : []]
+    draftIds: [request3.draft.id, ...blurb ? [blurb.draft.id] : []]
   };
   return json(200, out);
 }
@@ -39801,7 +40128,7 @@ async function unclose(ctx) {
   return json(200, await pairState(ctx.db, userId, a, b));
 }
 var pathRoutes = {
-  "/paths/find": { method: "POST", auth: true, run: find },
+  "/paths/find": { method: "POST", auth: true, run: find2 },
   "/paths/close-to": { method: "POST", auth: true, run: closeTo },
   "/intros/ask": { method: "POST", auth: true, run: ask2 },
   "/pairs/block": { method: "POST", auth: true, run: block4 },
@@ -40401,7 +40728,7 @@ function identityCard(p2) {
     anchored: !!slug || !!p2.profile || employers.length > 0
   };
 }
-function hostOf2(url) {
+function hostOf3(url) {
   try {
     return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
   } catch {
@@ -40418,7 +40745,7 @@ function employerInTitle(title, card) {
 function scorePage(page3, card) {
   const raw = [page3.title ?? "", page3.text ?? ""].join(" \n ");
   const text6 = norm(raw);
-  const host = hostOf2(page3.url);
+  const host = hostOf3(page3.url);
   const linkedinCopy = isLinkedInCopy(page3.url);
   const blocked = isBlockedSource(page3.url);
   const signals = [];
@@ -41876,7 +42203,7 @@ async function person(ctx) {
   const r = await requestDossier(ctx.services(), ctx.userId, await body(ctx), behindOf(ctx.waitUntil));
   return json(r.status === "queued" ? 202 : 200, r);
 }
-async function get(ctx) {
+async function get2(ctx) {
   const b = await body(ctx);
   return json(200, { dossier: await getDossier(ctx.db, ctx.userId, b.personId) });
 }
@@ -41886,7 +42213,7 @@ async function choose(ctx) {
 }
 var researchRoutes = {
   "/research/person": { method: "POST", auth: true, run: person },
-  "/research/get": { method: "POST", auth: true, run: get },
+  "/research/get": { method: "POST", auth: true, run: get2 },
   "/research/choose": { method: "POST", auth: true, run: choose }
 };
 
@@ -43687,11 +44014,11 @@ var CAPITAL = new Set(
 var vocabulary;
 function build() {
   const keyOf3 = /* @__PURE__ */ new Map();
-  const shown2 = /* @__PURE__ */ new Map();
+  const shown3 = /* @__PURE__ */ new Map();
   const exact = /* @__PURE__ */ new Map();
   const starts = /* @__PURE__ */ new Set();
   const add4 = (key2, spellings) => {
-    if (!shown2.has(key2)) shown2.set(key2, spellings[0] ?? key2);
+    if (!shown3.has(key2)) shown3.set(key2, spellings[0] ?? key2);
     for (const sp of spellings) {
       const s = sp.trim();
       if (!s) continue;
@@ -43711,7 +44038,7 @@ function build() {
   };
   for (const [key2, spellings] of knownSkillSpellings()) add4(key2, spellings);
   for (const [key2, spellings] of Object.entries(MORE2)) add4(canonicalSkill(key2) || key2, spellings);
-  return { keyOf: keyOf3, shown: shown2, exact, starts };
+  return { keyOf: keyOf3, shown: shown3, exact, starts };
 }
 var vocab = () => vocabulary ??= build();
 function skillKey(name) {
@@ -52202,10 +52529,10 @@ function capPerCompany(ranked, size, lift = /* @__PURE__ */ new Set(), per = PER
     taken.set(key2, n + 1);
     listed.push(r);
   }
-  const shown2 = new Set(listed.map((r) => r.row.company_key));
+  const shown3 = new Set(listed.map((r) => r.row.company_key));
   return {
     listed,
-    held: [...more3.entries()].filter(([k]) => shown2.has(k)).map(([, h]) => h)
+    held: [...more3.entries()].filter(([k]) => shown3.has(k)).map(([, h]) => h)
   };
 }
 async function listMatches(db2, userId, searchId, ranked, evidenceHash) {
@@ -52810,7 +53137,7 @@ async function keepListings(db2, listings, o = {}) {
     const primaries = [];
     const repeats = [];
     for (const g of groups.values()) {
-      const shown2 = g.find((r) => {
+      const shown3 = g.find((r) => {
         const e = byExt.get(`${r.source}:${r.external_id}`);
         return e && !e.dupe_of;
       }) ?? [...g].sort((a, b) => {
@@ -52820,25 +53147,25 @@ async function keepListings(db2, listings, o = {}) {
       })[0];
       const ids = new Set(g.map((r) => r.external_id));
       const before = existing.filter(
-        (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf3({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf3(shown2)
+        (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf3({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf3(shown3)
       );
       for (const e of before) {
         const first2 = iso6(e.first_seen_at);
-        if (first2 < shown2.first_seen_at) shown2.first_seen_at = first2;
+        if (first2 < shown3.first_seen_at) shown3.first_seen_at = first2;
         const posted = iso6(e.posted_at);
-        if (posted && (!shown2.posted_at || posted < shown2.posted_at)) shown2.posted_at = posted;
+        if (posted && (!shown3.posted_at || posted < shown3.posted_at)) shown3.posted_at = posted;
       }
       for (const r of g) {
         const e = byExt.get(`${r.source}:${r.external_id}`);
         if (e && iso6(e.first_seen_at) < r.first_seen_at) r.first_seen_at = iso6(e.first_seen_at);
       }
-      primaries.push(shown2);
-      for (const r of g) if (r !== shown2) repeats.push([r, shown2]);
+      primaries.push(shown3);
+      for (const r of g) if (r !== shown3) repeats.push([r, shown3]);
     }
     const first = await upsert(db2, primaries, now);
     stored2.push(...first);
     const idOf = new Map(first.map((s) => [`${s.source}:${s.external_id}`, s.id]));
-    for (const [r, shown2] of repeats) r.dupe_of = idOf.get(`${shown2.source}:${shown2.external_id}`) ?? null;
+    for (const [r, shown3] of repeats) r.dupe_of = idOf.get(`${shown3.source}:${shown3.external_id}`) ?? null;
     if (repeats.length)
       stored2.push(
         ...await upsert(
@@ -54540,10 +54867,10 @@ function postingSections(text6) {
       if (!l.bulleted && PROSE.test(plainQuotes(l.text))) continue;
       const items = l.text.length > 260 && !l.bulleted ? kind === "work" ? [] : sentences2(l.text).slice(0, 6) : [l.text];
       for (const item of items) {
-        const shown2 = itemOf(item);
-        if (shown2.length < 3 || /:$/.test(shown2) && !l.bulleted) continue;
-        const into = kind === "ask" && NICE_LINE.test(shown2) ? "nice" : kind;
-        if (!out[into].includes(shown2)) out[into].push(shown2);
+        const shown3 = itemOf(item);
+        if (shown3.length < 3 || /:$/.test(shown3) && !l.bulleted) continue;
+        const into = kind === "ask" && NICE_LINE.test(shown3) ? "nice" : kind;
+        if (!out[into].includes(shown3)) out[into].push(shown3);
       }
     }
   }
@@ -54703,8 +55030,8 @@ function lineMet(profile3, line) {
   if (STUDY.test(line) && !named2.length) return studyFits(profile3, line);
   if (years && !named2.length) return (profile3.fullTimeMonths ?? 0) >= years * 12;
   if (named2.length) {
-    const shown2 = named2.filter((n) => profileCreditOf(profile3, n) > 0).length;
-    const enough = ANY_OF.test(line) ? shown2 >= 1 : shown2 >= Math.ceil(named2.length / 2);
+    const shown3 = named2.filter((n) => profileCreditOf(profile3, n) > 0).length;
+    const enough = ANY_OF.test(line) ? shown3 >= 1 : shown3 >= Math.ceil(named2.length / 2);
     return enough && (!years || (profile3.fullTimeMonths ?? 0) >= years * 12 || profile3.level === "student");
   }
   const want = [...new Set(workWords(line))];
@@ -55035,7 +55362,7 @@ async function store(s, it, answers, stored2) {
     { sections: it.sections }
   );
 }
-async function hashOf2(stored2, text6) {
+async function hashOf3(stored2, text6) {
   return stored2 ?? (await sha256Hex(text6)).slice(0, 32);
 }
 async function withSections(db2, rows) {
@@ -55049,7 +55376,7 @@ async function withSections(db2, rows) {
     texts.map(async (t) => ({
       id: t.id,
       sections: postingSections(t.text),
-      hash: await hashOf2(t.text_hash, t.text ?? "")
+      hash: await hashOf3(t.text_hash, t.text ?? "")
     }))
   );
   await db2.sql`
@@ -55074,7 +55401,7 @@ async function requirementsFor(s, items, timeouts) {
       continue;
     }
     const r = kept.get(it.job.id);
-    const hash = await hashOf2(r?.text_hash, it.body);
+    const hash = await hashOf3(r?.text_hash, it.body);
     it.sections = r?.sections && r.sections_hash === hash ? r.sections : postingSections(it.body);
     if (hasSections(it.sections)) {
       it.reqs = requirementsOfSections(it.sections);
@@ -55429,13 +55756,13 @@ async function more2(s, deps2, userId, searchId) {
   });
   return out.unread.length ? { ...res, done: true } : res;
 }
-async function list10(s, userId, view2 = "matches", o = {}) {
+async function list10(s, userId, view3 = "matches", o = {}) {
   rolePlacesReady();
   const stored2 = await confirmedProfile(s.db, userId);
   const latest2 = await latestSearch(s.db, userId);
   const coverage = latest2 ? await coverageOf(s.db, !!latest2.sources?.linkedin) : void 0;
   if (!stored2) return { matches: [], ...latest2 ? { searchId: latest2.id } : {} };
-  const rows = view2 === "saved" ? await matchesWhere(s.db, userId, { statuses: ["saved", "applied", "interviewing"] }) : (
+  const rows = view3 === "saved" ? await matchesWhere(s.db, userId, { statuses: ["saved", "applied", "interviewing"] }) : (
     // the latest search's rows (what it no longer lists stays out), and postings scored on their own
     await matchesWhere(s.db, userId, {
       ...latest2 ? { searchId: latest2.id, loose: true } : {},
@@ -55445,13 +55772,13 @@ async function list10(s, userId, view2 = "matches", o = {}) {
     })
   );
   const matches = await withJobs(s.db, rows, { evidenceHash: stored2.evidenceHash, profile: stored2.profile });
-  if (view2 === "matches" && o.rest && latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash) {
+  if (view3 === "matches" && o.rest && latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash) {
     const have = new Set(matches.map((m) => m.id));
     for (const m of await restOf(s.db, userId, latest2.id, stored2)) if (!have.has(m.id)) matches.push(m);
   }
   const current = !!latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash;
   let more3;
-  if (view2 === "matches" && o.filter && current) {
+  if (view3 === "matches" && o.filter && current) {
     const listed = await listMore(s, userId, stored2, o.filter);
     const have = new Map(matches.map((m, i) => [m.id, i]));
     for (const m of listed) if (!have.has(m.id)) matches.push(m);
@@ -55521,11 +55848,11 @@ async function readOne(s, deps2, userId, matchId) {
   rolePlacesReady();
   const stored2 = await confirmedProfile(s.db, userId);
   if (!stored2) return { problem: NO_PROFILE };
-  const find2 = () => s.db.query(
+  const find3 = () => s.db.query(
     `select ${MATCH_COLUMNS} from orbit.role_matches m where m.id = $1::uuid and m.user_id = $2::uuid`,
     [matchId, userId]
   );
-  let [row] = await find2();
+  let [row] = await find3();
   const [jr] = row ? await jobsById(s.db, [row.job_id]) : [];
   if (!row || !jr) throw new HttpError(404, "not_found", "no such role");
   const current = { evidenceHash: stored2.evidenceHash, profile: stored2.profile };
@@ -55548,7 +55875,7 @@ async function readOne(s, deps2, userId, matchId) {
       [{ id: row.job_id, rank: Number(row.rank) }],
       stored2.evidenceHash
     );
-    [row] = await find2();
+    [row] = await find3();
     if (!row) throw new HttpError(404, "not_found", "no such role");
   }
   const claimed = await claimRows(s.db, userId, { ids: [row.id], n: 1, now });
@@ -56228,11 +56555,11 @@ function filterOf(raw) {
 }
 async function listRoute(ctx) {
   const b = await body(ctx, true);
-  const view2 = b.view === "saved" ? "saved" : "matches";
-  const filter = view2 === "matches" ? filterOf(b.filter) : void 0;
+  const view3 = b.view === "saved" ? "saved" : "matches";
+  const filter = view3 === "matches" ? filterOf(b.filter) : void 0;
   return json(
     200,
-    await list10(ctx.services(), ctx.userId, view2, { rest: b.rest === true, ...filter ? { filter } : {} })
+    await list10(ctx.services(), ctx.userId, view3, { rest: b.rest === true, ...filter ? { filter } : {} })
   );
 }
 async function score(ctx) {
@@ -57975,8 +58302,8 @@ async function confirmXLookup(db2, queue, userId, personId, o) {
     throw new HttpError(409, "quote_first", "Ask for the price first, then confirm it.");
   const why = d.reason ? CANNOT_RUN[d.reason] : void 0;
   if (why) throw new HttpError(409, d.reason, why);
-  const shown2 = typeof o.quoteUsd === "number" && Number.isFinite(o.quoteUsd) ? Math.max(0, o.quoteUsd) : void 0;
-  const ceiling = roundUsd(shown2 === void 0 ? d.quoteUsd : Math.min(shown2, d.quoteUsd));
+  const shown3 = typeof o.quoteUsd === "number" && Number.isFinite(o.quoteUsd) ? Math.max(0, o.quoteUsd) : void 0;
+  const ceiling = roundUsd(shown3 === void 0 ? d.quoteUsd : Math.min(shown3, d.quoteUsd));
   const [row] = await db2.sql`
     insert into orbit.social_lookups (user_id, platform, target_person_id, target_account_id, status, state,
                                       quoted_usd)
@@ -58137,7 +58464,7 @@ async function keepOld(ctx) {
     });
   return json(200, { ok: true });
 }
-async function disconnect(ctx) {
+async function disconnect2(ctx) {
   await body(ctx, true);
   const userId = ctx.userId;
   const row = await instagramRow(ctx);
@@ -58310,7 +58637,7 @@ var socialRoutes = {
   "/instagram/connect/start": { method: "POST", auth: true, run: connectStart },
   "/instagram/status": { method: "GET|POST", auth: true, run: status2 },
   "/instagram/connect/keep": { method: "POST", auth: true, run: keepOld },
-  "/instagram/disconnect": { method: "POST", auth: true, run: disconnect },
+  "/instagram/disconnect": { method: "POST", auth: true, run: disconnect2 },
   "/social/links": { method: "POST", auth: true, run: attach },
   "/social/asks": { method: "GET|POST", auth: true, run: asks2 },
   "/social/lookups": { method: "POST", auth: true, run: lookupStart }
@@ -61604,7 +61931,9 @@ var ROUTES = {
   ...rolesRoutes,
   ...commentsRoutes,
   ...membershipRoutes,
-  ...warmupRoutes
+  ...warmupRoutes,
+  // Orbit inside other assistants: the connect page, the connected apps, the page that approves a send
+  ...connectRoutes
 };
 var FREE_ROUTES = /* @__PURE__ */ new Set([
   "/auth/logout",
@@ -61636,7 +61965,16 @@ var FREE_ROUTES = /* @__PURE__ */ new Set([
   "/memory/forget",
   "/friends/end",
   "/friends/block",
-  "/friends/unblock"
+  "/friends/unblock",
+  // the student's own assistant does the work there, so nothing on these costs Orbit anything
+  "/connect/request",
+  "/connect/decide",
+  "/connect/apps",
+  "/connect/apps/disconnect",
+  "/connect/sends/get",
+  "/connect/sends/edit",
+  "/connect/sends/approve",
+  "/connect/sends/cancel"
 ]);
 function freeRoute(path) {
   return FREE_ROUTES.has(path) || path.startsWith("/sources/");
@@ -61891,6 +62229,7 @@ Deno.serve(
       functionsUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : void 0,
       connectorsSigningKey: env("SUPABASE_SERVICE_ROLE_KEY"),
       ownerId,
+      connectUrl: env("ORBIT_CONNECT_URL"),
       liveUrl: supabaseUrl,
       liveKey: env("SUPABASE_ANON_KEY"),
       // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes

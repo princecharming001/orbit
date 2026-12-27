@@ -1,0 +1,28 @@
+{
+  "name": "@orbit/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "start": "node dist/server.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "minisearch": "7.2.0",
+    "oidc-provider": "9.16.4"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.5.8",
+    "@electric-sql/pglite-pgvector": "0.0.9",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "@orbit/core": "workspace:*",
+    "@types/node": "^22.20.5",
+    "esbuild": "0.25.12",
+    "typescript": "^5.7.0",
+    "vitest": "^3.0.0"
+  }
+}

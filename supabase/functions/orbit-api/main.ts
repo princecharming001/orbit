@@ -62,6 +62,7 @@ Deno.serve(
       functionsUrl: supabaseUrl ? `${supabaseUrl}/functions/v1` : undefined,
       connectorsSigningKey: env('SUPABASE_SERVICE_ROLE_KEY'),
       ownerId,
+      connectUrl: env('ORBIT_CONNECT_URL'),
       liveUrl: supabaseUrl,
       liveKey: env('SUPABASE_ANON_KEY'),
       // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes

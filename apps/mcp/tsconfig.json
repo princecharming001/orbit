@@ -1,0 +1,22 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@orbit/core": ["../../packages/core/src/index.ts"],
+      "@orbit/core/search": ["../../packages/core/src/search/index.ts"],
+      "@orbit/core/search-places": ["../../packages/core/src/search/places.data.ts"],
+      "@orbit/core/*": ["../../packages/core/src/*"]
+    }
+  },
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "../../supabase/tests/deno.d.ts",
+    "../../supabase/tests/web.d.ts"
+  ]
+}

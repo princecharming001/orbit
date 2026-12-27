@@ -79,6 +79,8 @@ describe('orbit core migration', () => {
       'group_bounty_reports',
       'bounty_chats',
       'reputation_events',
+      // Orbit inside other assistants
+      'connected_apps',
     ])
       expect(names).toContain(name);
     expect(tables.every((r) => r.rls)).toBe(true);
@@ -118,6 +120,8 @@ describe('orbit core migration', () => {
       'orbit-comments',
       // plan 32 §6.1: nightly YC company facts, scheduled by 20261108_orbit_network_search.sql
       'orbit-company-facts-nightly',
+      // Orbit inside other assistants: expired sign-ins and old logs, nightly, scheduled by 20270201_orbit_connect.sql
+      'orbit-connect-clean',
       // plan 34 E2: the morning cost digest, scheduled by 20261115_orbit_housekeeping.sql
       'orbit-cost-digest',
       // plan 29 §A4: the nightly projection refresh, scheduled by 20261101_orbit_friends.sql

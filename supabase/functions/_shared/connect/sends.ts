@@ -1,0 +1,353 @@
+/**
+ * The Send box: what a student approves when a message goes out from an assistant's chat.
+ *
+ * `openSend` fixes the drafts in the box and the exact words of each, and makes a one-time code. The code goes to the
+ * box alone, never to the assistant, so the assistant can open a box but cannot press Send. Pressing it (`pressSend`)
+ * works once, for 15 minutes, for the student it was made for. Words changed since the box was shown are not sent:
+ * that message comes back as `changed` for another look. A second press answers with what the first one did.
+ *
+ * Everything the app enforces on a send (safe amounts, do not contact, who may be written to) is the same code
+ * (sending/send.ts). Nothing here adds a limit of its own.
+ */
+import { messageHash } from '@orbit/core/safety/rules';
+import type { ServerDraft } from '@orbit/core/server/api';
+import type { Behind } from '../behind.ts';
+import { type DraftRow, loadDraft, toServerDraft } from '../compose/drafts.ts';
+import { isUuid, randomToken, sha256Hex } from '../crypto.ts';
+import type { Db } from '../db.ts';
+import { HttpError } from '../http.ts';
+import { approveAndSend } from '../sending/send.ts';
+import type { Services } from '../services.ts';
+import { recordDraftEdit } from '../voice/voice.ts';
+
+export const SEND_TTL_MS = 15 * 60_000;
+/** The most messages one approval covers, as many as the app's own Send many handles in one go. */
+export const MAX_BATCH = 100;
+
+export type SendVia = 'chat' | 'page';
+export type SendState = 'open' | 'sending' | 'done' | 'cancelled' | 'expired';
+export interface SendItem {
+  draftId: string;
+  hash: string;
+}
+export interface SendResult {
+  draftId: string;
+  /** `changed`: the words are not the ones the box showed. `refused`: Orbit would not send it, `error` says why */
+  status: 'sent' | 'scheduled' | 'sending' | 'changed' | 'refused' | 'failed';
+  error?: string;
+  message?: string;
+}
+export interface SendView {
+  id: string;
+  state: SendState;
+  sendAt: string | null;
+  expiresAt: string;
+  items: SendItem[];
+  results: SendResult[];
+}
+
+type Row = {
+  id: string;
+  user_id: string;
+  app_id: string | null;
+  items: SendItem[];
+  results: SendResult[];
+  send_at: Date | string | null;
+  approved_at: Date | string | null;
+  progress_at: Date | string | null;
+  past_safe: boolean;
+  state: Exclude<SendState, 'expired'>;
+  expires_at: Date | string;
+};
+
+const hashOf = (d: Pick<DraftRow, 'channel' | 'subject' | 'body'>) =>
+  messageHash({ channel: d.channel, subject: d.subject ?? '', body: d.body });
+
+function view(r: Row, now: Date): SendView {
+  const expired = r.state === 'open' && new Date(r.expires_at).getTime() <= now.getTime();
+  return {
+    id: r.id,
+    state: expired ? 'expired' : r.state,
+    sendAt: r.send_at ? new Date(r.send_at).toISOString() : null,
+    expiresAt: new Date(r.expires_at).toISOString(),
+    items: r.items,
+    results: r.results ?? [],
+  };
+}
+
+export async function openSend(
+  db: Db,
+  a: {
+    userId: string;
+    appId?: string;
+    draftIds: string[];
+    /** a later time for all of them; only for email and only for members, whose queue the worker runs */
+    sendAt?: Date;
+    member: boolean;
+    now: Date;
+  },
+): Promise<SendView & { code: string; drafts: ServerDraft[] }> {
+  const ids = [...new Set(a.draftIds)];
+  if (!ids.length || !ids.every(isUuid)) throw new HttpError(400, 'bad_request', 'draft ids are required');
+  if (ids.length > MAX_BATCH)
+    throw new HttpError(400, 'too_many', `one approval covers at most ${MAX_BATCH} messages`);
+  const rows = await db.sql<DraftRow>`
+    select * from orbit.drafts where user_id = ${a.userId}::uuid and id = any(${ids}::uuid[])`;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const drafts = ids.map((id) => {
+    const d = byId.get(id);
+    if (!d) throw new HttpError(404, 'not_found', 'no such draft');
+    const open =
+      ['draft', 'failed'].includes(d.status) || (d.status === 'cancelled' && d.cancel_reason === 'user');
+    if (!open) throw new HttpError(409, 'not_sendable', `one of these drafts is already ${d.status}`);
+    return d;
+  });
+  if (a.sendAt) {
+    if (drafts.some((d) => d.channel !== 'gmail'))
+      throw new HttpError(
+        409,
+        'email_only',
+        'Only email can be sent at a later time. LinkedIn messages go now.',
+      );
+    if (!a.member)
+      throw new HttpError(
+        402,
+        'membership_required',
+        'Sending later is part of the Orbit membership. Send now works.',
+      );
+    if (a.sendAt.getTime() < a.now.getTime() + 2 * 60_000)
+      throw new HttpError(400, 'too_soon', 'Pick a later time, or send now.');
+  }
+  const code = randomToken();
+  const items = drafts.map((d) => ({ draftId: d.id, hash: hashOf(d) }));
+  const [row] = await db.sql<Row>`
+    insert into orbit_private.connect_sends (user_id, app_id, code_hash, items, send_at, expires_at)
+    values (${a.userId}::uuid, ${a.appId ?? null}::uuid, ${await sha256Hex(code)}, ${JSON.stringify(items)}::jsonb,
+            ${a.sendAt ?? null}::timestamptz, ${new Date(a.now.getTime() + SEND_TTL_MS)}::timestamptz)
+    returning *`;
+  return { ...view(row!, a.now), code, drafts: drafts.map(toServerDraft) };
+}
+
+/** Which box: by its one-time code (the box in the chat) or by its id (Orbit's own page, signed in). */
+export type SendKey = { code: string } | { id: string };
+
+async function find(db: Db, userId: string, key: SendKey): Promise<Row> {
+  let row: Row | undefined;
+  if ('code' in key) {
+    const hash = await sha256Hex(key.code);
+    [row] = await db.sql<Row>`
+      select * from orbit_private.connect_sends where code_hash = ${hash} and user_id = ${userId}::uuid`;
+  } else if (isUuid(key.id)) {
+    [row] = await db.sql<Row>`
+      select * from orbit_private.connect_sends where id = ${key.id}::uuid and user_id = ${userId}::uuid`;
+  }
+  if (!row) throw new HttpError(404, 'send_not_found', 'This Send box is no longer open. Ask for a new one.');
+  return row;
+}
+
+export async function getSend(db: Db, userId: string, key: SendKey, now: Date): Promise<SendView> {
+  return view(await find(db, userId, key), now);
+}
+
+export async function cancelSend(db: Db, userId: string, key: SendKey, now: Date): Promise<SendView> {
+  const r = await find(db, userId, key);
+  const [done] = await db.sql<Row>`
+    update orbit_private.connect_sends set state = 'cancelled', finished_at = ${now}::timestamptz
+     where id = ${r.id}::uuid and state = 'open' returning *`;
+  return view(done ?? (await find(db, userId, { id: r.id })), now);
+}
+
+/** The student changed the words in the box: saved to the draft, and the box now stands for the new words. */
+export async function editSend(
+  db: Db,
+  userId: string,
+  key: SendKey,
+  edit: { draftId: string; body: string; subject?: string | null },
+  now: Date,
+): Promise<SendView> {
+  const r = await find(db, userId, key);
+  const closed = () =>
+    new HttpError(409, 'send_closed', 'This Send box is no longer open. Ask for a new one.');
+  if (view(r, now).state !== 'open' || !r.items.some((i) => i.draftId === edit.draftId)) throw closed();
+  const body = edit.body.replace(/\r\n?/g, '\n').trim();
+  if (!body) throw new HttpError(400, 'empty', 'The message is empty.');
+  if (body.length > 20_000) throw new HttpError(400, 'too_long', 'The message is too long.');
+  const setSubject = edit.subject !== undefined && edit.subject !== null;
+  const subject = (edit.subject ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  return db.begin(async (tx) => {
+    const [d] = await tx.sql<DraftRow>`
+      update orbit.drafts set body = ${body},
+             subject = case when ${setSubject}::boolean and channel = 'gmail' then ${subject}::text else subject end
+       where id = ${edit.draftId}::uuid and user_id = ${userId}::uuid
+         and (status in ('draft', 'failed') or (status = 'cancelled' and cancel_reason = 'user'))
+      returning *`;
+    if (!d) throw closed();
+    await recordDraftEdit(tx, d);
+    const hash = hashOf(d);
+    const [done] = await tx.sql<Row>`
+      update orbit_private.connect_sends set items = (
+               select jsonb_agg(case when i->>'draftId' = ${d.id}
+                                     then jsonb_build_object('draftId', ${d.id}::text, 'hash', ${hash}::text) else i end
+                                order by n)
+                 from jsonb_array_elements(items) with ordinality as t(i, n))
+       where id = ${r.id}::uuid and state = 'open' returning *`;
+    if (!done) throw closed();
+    return view(done, now);
+  });
+}
+
+/**
+ * Send. The box is claimed first, in one conditional update, so two presses never send twice. One message is waited
+ * for; more than one go out behind the answer, and the box reads the results as they come (`pollSend`).
+ * `pastSafe`: the student pressed the separate button that goes past the safe amount for today.
+ */
+export async function pressSend(
+  s: Services,
+  userId: string,
+  key: SendKey,
+  opts: { via: SendVia; pastSafe?: boolean; behind?: Behind },
+): Promise<SendView> {
+  const now = s.now();
+  const found = await find(s.db, userId, key);
+  const [claimed] = await s.db.sql<Row>`
+    update orbit_private.connect_sends
+       set state = 'sending', via = ${opts.via}, approved_at = ${now}::timestamptz, progress_at = ${now}::timestamptz,
+           past_safe = ${opts.pastSafe === true}::boolean
+     where id = ${found.id}::uuid and state = 'open' and expires_at > ${now}::timestamptz returning *`;
+  if (!claimed) return view(await find(s.db, userId, { id: found.id }), now);
+  return carryOn(s, userId, claimed, opts.behind);
+}
+
+/** How long a batch may show no progress before another request picks it up. */
+const STALLED_MS = 90_000;
+/** After this long what is left of a batch is not sent any more: the student's press was too long ago. */
+const RESUME_MS = 60 * 60_000;
+
+/** Where a box stands. A batch whose server stopped halfway goes on from the message it had reached. */
+export async function pollSend(
+  s: Services,
+  userId: string,
+  key: SendKey,
+  behind?: Behind,
+): Promise<SendView> {
+  const r = await find(s.db, userId, key);
+  const now = s.now();
+  const last = r.progress_at ? new Date(r.progress_at).getTime() : 0;
+  if (r.state !== 'sending' || now.getTime() - last < STALLED_MS) return view(r, now);
+  const [claimed] = await s.db.sql<Row>`
+    update orbit_private.connect_sends set progress_at = ${now}::timestamptz
+     where id = ${r.id}::uuid and state = 'sending'
+       and progress_at <= ${new Date(now.getTime() - STALLED_MS)}::timestamptz returning *`;
+  if (!claimed) return view(await find(s.db, userId, { id: r.id }), now);
+  return carryOn(s, userId, claimed, behind);
+}
+
+async function carryOn(s: Services, userId: string, r: Row, behind: Behind | undefined): Promise<SendView> {
+  if (r.items.length > 1 && behind) {
+    behind(sendAll(s, userId, r));
+    return view(r, s.now());
+  }
+  await sendAll(s, userId, r);
+  return view(await find(s.db, userId, { id: r.id }), s.now());
+}
+
+async function sendAll(s: Services, userId: string, r: Row): Promise<void> {
+  const done = new Set((r.results ?? []).map((x) => x.draftId));
+  for (const item of r.items) {
+    if (done.has(item.draftId)) continue;
+    const late = s.now().getTime() - new Date(r.approved_at ?? s.now()).getTime() > RESUME_MS;
+    const result: SendResult = late
+      ? { draftId: item.draftId, status: 'failed', error: 'interrupted' }
+      : await sendOne(s, userId, r, item);
+    await s.db.sql`
+      update orbit_private.connect_sends
+         set results = results || ${JSON.stringify([result])}::jsonb, progress_at = ${s.now()}::timestamptz
+       where id = ${r.id}::uuid`;
+  }
+  await s.db.sql`
+    update orbit_private.connect_sends set state = 'done', finished_at = ${s.now()}::timestamptz
+     where id = ${r.id}::uuid`;
+}
+
+async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Promise<SendResult> {
+  const { draftId } = item;
+  try {
+    const d = await loadDraft(s.db, userId, draftId);
+    if (d.status === 'sent' || d.status === 'sending') return resultOf(toServerDraft(d));
+    if (hashOf(d) !== item.hash) return { draftId, status: 'changed' };
+    // with `behind` the approval also stores a job that sends it, should this server stop before it went
+    const work: Promise<unknown>[] = [];
+    await approveAndSend(
+      s,
+      userId,
+      {
+        draftId,
+        confirm: true,
+        // the words the box showed: a change saved between the check above and here is written over, not sent
+        body: d.body,
+        ...(d.channel === 'gmail' && d.subject !== null ? { subject: d.subject } : {}),
+        ...(r.send_at ? { sendAt: new Date(r.send_at).toISOString(), pickedTime: true } : {}),
+        ...(r.past_safe ? { pastSafe: true } : {}),
+      },
+      (p) => void work.push(p),
+    );
+    await Promise.allSettled(work);
+    return resultOf(toServerDraft(await loadDraft(s.db, userId, draftId)));
+  } catch (e) {
+    if (e instanceof HttpError) return { draftId, status: 'refused', error: e.code, message: e.message };
+    console.error('[orbit connect send]', e instanceof Error ? e.name : 'error');
+    return { draftId, status: 'failed', error: 'failed' };
+  }
+}
+
+function resultOf(d: ServerDraft): SendResult {
+  if (d.status === 'sent') return { draftId: d.id, status: 'sent' };
+  if (d.status === 'sending') return { draftId: d.id, status: 'sending' };
+  if ((d.status === 'approved' || d.status === 'scheduled') && !d.error)
+    return { draftId: d.id, status: 'scheduled' };
+  return { draftId: d.id, status: 'failed', ...(d.error ? { error: d.error } : {}) };
+}
+
+// ---- what a box shows ----------------------------------------------------------------------------------------------
+
+export interface SendCard {
+  draftId: string;
+  personId: string;
+  name: string;
+  /** "Recruiter, Stripe" */
+  about: string;
+  channel: ServerDraft['channel'];
+  kind: string;
+  subject: string | null;
+  body: string;
+  status: ServerDraft['status'];
+}
+
+/** The drafts of a box with who each one is to, in the box's order. */
+export async function sendCards(db: Db, userId: string, draftIds: readonly string[]): Promise<SendCard[]> {
+  const rows = await db.sql<{
+    id: string;
+    person_id: string;
+    name: string;
+    title: string | null;
+    org: string | null;
+    channel: ServerDraft['channel'];
+    kind: string;
+    subject: string | null;
+    body: string;
+    status: ServerDraft['status'];
+  }>`
+    select d.id, d.person_id, p.display_name as name, p.title, coalesce(o.name, p.org_raw) as org, d.channel, d.kind,
+           d.subject, d.body, d.status
+      from orbit.drafts d
+      join orbit.people p on p.id = d.person_id
+      left join orbit.organizations o on o.id = p.org_id
+     where d.user_id = ${userId}::uuid and d.id = any(${[...draftIds]}::uuid[])`;
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return draftIds.flatMap((id) => {
+    const r = byId.get(id);
+    if (!r) return [];
+    const { id: draftId, person_id, title, org, ...rest } = r;
+    return [{ draftId, personId: person_id, about: [title, org].filter(Boolean).join(', '), ...rest }];
+  });
+}
