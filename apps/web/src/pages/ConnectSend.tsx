@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
+import { useBecomeMember } from '../components/useBecomeMember';
 import { type ApiFailure, type ApiResult, callApi, type SendBox } from '../integrations/orbitApi';
 import { useAccount } from '../state/useAccount';
 import { Button, Input, Spinner, Textarea } from '../ui';
-import { ConnectFrame, ConnectSignIn, ConnectTitle } from './Connect';
+import { ConnectFrame, ConnectSignIn, ConnectTitle, hereInOrbit } from './Connect';
 
 const POLL_MS = 2_500;
 type Card = SendBox['cards'][number];
@@ -121,6 +122,7 @@ function Message({
 export function ConnectSendPage() {
   const { id = '' } = useParams();
   const { signedIn } = useAccount();
+  const becomeMember = useBecomeMember();
   const [box, setBox] = useState<SendBox>();
   const [failure, setFailure] = useState<ApiFailure>();
   const [busy, setBusy] = useState(false);
@@ -226,7 +228,16 @@ export function ConnectSendPage() {
         <div className="sticky bottom-0 border-t border-line-2 bg-page py-4">
           {failure && (
             <p className="mb-3 text-[14px] text-bad" role="alert">
-              {failure.message}
+              {failure.message}{' '}
+              {failure.code === 'membership_required' && (
+                <button
+                  type="button"
+                  onClick={() => becomeMember(hereInOrbit())}
+                  className="font-medium text-ink underline underline-offset-4"
+                >
+                  Become a member
+                </button>
+              )}
             </p>
           )}
           {box.state === 'open' && (

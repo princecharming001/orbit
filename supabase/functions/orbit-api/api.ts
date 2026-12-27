@@ -324,14 +324,13 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/friends/end',
   '/friends/block',
   '/friends/unblock',
-  // the student's own assistant does the work there, so nothing on these costs Orbit anything
+  // seeing who asks to connect, saying no and ending it; saying yes checks the membership itself (routes/connect.ts)
   '/connect/request',
   '/connect/decide',
   '/connect/apps',
   '/connect/apps/disconnect',
   '/connect/sends/get',
   '/connect/sends/edit',
-  '/connect/sends/approve',
   '/connect/sends/cancel',
 ]);
 

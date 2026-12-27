@@ -38,4 +38,8 @@ export interface Caller {
   clientId: string;
   host: ConnectHost;
   scopes: ConnectScope[];
+  /** the account this connection belongs to */
+  email: string;
+  /** a paid membership, as it is right now */
+  member: boolean;
 }

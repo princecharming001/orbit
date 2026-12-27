@@ -1,7 +1,7 @@
 import { createMcpHandler, fromJsonSchema, McpServer } from '@modelcontextprotocol/server';
 import { CARDS } from './cards/index.ts';
 import type { Caller, Deps } from './deps.ts';
-import { INSTRUCTIONS } from './instructions.ts';
+import { instructionsFor } from './instructions.ts';
 import { cardUri, runTool } from './tool.ts';
 import { TOOLS } from './tools/index.ts';
 
@@ -14,7 +14,7 @@ export function makeMcp(deps: Deps) {
       const caller = c.authInfo?.extra?.caller as Caller | undefined;
       const server = new McpServer(
         { name: 'orbit', title: 'Orbit', version: '1.0.0', websiteUrl: deps.appUrl },
-        { instructions: INSTRUCTIONS },
+        { instructions: instructionsFor(caller?.email) },
       );
       for (const t of TOOLS) {
         const ui = t.cardOnly
