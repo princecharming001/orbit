@@ -726,6 +726,43 @@ describe('the $3 per-user daily cap on Orbit’s key', () => {
     expect(await subjectOf(req({ 'x-orbit-client': 'short' }), 'iphash', SECRET, now)).toBe('ip:iphash');
   });
 
+  it('charges a cache write kept for an hour at twice the input price, and the five-minute part as before', async () => {
+    const events = [
+      {
+        type: 'message_start',
+        message: {
+          model: 'claude-sonnet-5-6',
+          usage: {
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 30_000,
+            cache_creation: { ephemeral_5m_input_tokens: 4_000, ephemeral_1h_input_tokens: 26_000 },
+          },
+        },
+      },
+      {
+        type: 'message_delta',
+        usage: {
+          input_tokens: 0,
+          output_tokens: 100,
+          cache_creation_input_tokens: 30_000,
+          cache_creation: { ephemeral_5m_input_tokens: 4_000, ephemeral_1h_input_tokens: 26_000 },
+        },
+      },
+    ];
+    const sse = events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join('');
+    const charged: number[] = [];
+    await new Response(
+      meter(new Response(sse).body!, true, async (usd) => {
+        charged.push(usd);
+      }),
+    ).text();
+    // Sonnet 5.6: 26,000 tokens at $4 a million and 4,000 at $2.50, charged once at the start
+    expect(charged[0]).toBeCloseTo((26_000 * 4 + 4_000 * 2.5) / 1e6, 10);
+    // the end repeats the same totals: only the output is new
+    expect(charged[1]).toBeCloseTo((100 * 10) / 1e6, 10);
+  });
+
   it('charges each web search, and the input its results add after the start, once', async () => {
     const events = [
       {
