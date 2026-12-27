@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { holdsQuestion } from '../../email/nextAction';
 import {
+  agoWords,
   type BriefInput,
   buildBrief,
   buildRegister,
@@ -17,6 +18,7 @@ import {
   registerText,
   relationshipText,
   type SentMessage,
+  stampOf,
   type TalkMessage,
   tidyToRegister,
 } from '../index';
@@ -363,6 +365,28 @@ describe('the plan', () => {
   });
 });
 
+describe('the clock times are told on', () => {
+  const late = '2026-12-26T05:30:00Z'; // half past nine on the 25th in Los Angeles
+  const at = new Date('2026-12-26T18:00:00Z');
+  it("counts days by the calendar on the student's own clock", () => {
+    expect(agoWords(late, at, 'America/Los_Angeles')).toBe('yesterday');
+    expect(agoWords(late, at, 'UTC')).toBe('today');
+    expect(stampOf(late, 'America/Los_Angeles')).toBe('2026-12-25 21:30');
+    expect(stampOf('2026-12-26T08:00:00Z', 'America/Los_Angeles')).toBe('2026-12-26 00:00');
+  });
+  it('says the weekday they wrote on, not the one it was in London', () => {
+    const b = buildBrief({
+      messages: [
+        { id: 'q', at: '2026-12-24T03:00:00Z', out: false, channel: 'gmail', text: 'when do you graduate?' },
+      ],
+      now: at,
+    });
+    const p = planDraft('intro_request', b, { now: at, first: 'Sam', tz: 'America/Los_Angeles' });
+    expect(p.reason).toBe("Answers Sam's question from Wednesday first");
+    expect(relationshipText(b, 'Sam', at, 'America/Los_Angeles')).toContain('last message: 3 days ago');
+  });
+});
+
 describe('the fit check', () => {
   const b = brief([
     msg(3, true, 'hey hows it going'),
@@ -399,6 +423,9 @@ describe('the fit check', () => {
     });
     expect(dealsWith('thursday at 4 works', item('time', 'are you free later this week?'))).toBe(true);
     expect(dealsWith('that would be great', item('offer', 'happy to intro you to our recruiter'))).toBe(true);
+    const pay = { ...item('question', 'could you send $65 for the essay?'), kind: 'request' as const };
+    expect(dealsWith('wait $65? thought it was less', pay)).toBe(true);
+    expect(dealsWith('how was your weekend', pay)).toBe(false);
     expect(dealsWith('Hope finals went well.', item('question', 'have you applied yet?'))).toBe(false);
   });
   it('notes a draft that runs far past their usual length, and one that repeats itself', () => {

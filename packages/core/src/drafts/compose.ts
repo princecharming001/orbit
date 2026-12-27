@@ -64,6 +64,8 @@ export interface ComposeContext {
    * grade widen, so a draft is never refused for doing what they asked
    */
   changed?: boolean;
+  /** false when nothing is known about them to take an opener from; a hook is asked for only when there is one */
+  researched?: boolean;
   /**
    * where the two stand (relationship/): a message between people who know each other may be three words, without a name
    * in it, and one that answers what they asked may ask something too
@@ -291,7 +293,10 @@ export function validateComposed(
   // lower-case
   if (
     between?.known ||
-    (ctx.recipientFirstName && lower.includes(ctx.recipientFirstName.trim().toLowerCase()))
+    (ctx.recipientFirstName && lower.includes(ctx.recipientFirstName.trim().toLowerCase())) ||
+    // all that is known is an address ("crameshk"): not a name to greet someone by
+    (ctx.recipientEmail &&
+      ctx.recipientFirstName.trim().toLowerCase() === ctx.recipientEmail.split('@')[0]!.toLowerCase())
   )
     v1Skip.add('missing_name');
   for (const i of v1) if (!v1Skip.has(i.code)) issues.push(i);
@@ -343,7 +348,7 @@ export function validateComposed(
     if (asks.length > extra) block('several_asks', `a re-engage note asks nothing: ${asks[0]}`);
   } else if (ONE_ASK_KINDS.has(msg.kind) || msg.kind === 'reengage') {
     // someone known may be asked without a question ("lmk if you'd be down"), and some messages ask for nothing
-    if (!asks.length && like?.asks !== 0 && !changed && !between?.known && !between?.noAsk)
+    if (!asks.length && like?.asks !== 0 && !ctx.changed && !between?.known && !between?.noAsk)
       block('no_ask', 'no ask');
     else if (asks.length > Math.max(1, like?.asks ?? 1) + (changed ? 1 : 0) + extra)
       block('several_asks', `${asks.length} asks: ${asks.join(' | ')}`);
@@ -385,6 +390,9 @@ export function validateComposed(
   if (
     FIRST_TOUCH_KINDS.has(msg.kind) &&
     !between?.known &&
+    // nothing to take one from, or the student said what the message is about
+    ctx.researched !== false &&
+    !ctx.changed &&
     !msg.hooks.some((h) => h.text.trim() && h.sourceId.trim())
   )
     block('hook_missing', 'a first touch needs at least one hook with its source');

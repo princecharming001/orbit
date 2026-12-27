@@ -32,7 +32,12 @@ import {
 import { applyTyping, learnTyping } from '@orbit/core/drafts/typing';
 import type { ReplyClass } from '@orbit/core/email/replyClass';
 import { extractProposedTimes } from '@orbit/core/email/triage';
-import { channelWord, type RelationshipBrief, relationshipText } from '@orbit/core/relationship/brief';
+import {
+  channelWord,
+  type RelationshipBrief,
+  relationshipText,
+  stampOf,
+} from '@orbit/core/relationship/brief';
 import { fitCheck, quotesThem, tidyToRegister } from '@orbit/core/relationship/fit';
 import type { TalkMessage } from '@orbit/core/relationship/open';
 import { type DraftPlan, isContinuation, openText, planDraft } from '@orbit/core/relationship/plan';
@@ -541,7 +546,9 @@ export async function prepareCompose(
     ? undefined
     : started(soon.goal.then((g) => chatFor(db, userId, personId, g?.id ?? null)));
   const threadSoon = started(
-    Promise.resolve(soon.replyTo).then((m) => threadContext(db, userId, personId, req.kind, m, req.channel)),
+    Promise.all([soon.replyTo, soon.user]).then(([m, u]) =>
+      threadContext(db, userId, personId, req.kind, m, req.channel, validZone(u.timezone) ?? 'UTC'),
+    ),
   );
   const user = await soon.user;
   const person = await soon.person;
@@ -554,6 +561,8 @@ export async function prepareCompose(
     );
 
   const { brief } = await pairSoon;
+  // the clock every time in the prompt is told on, so "today" and the time of a message agree
+  const clock = validZone(user.timezone) ?? 'UTC';
   const first = firstNameOf(person);
   const others = req.orbitStarted ? await otherDraftWaits(db, userId, personId) : false;
   const planned = planDraft(req.kind, brief, {
@@ -563,6 +572,7 @@ export async function prepareCompose(
     otherDraft: others,
     ask: askKindFor(req.kind, 'advice'),
     leaveOut: new Set(req.leaveOut ?? []),
+    tz: clock,
   });
   if (planned.do === 'hold' || planned.do === 'skip' || planned.do === 'ask_student')
     throw new DraftHeld(planned);
@@ -587,7 +597,7 @@ export async function prepareCompose(
       ? {
           do: 'answer_first' as const,
           reason: planned.addresses.length
-            ? planDraft(askedKind, brief, { now, first }).reason
+            ? planDraft(askedKind, brief, { now, first, tz: clock }).reason
             : planned.reason,
         }
       : {}),
@@ -774,7 +784,7 @@ export async function prepareCompose(
   // with a register, the brief says what the message is about, not the title of a goal of that kind
   const topic = req.topic ?? (req.register && req.brief ? undefined : goalTopic(goal));
   const task = [
-    `kind: ${req.kind}; channel: ${req.channel}; ask: ${askKind}`,
+    `kind: ${req.kind}; channel: ${req.channel}; ask: ${told ? 'as asked for below' : askKind}`,
     target
       ? `the introduction is to: ${target.display_name}${personOrg(target) ? ` at ${personOrg(target)}` : ''}`
       : '',
@@ -815,8 +825,8 @@ export async function prepareCompose(
     .join('\n');
   // what they said is data, whatever it says: fenced, so nothing in it reads as an instruction
   const fence = makeFence();
-  const talk = third ? '' : conversationText(brief, thread.text, replyTo?.id);
-  const openLines = third ? '' : openText(plan, brief, first, now);
+  const talk = third ? '' : conversationText(brief, thread.text, replyTo?.id, clock);
+  const openLines = third ? '' : openText(plan, brief, first, now, clock);
   // the student can be asked for an answer only they have, once, where a draft can wait for it
   const mayAsk =
     !answer && !confirms && !asNote && !req.orbitStarted && plan.addresses.some((x) => x.kind === 'question');
@@ -828,7 +838,7 @@ export async function prepareCompose(
     research: research.text,
     relationship: third
       ? ''
-      : `today: ${now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: validZone(user.timezone) ?? 'UTC' })}\n${relationshipText(brief, first, now)}`,
+      : `today: ${now.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', timeZone: clock })}\n${relationshipText(brief, first, now, clock)}`,
     conversation: talk ? fence.wrap('conversation', talk) : '',
     open: openLines,
     via: viaText,
@@ -928,6 +938,7 @@ export async function prepareCompose(
     ],
     style: card,
     userFirstName: meFirst,
+    researched: research.ids.length > 0,
     ...(asNote ? { connectionNote: true } : {}),
     ...limits,
   };
@@ -1220,13 +1231,18 @@ async function replyTarget(
 }
 
 /** The conversation as the writer reads it: who, when, where, oldest first; the one being answered marked. */
-function conversationText(b: RelationshipBrief, thread: string, answering: string | undefined): string {
+function conversationText(
+  b: RelationshipBrief,
+  thread: string,
+  answering: string | undefined,
+  tz: string,
+): string {
   // a thread Orbit could not tie to the person still says what was written in it
   if (!b.conversation.length) return untag(thread);
   return b.conversation
     .map(
       (m) =>
-        `[${m.at.slice(0, 16).replace('T', ' ')} ${channelWord(m.channel)}] ${m.from === 'student' ? 'user' : 'them'}${m.id === answering ? ' (the message to answer)' : ''}: ${untag(m.text)}`,
+        `[${stampOf(m.at, tz)} ${channelWord(m.channel)}] ${m.from === 'student' ? 'user' : 'them'}${m.id === answering ? ' (the message to answer)' : ''}: ${untag(m.text)}`,
     )
     .join('\n');
 }
@@ -1481,6 +1497,7 @@ async function threadContext(
   kind: MessageKind,
   replyTo: ReplyMessage | undefined,
   channel: 'gmail' | 'linkedin',
+  tz: string,
 ): Promise<{ text: string; lastInbound?: string; externalId: string | null }> {
   let threadId = replyTo?.thread_id;
   if (
@@ -1511,7 +1528,7 @@ async function threadContext(
   const ordered = msgs.reverse();
   const lines = ordered.map(
     (m) =>
-      `${iso(m.sent_at)!.slice(0, 16).replace('T', ' ')} ${m.direction === 'in' ? 'them' : 'user'}: ${stripQuotedReply(m.body_text ?? m.snippet ?? '').slice(0, 800)}`,
+      `${stampOf(iso(m.sent_at)!, tz)} ${m.direction === 'in' ? 'them' : 'user'}: ${stripQuotedReply(m.body_text ?? m.snippet ?? '').slice(0, 800)}`,
   );
   const lastIn = [...ordered].reverse().find((m) => m.direction === 'in');
   return {

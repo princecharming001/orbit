@@ -184,6 +184,32 @@ describe('compose (§7)', () => {
     expect(r.body.draft.body).not.toContain('Priya');
   });
 
+  it('writes to someone nothing was researched about, instead of falling back to the fixed text', async () => {
+    const written = {
+      ...GOOD_FIRST_TOUCH,
+      subject: 'your work at Northwind',
+      // a talk nobody found would be made up, and is still refused
+      body: GOOD_FIRST_TOUCH.body.replace(/Your talk on .*? all week\./, 'I saw that you work at Northwind.'),
+      hooks: [],
+    };
+    const claude = anthropic(() => written);
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await addPerson(t, userId, {
+      name: 'Jane Doe',
+      email: 'jane@northwind.example',
+      org: 'Northwind',
+    });
+    const r = await call<{ draft: { generatedBy: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'gmail',
+    });
+    expect(r.status).toBe(200);
+    for (const q of claude.requests) expect(userText(q)).not.toContain('hook_missing');
+    expect(r.body.draft.generatedBy).toBe('llm');
+  });
+
   it('a hook must cite a research id; [ASK USER: …] becomes needsInput', async () => {
     let n = 0;
     const claude = anthropic(() =>

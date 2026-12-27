@@ -4,7 +4,7 @@
  * was asked for is kept beside the kind written, because every dedupe, cap and safety rule keys on it.
  */
 import type { MessageKind } from '../types';
-import { agoWords, type RelationshipBrief, waitingOnStudent } from './brief';
+import { agoWords, daysSince, type RelationshipBrief, waitingOnStudent } from './brief';
 import type { OpenItem } from './open';
 import { type Move, moveOf } from './register';
 
@@ -38,6 +38,8 @@ export interface PlanOptions {
   otherDraft?: boolean;
   /** the item the student chose to leave out */
   leaveOut?: ReadonlySet<string>;
+  /** the student's time zone, for "from Tuesday"; this device's when not given */
+  tz?: string;
 }
 
 const FIRST = new Set<MessageKind>(['outreach', 'first_touch', 'warm_first_touch']);
@@ -50,12 +52,12 @@ const ASKS = new Set<OpenItem['kind']>(['question', 'request', 'time', 'offer', 
 /** An ask within a week of one that got no answer is one too many. */
 const STACKED_ASK_DAYS = 7;
 
-const weekday = (at: string, now: Date) => {
-  const days = (now.getTime() - Date.parse(at)) / DAY;
+const weekday = (at: string, now: Date, tz?: string) => {
+  const days = daysSince(at, now, tz);
   if (days < 1) return 'today';
   if (days < 7)
-    return `from ${new Date(at).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}`;
-  return `from ${agoWords(at, now)}`;
+    return `from ${new Date(at).toLocaleDateString('en-US', { weekday: 'long', ...(tz ? { timeZone: tz } : {}) })}`;
+  return `from ${agoWords(at, now, tz)}`;
 };
 
 const NAMES: Record<OpenItem['kind'], string> = {
@@ -69,12 +71,12 @@ const NAMES: Record<OpenItem['kind'], string> = {
 };
 
 /** "Answers Maya's question from Tuesday first". */
-export function reasonFor(items: OpenItem[], first: string, now: Date): string {
+export function reasonFor(items: OpenItem[], first: string, now: Date, tz?: string): string {
   const it = items[0];
   if (!it) return '';
-  if (it.kind === 'promise') return `Picks up what you said you'd do ${agoWords(it.at, now)}`;
+  if (it.kind === 'promise') return `Picks up what you said you'd do ${agoWords(it.at, now, tz)}`;
   const more = items.length > 1 ? ` and ${items.length - 1} more` : '';
-  return `Answers ${first}'s ${NAMES[it.kind]} ${weekday(it.at, now)}${more} first`;
+  return `Answers ${first}'s ${NAMES[it.kind]} ${weekday(it.at, now, tz)}${more} first`;
 }
 
 export function planDraft(asked: MessageKind, b: RelationshipBrief, o: PlanOptions): DraftPlan {
@@ -122,7 +124,7 @@ export function planDraft(asked: MessageKind, b: RelationshipBrief, o: PlanOptio
         ...base,
         do: 'ask_student',
         addresses: fresh,
-        reason: reasonFor(fresh, o.first, o.now)
+        reason: reasonFor(fresh, o.first, o.now, o.tz)
           .replace(/^Answers /, '')
           .replace(/ first$/, ' is waiting on you'),
       };
@@ -139,7 +141,7 @@ export function planDraft(asked: MessageKind, b: RelationshipBrief, o: PlanOptio
 
   const callBooked = !!b.call?.upcoming && o.ask === 'call';
   if (items.length) {
-    const reason = reasonFor(items, o.first, o.now);
+    const reason = reasonFor(items, o.first, o.now, o.tz);
     // a keep-in-touch note to someone who is waiting is the answer they are waiting for
     if (KEEP_IN_TOUCH.has(asked) && fresh.some((x) => ASKS.has(x.kind)))
       return { ...base, do: 'answer_first', kind: 'reply', addresses: items, reason };
@@ -155,11 +157,17 @@ export const isContinuation = (asked: MessageKind, b: RelationshipBrief): boolea
   FIRST.has(asked) && b.known;
 
 /** What the message must deal with, for the writer. */
-export function openText(plan: DraftPlan, b: RelationshipBrief, first: string, now: Date): string {
+export function openText(
+  plan: DraftPlan,
+  b: RelationshipBrief,
+  first: string,
+  now: Date,
+  tz?: string,
+): string {
   const lines = plan.addresses.map((x) =>
     x.kind === 'promise'
-      ? `the user said they would, ${agoWords(x.at, now)}, and has not written since: "${x.text}"`
-      : `${first} ${agoWords(x.at, now)} (${x.kind}${x.age === 'stale' ? ', long unanswered' : ''}): "${x.text}"`,
+      ? `the user said they would, ${agoWords(x.at, now, tz)}, and has not written since: "${x.text}"`
+      : `${first} ${agoWords(x.at, now, tz)} (${x.kind}${x.age === 'stale' ? ', long unanswered' : ''}): "${x.text}"`,
   );
   const owed = b.open.filter((x) => x.owner === 'them');
   if (owed.length && plan.kind !== 'reply')

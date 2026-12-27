@@ -172,7 +172,9 @@ async function write(data: Data, arm: string, cases: Case[]) {
         name: p?.n ?? 'Someone Else',
         title: p?.title ?? undefined,
         org: p?.org ?? undefined,
-        ...(c.ch === 'gmail' && pid === c.pid ? { email: `them-${ids.size}@example.com` } : {}),
+        ...(c.ch === 'gmail' && pid === c.pid
+          ? { email: `${/^\S+$/.test(p?.n ?? ' ') ? p!.n : `them-${ids.size}`}@example.com` }
+          : {}),
       });
       if (p?.hl) await t.db.sql`update orbit.people set headline = ${p.hl} where id = ${id}::uuid`;
       ids.set(pid, id);

@@ -226,9 +226,35 @@ export function buildBrief(i: BriefInput): RelationshipBrief {
 export const waitingOnStudent = (b: RelationshipBrief): OpenItem[] =>
   b.open.filter((o) => o.owner === 'student');
 
+/** The calendar day and the clock time of a moment, on the student's own clock (this device's when no zone is given). */
+export function clockOf(at: string | Date, tz?: string): { day: string; time: string } {
+  const p = new Intl.DateTimeFormat('en-US', {
+    ...(tz ? { timeZone: tz } : {}),
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date(at));
+  const get = (t: string) => p.find((x) => x.type === t)?.value ?? '';
+  return { day: `${get('year')}-${get('month')}-${get('day')}`, time: `${get('hour')}:${get('minute')}` };
+}
+
+/** "2026-12-26 09:30" on the student's own clock, the one "today" is said on. */
+export function stampOf(at: string | Date, tz?: string): string {
+  const c = clockOf(at, tz);
+  return `${c.day} ${c.time}`;
+}
+
+/** Whole days between two moments by the calendar: last night was yesterday, however few hours ago. */
+export function daysSince(at: string, now: Date, tz?: string): number {
+  return Math.round((Date.parse(clockOf(now, tz).day) - Date.parse(clockOf(at, tz).day)) / DAY);
+}
+
 /** How long ago, as a person says it. */
-export function agoWords(at: string, now: Date): string {
-  const days = Math.floor((now.getTime() - Date.parse(at)) / DAY);
+export function agoWords(at: string, now: Date, tz?: string): string {
+  const days = daysSince(at, now, tz);
   if (days <= 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days < 14) return `${days} days ago`;
@@ -248,7 +274,7 @@ const CHANNEL_WORDS: Record<string, string> = {
 export const channelWord = (c: string) => CHANNEL_WORDS[c] ?? c;
 
 /** Where they stand, for the writer, in plain lines. */
-export function relationshipText(b: RelationshipBrief, first: string, now: Date): string {
+export function relationshipText(b: RelationshipBrief, first: string, now: Date, tz?: string): string {
   const c = b.counts;
   const stage: Record<Stage, string> = {
     never: b.known
@@ -267,10 +293,10 @@ export function relationshipText(b: RelationshipBrief, first: string, now: Date)
       ? `messages: ${c.out} from the user, ${c.in} from ${first}${channels.length ? `, on ${channels.join(' and ')}` : ''}`
       : '',
     c.lastAt
-      ? `last message: ${agoWords(c.lastAt, now)}, from ${c.lastOutAt === c.lastAt ? 'the user' : first}`
+      ? `last message: ${agoWords(c.lastAt, now, tz)}, from ${c.lastOutAt === c.lastAt ? 'the user' : first}`
       : '',
     b.met && b.stage !== 'never' ? 'they have had a call or met' : '',
-    b.call?.upcoming ? `a call with them is booked for ${b.call.at.slice(0, 16).replace('T', ' ')} UTC` : '',
+    b.call?.upcoming ? `a call with them is booked for ${stampOf(b.call.at, tz)}` : '',
     b.told.length ? `${first} already knows the user's ${b.told.join(', ')}` : '',
     c.withoutText
       ? `${c.withoutText} of their messages are on record without the text: say nothing about what was said in them`

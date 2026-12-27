@@ -40,6 +40,9 @@ export function dealsWith(body: string, item: OpenItem): boolean {
   if (/\[ASK USER:/.test(body)) return true;
   const said = new Set(contentWords(body).map(stem));
   if (contentWords(item.text).some((w) => said.has(stem(w)))) return true;
+  // a figure they named ("$65") is about what they asked, whatever is said about it
+  const figures = item.text.match(/\$?\d[\d,.]*\d|\$\d/g) ?? [];
+  if (figures.some((f) => f.length < 8 && body.includes(f))) return true;
   switch (item.kind) {
     case 'time':
       return /\b(\d{1,2}(?::\d\d)? ?(?:am|pm)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|today|works|free|calendar|week)\b/i.test(
@@ -48,7 +51,7 @@ export function dealsWith(body: string, item: OpenItem): boolean {
     case 'offer':
       return /\b(thank|appreciate|would love|that would|yes|please|amazing|great)\b/i.test(body);
     case 'request':
-      return /\b(here(?:'|’)?s|here is|attached|sending|send|sent|sorry|link|below|will do|on it)\b/i.test(
+      return /\b(here(?:'|’)?s|here is|attached|sending|send|sent|sorry|link|below|will do|on it|paid|paying|venmo|zelle)\b/i.test(
         body,
       );
     case 'promise':
