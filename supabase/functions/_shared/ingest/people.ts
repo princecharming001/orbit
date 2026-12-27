@@ -700,6 +700,11 @@ export async function mergePeople(
         where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p,
     );
+    await tx.query(
+      `update orbit.send_batches set person_ids = ${dedupeArray('person_ids')}
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
+      p,
+    );
     for (const table of [
       'affiliations',
       'chats',
@@ -708,6 +713,8 @@ export async function mergePeople(
       'recommendations',
       'memories',
       'action_dismissals',
+      'action_items',
+      'suggestions',
     ])
       moved(
         `${table}.person_id`,

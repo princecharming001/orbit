@@ -335,6 +335,16 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at)
         values ('berkeley', '${u}', 'member', 'email', now());
       insert into orbit.profile_marks (user_id, mark_key, kind, tier) values ('${u}', 'heard_back', 'earned', 1);
+      insert into orbit.action_items (user_id, person_id, text) values ('${u}', '${p2}', 'Send the deck');
+      insert into orbit.target_companies (user_id, name_raw) values ('${u}', 'Stripe');
+      insert into orbit.target_plans (user_id, target_company_id) values ('${u}', gen_random_uuid());
+      insert into orbit.send_batches (user_id, person_ids) values ('${u}', array['${p2}']::uuid[]);
+      insert into orbit.briefs (user_id, kind, brief_date) values ('${u}', 'daily', '2026-12-20');
+      insert into orbit.chat_conversations (id, user_id) values ('00000000-0000-4000-8000-0000000000e1', '${u}');
+      insert into orbit.chat_messages (user_id, conversation_id, seq, role, content)
+        values ('${u}', '00000000-0000-4000-8000-0000000000e1', 1, 'user', '"who do I know at Stripe"');
+      insert into orbit.chat_actions (user_id, conversation_id, action_id, tool_name, status)
+        values ('${u}', '00000000-0000-4000-8000-0000000000e1', 'toolu_1', 'search_people', 'done');
       insert into orbit.group_threads (id, group_slug, user_id, track, company, company_key, title)
         values ('00000000-0000-4000-8000-0000000000d1', 'berkeley', '${u}', 'banking', 'Goldman Sachs', 'goldman sachs', 'Goldman Sachs 2027');
       insert into orbit.group_posts (id, thread_id, group_slug, user_id, body)
