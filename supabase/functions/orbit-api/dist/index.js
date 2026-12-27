@@ -41819,10 +41819,25 @@ async function status(ctx) {
   const userId = ctx.userId;
   const member = await isMember2(ctx, userId);
   const email2 = (await ctx.db.sql`select email from orbit.users where id = ${userId}::uuid`)[0]?.email;
-  const url = new URL(PAY_LINK);
-  url.searchParams.set("client_reference_id", userId);
-  if (email2) url.searchParams.set("prefilled_email", email2);
-  return json(200, { member, payUrl: url.toString() });
+  const forStudent = (link2) => {
+    const url = new URL(link2);
+    url.searchParams.set("client_reference_id", userId);
+    if (email2) url.searchParams.set("prefilled_email", email2);
+    return url.toString();
+  };
+  const rows = await ctx.db.sql`
+    select p.id, p.months, p.cents, p.pay_url, p.manage_url, p.active,
+           exists (select 1 from orbit.memberships m
+                    where m.user_id = ${userId}::uuid and m.plan = p.id and m.revoked_at is null) as mine
+      from orbit.membership_plans p order by p.months desc`;
+  const plans = rows.filter((p2) => p2.active).map((p2) => ({ id: p2.id, months: p2.months, cents: p2.cents, payUrl: forStudent(p2.pay_url) }));
+  const mine = rows.find((p2) => p2.mine);
+  return json(200, {
+    member,
+    payUrl: plans[0]?.payUrl ?? forStudent(PAY_LINK),
+    ...plans.length ? { plans } : {},
+    ...mine ? { plan: { months: mine.months, cents: mine.cents, manageUrl: mine.manage_url ?? void 0 } } : {}
+  });
 }
 function triesBucket(ctx) {
   const hour = ctx.now().toISOString().slice(0, 13);
@@ -41851,7 +41866,8 @@ async function redeem(ctx) {
   if (!await codeAccepted(ctx, code)) throw bad;
   await ctx.db.sql`
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
-    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null
+    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null,
+        stripe_subscription = null, plan = null
       where orbit.memberships.revoked_at is not null`;
   await queueFirstImport(ctx.db, userId).catch(() => false);
   return json(200, { member: true });
