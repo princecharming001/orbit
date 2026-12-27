@@ -256,7 +256,11 @@ describe('what was here before', () => {
     expect(await queueEarlierRows(user.id)).toBe(2);
     expect(await queueEarlierRows(user.id)).toBe(0);
     await push();
-    expect(sent().map((c) => c.row!.nameRaw)).toEqual(['Figma', 'Ramp']);
+    expect(
+      sent()
+        .map((c) => c.row!.nameRaw)
+        .sort(),
+    ).toEqual(['Figma', 'Ramp']);
     // a row from before is an ordinary row to the server: nothing says it was just made
     expect(sent()[0]!.row).not.toHaveProperty('made');
   });
@@ -332,6 +336,26 @@ describe('what comes down', () => {
     expect(await db.outbox.count()).toBe(0);
     expect(isNews(['suggestions', 'briefs', 'chat_messages'])).toBe(false);
     expect(isNews(['suggestions', 'people'])).toBe(true);
+  });
+
+  it('a card keeps the message this browser wrote for it when the other device names one it does not have', async () => {
+    const out = newId('out');
+    const s = {
+      ...{ id: newId('s'), userId: user.id, kind: 'outreach', priorityScore: 1, reasonText: '', signals: {} },
+      ...{ payload: {}, status: 'pending', dedupeKey: 'k', carriedOver: 0, expiresAt: far, createdAt: at },
+      outboundMessageId: out,
+    };
+    await db.outbound.add({ id: out, userId: user.id, status: 'draft', body: 'Hi' } as never);
+    await db.suggestions.add(s as never);
+    await push();
+    const row = { ...s, id: bare(s.id), reasonText: 'new', outboundMessageId: U(3) };
+    api.state.pages.push({ changes: { suggestions: [row] } });
+    await pullNow(user.id);
+    expect(await db.suggestions.toArray()).toMatchObject([{ reasonText: 'new', outboundMessageId: out }]);
+    await db.outbound.update(out, { status: 'cancelled' });
+    api.state.pages.push({ changes: { suggestions: [row] } });
+    await pullNow(user.id);
+    expect(await db.suggestions.toArray()).toMatchObject([{ outboundMessageId: U(3) }]);
   });
 
   it('a batch from another device is not discarded here for drafts this browser does not have', async () => {

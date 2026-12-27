@@ -41,7 +41,7 @@ import {
   stageEventToRow,
 } from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
-import { type ActionDismissalRow, db, type OutboxRow, type TieLabelRow } from '../db/schema';
+import { type ActionDismissalRow, db, type OutboxRow, QUIET_TABLES, type TieLabelRow } from '../db/schema';
 import { buildId, reportError } from '../errorReport';
 import {
   accountUser,
@@ -71,7 +71,6 @@ import {
   noteOf,
   OWN_TARGETS,
   ownStep,
-  QUIET_OWN,
   queueEarlierRows,
   takeAnswer,
   writeOwn,
@@ -1310,7 +1309,7 @@ async function stoppedDraft(entry: OutboxRow, e: { code: string; message: string
 }
 
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
-const QUIET_TABLES = new Set(['draft_edits', ...QUIET_OWN]);
+const QUIET = new Set(['draft_edits', ...QUIET_TABLES]);
 
 /**
  * The server does not hold a row this change points at (a chat's person, a stage change's chat): `missing_ref`, or
@@ -1636,7 +1635,7 @@ async function pushOnce(opts: {
       const { entry } = changes[0]!;
       const now = await db.outbox.get(entry.key);
       if (now && now.updatedAt === entry.updatedAt) {
-        if (QUIET_TABLES.has(entry.table)) await db.outbox.delete(entry.key);
+        if (QUIET.has(entry.table)) await db.outbox.delete(entry.key);
         else {
           await db.outbox.update(entry.key, {
             stuck: 'rejected',
@@ -1695,7 +1694,7 @@ async function pushOnce(opts: {
       // already gone on the server, or bookkeeping: nothing of the student's is lost
       const nothingLost =
         (entry.op === 'delete' && res.error.code === 'not_found') ||
-        QUIET_TABLES.has(entry.table) ||
+        QUIET.has(entry.table) ||
         (await stoppedDraft(entry, res.error));
       if (nothingLost) {
         dropped++;
@@ -1747,7 +1746,7 @@ async function pushOnce(opts: {
 
 /** The queued changes the server would not take: what the notice lists. */
 export async function stuckChanges(): Promise<OutboxRow[]> {
-  return db.outbox.filter((e) => !!e.stuck && mine(e) && !QUIET_TABLES.has(e.table)).sortBy('createdAt');
+  return db.outbox.filter((e) => !!e.stuck && mine(e) && !QUIET.has(e.table)).sortBy('createdAt');
 }
 
 /** One stuck change in plain words ("your note about Priya Shah"), from the row as it is in this browser. */

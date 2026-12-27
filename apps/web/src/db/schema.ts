@@ -285,6 +285,19 @@ export interface FriendAskRow extends FriendIntroAsk {
 }
 
 /**
+ * Tables whose changes go up in the background with nothing said of them (cards, plans, briefs, conversations): never
+ * counted as "waiting" to the student, never on the list of what was not saved.
+ */
+export const QUIET_TABLES = [
+  'suggestions',
+  'target_plans',
+  'briefs',
+  'chat_conversations',
+  'chat_messages',
+  'chat_actions',
+];
+
+/**
  * A change the student made in account mode that the server has not taken yet: the table and the row's id, read
  * fresh when it is pushed, so several edits to one row go up as one change (engine/serverSync.ts).
  */

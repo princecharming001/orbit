@@ -17,7 +17,7 @@
 import { normalizeCompany, sha256Hex } from '@orbit/core';
 import type { Table } from 'dexie';
 import type { ChatMessage } from '../chat/types';
-import { db, type OutboxRow } from '../db/schema';
+import { db, type OutboxRow, QUIET_TABLES } from '../db/schema';
 import { accountUser, type PushChange } from '../integrations/orbitApi';
 import { adopt, forgetMadeHere, type IdBook, idBook, isUuid, serverIdOf } from './syncIds';
 
@@ -140,20 +140,11 @@ export const isOwn = (table: string) => Object.hasOwn(OWN, table);
 export const ownStep = (table: string) => OWN[table]?.step ?? 0;
 /** Long, many and never urgent: they go up after everything else. */
 export const isBulk = (table: string) => table === 'chat_messages' || table === 'chat_actions';
-/** Kept in this browser whatever the server says of them, and never something to tell the student about. */
-export const QUIET_OWN = [
-  'suggestions',
-  'target_plans',
-  'briefs',
-  'chat_conversations',
-  'chat_messages',
-  'chat_actions',
-];
 /**
  * What the brief itself writes, and conversations: a pull that brought only these does not build the brief again. (Two
  * devices would otherwise answer each other's new brief with a newer one, for good.)
  */
-const NOT_NEWS = new Set([...QUIET_OWN, 'send_batches']);
+const NOT_NEWS = new Set([...QUIET_TABLES, 'send_batches']);
 export const isNews = (tables: string[]) => tables.some((t) => !NOT_NEWS.has(t));
 
 const dexieTable = (table: string) => db.table(OWN[table]!.dexie) as Table<Row, string>;
@@ -415,6 +406,17 @@ function downRow(table: string, row: Row, book: IdBook, had: Row | undefined, us
   return out;
 }
 
+/**
+ * A card's message can be one only the other device has (each browser writes its own). While this one has the message it
+ * wrote, the card here keeps it, so two devices do not take turns writing over each other's.
+ */
+async function draftHere(table: string, out: Row, had: Row | undefined): Promise<void> {
+  const [mine, theirs] = [had?.outboundMessageId, out.outboundMessageId];
+  if (table !== 'suggestions' || typeof mine !== 'string' || mine === theirs) return;
+  const [a, b] = await db.outbound.bulkGet([mine, String(theirs ?? '')]);
+  if (a && a.status !== 'cancelled' && !b) out.outboundMessageId = mine;
+}
+
 const equal = (a: unknown, b: unknown): boolean => {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b))
@@ -530,7 +532,7 @@ export async function writeOwn(
   }
   let n = 0;
   const localId = (id: string) => (table === 'chat_actions' ? id : book.down(id));
-  await write([t, db.outbox], async () => {
+  await write([t, db.outbox, db.outbound], async () => {
     // read here, in the write itself: a change made while this page was on its way is seen too
     const keys = [...rows.map((r) => localId(String(r.id))), ...deleted.map(localId)].map(
       (id) => `${table}:${id}`,
@@ -544,15 +546,16 @@ export async function writeOwn(
     });
     const had = await t.bulkGet(rows.map((r) => localId(String(r.id))));
     const next: Row[] = [];
-    rows.forEach((r, i) => {
+    for (const [i, r] of rows.entries()) {
       const old = had[i];
       const out = downRow(table, r, book, old, userId);
-      if (waiting(out.id)) return;
+      if (waiting(out.id)) continue;
       // held here: the words as they were said here, and what was approved or run here
-      if (isBulk(table) && old && !old.away) return;
+      if (isBulk(table) && old && !old.away) continue;
+      await draftHere(table, out, old);
       if (table === 'chat_actions') out.away = true;
       if (!old || !equal(old, out)) next.push(out);
-    });
+    }
     if (table === 'chat_messages' && next.length) {
       const talks = new Map<string, ChatMessage[]>();
       for (const m of next as unknown as ChatMessage[])
@@ -595,11 +598,12 @@ export async function takeAnswer(
     await repoint([[server, entry.id]], write);
   }
   const book = await idBook();
-  await write([t], async () => {
+  await write([t, db.outbound], async () => {
     const had = await t.get(entry.id);
     // removed here meanwhile
     if (!had) return;
     const out = { ...downRow(entry.table, row, book, had, userId), id: entry.id };
+    await draftHere(entry.table, out, had);
     for (const k of was ? new Set([...Object.keys(had), ...Object.keys(was)]) : []) {
       if (equal(had[k], was![k])) continue;
       if (had[k] === undefined) delete (out as Row)[k];
