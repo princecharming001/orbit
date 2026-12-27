@@ -126,4 +126,28 @@ describe('logging in with Google', () => {
     expect(u.onboardingCompletedAt).toBeUndefined();
     expect(u.school).toBe('');
   });
+
+  it('keeps what the student typed before signing in, but never that setup is done: the pay step is still ahead', async () => {
+    const mine = await createLocalUser({
+      school: 'Cornell University',
+      graduationYear: 2028,
+      onboardingStep: ONBOARDING_DONE_STEP,
+      onboardingCompletedAt: '2026-10-01T00:00:00Z',
+    });
+    await setCurrentUserId(mine.id);
+    const u = await adoptAccountUser(account({ school: null, gradYear: null }));
+    expect(u).toMatchObject({ school: 'Cornell University', graduationYear: 2028 });
+    expect(u.onboardingCompletedAt).toBeUndefined();
+    expect(u.onboardingStep).toBe(AFTER_GOOGLE_STEP);
+  });
+
+  it('a second account in the same browser takes nothing from the first', async () => {
+    await adoptAccountUser(account({ onboarding: { completed_at: '2026-10-05T12:00:00Z' } }));
+    const other = await adoptAccountUser(
+      account({ id: '22222222-2222-4222-8222-222222222222', email: 'kim@umich.edu', school: null }),
+    );
+    expect(other.school).toBe('');
+    expect(other.onboardingCompletedAt).toBeUndefined();
+    expect(other.onboardingStep).toBe(AFTER_GOOGLE_STEP);
+  });
 });

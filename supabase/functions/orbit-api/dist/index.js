@@ -41867,7 +41867,7 @@ async function redeem(ctx) {
   await ctx.db.sql`
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
     on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null,
-        stripe_subscription = null, plan = null
+        stripe_subscription = null, stripe_customer = null, stripe_payment_intent = null, plan = null
       where orbit.memberships.revoked_at is not null`;
   await queueFirstImport(ctx.db, userId).catch(() => false);
   return json(200, { member: true });

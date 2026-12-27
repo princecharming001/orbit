@@ -185,13 +185,16 @@ test.describe('account mode (mocked orbit-api)', () => {
     await expect(page.getByText('Priya Shah').locator('visible=true').first()).toBeVisible();
   });
 
-  test('access denied at Google says invite-only and offers Orbit without Google', async ({ page }) => {
+  test('access denied at Google says invite-only, and the way on is to try again, never without an account', async ({
+    page,
+  }) => {
     await withFakeApi(page);
     await page.goto('auth/done#error=access_denied');
-    await expect(page.getByTestId('auth-error')).toContainText('invite-only during the pilot');
+    await expect(page.getByTestId('auth-error')).toContainText('invite-only');
     expect(page.url()).not.toContain('error=');
-    await page.getByTestId('auth-without-google').click();
-    await expect(page).toHaveURL(/\/onboarding\/\d/);
+    await expect(page.getByText(/without Google/)).toHaveCount(0);
+    await page.getByTestId('auth-home').click();
+    await expect(page.getByTestId('landing-login')).toBeVisible();
   });
 
   test('Rate a few people is asked in a popup days after setup, and once only', async ({ page }) => {

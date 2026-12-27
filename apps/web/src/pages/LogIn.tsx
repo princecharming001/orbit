@@ -11,6 +11,7 @@ import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { Logo } from '../components/Logo';
 // the small files, not engine/account or engine/demo: those load the whole brief engine, which Log in never uses
 import { DEMO_USER_ID } from '../engine/demoUser';
+import { isBrowserOnly } from '../engine/ownProfile';
 import { savedProfiles } from '../engine/savedProfiles';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
@@ -20,9 +21,13 @@ import { onboardingPath } from './onboardingPath';
 export function LogInPage() {
   const { loading, userId, setUserId } = useSession();
   const nav = useNavigate();
-  const profiles = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
-  const [opening, setOpening] = useState<string>();
   const account = isAccountMode();
+  // with accounts, a profile that never signed in is not a way in: signing in with Google is
+  const profiles = useLiveQuery(
+    async () => (await savedProfiles(DEMO_USER_ID)).filter((u) => !account || !isBrowserOnly(u.id)),
+    [account],
+  );
+  const [opening, setOpening] = useState<string>();
   const none = !account && !loading && profiles?.length === 0;
   // already in: Log in has nothing to do. The demo is nobody's own, so it does not count as being in
   if (!loading && userId && userId !== DEMO_USER_ID) return <Navigate to="/" replace />;
