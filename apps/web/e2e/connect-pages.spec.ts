@@ -38,7 +38,9 @@ const claude = {
   host: 'claude',
   returnsTo: 'claude.ai',
   scopes: ['read', 'draft', 'send'],
+  account: 'u-maya',
   email: 'maya@example.edu',
+  member: true,
 };
 
 test('connecting: sign in, come back to the question, say yes', async ({ page }) => {
@@ -50,14 +52,15 @@ test('connecting: sign in, come back to the question, say yes', async ({ page })
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Connect Orbit to Claude' })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/connect\\?request=${REQUEST}$`));
-  await expect(page.getByText('Signed in as maya@example.edu')).toBeVisible();
+  await expect(page.getByTestId('connect-account')).toContainText('maya@example.edu');
+  await expect(page.getByTestId('connect-account')).toContainText('Orbit member');
   await expect(page.getByTestId('connect-scopes').getByRole('listitem')).toHaveCount(3);
   await expect(page.getByTestId('connect-unknown')).toHaveCount(0);
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Back at the connector' })).toBeVisible();
   expect(page.url()).toBe(DONE);
   expect(asked.filter((a) => a.route === '/connect/decide')).toEqual([
-    { route: '/connect/decide', body: { request: REQUEST, allow: true } },
+    { route: '/connect/decide', body: { request: REQUEST, allow: true, account: 'u-maya' } },
   ]);
 });
 
@@ -73,7 +76,59 @@ test('an app Orbit does not know is named with where it runs, and no is an answe
   await expect(page.getByTestId('connect-unknown')).toContainText('evil.example');
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByRole('heading', { name: 'Back at the connector' })).toBeVisible();
-  expect(asked.at(-1)!.body).toEqual({ request: REQUEST, allow: false });
+  expect(asked.at(-1)!.body).toEqual({ request: REQUEST, allow: false, account: 'u-maya' });
+});
+
+test('without a membership: join, come back to the same question by itself, connect', async ({ page }) => {
+  let member = false;
+  const { api, asked } = await connectApi(page, (route) => ({
+    body: route === '/connect/request' ? { ...claude, member } : { url: DONE },
+  }));
+  Object.assign(api.state, { member: false });
+  await page.goto(`connect?request=${REQUEST}`);
+  await signIn(page);
+  await expect(page.getByTestId('connect-account')).toContainText('Not a member yet');
+  await expect(page.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('connect-join.png') });
+  await page.getByRole('button', { name: 'Become a member' }).click();
+  await expect(page.getByTestId('ob-pay')).toBeVisible({ timeout: 20_000 });
+  // paid on Stripe's page, which comes back to the pay step
+  member = true;
+  Object.assign(api.state, { member: true });
+  await page.goto('onboarding/pay?paid=1');
+  await expect(page).toHaveURL(new RegExp(`/connect\\?request=${REQUEST}$`), { timeout: 20_000 });
+  await expect(page.getByTestId('connect-account')).toContainText('Orbit member');
+  await page.screenshot({ path: test.info().outputPath('connect-member.png') });
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Back at the connector' })).toBeVisible();
+  expect(asked.at(-1)!.body).toMatchObject({ allow: true });
+});
+
+test('another account is picked at Google, and one changed behind the page is shown before it is connected', async ({
+  page,
+}) => {
+  let account = { account: 'u-maya', email: 'maya@example.edu' };
+  const { asked } = await connectApi(page, (route, body) => {
+    if (route === '/connect/request') return { body: { ...claude, ...account } };
+    if (body.account === account.account) return { body: { url: DONE } };
+    return { status: 409, body: { error: { code: 'account_changed', message: 'Check the account.' } } };
+  });
+  const starts: string[] = [];
+  page.on('request', (q) => q.url().includes('/auth/google/start') && starts.push(q.url()));
+  await page.goto(`connect?request=${REQUEST}`);
+  await signIn(page);
+  await expect(page.getByTestId('connect-account')).toContainText('maya@example.edu');
+  account = { account: 'u-sam', email: 'sam@example.edu' };
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Check the account.');
+  await expect(page.getByTestId('connect-account')).toContainText('sam@example.edu');
+  await page.getByRole('button', { name: 'Use another account' }).click();
+  await expect(page).toHaveURL(new RegExp(`/connect\\?request=${REQUEST}$`));
+  await expect.poll(() => starts.length).toBe(2);
+  expect(starts.every((u) => new URL(u).searchParams.get('choose') === '1')).toBe(true);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Back at the connector' })).toBeVisible();
+  expect(asked.at(-1)!.body).toMatchObject({ allow: true, account: 'u-sam' });
 });
 
 test('an expired page says so, and inside another site there is nothing to press', async ({ page }) => {
@@ -198,7 +253,7 @@ test('Settings lists what is connected, and Disconnect ends it', async ({ page }
     lastUsedAt: '2026-12-20T12:00:00.000Z',
   };
   const { asked } = await connectApi(page, (route) => ({
-    body: route === '/connect/apps' ? { apps: [app] } : { ok: true },
+    body: route === '/connect/apps' ? { apps: [app], member: true } : { ok: true },
   }));
   await page.goto('login');
   await signIn(page);
@@ -211,4 +266,33 @@ test('Settings lists what is connected, and Disconnect ends it', async ({ page }
   await expect(group.getByText('Last used')).toHaveCount(0);
   await expect(group.getByRole('button', { name: 'Connect', exact: true })).toBeVisible();
   expect(asked.at(-1)).toEqual({ route: '/connect/apps/disconnect', body: { id: 'a1' } });
+});
+
+test('Settings says connecting is part of the membership, and what was connected can still be ended', async ({
+  page,
+}) => {
+  const app = {
+    id: 'a1',
+    name: 'Cursor',
+    host: 'other',
+    scopes: ['read'],
+    connectedAt: '2026-12-01T12:00:00.000Z',
+    lastUsedAt: null,
+  };
+  const { api } = await connectApi(page, () => ({ body: { apps: [app], member: false } }));
+  Object.assign(api.state, { member: false });
+  await page.goto('login');
+  await signIn(page);
+  await expect(page).not.toHaveURL(/login|auth/);
+  await page.goto('settings/integrations');
+  const group = page.getByTestId('settings-assistants');
+  await expect(group.getByText('Paused until you are a member again')).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Disconnect' })).toBeVisible();
+  await expect(group.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
+  await group.screenshot({ path: test.info().outputPath('settings-join.png') });
+  await group.getByRole('button', { name: 'Become a member' }).click();
+  await expect(page.getByTestId('ob-pay')).toBeVisible({ timeout: 20_000 });
+  Object.assign(api.state, { member: true });
+  await page.goto('onboarding/pay?paid=1');
+  await expect(page).toHaveURL(/\/settings\/integrations$/, { timeout: 20_000 });
 });

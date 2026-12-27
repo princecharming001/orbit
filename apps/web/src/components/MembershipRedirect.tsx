@@ -7,8 +7,9 @@ export const PAY_STEP_PATH = '/onboarding/pay';
 
 /**
  * A paid feature the server refused for want of a membership (402) sends the student to the pay step. Not from
- * setup, which has its own steps, and not from Settings, where exporting or deleting the account must stay in reach:
- * there the refusal is only said, in the place that asked.
+ * setup, which has its own steps, not from Settings, where exporting or deleting the account must stay in reach, and not
+ * from the pages that connect an app, which come back after paying: there the refusal is only said, in the place that
+ * asked.
  */
 export function MembershipRedirect() {
   const nav = useNavigate();
@@ -19,7 +20,7 @@ export function MembershipRedirect() {
     () =>
       onMembershipRequired(() => {
         const p = where.current;
-        if (p.startsWith('/onboarding') || p.startsWith('/settings')) return;
+        if (/^\/(onboarding|settings|connect)(\/|$)/.test(p)) return;
         nav(PAY_STEP_PATH);
       }),
     [nav],

@@ -129,7 +129,9 @@ describe('connecting an app', () => {
     expect((await call('/connect/request', token, { request: id })).body).toMatchObject({
       error: { code: 'not_offered' },
     });
-    expect((await call('/connect/decide', token, { request: id, allow: true })).status).toBe(404);
+    expect((await call('/connect/decide', token, { request: id, allow: true, account: userId })).status).toBe(
+      404,
+    );
     await t.db.sql`select public.orbit_feature_launch_set('assistants', true, null)`;
     forgetFeatures(t.db);
     await openRequest(t.db, {
@@ -145,9 +147,15 @@ describe('connecting an app', () => {
       host: 'claude',
       returnsTo: 'claude.ai',
       scopes: ['read', 'send'],
+      account: userId,
       email,
+      member: true,
     });
-    const r = await call<{ url: string }>('/connect/decide', token, { request: id, allow: true });
+    const r = await call<{ url: string }>('/connect/decide', token, {
+      request: id,
+      allow: true,
+      account: userId,
+    });
     const url = new URL(r.body.url);
     expect(url.origin + url.pathname).toBe(`https://mcp.tryorbit.today/connect/i/${id}/finish`);
     const ticket = url.searchParams.get('ticket')!;
@@ -156,7 +164,9 @@ describe('connecting an app', () => {
     expect(await takeTicket(t.db, ticket, id, new Date())).toEqual({ userId, allowed: true });
     expect(await takeTicket(t.db, ticket, id, new Date())).toBeUndefined();
     // answered already
-    expect((await call('/connect/decide', token, { request: id, allow: true })).status).toBe(404);
+    expect((await call('/connect/decide', token, { request: id, allow: true, account: userId })).status).toBe(
+      404,
+    );
     // the ticket itself is not kept
     const [row] = await t.db.sql<{ all: string }>`
       select to_jsonb(r)::text as all from orbit_private.connect_requests r where uid = ${id}`;
@@ -176,12 +186,66 @@ describe('connecting an app', () => {
       ).rejects.toMatchObject({ code: 'bad_redirect' });
   });
 
-  it('expires: the page after 15 minutes, the ticket after two', async () => {
+  it('needs a membership to say yes, not to look or to say no, and lets someone who joins go on', async () => {
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    const call = api(t, fakeNet());
+    const ask = async () => {
+      const id = uid();
+      await openRequest(t.db, {
+        uid: id,
+        clientId: 'c',
+        redirectUri: CLAUDE,
+        scopes: ['read'],
+        now: new Date(),
+      });
+      return id;
+    };
+    const id = await ask();
+    const yes = { request: id, allow: true, account: userId };
+    expect((await call('/connect/request', token, { request: id })).body).toMatchObject({ member: false });
+    const no = await call('/connect/decide', token, yes);
+    expect(no.status).toBe(402);
+    expect(no.body).toMatchObject({ error: { code: 'membership_required' } });
+    // a membership a refund took back is not one
+    await t.db.sql`
+      insert into orbit.memberships (user_id, status, revoked_at) values (${userId}::uuid, 'paid', now())`;
+    expect((await call('/connect/decide', token, yes)).status).toBe(402);
+    // the refusals did not use the request up: they join and press again
+    await t.db.sql`update orbit.memberships set revoked_at = null where user_id = ${userId}::uuid`;
+    expect((await call('/connect/request', token, { request: id })).body).toMatchObject({ member: true });
+    expect((await call('/connect/decide', token, yes)).status).toBe(200);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    expect((await call('/connect/decide', token, { request: await ask(), allow: false })).status).toBe(200);
+  });
+
+  it('connects only the account the page showed', async () => {
+    const shown = await signedInUser(t);
+    const now = await signedInUser(t);
+    const call = api(t, fakeNet());
+    const id = uid();
+    await openRequest(t.db, {
+      uid: id,
+      clientId: 'c',
+      redirectUri: CLAUDE,
+      scopes: ['read'],
+      now: new Date(),
+    });
+    for (const account of [shown.userId, undefined, null, '', 5]) {
+      const r = await call('/connect/decide', now.token, { request: id, allow: true, account });
+      expect(r.status).toBe(409);
+      expect(r.body).toMatchObject({ error: { code: 'account_changed' } });
+    }
+    const r = await call('/connect/decide', now.token, { request: id, allow: true, account: now.userId });
+    expect(r.status).toBe(200);
+  });
+
+  it('expires: the page after 30 minutes, the ticket after two', async () => {
     const { userId } = await signedInUser(t);
     const id = uid();
     const now = new Date();
     await openRequest(t.db, { uid: id, clientId: 'c', redirectUri: CLAUDE, scopes: ['read'], now });
-    await expect(viewRequest(t.db, id, new Date(now.getTime() + 16 * MIN))).rejects.toMatchObject({
+    await expect(viewRequest(t.db, id, new Date(now.getTime() + 31 * MIN))).rejects.toMatchObject({
       code: 'request_expired',
     });
     const { ticket } = await decideRequest(t.db, userId, id, true, now);
@@ -205,13 +269,19 @@ describe('connecting an app', () => {
     expect(v.app).not.toMatch(/[\p{C}]/u);
   });
 
-  it('needs an Orbit session, and works without a membership', async () => {
+  it('needs an Orbit session, and lists and ends without a membership', async () => {
     const nobody = await api(t, fakeNet())('/connect/apps', 'nope');
     expect(nobody.status).toBe(401);
     const fresh = await freshDb(undefined, { members: false });
     try {
       const { token } = await signedInUser(fresh);
-      expect((await api(fresh, fakeNet())('/connect/apps', token)).body).toEqual({ apps: [] });
+      const call = api(fresh, fakeNet());
+      expect((await call('/connect/apps', token)).body).toEqual({ apps: [], member: false });
+      const id = crypto.randomUUID();
+      expect((await call('/connect/apps/disconnect', token, { id })).status).toBe(200);
+      // sending is what is paid for
+      expect((await call('/connect/sends/approve', token, { id })).status).toBe(402);
+      expect((await call('/connect/sends/get', token, { id })).status).toBe(404);
     } finally {
       await fresh.pg.close();
     }
