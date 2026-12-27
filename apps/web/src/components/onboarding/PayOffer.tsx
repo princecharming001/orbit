@@ -32,7 +32,7 @@ export function PayFeatures() {
       {FEATURES.map((f) => (
         <li
           key={f.what}
-          className="flex items-center gap-2.5 py-[5px] text-[13.5px] leading-[20px] tracking-[-0.01em] text-ink-3 md:gap-3 md:py-2 md:text-[15.5px]"
+          className="flex items-center gap-2.5 py-1 text-[13.5px] leading-[20px] tracking-[-0.01em] text-ink-3 max-[379px]:text-[12.5px] md:gap-3 md:py-2 md:text-[15.5px]"
         >
           {/* the turning star; one that stands still for a student who asked for less motion */}
           <picture className="shrink-0">
