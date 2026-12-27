@@ -2,9 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Logo } from '../components/Logo';
 import { ObHeader, ObPrimary, ObQuiet } from '../components/onboarding/OnboardingLayout';
-import { getCurrentUserId } from '../db/repo';
-import { db } from '../db/schema';
-import { createLocalUser } from '../engine/account';
 import { adoptAccountUser } from '../engine/accountMode';
 import { installOutboxHooks } from '../engine/serverSync';
 import { completeSignIn, isAccountMode, startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
@@ -15,7 +12,7 @@ import { onboardingPath } from './onboardingPath';
 /**
  * Where Google sign-in comes back (plan 16 §12.3): orbit-api redirects to /auth/done#code=… (or #error=…). The code is
  * traded for an Orbit session at once and the fragment is wiped from the address bar, then setup carries on. Errors
- * are said in plain words, with the way to use Orbit without Google.
+ * are said in plain words, with a way to try again: Orbit has no way in without an account.
  */
 export function AuthDone() {
   const nav = useNavigate();
@@ -49,17 +46,6 @@ export function AuthDone() {
     })();
   }, [nav, setUserId]);
 
-  const withoutGoogle = async () => {
-    // local mode, as before: the profile made by Get started, or a new one
-    const id = await getCurrentUserId();
-    const existing = id ? await db.users.get(id) : undefined;
-    const user = existing ?? (await createLocalUser());
-    if (!existing) await setUserId(user.id);
-    nav(user.onboardingCompletedAt ? '/' : onboardingPath(Math.max(user.onboardingStep, 2)), {
-      replace: true,
-    });
-  };
-
   return (
     <div className="min-h-dvh bg-[#fcfcfd] flex flex-col items-center px-4 pt-[12vh]" data-testid="auth-done">
       <div className="w-full max-w-[440px] fade-up">
@@ -73,8 +59,8 @@ export function AuthDone() {
               <ObPrimary onClick={() => startGoogleSignIn()} data-testid="auth-retry">
                 Try Google again
               </ObPrimary>
-              <ObQuiet onClick={withoutGoogle} data-testid="auth-without-google">
-                Use Orbit without Google
+              <ObQuiet onClick={() => nav('/welcome', { replace: true })} data-testid="auth-home">
+                Back to the home page
               </ObQuiet>
             </div>
           </div>

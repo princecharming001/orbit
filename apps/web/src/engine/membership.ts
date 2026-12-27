@@ -17,7 +17,10 @@ export type MembershipState = {
 
 /** Whether the student is a member, and the Stripe page to pay on (their id rides along). */
 export async function membershipStatus(): Promise<MembershipState> {
-  if (!isAccountMode() || !isSignedIn()) return { member: true };
+  // no accounts in this build: there is nothing to pay for
+  if (!isAccountMode()) return { member: true };
+  // signed out is not paid: only the server knows who is a member
+  if (!isSignedIn()) return { member: false, error: 'Sign in with Google first.' };
   const r = await callApi('/membership', {});
   return r.ok ? r.value : { member: false, error: r.message };
 }
