@@ -60,6 +60,7 @@ function postgrestLinkCreated(url2, serviceKey2, doFetch = fetch) {
 }
 
 // supabase/functions/_shared/db.ts
+import { Socket } from "node:net";
 import postgres from "npm:postgres@3.4.9";
 function toText(strings) {
   let text = strings[0] ?? "";
@@ -83,6 +84,10 @@ function toParam(v) {
   if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
+var write = Socket.prototype.write;
+Socket.prototype.write = function(...args) {
+  return args[0] === null ? true : write.apply(this, args);
+};
 function inOneTrip(query) {
   return Object.defineProperty(query, "describeFirst", { get: () => false, set: () => {
   } });
