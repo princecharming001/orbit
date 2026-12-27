@@ -7,6 +7,9 @@ import { tool } from '../tool.ts';
 import { readTime, timeZoneOf } from '../when.ts';
 
 /** The board's columns as the student sees them. */
+/** The longest notes the app itself saves. */
+const MAX_NOTES = 20_000;
+
 const STAGES = {
   to_contact: 'identified',
   reached_out: 'outreach_sent',
@@ -97,14 +100,24 @@ export const updatePerson = tool<Args>({
     const now = c.now();
     const at = now.toISOString();
     const did: string[] = [];
-    const [row] = await c.db.sql<{ display_name: string; notes: string | null }>`
-      select display_name, notes from orbit.people where id = ${p.id}::uuid and user_id = ${c.userId}::uuid`;
+    const [row] = await c.db.sql<{ display_name: string; notes: number }>`
+      select display_name, coalesce(length(notes), 0) as notes from orbit.people where id = ${p.id}::uuid and user_id = ${c.userId}::uuid`;
     const person: Record<string, unknown> = {};
     const changes: { table: string; id: string; row: Record<string, unknown> }[] = [];
     if (a.add_note?.trim()) {
       const note = clean(a.add_note).trim();
       // the same note saved twice is one note
-      if (!row!.notes?.includes(note)) person.notes = [row!.notes?.trim(), note].filter(Boolean).join('\n');
+      if (Number(row!.notes) + note.length >= MAX_NOTES)
+        throw new HttpError(
+          400,
+          'too_long',
+          'Their notes are full. Shorten them on their page in Orbit first.',
+        );
+      // added in the database itself, so two notes at the same moment both stay
+      await c.db.sql`
+        update orbit.people set notes = concat_ws(E'\\n', nullif(btrim(notes), ''), ${note}::text)
+         where id = ${p.id}::uuid and user_id = ${c.userId}::uuid
+           and strpos(coalesce(notes, ''), ${note}::text) = 0`;
       did.push('note added');
     }
     if (a.known_as) {

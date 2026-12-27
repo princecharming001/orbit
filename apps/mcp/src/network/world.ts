@@ -40,8 +40,8 @@ type Row = Record<string, unknown>;
 
 const DAY = 86_400_000;
 const IDLE_MS = 15 * 60_000;
-/** Rows kept in memory over all students; the ones unused longest go first. */
-const MAX_ROWS = 600_000;
+/** Rows kept in memory over all students, at 5 to 10 KB each on a 2 GB server; the ones unused longest go first. */
+const MAX_ROWS = 120_000;
 const PAGE = 2000;
 
 /** What search reads. Columns no reader here needs are left in the database. */

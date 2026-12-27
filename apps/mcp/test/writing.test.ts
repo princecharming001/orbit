@@ -382,6 +382,15 @@ describe('keeping things', () => {
     expect(p.text).toContain('Went to Stanford too');
   });
 
+  it('keeps both of two notes added at the same moment', async () => {
+    const id = await priya();
+    await Promise.all(
+      ['One', 'Two', 'One'].map((add_note) => a.call('update_person', { person: id, add_note })),
+    );
+    const [p] = await t.db.sql<{ notes: string }>`select notes from orbit.people where id = ${id}::uuid`;
+    expect(p!.notes.split('\n').sort()).toEqual(['One', 'Two']);
+  });
+
   it('updates a person: notes, stage, closeness, call notes', async () => {
     const id = await priya();
     await a.call('update_person', { person: id, add_note: 'Met at the career fair' });
