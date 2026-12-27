@@ -6,6 +6,7 @@
  * array or json parameter needs an explicit cast in the SQL (`${tags}::text[]`, `${data}::jsonb`); both adapters
  * then behave the same.
  */
+import { Socket } from 'node:net';
 import postgres from 'postgres';
 
 export type Row = Record<string, unknown>;
@@ -49,6 +50,17 @@ export function toParam(v: unknown): unknown {
 // ---- postgres.js ---------------------------------------------------------------------------------------------------
 
 type PgSql = postgres.Sql | postgres.TransactionSql;
+
+/**
+ * An empty write does nothing, instead of ending the whole function instance. postgres.js sends a short message on a
+ * timer; a long one right behind it sends both at once and cancels the timer. On Supabase's runtime the timer can still
+ * fire, with nothing left to send, and its write of null is an error nobody can catch: every request the instance was
+ * answering failed with 503 (live, December 27 2026). A TLS socket inherits this write.
+ */
+const write = Socket.prototype.write as (this: Socket, ...args: unknown[]) => boolean;
+Socket.prototype.write = function (this: Socket, ...args: unknown[]) {
+  return args[0] === null ? true : write.apply(this, args);
+} as typeof Socket.prototype.write;
 
 /**
  * Sends a statement and its values in one go. postgres.js otherwise asks the server first which types the values have,

@@ -46,6 +46,8 @@ describe('function bundles', () => {
       >;
       const specs = [...src.matchAll(/from "([^"]+)"/g)].map((m) => m[1]!);
       for (const s of specs) {
+        // part of the runtime itself, so there is no version to pin (functions/_shared/db.ts)
+        if (s === 'node:net') continue;
         expect(s.startsWith('npm:'), s).toBe(true);
         expect(
           Object.values(imports).some((v) => s.startsWith(v.replace(/\/$/, ''))),

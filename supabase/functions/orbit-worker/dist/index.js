@@ -731,6 +731,7 @@ function isUuid(v) {
 }
 
 // supabase/functions/_shared/db.ts
+import { Socket } from "node:net";
 import postgres from "npm:postgres@3.4.9";
 function toText(strings) {
   let text6 = strings[0] ?? "";
@@ -754,6 +755,10 @@ function toParam(v) {
   if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
+var write = Socket.prototype.write;
+Socket.prototype.write = function(...args) {
+  return args[0] === null ? true : write.apply(this, args);
+};
 function inOneTrip(query2) {
   return Object.defineProperty(query2, "describeFirst", { get: () => false, set: () => {
   } });
@@ -55364,19 +55369,19 @@ async function getPhoto(store2, accountId, id) {
   const own2 = photoOf2(await quiet(ownPhotoKey(accountId, id).then((k) => store2.get(k))));
   return own2?.url ? own2 : shared2;
 }
-async function copy(write, name, url, doFetch) {
+async function copy(write2, name, url, doFetch) {
   try {
     const res = await doFetch(url);
     const type = res.headers.get("content-type") ?? "image/jpeg";
     const bytes = await res.arrayBuffer();
     if (!res.ok || !type.startsWith("image/") || !bytes.byteLength || bytes.byteLength > PHOTO_MAX_BYTES)
       return void 0;
-    return await write(name, bytes, type);
+    return await write2(name, bytes, type);
   } catch {
     return void 0;
   }
 }
-async function keepReadPhoto(store2, write, who, urls, doFetch, now) {
+async function keepReadPhoto(store2, write2, who, urls, doFetch, now) {
   const ids = aliases(who.ids);
   if (!ids.length) return void 0;
   const base2 = { providerId: who.providerId, publicIdentifier: who.publicIdentifier, at: now.toISOString() };
@@ -55386,11 +55391,11 @@ async function keepReadPhoto(store2, write, who, urls, doFetch, now) {
       await quiet(photoKey(id).then((k) => store2.put(k, clean4({ ...base2, none: true }), NO_PHOTO_DAYS)));
     return void 0;
   }
-  if (!write) return void 0;
+  if (!write2) return void 0;
   const name = (await sha2562(norm3(who.providerId ?? ids[0]))).slice(0, 40);
   let kept;
   for (const u2 of links) {
-    kept = await copy(write, name, u2, doFetch);
+    kept = await copy(write2, name, u2, doFetch);
     if (kept) break;
   }
   if (!kept) return void 0;

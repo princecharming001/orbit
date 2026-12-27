@@ -129,4 +129,34 @@ describe('what goes over the wire through a pooler', () => {
       server.close();
     }
   });
+
+  it('a write timer that fires after it was cancelled does not take the instance down', async () => {
+    // Supabase's runtime does this: a small statement sets a timer to send it, a long one right behind sends both at once
+    // and cancels the timer, and the timer still fires with nothing left to send
+    const cancel = globalThis.clearImmediate;
+    const crashes: unknown[] = [];
+    const crashed = (e: unknown) => crashes.push(e);
+    const others = process.listeners('uncaughtException');
+    process.removeAllListeners('uncaughtException');
+    process.on('uncaughtException', crashed);
+    globalThis.clearImmediate = () => {};
+    const server = await fakePooler([]);
+    try {
+      const db = connectDb('postgres://u:x@127.0.0.1:6543/postgres', 1, 1);
+      await db.sql`update t set x = 1 where id = ${'first'}`;
+      const long = 'x'.repeat(2000);
+      const both = [
+        db.sql`update t set x = 1 where id = ${'a'}`,
+        db.sql`update t set x = 1 where id = ${long}`,
+      ];
+      await Promise.race([Promise.all(both), new Promise((r) => setTimeout(r, 500))]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(crashes).toEqual([]);
+    } finally {
+      globalThis.clearImmediate = cancel;
+      process.removeListener('uncaughtException', crashed);
+      for (const l of others) process.on('uncaughtException', l);
+      server.close();
+    }
+  });
 });

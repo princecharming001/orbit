@@ -26,7 +26,7 @@ first: their work shows up in the times.
 
 | | Before (direct) | After (pooler, one trip) |
 | --- | --- | --- |
-| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 3,142 |
+| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 3,164 |
 | Typical answer, and the slowest 1% | | 0.19 s, 0.39 s |
 | Database connections, of 60 | 58, and refused | 16, at most 6 busy |
 | Answers with another student's data | 0 | 0 |
@@ -39,6 +39,11 @@ With 24 students and nothing queueing, opening Orbit took 1.4 s directly and 0.2
 - Turning prepared statements off was not enough: postgres.js then asks for the types of the values before every
   statement, and each one held a connection for that extra trip. 755 of 1,170 requests failed with the database idle.
   `inOneTrip` in `functions/_shared/db.ts` sends the whole statement at once.
+- The second go-live crashed whole function instances (503). postgres.js cancels a write timer that Supabase's runtime
+  then fires anyway; Deno here cancels it, so this load test could not show it. `db.ts` ignores the empty write that
+  follows, `functions/db-pooler.test.ts` reproduces it, and a run with `globalThis.clearImmediate = () => {}` loaded
+  before the bundle crashed every instance before the fix and none after (500 students, 3,164 requests, 0 failed).
+  So this test proves the load, not the runtime: check a change to `db.ts` on Supabase before deploying it.
 - A page of ties read 14,529 database pages and now 2,044, a person's addresses 4,527 and now 897. Postgres expected the
   hidden-source test to leave few rows, so it read all of a student's to send 500 (`tables.ts`): write a filter most rows
   pass so that Postgres expects them to.
