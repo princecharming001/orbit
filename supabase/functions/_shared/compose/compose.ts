@@ -38,7 +38,7 @@ import {
   relationshipText,
   stampOf,
 } from '@orbit/core/relationship/brief';
-import { fitCheck, quotesThem, tidyToRegister } from '@orbit/core/relationship/fit';
+import { dealsWith, fitCheck, quotesThem, tidyToRegister } from '@orbit/core/relationship/fit';
 import type { TalkMessage } from '@orbit/core/relationship/open';
 import { type DraftPlan, isContinuation, openText, planDraft } from '@orbit/core/relationship/plan';
 import {
@@ -626,6 +626,10 @@ export async function prepareCompose(
   const goalCriteria = (goal?.criteria ?? {}) as Record<string, unknown>;
   // a goal made for this draft only is what the batch asks for, so the student's own aim does not pick its niche
   const aim = goal && !goal.id ? undefined : (user.settings.about as { aim?: unknown } | undefined)?.aim;
+  // the group's approved sample sets the length, unless this is a connection note
+  const sample = req.example?.body.trim() ? req.example : undefined;
+  // the student said what this one message says
+  const told = !!req.brief && !req.register && !req.outreach && !sample && !third;
   const playbook = draftPlaybook({
     goalKind,
     goalText: [goal?.title, goal?.description, typeof aim === 'string' ? aim : '', req.topic]
@@ -638,6 +642,7 @@ export async function prepareCompose(
     goalBrief: typeof goalCriteria.playbook === 'string' ? goalCriteria.playbook : undefined,
     known,
     noCall: !aboutTimes,
+    told,
   });
 
   const history = await soon.history;
@@ -737,13 +742,10 @@ export async function prepareCompose(
   const examples = confirms ? [] : examplesFor(sent, register, { standing, onlyThem: brief.otherLanguage });
   const wantsAsk = !plan.noAsk;
   const askKind = askKindFor(req.kind, goalKind, wantsTimes && wantsAsk, playbook.form.ask);
-  // the group's approved sample sets the length, unless this is a connection note
-  const sample = req.example?.body.trim() ? req.example : undefined;
   const sampleWords = sample ? `about ${wordsIn(sample.body)}` : '';
   // what the student asked to change comes before any length ("shorter", "add more detail")
   const changed = !!req.changes?.length;
   // the student said what this one message says: it is as long as that takes, never filled out to a norm
-  const told = !!req.brief && !req.register && !req.outreach && !sample && !third;
   const orAsked = (length: string) =>
     changed
       ? `as many as the changes asked for below need, else ${length}`
@@ -756,6 +758,7 @@ export async function prepareCompose(
   const limits = {
     ...(sample ? { like: sample.body } : {}),
     ...(changed || told ? { changed: true } : {}),
+    ...(told ? { told: true } : {}),
     ...(known || brief.otherLanguage || plan.addresses.length
       ? {
           between: {
@@ -771,7 +774,7 @@ export async function prepareCompose(
   const range =
     req.channel === 'linkedin'
       ? asNote
-        ? `At most ${LINKEDIN_NOTE_TARGET} characters, never more (it goes with a connection request, and LinkedIn cuts a longer note): the greeting, who the student is or the tie, the ask, with no thanks line and no courtesy closer; few`
+        ? `At most ${LINKEDIN_NOTE_TARGET} characters, never more (it goes with a connection request, and LinkedIn cuts a longer note): ${told ? '' : 'the greeting, who the student is or the tie, the ask, '}with no thanks line and no courtesy closer; few`
         : `At most ${linkedinMax(limits)} characters,${sample || changed || own ? ` ${orAsked(sampleWords || own || 'few')}` : ''}`
       : orAsked(sampleWords || own || wordRangeText(req.kind, goalKind, playbook.niche));
   const viaText = introducer
@@ -828,8 +831,16 @@ export async function prepareCompose(
   const talk = third ? '' : conversationText(brief, thread.text, replyTo?.id, clock);
   const openLines = third ? '' : openText(plan, brief, first, now, clock);
   // the student can be asked for an answer only they have, once, where a draft can wait for it
+  // an ask of the student's own (an intro, a referral) deals with what is waiting first, whatever they said to write;
+  // anything else they said to write is theirs to decide, and what it leaves out is pointed at under the draft
+  const strict = req.kind === 'intro_request' || req.kind === 'referral_ask';
   const mayAsk =
-    !answer && !confirms && !asNote && !req.orbitStarted && plan.addresses.some((x) => x.kind === 'question');
+    (!told || strict) &&
+    !answer &&
+    !confirms &&
+    !asNote &&
+    !req.orbitStarted &&
+    plan.addresses.some((x) => x.kind === 'question');
   const blocks: UserBlocks = {
     task,
     userContext,
@@ -886,6 +897,7 @@ export async function prepareCompose(
     told,
     registered: register.basis !== 'preset',
     mayAsk,
+    strict,
   })}${[
     ...playbook.lines,
     ...groupRules({
@@ -952,7 +964,7 @@ export async function prepareCompose(
         : [],
     );
   const fitOf = (body: string, addressed?: string[]) =>
-    fitCheck({ body, addressed }, { brief, plan, register, first });
+    fitCheck({ body, addressed }, { brief, plan, register, first, told: told && !strict });
 
   return {
     req,
@@ -1078,6 +1090,8 @@ export async function prepareCompose(
     // one quiet line at most, and never a reason to hold the draft back
     const note =
       sample || confirms || third || asNote ? undefined : fitOf(composed.body, output?.addresses).notes[0];
+    // "Answers Sam's question first" is said only of a draft that does
+    const reason = plan.addresses.some((x) => !dealsWith(composed.body, x)) ? '' : plan.reason;
     const validator = {
       ok: v.ok && markers.length === 0,
       issues,
@@ -1101,7 +1115,7 @@ export async function prepareCompose(
       return {
         composed: { ...composed, id: '', body, validator },
         attempts,
-        plan,
+        plan: { ...plan, reason },
         ...(note ? { note } : {}),
       };
     // times the model offered from the free hours count as offered too, so a "Tuesday at 2 works" books the call
@@ -1158,7 +1172,7 @@ export async function prepareCompose(
       move: plan.move,
       stage: brief.stage,
       basis: register.basis,
-      ...(plan.reason ? { reason: plan.reason } : {}),
+      ...(reason ? { reason } : {}),
       ...(note ? { note } : {}),
       ...(plan.addresses.length
         ? { addresses: plan.addresses.map((x) => ({ messageId: x.messageId, kind: x.kind, at: x.at })) }

@@ -75,6 +75,8 @@ describe('open items', () => {
   it('names what each message leaves for the student', () => {
     expect(leavesOpen('can you send me your resume?')[0]?.kind).toBe('request');
     expect(leavesOpen('Please send over the deck when you get a chance')[0]?.kind).toBe('request');
+    expect(leavesOpen('could u help with the booth on friday?')[0]?.kind).toBe('request');
+    expect(leavesOpen('Can you believe it?').some((x) => x.kind === 'request')).toBe(false);
     expect(leavesOpen('are you free thursday?')[0]?.kind).toBe('time');
     expect(leavesOpen("I'm free tomorrow after 3")[0]?.kind).toBe('time');
     expect(leavesOpen('happy to intro you to our recruiter')[0]?.kind).toBe('offer');
@@ -365,6 +367,31 @@ describe('the plan', () => {
   });
 });
 
+describe('a yes to something they asked for', () => {
+  const asked = msg(50, false, 'Can you cover $12 for the poster printing?');
+  const open = (...rest: TalkMessage[]) =>
+    openItems([msg(60, true, 'thanks for reading it'), asked, ...rest], NOW).map((o) => [
+      o.owner,
+      o.kind,
+      o.text,
+    ]);
+  it('is a promise until it is done', () => {
+    expect(open(msg(49, true, 'Yes for sure, thanks for sorting the posters.'))).toEqual([
+      [
+        'student',
+        'promise',
+        'Yes for sure, thanks for sorting the posters, to "Can you cover $12 for the poster printing?"',
+      ],
+    ]);
+  });
+  it('is not one when it went with the yes, when they have it, or when the answer was no', () => {
+    expect(open(msg(49, true, 'yes just sent it'))).toEqual([]);
+    expect(open(msg(49, true, 'sure'), msg(48, false, 'got it, thanks!'))).toEqual([]);
+    expect(open(msg(49, true, 'i already did last week'))).toEqual([]);
+    expect(open(msg(49, true, 'sure'), msg(48, false, 'thanks!'))[0]?.[1]).toBe('promise');
+  });
+});
+
 describe('the clock times are told on', () => {
   const late = '2026-12-26T05:30:00Z'; // half past nine on the 25th in Los Angeles
   const at = new Date('2026-12-26T18:00:00Z');
@@ -404,6 +431,11 @@ describe('the fit check', () => {
   it('sends back a draft that skips what they asked', () => {
     expect(check('hey could you intro me to theo at ramp?').rewrite[0]).toMatch(/^skipped/);
   });
+  it('only points at what is left out when the student said what the message says', () => {
+    const r = check('hey could you intro me to theo at ramp?', { told: true });
+    expect(r.rewrite).toEqual([]);
+    expect(r.notes[0]).toBe('Does not answer Sam: "what are you working on these days?"');
+  });
   it('sends back a familiar line to a stranger', () => {
     const s = brief([]);
     const r = fitCheck(
@@ -426,6 +458,7 @@ describe('the fit check', () => {
     const pay = { ...item('question', 'could you send $65 for the essay?'), kind: 'request' as const };
     expect(dealsWith('wait $65? thought it was less', pay)).toBe(true);
     expect(dealsWith('how was your weekend', pay)).toBe(false);
+    expect(dealsWith('yep np, will get that to u', pay)).toBe(true);
     expect(dealsWith('Hope finals went well.', item('question', 'have you applied yet?'))).toBe(false);
   });
   it('notes a draft that runs far past their usual length, and one that repeats itself', () => {

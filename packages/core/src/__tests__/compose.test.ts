@@ -190,6 +190,12 @@ describe('validateComposed (§7.8 test 1)', () => {
       inputs: `${ctx.inputs} robotics fair`,
     });
     expect(told.issues.map((i) => i.code)).not.toContain('no_ask');
+    const short = { ...note, body: 'we met at the robotics fair last week' };
+    const x = { ...ctx, changed: true, connectionNote: true, recipientFirstName: '' };
+    expect(validateComposed(short, x).issues.map((i) => i.code)).toContain('words_out_of_range');
+    expect(validateComposed(short, { ...x, told: true }).issues.map((i) => i.code)).not.toContain(
+      'words_out_of_range',
+    );
   });
 
   it('does not take an address for a name, nor the letters of a link for one', () => {

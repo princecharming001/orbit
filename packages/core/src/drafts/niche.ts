@@ -374,11 +374,23 @@ export function draftPlaybook(
     known?: boolean;
     /** a reply where no call is being set up: nobody said yes to one, and nothing offers a time */
     noCall?: boolean;
+    /** the student said what this message says: what it asks for is theirs, and only how to greet is left to the niche */
+    told?: boolean;
   },
 ): DraftPlaybook {
   const niche = nicheFor(i);
   const form = NICHE_FORM[niche];
   const on = stepOf(i.kind);
+  if (i.told)
+    return {
+      niche,
+      label: NICHE_PLAYBOOKS[niche].label,
+      form,
+      lines: [
+        ...nicheRules(niche, 'nurture', i.goalBrief),
+        ...(form.greeting && on !== 'other' && !i.known ? [`Greeting: ${form.greeting}.`] : []),
+      ],
+    };
   // a professor who asked about hours or a paper is answered the same way whether or not a meeting comes of it
   const quietReply = on === 'reply' && !!i.noCall && niche !== 'research_position';
   if ((i.known && (on === 'first' || on === 'follow_up')) || quietReply)

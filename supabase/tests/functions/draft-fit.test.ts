@@ -215,6 +215,29 @@ describe('a draft to someone the student already talks to', () => {
     expect(sys).not.toContain('No update paragraph, no ask');
   });
 
+  it('leaves out what the student left out, says so under the draft, and never adds who they are', async () => {
+    const { s, claude, userId } = await setup(() =>
+      said('u should do it for the aura', { ask: { kind: 'none', text: '' } }),
+    );
+    const di = await addPerson(t, userId, { name: 'Di Moss', score: 60 });
+    await thread(userId, di, [...CASUAL, [1, 'in', 'when are you graduating?']]);
+    const r = await composeDraft(s, {
+      userId,
+      personId: di,
+      kind: 'reply',
+      channel: 'linkedin',
+      brief: 'tell them to do it for the aura',
+    });
+    expect(claude.requests).toHaveLength(1);
+    const sys = systemText(claude.requests[0]!);
+    expect(sys).toContain('chose what this message says');
+    expect(sys).not.toContain('write [ASK USER:');
+    const [d] = await t.db.sql<{ plan: { note?: string; reason?: string } }>`
+      select plan from orbit.drafts where id = ${r.draft.id}::uuid`;
+    expect(d!.plan.note).toBe('Does not answer Di: "when are you graduating?"');
+    expect(d!.plan.reason).toBeUndefined();
+  });
+
   it('never writes on its own what only the student can answer', async () => {
     const { s, claude, userId } = await setup(() => said('x'));
     const maya = await addPerson(t, userId, { name: 'Maya Lin', score: 60 });

@@ -61,6 +61,7 @@ const REQUEST = [
   new RegExp(`\\b(?:can|could|would|will) (?:you|u)\\b[^.?!\\n]{0,40}(?:${SEND.source})`, 'i'),
   new RegExp(`(?:^|\\bplease |\\bpls |\\bplz |\\band |\\bjust |\\bfeel free to )(?:${SEND.source})`, 'i'),
   /\b(?:can|could) (?:you|u) (?:please )?(?:book|fill|confirm|pick|add|introduce|intro|connect|check|review|look)\b/i,
+  /\b(?:can|could|would|will) (?:you|u) (?:please |pls |plz |also |maybe |quickly )?(?:cover|bring|grab|order|print|sign|submit|upload|post|fix|update|finish|edit|proofread|write|draft|set up|schedule|reserve|transfer|reimburse|split|help|ask|call)\b/i,
   /\b(?:please|pls|plz) (?:book|fill|confirm|pick|add|introduce|review|let me know)\b/i,
 ];
 const TIME = [
@@ -123,6 +124,27 @@ export function promiseIn(text: string): string | undefined {
   return undefined;
 }
 
+const AGREES =
+  /^(?:oh |ok(?:ay)?,? |hey,? )?(?:yes|yeah|yep|yup|ya|sure|absolutely|definitely|of course|for sure|fs|will do|on it|no problem|np|bet|sounds good)\b/i;
+/** The thing itself went with the yes. */
+const DONE =
+  /\b(?:attached|here(?:'|’)?s|here (?:it|you|u) (?:is|are|go)|just (?:sent|paid|did|shared)|sent (?:it|you|u|over)|paid|done|https?:)/i;
+/** They have it. A bare "thanks!" may be for the offer, so it does not count. */
+const RECEIVED =
+  /\b(?:received|got (?:it|the|your|them)|just got|came through|(?:thanks|thank you|thx|ty) for (?:sending|sharing|the|it|this|paying))\b/i;
+
+/** "Yes absolutely", to "could you send it over?", with nothing sent: what the writer agreed to do. */
+export function agreedTo(answer: string, asked: readonly string[]): string | undefined {
+  const said = writtenWords(answer);
+  const first = sentencesOf(said)[0];
+  if (!first || !AGREES.test(first) || DONE.test(said)) return undefined;
+  for (const text of [...asked].reverse()) {
+    const it = leavesOpen(text).find((x) => x.kind === 'request');
+    if (it) return clip(`${first.replace(/[.!,]+$/, '').slice(0, 60)}, to "${it.text}"`);
+  }
+  return undefined;
+}
+
 /**
  * Everything open between the two. `messages` are one-to-one, in any order. The student owes an answer to every message
  * of theirs since the student last wrote, not only the newest one, and the promise in the student's own last message;
@@ -138,12 +160,26 @@ export function openItems(messages: readonly TalkMessage[], now: Date): OpenItem
   const put = (m: TalkMessage, owner: OpenItem['owner'], x: { kind: OpenKind; text: string }) =>
     out.push({ owner, ...x, messageId: m.id, at: m.at, age: age(m.at) });
   // what the student said they would do, and has not written since
-  const mine = lastOut >= 0 ? promiseIn(rows[lastOut]!.text ?? '') : undefined;
+  const promised = (at: number): string | undefined => {
+    if (at < 0 || rows.slice(at + 1).some((m) => RECEIVED.test(writtenWords(m.text ?? '')))) return undefined;
+    const text = rows[at]!.text ?? '';
+    // what the other one had just asked, up to the last time this one wrote
+    const before = rows.slice(0, at);
+    const from = before.reduce((n, m, i) => (m.out === rows[at]!.out ? i + 1 : n), 0);
+    return (
+      promiseIn(text) ??
+      agreedTo(
+        text,
+        before.slice(from).map((m) => m.text ?? ''),
+      )
+    );
+  };
+  const mine = promised(lastOut);
   if (mine) put(rows[lastOut]!, 'student', { kind: 'promise', text: mine });
   for (const m of rows.slice(lastOut + 1))
     if (m.replyClass !== 'out_of_office') for (const x of leavesOpen(m.text ?? '')) put(m, 'student', x);
   // the other way round
-  const theirs = lastIn >= 0 ? promiseIn(rows[lastIn]!.text ?? '') : undefined;
+  const theirs = promised(lastIn);
   if (theirs) put(rows[lastIn]!, 'them', { kind: 'promise', text: theirs });
   for (const m of rows.slice(lastIn + 1)) for (const x of leavesOpen(m.text ?? '')) put(m, 'them', x);
   return out;

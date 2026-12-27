@@ -64,6 +64,8 @@ export interface ComposeContext {
    * grade widen, so a draft is never refused for doing what they asked
    */
   changed?: boolean;
+  /** the student said what the message says: as short and as dense as that is */
+  told?: boolean;
   /** false when nothing is known about them to take an opener from; a hook is asked for only when there is one */
   researched?: boolean;
   /**
@@ -311,6 +313,7 @@ export function validateComposed(
     if (
       FIRST_TOUCH_KINDS.has(msg.kind) &&
       !between?.known &&
+      !ctx.told &&
       words < Math.min(changed ? CHANGED_WORDS[0] : 12, like?.words[0] ?? 12)
     )
       block('words_out_of_range', `${words} words`);
@@ -322,7 +325,7 @@ export function validateComposed(
       min = Math.min(min, CHANGED_WORDS[0]);
       max = Math.max(max, Math.min(CHANGED_WORDS[1], max * 2));
     }
-    if (between?.known) min = Math.min(min, 1);
+    if (between?.known || ctx.told) min = Math.min(min, 1);
     if (between?.items) max += 40 * Math.min(3, between.items);
     if (words < min || words > max) block('words_out_of_range', `${words} words, want ${min}–${max}`);
   }
@@ -331,7 +334,7 @@ export function validateComposed(
     (changed ? 3 : 0);
   // the grade is an English one, and a two-line message to a friend is too short for it to mean anything
   const graded = !between?.known && !between?.otherLanguage;
-  if (graded && grade > gradeMax + READING_GRADE_SLACK)
+  if (graded && !ctx.told && grade > gradeMax + READING_GRADE_SLACK)
     block('reading_grade', `grade ${grade}, want ${gradeMax} or lower`);
   else if (graded && grade > gradeMax)
     issues.push({

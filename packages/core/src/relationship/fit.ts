@@ -51,7 +51,7 @@ export function dealsWith(body: string, item: OpenItem): boolean {
     case 'offer':
       return /\b(thank|appreciate|would love|that would|yes|please|amazing|great)\b/i.test(body);
     case 'request':
-      return /\b(here(?:'|’)?s|here is|attached|sending|send|sent|sorry|link|below|will do|on it|paid|paying|venmo|zelle)\b/i.test(
+      return /\b(here(?:'|’)?s|here is|attached|sending|send|sent|sorry|link|below|will|yes|yep|yeah|sure|ok(?:ay)?|of course|no problem|np|on it|got (?:you|u)|paid|paying|venmo|zelle|can(?:'|’)?t|won(?:'|’)?t)\b/i.test(
         body,
       );
     case 'promise':
@@ -77,9 +77,18 @@ const plain = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const short = (s: string) => (s.length > 80 ? `${s.slice(0, 79).trimEnd()}…` : s);
+
 export function fitCheck(
   d: { body: string; addressed?: readonly string[] },
-  c: { brief: RelationshipBrief; plan: DraftPlan; register?: WritingRegister; first: string },
+  c: {
+    brief: RelationshipBrief;
+    plan: DraftPlan;
+    register?: WritingRegister;
+    first: string;
+    /** the student said what the message says: something left out is theirs to leave out, and is only pointed at */
+    told?: boolean;
+  },
 ): FitResult {
   const { brief: b, plan } = c;
   const rewrite: string[] = [];
@@ -99,7 +108,14 @@ export function fitCheck(
   }
   if (!third)
     for (const item of plan.addresses.slice(0, 3))
-      if (!dealsWith(body, item))
+      if (dealsWith(body, item)) continue;
+      else if (c.told)
+        notes.push(
+          item.kind === 'promise'
+            ? `Leaves out what you said you'd do: "${short(item.text)}"`
+            : `Does not answer ${c.first}: "${short(item.text)}"`,
+        );
+      else
         rewrite.push(
           item.kind === 'promise'
             ? `skipped: the user said "${item.text}" and never did; keep it, or say it is still coming`

@@ -95,6 +95,8 @@ export interface SystemParams {
   told?: boolean;
   /** what the user asked for in this draft may need an answer only they have */
   mayAsk?: boolean;
+  /** an ask of the user's own, which deals with what is waiting on them first, whatever they said to write */
+  strict?: boolean;
 }
 
 /**
@@ -244,10 +246,16 @@ export function composeSystem(p: SystemParams): string {
     );
   else if (!third)
     lines.push(
-      '- Use at least one opener from <research> when there is one and keep it true; cite its source id in hooks.',
+      p.told
+        ? '- <research> is there if what the user wants to say needs a fact from it; cite its source id in hooks.'
+        : '- Use at least one opener from <research> when there is one and keep it true; cite its source id in hooks.',
       `- Plain words, short sentences (reading grade ≤ ${p.gradeMax ?? 7}).`,
       '- They do not know the user and owe them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, the way the user would write to a TA they like. <register>, <voice> or a numbered rule below can ask for something else (a professor, an investor); follow it.',
-      '- Specific beats general. Name at least one concrete fact about them from <recipient>, <research> or <via> (their role and company, a post, a move from one place to another, the school they share with the user, the mutual) and one about the user from <user_context> (their year, school, what they are going for). A line that could go to anyone ("tell me about your work") is a failure.',
+      ...(p.told
+        ? []
+        : [
+            '- Specific beats general. Name at least one concrete fact about them from <recipient>, <research> or <via> (their role and company, a post, a move from one place to another, the school they share with the user, the mutual) and one about the user from <user_context> (their year, school, what they are going for). A line that could go to anyone ("tell me about your work") is a failure.',
+          ]),
       ...(p.told
         ? []
         : p.asNote
@@ -260,9 +268,11 @@ export function composeSystem(p: SystemParams): string {
     );
   if (p.open)
     lines.push(
-      p.mayAsk
-        ? `- Something in <open> may need a fact only ${me} has (what they are working on, whether a time works for them, what they decided). Look for it in <user_context>, <conversation> and <task> first. If it is not there, write [ASK USER: what you need, in a few words] exactly where the answer goes, once, and write the rest of the message around it. Never invent the answer and never fill the gap with a vague line.`
-        : `- If something in <open> cannot be answered from the inputs, say so plainly in ${me}'s way instead of guessing.`,
+      p.told && !p.strict
+        ? `- ${me} chose what this message says. When something in <open> can be answered truthfully from the inputs, answer it first, in a few words. When it cannot, leave it out and list it in open_seen: no blank, no excuse and no promise.`
+        : p.mayAsk
+          ? `- Something in <open> may need a fact only ${me} has (what they are working on, whether a time works for them, what they decided). Look for it in <user_context>, <conversation> and <task> first. If it is not there, write [ASK USER: what you need, in a few words] exactly where the answer goes, once, and write the rest of the message around it. Never invent the answer and never fill the gap with a vague line.`
+          : `- When something in <open> needs a fact that is not in the inputs, answer it the way ${me} would when getting to it, in a few words. Never say it is done, never name a time or a decision of ${me}'s, and never say ${me} does not know.`,
     );
   if (p.noAsk && !third && !p.told)
     lines.push(
@@ -278,8 +288,12 @@ export function composeSystem(p: SystemParams): string {
     );
   // a message the user told Orbit what to say has the shape of what they said, not of a cold email for advice
   const shape =
-    p.told && !p.asNote && !third
-      ? `Shape: say what ${me} wants to say, in ${me}'s own way, and stop. Nothing is added to fill it out: no ask, no reason for writing and no introduction ${me} did not give, unless they have never written to each other and it would make no sense without a word on who ${me} is.`
+    p.told && !third
+      ? `Shape: ${p.asNote ? 'a LinkedIn connection note, one or two sentences. Say' : 'say'} what ${me} wants to say, in ${me}'s own way, and stop. Nothing is added to fill it out: no ask, no reason for writing, no reaction to what they said last, and no introduction ${me} did not give. ${
+          p.channel === 'linkedin'
+            ? `Their name, photo and headline are beside every LinkedIn message, so who ${me} is, what ${me} studies and where is never said.`
+            : `Only in a first email that would make no sense without it, a few words on who ${me} is.`
+        }`
       : p.known && !p.asNote && p.kind !== 'reply' && !third
         ? knownShape(p.kind, p.introNote)
         : kindShape(p.kind, p.channel, p.asNote, p.introNote);
@@ -292,7 +306,7 @@ export function composeSystem(p: SystemParams): string {
   if (p.kind === 'reply')
     lines.push(
       '',
-      `Answer what they said, all of it. If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. ${
+      `${p.told ? `Say what ${me} asked to say.` : 'Answer what they said, all of it.'} If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. ${
         p.mayAsk
           ? 'Apart from that one marker, never leave a blank, a bracket or a placeholder.'
           : 'Never leave a blank, a bracket or a placeholder: the message must be ready to send as written. If a fact is needed that is not in the inputs, write around it (offer to cover it on a call, or ask them) instead of guessing it.'

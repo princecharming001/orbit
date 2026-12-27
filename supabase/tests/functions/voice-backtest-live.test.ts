@@ -294,6 +294,8 @@ async function judge(data: Data, arms: string[]) {
       .flatMap((f) => JSON.parse(readFileSync(join(OUT, f), 'utf8')) as Written[]);
   const by = new Map(arms.map((a) => [a, new Map(read(a).map((w) => [`${w.id}:${w.mode}`, w]))]));
   const rows: Record<string, unknown>[] = [];
+  // the message being judged is never among the examples of another case: one judge reads them all
+  const judged = new Set(data.cases.map((c) => c.body.trim().slice(0, 900)));
   const jobs = data.cases.flatMap((c) =>
     (['said', 'asked'] as const).map((mode) => async () => {
       const drafts = arms.map((a) => by.get(a)!.get(`${c.id}:${mode}`));
@@ -302,10 +304,7 @@ async function judge(data: Data, arms: string[]) {
       const others = data.corpus
         .filter(
           (m) =>
-            m.ch === c.ch &&
-            !m.o &&
-            m.t.trim() !== c.body.trim().slice(0, 900) &&
-            Date.parse(m.at) < Date.parse(c.at) + DAY,
+            m.ch === c.ch && !m.o && !judged.has(m.t.trim()) && Date.parse(m.at) < Date.parse(c.at) + DAY,
         )
         .sort((a, b) => Number(b.pid === c.pid) - Number(a.pid === c.pid) || b.at.localeCompare(a.at))
         .slice(0, 5)
