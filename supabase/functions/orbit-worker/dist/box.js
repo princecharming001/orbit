@@ -53691,6 +53691,9 @@ async function ingestEvents(d, events) {
 
 // supabase/functions/orbit-worker/handlers/calendar.ts
 var DAY24 = 864e5;
+var FIRST_READ_DAYS = 730;
+var REREAD_DAYS2 = 7;
+var AHEAD_DAYS = 90;
 var PAGES_MAX = 20;
 function calendarHandlers(deps2) {
   const google = googleFor(deps2);
@@ -53703,11 +53706,16 @@ function calendarHandlers(deps2) {
       const api = calendarApi(google(ctx.db), userId, acct.id);
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
       const now = ctx.now();
-      const saved = acct.syncState.calendar?.syncToken;
+      const state = acct.syncState.calendar;
+      const saved = state?.syncToken;
+      const lastRead = Date.parse(String(state?.readAt ?? state?.fullSyncAt ?? ""));
+      const from = new Date(
+        Number.isNaN(lastRead) ? now.getTime() - FIRST_READ_DAYS * DAY24 : Math.min(lastRead, now.getTime()) - REREAD_DAYS2 * DAY24
+      );
       let syncToken = typeof saved === "string" && !job.payload.resync ? saved : void 0;
       let pageToken;
       let nextSyncToken;
-      let full = !syncToken;
+      let whole = !syncToken;
       let events = 0;
       try {
         for (let i = 0; i < PAGES_MAX; i++) {
@@ -53715,8 +53723,8 @@ function calendarHandlers(deps2) {
           try {
             page2 = await api.events(
               syncToken ? { syncToken, pageToken } : {
-                timeMin: new Date(now.getTime() - 730 * DAY24).toISOString(),
-                timeMax: new Date(now.getTime() + 90 * DAY24).toISOString(),
+                timeMin: from.toISOString(),
+                timeMax: new Date(now.getTime() + AHEAD_DAYS * DAY24).toISOString(),
                 pageToken
               }
             );
@@ -53724,7 +53732,7 @@ function calendarHandlers(deps2) {
             if (e instanceof GoogleApiError && e.status === 410 && syncToken) {
               syncToken = void 0;
               pageToken = void 0;
-              full = true;
+              whole = true;
               continue;
             }
             throw e;
@@ -53757,8 +53765,8 @@ function calendarHandlers(deps2) {
         "google",
         "calendar",
         {
-          ...nextSyncToken ? { syncToken: nextSyncToken } : {},
-          ...full ? { fullSyncAt: now.toISOString() } : {},
+          ...nextSyncToken ? { syncToken: nextSyncToken, readAt: now.toISOString() } : {},
+          ...nextSyncToken && whole ? { fullSyncAt: now.toISOString() } : {},
           lastEvents: events
         },
         { lastSyncedAt: now, lastError: null, accountId: acct.id }
