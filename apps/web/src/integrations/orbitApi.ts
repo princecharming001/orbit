@@ -1396,7 +1396,10 @@ export async function callApi<R extends ClientRoute>(
   if (opts.signal) return callServer(route, body, opts);
   const read: Read = {
     at: Date.now(),
-    answer: fromOpening(route, body).then((r) => r ?? callServer(route, body, opts)),
+    answer:
+      OPEN_READS[route] === undefined
+        ? callServer(route, body, opts)
+        : fromOpening(route, body).then((r) => r ?? callServer(route, body, opts)),
     done: false,
     keep,
   };
