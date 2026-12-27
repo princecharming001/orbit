@@ -5,8 +5,8 @@ const half = { id: 'half', months: 6, cents: 3000, payUrl: 'a' };
 const year = { id: 'year', months: 12, cents: 5000, payUrl: 'b' };
 
 describe('membership plans', () => {
-  it('works out the saving from the prices, never overstated, and picks the cheaper a month', () => {
-    expect(savedPercent(year, [half, year])).toBe(16);
+  it('works out the saving from the prices, to the nearest percent, and picks the cheaper a month', () => {
+    expect(savedPercent(year, [half, year])).toBe(17);
     expect(savedPercent(half, [half, year])).toBe(0);
     expect(bestPlan([half, year])?.id).toBe('year');
     expect(bestPlan([])).toBeUndefined();

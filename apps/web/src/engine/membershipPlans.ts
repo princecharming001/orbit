@@ -28,10 +28,10 @@ export function planPrice(p: { months: number; cents: number }): string {
 
 export const perMonth = (p: MembershipPlan) => p.cents / p.months;
 
-/** What a plan saves a month against the dearest one, in whole percent, rounded down so it is never overstated. */
+/** What a plan saves a month against the dearest one, to the nearest whole percent. */
 export function savedPercent(p: MembershipPlan, plans: MembershipPlan[]): number {
   const most = Math.max(...plans.map(perMonth));
-  return Math.floor((1 - perMonth(p) / most) * 100 + 1e-9);
+  return Math.round((1 - perMonth(p) / most) * 100);
 }
 
 /** The plan picked to begin with: the one that costs the least a month. */
