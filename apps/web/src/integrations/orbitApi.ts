@@ -1289,7 +1289,8 @@ function startOpening(first: string, body: unknown): Opening {
   const mine: Opening = { answer: Promise.resolve(undefined), gone: new Set() };
   mine.answer = (async () => {
     const asks: Record<string, unknown> = Object.fromEntries(Object.keys(OPEN_READS).map((r) => [r, {}]));
-    const status = first === '/sync/status' || !openingBody ? body : await openingBody().catch(() => undefined);
+    const status =
+      first === '/sync/status' || !openingBody ? body : await openingBody().catch(() => undefined);
     if (first === '/sync/status' || status) asks['/sync/status'] = status ?? {};
     else delete asks['/sync/status'];
     const r = await callServer('/open', { asks }, {});
