@@ -1689,13 +1689,13 @@ async function connectionState(apiKey, doFetch, id) {
     throw e;
   }
 }
-async function deleteConnection(apiKey, doFetch, id) {
+async function deleteConnection(apiKey, doFetch, id, revoke = false) {
   try {
     await api(
       apiKey,
       doFetch,
       "DELETE",
-      `/connected_accounts/${encodeURIComponent(id)}?revoke_on_delete=true`
+      `/connected_accounts/${encodeURIComponent(id)}${revoke ? "?revoke_on_delete=true" : ""}`
     );
     return true;
   } catch (e) {
@@ -1706,7 +1706,9 @@ async function deleteConnections(apiKey, doFetch, ids) {
   const all = [...new Set([ids?.mail, ids?.calendar].filter((x) => !!x))];
   if (!all.length) return "skipped";
   if (!apiKey) return "failed";
-  const gone = await Promise.all(all.map((id) => deleteConnection(apiKey, doFetch, id).catch(() => false)));
+  const gone = await Promise.all(
+    all.map((id) => deleteConnection(apiKey, doFetch, id, true).catch(() => false))
+  );
   return gone.every(Boolean) ? "done" : "failed";
 }
 var G2 = "https://www.googleapis.com/auth/";

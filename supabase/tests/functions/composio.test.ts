@@ -74,6 +74,8 @@ function fakeComposio(o: {
   const out: { answer?: typeof o.google } = {};
   const connections = o.connections ?? {};
   const deleted: string[] = [];
+  /** the ones whose access was also given back to Google, which ends every connection that account has */
+  const revoked: string[] = [];
   const rec = recordingFetch(async (c) => {
     if (c.url === PROXY) {
       if (o.proxy) return o.proxy();
@@ -100,6 +102,7 @@ function fakeComposio(o: {
     const one = c.url.match(/\/connected_accounts\/([^/?]+)/)?.[1];
     if (one && c.method === 'DELETE') {
       deleted.push(one);
+      if (c.url.includes('revoke_on_delete=true')) revoked.push(one);
       return jsonRes(200, { success: true });
     }
     if (one) {
@@ -109,7 +112,7 @@ function fakeComposio(o: {
     return jsonRes(200, {});
   });
   const proxied = () => rec.calls.filter((c) => c.url === PROXY).map((c) => JSON.parse(c.body) as Proxied);
-  return Object.assign(out, { fetch: rec.fetch, calls: rec.calls, connections, deleted, proxied });
+  return Object.assign(out, { fetch: rec.fetch, calls: rec.calls, connections, deleted, revoked, proxied });
 }
 
 async function composioUser(o: { calendar?: boolean; complete?: boolean } = {}) {
@@ -424,6 +427,7 @@ describe('connecting', () => {
       'missing_permission',
     );
     expect(h.c.deleted).toEqual(['ca_1', 'ca_2']);
+    expect(h.c.revoked).toEqual([]);
     expect(await row(s.userId)).toMatchObject({ via: 'google', connection_ids: null });
   });
 
@@ -461,6 +465,8 @@ describe('connecting', () => {
     );
     expect((await row(s.userId)).connection_ids).toEqual({ mail: 'ca_1' });
     expect(h.c.deleted.sort()).toEqual(['ca_dead', 'ca_old']);
+    // giving the old one back to Google would end the new one with it
+    expect(h.c.revoked).toEqual([]);
   });
 
   it('asks for a name only at sign-in once launched, and a sign-in never undoes a connection', async () => {
@@ -549,6 +555,7 @@ describe('connecting', () => {
     const [a] = await t.db.sql`select id from orbit.integration_accounts where user_id = ${s.userId}::uuid`;
     expect((await h.post('/google/accounts/disconnect', s.token, { id: a!.id })).status).toBe(200);
     expect(h.c.deleted.sort()).toEqual(['ca_c', 'ca_m']);
+    expect(h.c.revoked.sort()).toEqual(['ca_c', 'ca_m']);
     expect(await row(s.userId)).toMatchObject({ via: 'google', connection_ids: null, status: 'active' });
 
     await set();
@@ -558,6 +565,7 @@ describe('connecting', () => {
       s.userId,
     );
     expect(c.deleted.sort()).toEqual(['ca_c', 'ca_m']);
+    expect(c.revoked.sort()).toEqual(['ca_c', 'ca_m']);
     expect(out.googleRevoke).toBe('done');
   });
 });

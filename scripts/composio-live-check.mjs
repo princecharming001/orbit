@@ -8,8 +8,8 @@
  *
  * It prints a link for each connection, waits while you allow it, then: reads whose mailbox it is, sends you two emails
  * (one with a small file, through the upload address), reads free and busy, and adds one event with a Meet link and
- * deletes it. Nothing is sent to anyone but you. At the end both connections are deleted and Google's access given back.
- * It prints no keys and no mail.
+ * deletes it. Nothing is sent to anyone but you. At the end both connections are deleted. The access is
+ * not given back to Google, because that would also end your other connections through Composio. It prints no keys and no mail.
  */
 const BASE = 'https://backend.composio.dev/api/v3.1';
 const env = process.env;
@@ -140,7 +140,7 @@ try {
   console.error(`FAIL  ${e.message}`);
 } finally {
   for (const id of made) {
-    const r = await api('DELETE', `/connected_accounts/${id}?revoke_on_delete=true`).catch(() => ({ status: 0 }));
+    const r = await api('DELETE', `/connected_accounts/${id}`).catch(() => ({ status: 0 }));
     say(r.status === 200, 'connection deleted', `Composio ${r.status}`);
   }
 }

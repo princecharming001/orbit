@@ -158,14 +158,23 @@ export async function connectionState(
   }
 }
 
-/** Deletes a connection and has Composio give the access back to Google. True when it is gone. */
-export async function deleteConnection(apiKey: string, doFetch: typeof fetch, id: string): Promise<boolean> {
+/**
+ * Deletes a connection. True when it is gone. `revoke` also gives the access back to Google, which ends every connection
+ * this Google account has through Composio's app, in Orbit and elsewhere: only for a full disconnect, never for one
+ * connection that was replaced or refused.
+ */
+export async function deleteConnection(
+  apiKey: string,
+  doFetch: typeof fetch,
+  id: string,
+  revoke = false,
+): Promise<boolean> {
   try {
     await api(
       apiKey,
       doFetch,
       'DELETE',
-      `/connected_accounts/${encodeURIComponent(id)}?revoke_on_delete=true`,
+      `/connected_accounts/${encodeURIComponent(id)}${revoke ? '?revoke_on_delete=true' : ''}`,
     );
     return true;
   } catch (e) {
@@ -173,7 +182,7 @@ export async function deleteConnection(apiKey: string, doFetch: typeof fetch, id
   }
 }
 
-/** Every connection in `ids`, deleted once each. */
+/** A full disconnect: every connection in `ids` deleted once each, and the access given back to Google. */
 export async function deleteConnections(
   apiKey: string | undefined,
   doFetch: typeof fetch,
@@ -182,7 +191,9 @@ export async function deleteConnections(
   const all = [...new Set([ids?.mail, ids?.calendar].filter((x): x is string => !!x))];
   if (!all.length) return 'skipped';
   if (!apiKey) return 'failed';
-  const gone = await Promise.all(all.map((id) => deleteConnection(apiKey, doFetch, id).catch(() => false)));
+  const gone = await Promise.all(
+    all.map((id) => deleteConnection(apiKey, doFetch, id, true).catch(() => false)),
+  );
   return gone.every(Boolean) ? 'done' : 'failed';
 }
 
