@@ -162,7 +162,7 @@ describe('a saved batch', () => {
     expect(await status(d.id)).toBe('cancelled');
     expect((await db.outbound.get(again.id))!.bodyFinal).toBe('Hi Ana at Acme');
     expect(missing).toEqual({ 'p_bo-two': ['company'] });
-    expect((await db.outbound.get(gap.id))!.bodyFinal).toContain('{company}');
+    expect((await db.outbound.get(gap.id))!.bodyFinal).toBe('Hi Bo at your company');
   });
 
   it('keeps a removal, and refuses one that already went', async () => {

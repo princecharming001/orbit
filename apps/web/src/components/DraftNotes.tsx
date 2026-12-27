@@ -15,12 +15,15 @@ import { Button, cx, Input } from '../ui';
 
 const QUESTION = /\[ASK USER:\s*([^\]]+)\]/i;
 
+/** The note of a draft that left something open (compose.ts): what Orbit did not know, in the student's terms. */
+const UNKNOWN = /^Orbit doesn['’]t know (.+), so this leaves it open$/;
+
 const link = 'font-medium text-ink-2 underline underline-offset-2 hover:text-ink disabled:opacity-50';
 
 /**
  * One line about a draft's words, only when there is something true to say (plan 53 §4.11): what it answers first,
- * that they wrote since, why a card of Orbit's should wait, or the one thing only the student can fill in. Opening the
- * draft is also what has it written: the template a loop left is replaced from the whole conversation.
+ * that they wrote since, why a card of Orbit's should wait, or what Orbit did not know and so left open. The draft is
+ * whole either way: the student may add that one thing, and never has to. Opening the draft is also what has it written: the template a loop left is replaced from the whole conversation.
  */
 export function DraftNotes({
   draft,
@@ -41,6 +44,7 @@ export function DraftNotes({
   className?: string;
 }) {
   const [answer, setAnswer] = useState('');
+  const [adding, setAdding] = useState(false);
   const writing = useLive(draftsInWriting).get(draft.id);
   const failed = useLive(wordsFailed).has(draft.id);
   const open = draft.status === 'draft';
@@ -133,6 +137,52 @@ export function DraftNotes({
       </p>
     );
   const line = draft.plan?.reason ? `${draft.plan.reason}.` : draft.plan?.note ? `${draft.plan.note}.` : '';
+  // what Orbit did not know: the draft goes as it is, and one line from the student writes it in
+  const unknown = draft.plan?.reason ? null : UNKNOWN.exec(draft.plan?.note ?? '');
+  if (unknown && can && body === draft.bodyDraft) {
+    const add = () => {
+      const a = answer.trim();
+      if (!a) return;
+      setAnswer('');
+      setAdding(false);
+      again({ inputs: { answer: `${unknown[1]}: ${a}` } });
+    };
+    return (
+      <div className={row} data-testid="draft-unknown">
+        <span>{line}</span>
+        {adding ? (
+          <>
+            <Input
+              className="!h-8 !text-[13px] min-w-0 flex-1 basis-full sm:basis-0"
+              value={answer}
+              autoFocus
+              aria-label={`Add ${unknown[1]}`}
+              onChange={(e) => setAnswer(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  add();
+                }
+              }}
+              data-testid="draft-unknown-input"
+            />
+            <Button
+              size="sm"
+              disabled={!answer.trim() || disabled}
+              onClick={add}
+              data-testid="draft-unknown-add"
+            >
+              Add
+            </Button>
+          </>
+        ) : (
+          <button type="button" className={link} disabled={disabled} onClick={() => setAdding(true)}>
+            Add it
+          </button>
+        )}
+      </div>
+    );
+  }
   return line ? (
     <p className={row} data-testid="draft-reason">
       {line}

@@ -79,6 +79,7 @@ const NEED_DETAIL: Record<string, string> = {
 /** Capitalised words that are fine anywhere without appearing in the context. */
 const COMMON_CAPS = new Set(
   `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
+  ms mr mrs mx dr prof professor judge justice dean senator representative
   monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
   january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
   et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
@@ -132,13 +133,60 @@ const PHRASE_CHECKS: { re: RegExp; anchor: RegExp; what: string }[] = [
   },
 ];
 
+/** A blank in any other dress: a merge field ("{company}"), "<your name>", "(insert role)", a line to write on. */
+const OTHER_BLANK =
+  /\{\{?\s*(?:first|last|full|your|their|my)?[ _]?(?:first|last|name|company|title|role|school|topic|date|time|link)\s*\}?\}|<(?:your|their|insert|add|fill)\b[^<>\n]{0,60}>|<(?:first |last |full )?(?:name|company|title|role|school|topic|date|time|link)>|\((?:insert|fill in)\b[^()\n]{0,80}\)|_{4,}/i;
+
+/**
+ * The message with every sentence that holds a blank taken out, so what is left can go as it is; undefined when that
+ * leaves nothing to say. A blank in the greeting ("Hi [name],") only loses the blank. For a writer that left one
+ * although it is told never to.
+ */
+export function withoutBlanks(body: string): string | undefined {
+  if (!placeholderIn(body)) return body;
+  const MARK = '\uE000';
+  const marked = body.replace(/\[[^\]]{3,}\]/g, MARK).replace(new RegExp(OTHER_BLANK.source, 'gi'), MARK);
+  const kept = marked
+    .split('\n')
+    .map((line) => {
+      if (!line.trim()) return line;
+      const greeting = line.match(
+        new RegExp(`^\\s*(hi|hey|hello|dear|yo)\\b[^,.!?${MARK}]*${MARK}\\s*([,.!]?)`, 'i'),
+      );
+      const rest = greeting ? line.slice(greeting[0].length) : line;
+      const said = rest
+        .split(/(?<=[.!?]["”')]?)\s+/)
+        .filter((x) => !x.includes(MARK) && !placeholderIn(x))
+        .join(' ')
+        .trim();
+      const hello = greeting ? `${greeting[1]}${greeting[2] || ','}` : '';
+      return [hello, said].filter(Boolean).join(' ') || undefined;
+    })
+    .filter((l): l is string => l !== undefined)
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (placeholderIn(kept)) return undefined;
+  // a greeting and a sign-off alone say nothing
+  const says = kept
+    .split('\n')
+    .filter(
+      (l) =>
+        l.trim() &&
+        !/^\s*(?:(?:hi|hey|hello|dear|yo)\b[^.!?]{0,40}|(?:best|thanks|thank you|cheers|regards|warmly|sincerely)[,.!]?|\S+)\s*$/i.test(
+          l,
+        ),
+    );
+  return says.length ? kept : undefined;
+}
+
 /**
  * A blank left for the student in a message: a bracketed prompt ("[Why them: ...]", "[ASK USER: ...]"), or what is
  * left of one after a bracket was deleted by hand ("Why them: one line only true of ...", a stray "]" after a
  * prompt). A message is only ever sent whole, so any of these blocks it.
  */
 export function placeholderIn(body: string): string | undefined {
-  const bracketed = body.match(/\[[^\]]{3,}\]/);
+  const bracketed = body.match(/\[[^\]]{3,}\]/) ?? body.match(OTHER_BLANK);
   if (bracketed) return bracketed[0];
   const prompt = body.match(
     /\b(?:Why them|ASK USER)\s*:[^.\n\]]*|\bone line only true of\b[^.\n\]]*|\blike how you found them\b[^.\n\]]*|\bwhat you are congratulating\b[^.\n\]]*|\brole you are applying for\b|\bone real update\b[^.\n\]]*/i,
@@ -237,7 +285,7 @@ export function validateDraft(
       detail: 'dash reads as machine-written; use a comma or a period',
       blocking: true,
     });
-  const gap = placeholderIn(body);
+  const gap = placeholderIn(body) ?? (d.subject ? placeholderIn(d.subject) : undefined);
   if (gap) issues.push({ code: 'placeholder', detail: gap, blocking: true });
   for (const n of d.needsInput ?? []) {
     if (n === 'connection')
@@ -279,7 +327,8 @@ export function validateDraft(
   for (const c of d.claims)
     if (c.kind === 'about_person' && c.factId && !factIds.has(c.factId))
       issues.push({ code: 'ungrounded_claim', detail: c.text, blocking: true });
-  // a professor is greeted by title and last name ("Dear Professor Kim"), which names them as well
+  // a professor, a physician, a lawyer or a judge is greeted by title and last name ("Dear Professor Kim", "Dear
+  // Ms. Nair"), which names them as well
   const lastName = opts.recipientFullName?.trim().split(/\s+/).slice(1).pop();
   if (
     opts.recipientFirstName &&
@@ -288,7 +337,7 @@ export function validateDraft(
     !(
       lastName &&
       new RegExp(
-        `\\b(Professor|Prof\\.?|Dr\\.?)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+        `\\b(Professor|Prof\\.?|Dr\\.?|Ms\\.?|Mrs?\\.?|Mx\\.?|Judge|Justice|Dean|Senator|Representative)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
       ).test(body)
     )
   )

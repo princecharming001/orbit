@@ -1,10 +1,10 @@
 /**
  * The compose service (§7.3, §8.3): builds the inputs, asks Opus 5.5 for one message in the user's voice, checks it
- * with `validateDraft` + `validateComposed` (plus: every hook cites a research id), retries once with the issues
- * listed, and falls back to the template engine (`generated_by = 'template'`). `[ASK USER: …]` markers become
- * `needsInput` and keep the draft from being sent. Refuses do-not-contact people, unsubscribe replies, a fourth
- * unanswered message, a new first touch within 180 days of a decline, and a sales first touch to a new recipient
- * before a postal address is set (CAN-SPAM, §14.3); such a first touch carries the opt-out line (§7.7). A message of a
+ * with `validateDraft` + `validateComposed`, retries once with the issues
+ * listed, and falls back to the template engine (`generated_by = 'template'`). A draft is always whole: one with a
+ * blank left for the student is written again, and no blank is ever stored (core drafts/validate withoutBlanks).
+ * Refuses do-not-contact people, unsubscribe replies, a fourth unanswered message, a new first touch within 180 days
+ * of a decline, and a sales first touch to a new recipient before a postal address is set (CAN-SPAM, §14.3); such a first touch carries the opt-out line (§7.7). A message of a
  * mass outreach batch (`outreach`, docs/plan/47-outreach-commands.md §0) is never written in the sales register.
  */
 
@@ -13,6 +13,7 @@ import {
   FIRST_TOUCH_KINDS,
   linkedinMax,
   plainPhrases,
+  subjectLimits,
   validateComposed,
   wordRange,
 } from '@orbit/core/drafts/compose';
@@ -30,6 +31,7 @@ import {
   wordsIn,
 } from '@orbit/core/drafts/templates';
 import { applyTyping, learnTyping } from '@orbit/core/drafts/typing';
+import { placeholderIn, withoutBlanks } from '@orbit/core/drafts/validate';
 import type { ReplyClass } from '@orbit/core/email/replyClass';
 import { extractProposedTimes } from '@orbit/core/email/triage';
 import {
@@ -85,10 +87,8 @@ import {
 } from './context.ts';
 import type { DraftMeta, DraftRow } from './drafts.ts';
 import {
-  ASK_USER,
   type AskKind,
   askKindFor,
-  askUserMarkers,
   COMPOSE_RULES,
   type ComposeOutput,
   composeSchema,
@@ -264,7 +264,6 @@ export async function composeWords(
   const p = await prepareCompose(s, req);
   const run = await runComposeModel(s, p, undefined, o.onWords);
   const r = await p.dry(run);
-  const markers = askUserMarkers(r.composed.body);
   return {
     kind: p.req.kind,
     askedKind: r.plan.askedKind,
@@ -274,7 +273,7 @@ export async function composeWords(
     briefVersion: p.brief.version,
     reason: r.plan.reason,
     ...(r.note ? { note: r.note } : {}),
-    needsInput: markers,
+    needsInput: [],
     stage: p.brief.stage,
     move: r.plan.move,
     basis: p.basis,
@@ -300,6 +299,7 @@ export async function runComposeModel(
   const run: ModelRun = { attempts: 0, lastIssues: [] };
   if (!p.useModel) return run;
   let turn = p.user;
+  let last: ComposeOutput | undefined;
   for (let i = 0; i < 2; i++) {
     run.attempts++;
     const r =
@@ -332,6 +332,17 @@ export async function runComposeModel(
     if (!all.length) break;
     run.lastIssues = all;
     turn = p.user + retryNote(all, r.data);
+    last = r.data;
+  }
+  if (!run.output && last) {
+    // twice without naming a source for its opener: the message itself passed every check, and it is theirs where
+    // a template is not
+    if (run.lastIssues.length && run.lastIssues.every((i) => LABEL_ONLY.test(i))) run.output = last;
+    else {
+      // a blank the writer left all the same: the message without that sentence is still theirs
+      const body = withoutBlanks(last.body);
+      if (body && body !== last.body && !p.check({ ...last, body }).length) run.output = { ...last, body };
+    }
   }
   return run;
 }
@@ -837,17 +848,9 @@ export async function prepareCompose(
   const fence = makeFence();
   const talk = third ? '' : conversationText(brief, thread.text, replyTo?.id, clock);
   const openLines = third ? '' : openText(plan, brief, first, now, clock);
-  // the student can be asked for an answer only they have, once, where a draft can wait for it
   // an ask of the student's own (an intro, a referral) deals with what is waiting first, whatever they said to write;
   // anything else they said to write is theirs to decide, and what it leaves out is pointed at under the draft
   const strict = req.kind === 'intro_request' || req.kind === 'referral_ask';
-  const mayAsk =
-    (!told || strict) &&
-    !answer &&
-    !confirms &&
-    !asNote &&
-    !req.orbitStarted &&
-    plan.addresses.some((x) => x.kind === 'question');
   const blocks: UserBlocks = {
     task,
     userContext,
@@ -903,8 +906,9 @@ export async function prepareCompose(
     noAsk: plan.noAsk,
     told,
     registered: register.basis !== 'preset',
-    mayAsk,
     strict,
+    formal: !!playbook.form.greeting && !known,
+    subject: subjectLimits(playbook.niche),
   })}${[
     ...playbook.lines,
     ...groupRules({
@@ -964,7 +968,7 @@ export async function prepareCompose(
   const theirWords = brief.conversation.filter((m) => m.from === 'them').map((m) => m.text);
   // a note is judged as it will be saved: fitted (finishCompose below), so a little over 200 costs no second turn
   const check = (out: ComposeOutput) =>
-    checkComposed(asNote ? { ...out, body: fitConnectionNote(out.body) } : out, req, ctx, research).concat(
+    checkComposed(asNote ? { ...out, body: fitConnectionNote(out.body) } : out, req, ctx).concat(
       // the note that is passed on never repeats what the person asked wrote to the student
       third && quotesThem(out.body, theirWords)
         ? [`private: "${quotesThem(out.body, theirWords)}" is from a private conversation; leave it out`]
@@ -1019,7 +1023,7 @@ export async function prepareCompose(
           req.channel === 'gmail' && req.kind !== 'reply' ? cleanSubject(output.subject ?? '') || null : null,
         body: output.body.trim(),
         ask: output.ask,
-        hooks: output.hooks.filter((h) => h.text.trim() && h.sourceId.trim()),
+        hooks: researchHooks(output.hooks, research),
         ...(req.via ? { via: { introducerId: req.via.introducerId, pathScore: req.via.pathScore } } : {}),
         sendWindow: window,
         promptVersion,
@@ -1049,37 +1053,33 @@ export async function prepareCompose(
       composed = t;
       promptVersion = t.promptVersion;
     }
-    // an answer the student gave fills any marker the model still left; the reply never asks what was answered
-    if (answer && askUserMarkers(composed.body).length)
-      composed = { ...composed, body: composed.body.replace(ASK_USER, answer) };
+    // whatever wrote it and whatever it was written from, nothing is stored with a blank in it
+    composed = { ...composed, body: withoutBlanks(composed.body) ?? composed.body };
 
     // one casing start to finish, the way the student types on this channel (@orbit/core drafts/typing)
-    if (!askUserMarkers(composed.body).length) {
-      // read from the register when there is one: someone the student writes to properly on a channel where they
-      // are casual keeps their capitals, and a person they write to both ways is left as it was written
-      const style =
-        register.basis === 'preset'
-          ? learnTyping(
-              sent.map((r) => r.text),
-              meFirst,
-            )
-          : register.casing === 'mixed'
-            ? undefined
-            : { casing: register.casing, signs: register.signs >= 0.3, from: register.n };
-      const typed = applyTyping(composed.body, style, { channel: req.channel, firstName: meFirst });
-      composed = {
-        ...composed,
-        body:
-          third || sample
-            ? typed
-            : tidyToRegister(typed, register, { channel: req.channel, firstName: meFirst }),
-      };
-    }
+    // read from the register when there is one: someone the student writes to properly on a channel where they
+    // are casual keeps their capitals, and a person they write to both ways is left as it was written
+    const style =
+      register.basis === 'preset'
+        ? learnTyping(
+            sent.map((r) => r.text),
+            meFirst,
+          )
+        : register.casing === 'mixed'
+          ? undefined
+          : { casing: register.casing, signs: register.signs >= 0.3, from: register.n };
+    const typed = applyTyping(composed.body, style, { channel: req.channel, firstName: meFirst });
+    composed = {
+      ...composed,
+      body:
+        third || sample
+          ? typed
+          : tidyToRegister(typed, register, { channel: req.channel, firstName: meFirst }),
+    };
 
     // a connection note is fitted to 200 characters whoever wrote it, the model or the template (the one rule in
-    // @orbit/core drafts/note); a draft still waiting on the student's answer is fitted when the answer is in
-    if (asNote && !askUserMarkers(composed.body).length)
-      composed = { ...composed, body: fitConnectionNote(composed.body) };
+    // @orbit/core drafts/note)
+    if (asNote) composed = { ...composed, body: fitConnectionNote(composed.body) };
 
     // the compliance footer on a sales first touch (§7.7, §14.3), outside what the validator counts
     let footer: string | undefined;
@@ -1089,21 +1089,21 @@ export async function prepareCompose(
         .filter(Boolean)
         .join('\n');
     }
-    const forCheck = composed.body.replace(ASK_USER, '').trim();
-    const v = validateComposed({ ...composed, body: forCheck }, ctx);
-    const markers = askUserMarkers(composed.body);
-    const needs = markers.length ? ['answer'] : [];
-    const issues = v.issues
-      .filter((i) => i.blocking)
-      .map((i) => `${i.code}: ${i.detail}`)
-      .concat(markers.map((m) => `needs_input: ${m}`));
+    const v = validateComposed(composed, ctx);
+    const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
+    // what they asked that Orbit holds no answer to: the message is whole without it, and the student is told so
+    const unanswered = output && plan.addresses.length ? (tidyUnknown(output.unanswered?.[0]) ?? '') : '';
     // one quiet line at most, and never a reason to hold the draft back
     const note =
-      sample || confirms || third || asNote ? undefined : fitOf(composed.body, output?.addresses).notes[0];
+      sample || confirms || third || asNote
+        ? undefined
+        : unanswered
+          ? `Orbit doesn't know ${unanswered}, so this leaves it open`
+          : fitOf(composed.body, output?.addresses).notes[0];
     // "Answers Sam's question first" is said only of a draft that does
-    const reason = plan.addresses.some((x) => !dealsWith(composed.body, x)) ? '' : plan.reason;
+    const reason = unanswered || plan.addresses.some((x) => !dealsWith(composed.body, x)) ? '' : plan.reason;
     const validator = {
-      ok: v.ok && markers.length === 0,
+      ok: v.ok,
       issues,
       words: v.words,
       grade: v.grade,
@@ -1149,7 +1149,7 @@ export async function prepareCompose(
       ...(req.reason ? { reason: req.reason } : {}),
       ...(footer ? { footer } : {}),
       ...(req.outreach ? { outreach: true as const } : {}),
-      ...(markers.length ? { question: markers[0] } : {}),
+      ...(unanswered ? { question: unanswered } : {}),
       ...(answer ? { answer } : {}),
     };
     const offeredSlots = confirms ? [confirms.start] : slots.length ? slots.map((x) => x.start) : null;
@@ -1197,7 +1197,7 @@ export async function prepareCompose(
                 ${req.kind}, ${composed.subject}, ${body}, ${meta}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
                 ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null},
                 'draft', ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
-                ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${needs}::text[],
+                ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${[]}::text[],
                 ${askedKind !== req.kind ? askedKind : null}, ${brief.version}, ${kept}::jsonb)
         returning *),
       logged as (
@@ -1213,6 +1213,16 @@ export async function prepareCompose(
       ...(note ? { note } : {}),
     };
   }
+}
+
+/** What the writer said it could not answer, as it reads after "Orbit doesn't know": one short clause, or nothing. */
+function tidyUnknown(raw: string | undefined): string | undefined {
+  const t = raw
+    ?.replace(/\s+/g, ' ')
+    .replace(/^orbit (?:does not|doesn['’]t) know\s+/i, '')
+    .replace(/[\s.?!]+$/, '')
+    .trim();
+  return t && t.length <= 140 && !placeholderIn(t) ? t.charAt(0).toLowerCase() + t.slice(1) : undefined;
 }
 
 /** Another draft to them that nobody has sent or thrown away. */
@@ -1285,8 +1295,9 @@ function examplesFor(
     .map((m) => {
       if (m.toThem) return m;
       let text = stripQuotedReply(m.text);
-      for (const n of m.names) text = text.replace(new RegExp(`\\b${escapeRe(n)}\\b`, 'gi'), '[name]');
-      text = text.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (x) => `${x.split(/\s+/)[0]} [name]`);
+      // never as "[name]": a blank in an example is a blank the writer may copy
+      text = text.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (x) => x.split(/\s+/)[0]!);
+      for (const n of m.names) text = text.replace(new RegExp(`\\b${escapeRe(n)}\\b`, 'gi'), 'them');
       return { ...m, text };
     });
   return pickExamples(shown, register, { standing: o.standing });
@@ -1377,9 +1388,8 @@ export function checkComposed(
   out: ComposeOutput,
   req: Pick<ComposeRequest, 'kind' | 'channel'>,
   ctx: Parameters<typeof validateComposed>[1],
-  research: Pick<Research, 'ids'>,
 ): string[] {
-  const body = out.body.replace(ASK_USER, '').trim();
+  const body = out.body.trim();
   const v = validateComposed(
     {
       kind: req.kind,
@@ -1391,13 +1401,22 @@ export function checkComposed(
     },
     ctx,
   );
-  const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
-  const known = new Set(research.ids);
-  for (const h of out.hooks)
-    if (h.sourceId.trim() && !known.has(h.sourceId.trim()))
-      issues.push(`hook_source: ${h.sourceId} is not a source id in <research>`);
-  return issues;
+  // a hook that names where its line came from by another name ("recipient", for their role) is not refused: what
+  // the message says is checked against the inputs above, and only hooks with a real research id are stored
+  return v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
 }
+
+/** The hooks that cite a source in <research>, which is what is stored with a draft. */
+export function researchHooks<H extends { text: string; sourceId: string }>(
+  hooks: readonly H[],
+  research: Pick<Research, 'ids'>,
+): H[] {
+  const known = new Set(research.ids);
+  return hooks.filter((h) => h.text.trim() && known.has(h.sourceId.trim()));
+}
+
+/** Issues that are about what the answer says of its sources, never about the message as it would be sent. */
+const LABEL_ONLY = /^hook_missing:/;
 
 // ---- inputs ----------------------------------------------------------------------------------------------------
 

@@ -62,7 +62,7 @@ export interface DraftMeta {
   footer?: string;
   /** a mass outreach message (plan 47 §0): never a sales first touch, so it needs no address or footer to go */
   outreach?: true;
-  /** the question the draft asks the student ([ASK USER], §8.6), as data */
+  /** what they asked that Orbit holds no answer to: the draft is whole and leaves it open */
   question?: string;
   /** the student's answer the reply was drafted around (plan 29 §B2.3) */
   answer?: string;

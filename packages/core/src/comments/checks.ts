@@ -2,6 +2,7 @@
  * Plan 46: what a drafted comment must be before the student is shown it or Orbit posts it. A comment under a hiring post
  * is short, about that post, in plain words, and claims nothing the student did not say about themselves.
  */
+import { placeholderIn } from '../drafts/validate';
 import type { CommentAsk } from './types';
 
 export const COMMENT_MIN_WORDS = 8;
@@ -126,7 +127,7 @@ export function dmProblems(text: string): string[] {
   if (t.includes('!')) out.push('has an exclamation mark');
   if (EMOJI.test(t)) out.push('has an emoji');
   if (/https?:\/\/|www\./i.test(t)) out.push('has a link');
-  if (/\{\{|\[ASK USER/i.test(t)) out.push('has a blank to fill in');
+  if (/\{\{/.test(t) || placeholderIn(t)) out.push('has a blank to fill in');
   if (PRAISE.test(t)) out.push('uses a stock phrase');
   if (FALSE_CLAIM.test(t)) out.push('says the student did something they have not done');
   return out;

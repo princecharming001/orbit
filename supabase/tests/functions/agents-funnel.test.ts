@@ -425,10 +425,11 @@ describe('the class table on the server (plan 29 §B2.3)', () => {
 });
 
 describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
-  it('a draft that asks the student cannot be approved (409 needs_input); the answer drafts the reply around it', async () => {
+  it('a reply Orbit cannot fully answer is whole all the same and says so; the answer drafts it again', async () => {
     const asked = anthropic(() => ({
       ...REPLY,
-      body: 'Hi Daniel,\n\nThanks for getting back to me, and for the pointer on the portal. [ASK USER: Have you applied through the portal yet?] Either way I would love to compare notes on the team for fifteen minutes next week, whenever suits you.\n\nBest,\nSam',
+      body: 'Hi Daniel,\n\nThanks for getting back to me, and for the pointer on the portal. Is applying there first the usual way in? I would love to compare notes on the team for fifteen minutes next week, whenever suits you.\n\nBest,\nSam',
+      unanswered: ['whether you applied through the portal yet'],
     }));
     const net = fakeNet(asked.answer, google());
     const call = api(t, net);
@@ -437,7 +438,7 @@ describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
       name: 'Daniel Okafor',
     });
     await maybeAutoReply(t.db, q.userId, q.messageId, { services: s });
-    // the student asks for a draft before answering: the model asks, the draft says so as data
+    // the student asks for a draft before answering: nothing in it is left to fill in, and it can be sent as it is
     const drafted = await call<{ draft: { id: string; needsInput: string[]; body: string } }>(
       '/replies/draft',
       q.token,
@@ -445,18 +446,22 @@ describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
         messageId: q.messageId,
       },
     );
-    expect(drafted.body.draft.needsInput).toEqual(['Have you applied through the portal yet?']);
-    const [row] = await t.db.sql<{ needs: string[]; ask: { question?: string } }>`
-      select needs, ask from orbit.drafts where id = ${drafted.body.draft.id}::uuid`;
+    expect(drafted.body.draft.needsInput).toEqual([]);
+    expect(drafted.body.draft.body).not.toContain('[');
+    const [row] = await t.db.sql<{
+      needs: string[];
+      ask: { question?: string };
+      validator: { ok: boolean; note?: string };
+    }>`
+      select needs, ask, validator from orbit.drafts where id = ${drafted.body.draft.id}::uuid`;
     expect(row).toEqual({
-      needs: ['answer'],
-      ask: expect.objectContaining({ question: 'Have you applied through the portal yet?' }),
+      needs: [],
+      ask: expect.objectContaining({ question: 'whether you applied through the portal yet' }),
+      validator: expect.objectContaining({
+        ok: true,
+        note: "Orbit doesn't know whether you applied through the portal yet, so this leaves it open",
+      }),
     });
-    const approve = await call<{ error: { code: string } }>('/drafts/approve', q.token, {
-      draftId: drafted.body.draft.id,
-    });
-    expect(approve.status).toBe(409);
-    expect(approve.body.error.code).toBe('needs_input');
     // the answer: the model now writes it in; the old draft steps aside, the card is done
     asked.requests.length = 0;
     net.use((c) =>

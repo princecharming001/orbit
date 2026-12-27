@@ -2982,76 +2982,172 @@ var COMMENT_CAPS = {
   maxAttempts: 2
 };
 
-// supabase/functions/_shared/rows.ts
-function iso(v) {
-  if (v === null || v === void 0 || v === "") return null;
-  const d = v instanceof Date ? v : new Date(String(v));
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
+// packages/core/src/drafts/phrasing.ts
+var SCHOOL_SHORT = {
+  "massachusetts institute of technology": "MIT",
+  "california institute of technology": "Caltech",
+  "georgia institute of technology": "Georgia Tech",
+  "university of pennsylvania": "Penn",
+  "new york university": "NYU",
+  "university of california, berkeley": "Berkeley",
+  "university of california berkeley": "Berkeley",
+  "uc berkeley": "Berkeley",
+  "university of california, los angeles": "UCLA",
+  "university of southern california": "USC",
+  "the ohio state university": "Ohio State",
+  "university of texas at austin": "UT Austin",
+  "the university of texas at austin": "UT Austin",
+  "university of north carolina at chapel hill": "UNC",
+  "university of illinois urbana-champaign": "UIUC",
+  "university of illinois at urbana-champaign": "UIUC",
+  "washington university in st. louis": "WashU",
+  "boston university": "BU",
+  "boston college": "BC",
+  "london school of economics": "LSE",
+  "carnegie mellon university": "Carnegie Mellon",
+  "universidad de los andes": "Los Andes",
+  "london school of economics and political science": "LSE"
+};
+var FUNCTION_LABEL = {
+  swe: "software engineering",
+  pm: "product management",
+  ib: "investment banking",
+  consulting: "consulting",
+  data: "data science",
+  design: "product design",
+  finance: "finance",
+  marketing: "marketing",
+  research: "research",
+  vc: "venture capital",
+  ops: "operations",
+  quant: "quant"
+};
+var IRREGULAR = {
+  is: "are",
+  was: "were",
+  has: "have",
+  does: "do",
+  "isn't": "aren't",
+  "wasn't": "weren't",
+  "hasn't": "haven't",
+  "doesn't": "don't"
+};
+for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
 
-// supabase/functions/_shared/compose/prompts.ts
-import { z } from "npm:zod@3.25.76/v4";
-var composeSchema = z.object({
-  subject: z.string().nullable(),
-  body: z.string(),
-  ask: z.object({
-    kind: z.enum(["call", "question", "interest", "intro", "none"]),
-    text: z.string()
-  }),
-  hooks: z.array(z.object({ text: z.string(), sourceId: z.string() })),
-  /** how each thing in <open> was dealt with, a few words each */
-  addresses: z.array(z.string()).optional(),
-  /** something they are still waiting on that <open> does not list */
-  open_seen: z.array(z.string()).optional(),
-  /** anything written as true that the inputs only suggest */
-  assumed: z.array(z.string()).optional()
-});
-var ROBOTIC_PHRASES = [
-  "I hope this finds you well",
-  "I hope you're doing well",
-  "I came across your profile",
-  "I'd love to connect",
-  "reaching out",
-  "pick your brain",
-  "happy to work around your schedule",
-  "at your earliest convenience",
-  "I know you're busy",
-  "just following up",
-  "just checking in",
-  "circling back",
-  "bumping this",
-  "in case it got buried",
-  "touch base",
-  "learn more about your experience",
-  "tell me about your work",
-  "I am writing to",
-  "passionate",
-  "leverage",
-  "delve"
-];
-var COMPOSE_RULES = [
-  "You write one message that a college student (the user) will send as themselves. It must read as if they typed it: not a template, not a salesperson, not an assistant.",
-  "Facts:",
-  "- Everything said as true comes from the inputs. Never claim familiarity, shared history or a mutual connection that isn't in the inputs. When a fact is missing, write around it; list anything you took for granted in `assumed`.",
-  "- <conversation> is what the two of them actually wrote to each other, on any channel, oldest first. Write what the user would send next, given all of it. Do not repeat a line the user already sent, do not ask what was already answered, and do not explain to them what they already know.",
-  "- <open> lists what is waiting between them. Deal with every line in it before anything else, in the message itself, briefly and in the user's own way, then go on to what this message is for. Say in `addresses` how each was dealt with, in a few words. If they are waiting on something <open> misses, put it in `open_seen`.",
-  "- Cite the source id in `hooks` for anything taken from <research>; leave `hooks` empty when nothing was.",
-  "Voice:",
-  "- <register> is how the user really writes this kind of message to this person: length, casing, greeting, sign-off, punctuation, short forms. Stay inside it. If they almost never greet or sign off, do neither. If they write in lower-case, so do you.",
-  "- <examples> are messages the user really sent, the ones to this same person first. Sound like them. Take the rhythm, the length and the way in; never a fact, a name or a plan.",
-  '- <voice> holds what the user told Orbit about how they write. A line that starts with "never" always wins.',
-  "- Do not copy typos, and never add swearing, slang or emoji the user has not used.",
-  "- Plain words, short sentences. No flattery adjectives (amazing, incredible, inspiring), no em-dashes, no exclamation marks unless <register> or <voice> uses them.",
-  `- Never use these, they read as a template or a bot: ${ROBOTIC_PHRASES.map((x) => `"${x}"`).join(", ")}. Also never "quick question", never open with "My name is" or with a bare "Thanks for connecting".`,
-  "- Read it back as them, on a phone. If it could be sent to anyone else, or sounds written by a tool, rewrite it.",
-  `When rules pull different ways, the first of these wins: a "Never" line of the user's; what the user asked for in this message; what is in <open>; the conversation; <register>; the numbered rules; everything else.`
-].join("\n");
-
-// packages/core/src/graph/connectors.ts
-var ADJACENT_MONTHS = 6;
-var DAY2 = 864e5;
-var YEAR2 = 365.25 * DAY2;
-var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY2;
+// packages/core/src/email/when.ts
+var ZONE_ABBR = {
+  ET: "America/New_York",
+  EST: "America/New_York",
+  EDT: "America/New_York",
+  CT: "America/Chicago",
+  CST: "America/Chicago",
+  CDT: "America/Chicago",
+  MT: "America/Denver",
+  MST: "America/Denver",
+  MDT: "America/Denver",
+  PT: "America/Los_Angeles",
+  PST: "America/Los_Angeles",
+  PDT: "America/Los_Angeles",
+  AKST: "America/Anchorage",
+  AKDT: "America/Anchorage",
+  HST: "Pacific/Honolulu",
+  GMT: "UTC",
+  UTC: "UTC",
+  BST: "Europe/London",
+  CET: "Europe/Paris",
+  CEST: "Europe/Paris",
+  IST: "Asia/Kolkata",
+  SGT: "Asia/Singapore",
+  JST: "Asia/Tokyo"
+};
+var ZONE_NAME = {
+  eastern: "America/New_York",
+  central: "America/Chicago",
+  mountain: "America/Denver",
+  pacific: "America/Los_Angeles"
+};
+var CITY_ZONE = {
+  "new york": "America/New_York",
+  nyc: "America/New_York",
+  boston: "America/New_York",
+  "washington dc": "America/New_York",
+  dc: "America/New_York",
+  philadelphia: "America/New_York",
+  atlanta: "America/New_York",
+  miami: "America/New_York",
+  toronto: "America/Toronto",
+  chicago: "America/Chicago",
+  austin: "America/Chicago",
+  dallas: "America/Chicago",
+  houston: "America/Chicago",
+  denver: "America/Denver",
+  phoenix: "America/Phoenix",
+  "los angeles": "America/Los_Angeles",
+  la: "America/Los_Angeles",
+  "san francisco": "America/Los_Angeles",
+  sf: "America/Los_Angeles",
+  "bay area": "America/Los_Angeles",
+  seattle: "America/Los_Angeles",
+  london: "Europe/London",
+  dublin: "Europe/Dublin",
+  paris: "Europe/Paris",
+  berlin: "Europe/Berlin",
+  amsterdam: "Europe/Amsterdam",
+  zurich: "Europe/Zurich",
+  singapore: "Asia/Singapore",
+  "hong kong": "Asia/Hong_Kong",
+  tokyo: "Asia/Tokyo",
+  sydney: "Australia/Sydney",
+  bangalore: "Asia/Kolkata",
+  bengaluru: "Asia/Kolkata",
+  mumbai: "Asia/Kolkata"
+};
+var CITY_ALT = Object.keys(CITY_ZONE).sort((a, b) => b.length - a.length).map((c) => c.replace(/ /g, "\\s+")).join("|");
+var CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, "i");
+var ZONE_ALT = `\\(?\\b(?:ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|AKST|AKDT|HST|GMT|UTC|BST|CET|CEST|IST|SGT|JST)\\)?(?![A-Za-z])|\\b(?:eastern|central|mountain|pacific)(?:\\s+(?:standard|daylight))?(?:\\s+time)?(?![a-z])|[A-Z][a-z]+\\/[A-Z][A-Za-z_]+(?:\\/[A-Z][A-Za-z_]+)?|\\b(?:${CITY_ALT})\\s+time\\b`;
+var TOKEN_RE = new RegExp(
+  [
+    // 1 m/d(/y)
+    "(?<mdy>(?<![\\d/.])(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?(?![\\d/]))",
+    // month name + day
+    "(?<mon>\\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?(?![\\d:a-z]))",
+    // day + month name
+    "(?<dmon>(?<![\\d/.:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?)",
+    // the 8th
+    "(?<ord>\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b)",
+    // the day named last: "later that day", "that afternoon", "the same day"
+    "(?<same>\\b(?:(?:later|earlier)\\s+(?:on\\s+|in\\s+)?)?(?:that|the\\s+same)\\s+(day|morning|afternoon|evening|night)\\b)",
+    // weekday
+    "(?<day>\\b(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\\b\\.?)",
+    // relative day
+    "(?<rel>\\b(today|tonight|tomorrow|tmrw|tmr|this\\s+(?:morning|afternoon|evening))\\b)",
+    // week scope: "next week", "the week after", "week after next"
+    "(?<week>\\b(?:(?:this\\s+coming|this|next|the\\s+following|following|the\\s+coming|coming)\\s+week|(?:the\\s+)?week\\s+after(?:\\s+(?:next|that))?)\\b)",
+    "(?<named>\\b(noon|midday|midnight)\\b)",
+    // clock time
+    "(?<time>(?<![\\d/:.$£€#])(\\d{1,2})(?::([0-5]\\d))?(?:\\s?(a\\.m\\.?|p\\.m\\.?|am|pm)(?![a-z])|([ap])(?![a-z]))?(-?ish|\\s?o'?clock)?(?![\\d/:%a-z]))",
+    `(?<zone>${ZONE_ALT})`,
+    "(?<part>\\b(?:in\\s+the\\s+)?(morning|afternoon|evening|night)\\b)",
+    "(?<mod>(?:\\b(?:any\\s?time\\s+|sometime\\s+)?(at|around|about|after|before|by|from|between|approx(?:imately)?)\\b)|@|~)",
+    "(?<range>\\s-\\s|-|\\b(?:to|through|thru|until|till|til|and)\\b)",
+    "(?<or>\\bor\\b|\\/)",
+    "(?<next>\\b(?:next|this(?:\\s+coming)?|coming)\\b)",
+    "(?<past>\\b(?:last|past|yesterday|ago|earlier|previous)\\b)",
+    "(?<conn>\\b(?:on|the|either|works?|my\\s+time|your\\s+time)\\b)"
+  ].join("|"),
+  "gi"
+);
+var NOT_TIME_AFTER = /^\s*(min(ute)?s?|hours?|hrs?|people|years?|yrs?|days?|weeks?|months?|percent|k\b|x\b|times\b|of\b|interns?|students?|questions?|projects?|teams?|slides?)/i;
+var COUNT_RANGE_AFTER = new RegExp(
+  `^\\s*(?:-|to|through|and|or)\\s*\\d{1,4}(?:\\.\\d+)?\\+?\\s*${NOT_TIME_AFTER.source.replace(/^\^\\s\*/, "")}`,
+  "i"
+);
+var CLAUSE_BREAK = /[.!?;\n,]|\b(?:but|however|though|although|instead|otherwise|whereas|while|so|how about|what about)\b/gi;
+var NEGATION_LEAD = "^\\s*(?:(?:so|well|honestly|actually|hey|hmm|and|or|ok|okay)[\\s,]+)*(?:why\\s+)?(?:can['’]?t|cannot|couldn['’]?t|wouldn['’]?t|won['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|aren['’]?t|wasn['’]?t)";
+var NEGATIVE_QUESTION = new RegExp(`${NEGATION_LEAD}\\s+(?:we|you|i|it|that|this|there|they)\\b`, "i");
+var NEGATIVE_QUESTION_BARE = new RegExp(`${NEGATION_LEAD}\\s*$`, "i");
+var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
+for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/text/personName.ts
 import { getDomain, getDomainWithoutSuffix } from "npm:tldts@7.4.18";
@@ -5089,6 +5185,236 @@ var MARKS = {
 };
 for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
 
+// packages/core/src/style/card.ts
+var PLAIN = new Set(
+  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
+);
+var FILLER = new Set(
+  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
+    "|"
+  )
+);
+
+// packages/core/src/util/ids.ts
+var QUARTER = 15 * 6e4;
+
+// packages/core/src/suggestions/calendar.ts
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
+);
+
+// packages/core/src/drafts/sector.ts
+var RECRUITER_TITLE = new RegExp(
+  [
+    String.raw`\brecruit(?:er|ers|ing|ment)\b`,
+    String.raw`\b(?:talent|technical|tech|recruiting)\s+sourc(?:er|ing)\b`,
+    String.raw`\bsourcer\b`,
+    String.raw`\btalent\s+(?:acquisition|partner|lead|manager|advisor|specialist|team|attraction)\b`,
+    String.raw`\b(?:head|director|vp|vice president|manager)\s*(?:of|,)?\s*talent\b`,
+    String.raw`\b(?:early|emerging)\s+(?:careers?|talent)\b`,
+    String.raw`\b(?:university|campus|college|student)\s+(?:relations|recruiting|programs?\s+(?:lead|manager|coordinator))\b`,
+    String.raw`\b(?:hr|human resources|people)\s+(?:business\s+)?partner\b`,
+    String.raw`\b(?:hr|human resources)\s+(?:generalist|manager|director|lead|specialist|coordinator|associate)\b`,
+    "^(?:hr|human resources)$"
+  ].join("|"),
+  "i"
+);
+
+// packages/core/src/drafts/zone.ts
+var STATES = [
+  ["CT", "connecticut", "America/New_York"],
+  ["DE", "delaware", "America/New_York"],
+  ["DC", "district of columbia", "America/New_York"],
+  ["FL", "florida", "America/New_York"],
+  ["GA", "georgia", "America/New_York"],
+  ["IN", "indiana", "America/New_York"],
+  ["KY", "kentucky", "America/New_York"],
+  ["ME", "maine", "America/New_York"],
+  ["MD", "maryland", "America/New_York"],
+  ["MA", "massachusetts", "America/New_York"],
+  ["MI", "michigan", "America/New_York"],
+  ["NH", "new hampshire", "America/New_York"],
+  ["NJ", "new jersey", "America/New_York"],
+  ["NY", "new york", "America/New_York"],
+  ["NC", "north carolina", "America/New_York"],
+  ["OH", "ohio", "America/New_York"],
+  ["PA", "pennsylvania", "America/New_York"],
+  ["RI", "rhode island", "America/New_York"],
+  ["SC", "south carolina", "America/New_York"],
+  ["VT", "vermont", "America/New_York"],
+  ["VA", "virginia", "America/New_York"],
+  ["WV", "west virginia", "America/New_York"],
+  ["AL", "alabama", "America/Chicago"],
+  ["AR", "arkansas", "America/Chicago"],
+  ["IL", "illinois", "America/Chicago"],
+  ["IA", "iowa", "America/Chicago"],
+  ["KS", "kansas", "America/Chicago"],
+  ["LA", "louisiana", "America/Chicago"],
+  ["MN", "minnesota", "America/Chicago"],
+  ["MS", "mississippi", "America/Chicago"],
+  ["MO", "missouri", "America/Chicago"],
+  ["NE", "nebraska", "America/Chicago"],
+  ["ND", "north dakota", "America/Chicago"],
+  ["OK", "oklahoma", "America/Chicago"],
+  ["SD", "south dakota", "America/Chicago"],
+  ["TN", "tennessee", "America/Chicago"],
+  ["TX", "texas", "America/Chicago"],
+  ["WI", "wisconsin", "America/Chicago"],
+  ["CO", "colorado", "America/Denver"],
+  ["ID", "idaho", "America/Denver"],
+  ["MT", "montana", "America/Denver"],
+  ["NM", "new mexico", "America/Denver"],
+  ["UT", "utah", "America/Denver"],
+  ["WY", "wyoming", "America/Denver"],
+  ["AZ", "arizona", "America/Phoenix"],
+  ["CA", "california", "America/Los_Angeles"],
+  ["NV", "nevada", "America/Los_Angeles"],
+  ["OR", "oregon", "America/Los_Angeles"],
+  ["WA", "washington", "America/Los_Angeles"],
+  ["AK", "alaska", "America/Anchorage"],
+  ["HI", "hawaii", "Pacific/Honolulu"]
+];
+var BY_ABBR = new Map(STATES.map(([a, , z6]) => [a, z6]));
+var BY_NAME = new Map(STATES.map(([, n, z6]) => [n, z6]));
+
+// packages/core/src/drafts/templates.ts
+var ROLE_VERBS = {
+  work: ["works", "working"],
+  cover: ["covers", "covering"],
+  trade: ["trades", "trading"],
+  focus: ["focuses", "focusing"],
+  invest: ["invests", "investing"],
+  advise: ["advises", "advising"],
+  build: ["builds", "building"],
+  support: ["supports", "supporting"],
+  lead: ["leads", "leading"],
+  run: ["runs", "running"],
+  manage: ["manages", "managing"],
+  own: ["owns", "owning"],
+  started: ["started"],
+  built: ["built"],
+  founded: ["founded"],
+  led: ["led"]
+};
+var WHY_THEM = "Why them";
+var WHY_THEM_GAP = new RegExp(`\\[${WHY_THEM}:[^\\]]*\\]`);
+var SCHOOL_DEMONYM = {
+  Cornell: "Cornellian",
+  Princeton: "Princetonian",
+  Harvard: "Harvard alum"
+};
+for (const table of [ROLE_VERBS, SCHOOL_DEMONYM]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/validate.ts
+var NEED_DETAIL = {
+  news: "Say what you are congratulating them on.",
+  target: "Name the person you would like to be introduced to.",
+  answer: "Answer their question in your own words.",
+  role: "Name the role and company you are applying to.",
+  takeaway: "Add one thing they said that stuck with you.",
+  posting: "Add the link to the posting they asked for.",
+  mutual: "Name the person you both know, so they can place the connection."
+};
+var COMMON_CAPS = new Set(
+  `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
+  ms mr mrs mx dr prof professor judge justice dean senator representative
+  monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
+  january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
+  et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
+  would could can will should do does did is are was were have has had may might must
+  what which why how when where who whatever whenever however
+  quick small just also and but so or if as at in on for to of from by with about after before since though
+  the a an this that these those there here it its my your our their his her we you they he she
+  no yes not completely totally absolutely happy glad sorry hope hoping looking last one two few next
+  any anything anyone someone something all some most many much more still even only really
+  saw read found noticed met came floating following followed surfacing congratulations congrats well
+  speaking also especially again either neither both each every other another mostly for context
+  resume cv professor prof dr phd postdoc lab undergraduate it's it'll it'd that's that'd there's let's you're you'll you'd
+  we're we'll we'd they're they'll they'd isn't aren't wasn't don't doesn't didn't can't won't wouldn't couldn't
+  api apis ai ml llm llms sql ui ux pm cs ceo cto coo cfo vp mba ib
+  json csv html css sdk sdks ios aws gcp gpu gpus nlp cv saas b2b b2c mvp seo kpi okr crm url urls pdf faq`.split(
+    /\s+/
+  )
+);
+for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
+
+// supabase/functions/_shared/rows.ts
+function iso(v) {
+  if (v === null || v === void 0 || v === "") return null;
+  const d = v instanceof Date ? v : new Date(String(v));
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+// supabase/functions/_shared/compose/prompts.ts
+import { z } from "npm:zod@3.25.76/v4";
+var composeSchema = z.object({
+  subject: z.string().nullable(),
+  body: z.string(),
+  ask: z.object({
+    kind: z.enum(["call", "question", "interest", "intro", "none"]),
+    text: z.string()
+  }),
+  hooks: z.array(z.object({ text: z.string(), sourceId: z.string() })),
+  /** how each thing in <open> was dealt with, a few words each */
+  addresses: z.array(z.string()).optional(),
+  /** something they are still waiting on that <open> does not list */
+  open_seen: z.array(z.string()).optional(),
+  /** what they asked that the inputs hold no answer to, as it follows "Orbit does not know" */
+  unanswered: z.array(z.string()).optional(),
+  /** anything written as true that the inputs only suggest */
+  assumed: z.array(z.string()).optional()
+});
+var ROBOTIC_PHRASES = [
+  "I hope this finds you well",
+  "I hope you're doing well",
+  "I came across your profile",
+  "I'd love to connect",
+  "reaching out",
+  "pick your brain",
+  "happy to work around your schedule",
+  "at your earliest convenience",
+  "I know you're busy",
+  "just following up",
+  "just checking in",
+  "circling back",
+  "bumping this",
+  "in case it got buried",
+  "touch base",
+  "learn more about your experience",
+  "tell me about your work",
+  "I am writing to",
+  "passionate",
+  "leverage",
+  "delve"
+];
+var COMPOSE_RULES = [
+  "You write one message that a college student (the user) will send as themselves. It must read as if they typed it: not a template, not a salesperson, not an assistant.",
+  "Facts:",
+  "- Everything said as true comes from the inputs. Never claim familiarity, shared history or a mutual connection that isn't in the inputs. When a fact is missing, write around it; list anything you took for granted in `assumed`.",
+  "- <conversation> is what the two of them actually wrote to each other, on any channel, oldest first. Write what the user would send next, given all of it. Do not repeat a line the user already sent, do not ask what was already answered, and do not explain to them what they already know.",
+  "- It is sent exactly as you write it. Never leave a blank, a bracket, a placeholder, a note to the user or two wordings to choose from, and never point to a link, a file or a time the inputs do not give.",
+  "- <open> lists what is waiting between them. Deal with every line in it before anything else, in the message itself, briefly and in the user's own way, then go on to what this message is for. Say in `addresses` how each was dealt with, in a few words. If they are waiting on something <open> misses, put it in `open_seen`.",
+  '- Cite the source id in `hooks` for anything taken from <research>, exactly as <research> writes it ("F1"); leave `hooks` empty when nothing was. A line taken from <recipient>, <via> or <user_context> needs no hook.',
+  "Voice:",
+  "- <register> is how the user really writes this kind of message to this person: length, casing, greeting, sign-off, punctuation, short forms. Stay inside it. If they almost never greet or sign off, do neither. If they write in lower-case, so do you.",
+  "- <examples> are messages the user really sent, the ones to this same person first. Sound like them. Take the rhythm, the length and the way in; never a fact, a name or a plan.",
+  '- <voice> holds what the user told Orbit about how they write. A line that starts with "never" always wins.',
+  "- Do not copy typos, and never add swearing, slang or emoji the user has not used.",
+  "- Plain words, short sentences. No flattery adjectives (amazing, incredible, inspiring), no em-dashes, no exclamation marks unless <register> or <voice> uses them.",
+  `- Never use these, they read as a template or a bot: ${ROBOTIC_PHRASES.map((x) => `"${x}"`).join(", ")}. Also never "quick question", never open with "My name is" or with a bare "Thanks for connecting".`,
+  "- Read it back as them, on a phone. If it could be sent to anyone else, or sounds written by a tool, rewrite it.",
+  `When rules pull different ways, the first of these wins: a "Never" line of the user's; what the user asked for in this message; what is in <open>; the conversation; <register>; the numbered rules; everything else.`
+].join("\n");
+
+// packages/core/src/graph/connectors.ts
+var ADJACENT_MONTHS = 6;
+var DAY2 = 864e5;
+var YEAR2 = 365.25 * DAY2;
+var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY2;
+
 // packages/core/src/scoring/rapport.ts
 var RAPPORT_CUES = [
   "asks_about_you",
@@ -5146,75 +5472,6 @@ var RAPPORT_LLM_GUIDE = `rapport: how the sender feels about the student, separa
 - effort 0..2: 0 a one-liner, 1 a normal reply, 2 a long, thoughtful reply.
 - cues: any of ${RAPPORT_CUES.join(", ")} that apply.`;
 for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/drafts/phrasing.ts
-var SCHOOL_SHORT = {
-  "massachusetts institute of technology": "MIT",
-  "california institute of technology": "Caltech",
-  "georgia institute of technology": "Georgia Tech",
-  "university of pennsylvania": "Penn",
-  "new york university": "NYU",
-  "university of california, berkeley": "Berkeley",
-  "university of california berkeley": "Berkeley",
-  "uc berkeley": "Berkeley",
-  "university of california, los angeles": "UCLA",
-  "university of southern california": "USC",
-  "the ohio state university": "Ohio State",
-  "university of texas at austin": "UT Austin",
-  "the university of texas at austin": "UT Austin",
-  "university of north carolina at chapel hill": "UNC",
-  "university of illinois urbana-champaign": "UIUC",
-  "university of illinois at urbana-champaign": "UIUC",
-  "washington university in st. louis": "WashU",
-  "boston university": "BU",
-  "boston college": "BC",
-  "london school of economics": "LSE",
-  "carnegie mellon university": "Carnegie Mellon",
-  "universidad de los andes": "Los Andes",
-  "london school of economics and political science": "LSE"
-};
-var FUNCTION_LABEL = {
-  swe: "software engineering",
-  pm: "product management",
-  ib: "investment banking",
-  consulting: "consulting",
-  data: "data science",
-  design: "product design",
-  finance: "finance",
-  marketing: "marketing",
-  research: "research",
-  vc: "venture capital",
-  ops: "operations",
-  quant: "quant"
-};
-var IRREGULAR = {
-  is: "are",
-  was: "were",
-  has: "have",
-  does: "do",
-  "isn't": "aren't",
-  "wasn't": "weren't",
-  "hasn't": "haven't",
-  "doesn't": "don't"
-};
-for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/drafts/sector.ts
-var RECRUITER_TITLE = new RegExp(
-  [
-    String.raw`\brecruit(?:er|ers|ing|ment)\b`,
-    String.raw`\b(?:talent|technical|tech|recruiting)\s+sourc(?:er|ing)\b`,
-    String.raw`\bsourcer\b`,
-    String.raw`\btalent\s+(?:acquisition|partner|lead|manager|advisor|specialist|team|attraction)\b`,
-    String.raw`\b(?:head|director|vp|vice president|manager)\s*(?:of|,)?\s*talent\b`,
-    String.raw`\b(?:early|emerging)\s+(?:careers?|talent)\b`,
-    String.raw`\b(?:university|campus|college|student)\s+(?:relations|recruiting|programs?\s+(?:lead|manager|coordinator))\b`,
-    String.raw`\b(?:hr|human resources|people)\s+(?:business\s+)?partner\b`,
-    String.raw`\b(?:hr|human resources)\s+(?:generalist|manager|director|lead|specialist|coordinator|associate)\b`,
-    "^(?:hr|human resources)$"
-  ].join("|"),
-  "i"
-);
 
 // packages/core/src/text/jaro.ts
 function jaroWinkler(a, b) {
@@ -5622,259 +5879,6 @@ var FUNCTION_HINT = {
   ib: /\b(analyst|associate|banker)\b/i
 };
 for (const table of [FUNCTION_HINT]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/email/when.ts
-var ZONE_ABBR = {
-  ET: "America/New_York",
-  EST: "America/New_York",
-  EDT: "America/New_York",
-  CT: "America/Chicago",
-  CST: "America/Chicago",
-  CDT: "America/Chicago",
-  MT: "America/Denver",
-  MST: "America/Denver",
-  MDT: "America/Denver",
-  PT: "America/Los_Angeles",
-  PST: "America/Los_Angeles",
-  PDT: "America/Los_Angeles",
-  AKST: "America/Anchorage",
-  AKDT: "America/Anchorage",
-  HST: "Pacific/Honolulu",
-  GMT: "UTC",
-  UTC: "UTC",
-  BST: "Europe/London",
-  CET: "Europe/Paris",
-  CEST: "Europe/Paris",
-  IST: "Asia/Kolkata",
-  SGT: "Asia/Singapore",
-  JST: "Asia/Tokyo"
-};
-var ZONE_NAME = {
-  eastern: "America/New_York",
-  central: "America/Chicago",
-  mountain: "America/Denver",
-  pacific: "America/Los_Angeles"
-};
-var CITY_ZONE = {
-  "new york": "America/New_York",
-  nyc: "America/New_York",
-  boston: "America/New_York",
-  "washington dc": "America/New_York",
-  dc: "America/New_York",
-  philadelphia: "America/New_York",
-  atlanta: "America/New_York",
-  miami: "America/New_York",
-  toronto: "America/Toronto",
-  chicago: "America/Chicago",
-  austin: "America/Chicago",
-  dallas: "America/Chicago",
-  houston: "America/Chicago",
-  denver: "America/Denver",
-  phoenix: "America/Phoenix",
-  "los angeles": "America/Los_Angeles",
-  la: "America/Los_Angeles",
-  "san francisco": "America/Los_Angeles",
-  sf: "America/Los_Angeles",
-  "bay area": "America/Los_Angeles",
-  seattle: "America/Los_Angeles",
-  london: "Europe/London",
-  dublin: "Europe/Dublin",
-  paris: "Europe/Paris",
-  berlin: "Europe/Berlin",
-  amsterdam: "Europe/Amsterdam",
-  zurich: "Europe/Zurich",
-  singapore: "Asia/Singapore",
-  "hong kong": "Asia/Hong_Kong",
-  tokyo: "Asia/Tokyo",
-  sydney: "Australia/Sydney",
-  bangalore: "Asia/Kolkata",
-  bengaluru: "Asia/Kolkata",
-  mumbai: "Asia/Kolkata"
-};
-var CITY_ALT = Object.keys(CITY_ZONE).sort((a, b) => b.length - a.length).map((c) => c.replace(/ /g, "\\s+")).join("|");
-var CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, "i");
-var ZONE_ALT = `\\(?\\b(?:ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|AKST|AKDT|HST|GMT|UTC|BST|CET|CEST|IST|SGT|JST)\\)?(?![A-Za-z])|\\b(?:eastern|central|mountain|pacific)(?:\\s+(?:standard|daylight))?(?:\\s+time)?(?![a-z])|[A-Z][a-z]+\\/[A-Z][A-Za-z_]+(?:\\/[A-Z][A-Za-z_]+)?|\\b(?:${CITY_ALT})\\s+time\\b`;
-var TOKEN_RE = new RegExp(
-  [
-    // 1 m/d(/y)
-    "(?<mdy>(?<![\\d/.])(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?(?![\\d/]))",
-    // month name + day
-    "(?<mon>\\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?(?![\\d:a-z]))",
-    // day + month name
-    "(?<dmon>(?<![\\d/.:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?)",
-    // the 8th
-    "(?<ord>\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b)",
-    // the day named last: "later that day", "that afternoon", "the same day"
-    "(?<same>\\b(?:(?:later|earlier)\\s+(?:on\\s+|in\\s+)?)?(?:that|the\\s+same)\\s+(day|morning|afternoon|evening|night)\\b)",
-    // weekday
-    "(?<day>\\b(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\\b\\.?)",
-    // relative day
-    "(?<rel>\\b(today|tonight|tomorrow|tmrw|tmr|this\\s+(?:morning|afternoon|evening))\\b)",
-    // week scope: "next week", "the week after", "week after next"
-    "(?<week>\\b(?:(?:this\\s+coming|this|next|the\\s+following|following|the\\s+coming|coming)\\s+week|(?:the\\s+)?week\\s+after(?:\\s+(?:next|that))?)\\b)",
-    "(?<named>\\b(noon|midday|midnight)\\b)",
-    // clock time
-    "(?<time>(?<![\\d/:.$£€#])(\\d{1,2})(?::([0-5]\\d))?(?:\\s?(a\\.m\\.?|p\\.m\\.?|am|pm)(?![a-z])|([ap])(?![a-z]))?(-?ish|\\s?o'?clock)?(?![\\d/:%a-z]))",
-    `(?<zone>${ZONE_ALT})`,
-    "(?<part>\\b(?:in\\s+the\\s+)?(morning|afternoon|evening|night)\\b)",
-    "(?<mod>(?:\\b(?:any\\s?time\\s+|sometime\\s+)?(at|around|about|after|before|by|from|between|approx(?:imately)?)\\b)|@|~)",
-    "(?<range>\\s-\\s|-|\\b(?:to|through|thru|until|till|til|and)\\b)",
-    "(?<or>\\bor\\b|\\/)",
-    "(?<next>\\b(?:next|this(?:\\s+coming)?|coming)\\b)",
-    "(?<past>\\b(?:last|past|yesterday|ago|earlier|previous)\\b)",
-    "(?<conn>\\b(?:on|the|either|works?|my\\s+time|your\\s+time)\\b)"
-  ].join("|"),
-  "gi"
-);
-var NOT_TIME_AFTER = /^\s*(min(ute)?s?|hours?|hrs?|people|years?|yrs?|days?|weeks?|months?|percent|k\b|x\b|times\b|of\b|interns?|students?|questions?|projects?|teams?|slides?)/i;
-var COUNT_RANGE_AFTER = new RegExp(
-  `^\\s*(?:-|to|through|and|or)\\s*\\d{1,4}(?:\\.\\d+)?\\+?\\s*${NOT_TIME_AFTER.source.replace(/^\^\\s\*/, "")}`,
-  "i"
-);
-var CLAUSE_BREAK = /[.!?;\n,]|\b(?:but|however|though|although|instead|otherwise|whereas|while|so|how about|what about)\b/gi;
-var NEGATION_LEAD = "^\\s*(?:(?:so|well|honestly|actually|hey|hmm|and|or|ok|okay)[\\s,]+)*(?:why\\s+)?(?:can['’]?t|cannot|couldn['’]?t|wouldn['’]?t|won['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|aren['’]?t|wasn['’]?t)";
-var NEGATIVE_QUESTION = new RegExp(`${NEGATION_LEAD}\\s+(?:we|you|i|it|that|this|there|they)\\b`, "i");
-var NEGATIVE_QUESTION_BARE = new RegExp(`${NEGATION_LEAD}\\s*$`, "i");
-var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
-for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/style/card.ts
-var PLAIN = new Set(
-  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
-);
-var FILLER = new Set(
-  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
-    "|"
-  )
-);
-
-// packages/core/src/util/ids.ts
-var QUARTER = 15 * 6e4;
-
-// packages/core/src/suggestions/calendar.ts
-var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
-var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
-var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
-var MONTH_EDGE = new RegExp(
-  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
-);
-
-// packages/core/src/drafts/zone.ts
-var STATES = [
-  ["CT", "connecticut", "America/New_York"],
-  ["DE", "delaware", "America/New_York"],
-  ["DC", "district of columbia", "America/New_York"],
-  ["FL", "florida", "America/New_York"],
-  ["GA", "georgia", "America/New_York"],
-  ["IN", "indiana", "America/New_York"],
-  ["KY", "kentucky", "America/New_York"],
-  ["ME", "maine", "America/New_York"],
-  ["MD", "maryland", "America/New_York"],
-  ["MA", "massachusetts", "America/New_York"],
-  ["MI", "michigan", "America/New_York"],
-  ["NH", "new hampshire", "America/New_York"],
-  ["NJ", "new jersey", "America/New_York"],
-  ["NY", "new york", "America/New_York"],
-  ["NC", "north carolina", "America/New_York"],
-  ["OH", "ohio", "America/New_York"],
-  ["PA", "pennsylvania", "America/New_York"],
-  ["RI", "rhode island", "America/New_York"],
-  ["SC", "south carolina", "America/New_York"],
-  ["VT", "vermont", "America/New_York"],
-  ["VA", "virginia", "America/New_York"],
-  ["WV", "west virginia", "America/New_York"],
-  ["AL", "alabama", "America/Chicago"],
-  ["AR", "arkansas", "America/Chicago"],
-  ["IL", "illinois", "America/Chicago"],
-  ["IA", "iowa", "America/Chicago"],
-  ["KS", "kansas", "America/Chicago"],
-  ["LA", "louisiana", "America/Chicago"],
-  ["MN", "minnesota", "America/Chicago"],
-  ["MS", "mississippi", "America/Chicago"],
-  ["MO", "missouri", "America/Chicago"],
-  ["NE", "nebraska", "America/Chicago"],
-  ["ND", "north dakota", "America/Chicago"],
-  ["OK", "oklahoma", "America/Chicago"],
-  ["SD", "south dakota", "America/Chicago"],
-  ["TN", "tennessee", "America/Chicago"],
-  ["TX", "texas", "America/Chicago"],
-  ["WI", "wisconsin", "America/Chicago"],
-  ["CO", "colorado", "America/Denver"],
-  ["ID", "idaho", "America/Denver"],
-  ["MT", "montana", "America/Denver"],
-  ["NM", "new mexico", "America/Denver"],
-  ["UT", "utah", "America/Denver"],
-  ["WY", "wyoming", "America/Denver"],
-  ["AZ", "arizona", "America/Phoenix"],
-  ["CA", "california", "America/Los_Angeles"],
-  ["NV", "nevada", "America/Los_Angeles"],
-  ["OR", "oregon", "America/Los_Angeles"],
-  ["WA", "washington", "America/Los_Angeles"],
-  ["AK", "alaska", "America/Anchorage"],
-  ["HI", "hawaii", "Pacific/Honolulu"]
-];
-var BY_ABBR = new Map(STATES.map(([a, , z6]) => [a, z6]));
-var BY_NAME = new Map(STATES.map(([, n, z6]) => [n, z6]));
-
-// packages/core/src/drafts/templates.ts
-var ROLE_VERBS = {
-  work: ["works", "working"],
-  cover: ["covers", "covering"],
-  trade: ["trades", "trading"],
-  focus: ["focuses", "focusing"],
-  invest: ["invests", "investing"],
-  advise: ["advises", "advising"],
-  build: ["builds", "building"],
-  support: ["supports", "supporting"],
-  lead: ["leads", "leading"],
-  run: ["runs", "running"],
-  manage: ["manages", "managing"],
-  own: ["owns", "owning"],
-  started: ["started"],
-  built: ["built"],
-  founded: ["founded"],
-  led: ["led"]
-};
-var WHY_THEM = "Why them";
-var WHY_THEM_GAP = new RegExp(`\\[${WHY_THEM}:[^\\]]*\\]`);
-var SCHOOL_DEMONYM = {
-  Cornell: "Cornellian",
-  Princeton: "Princetonian",
-  Harvard: "Harvard alum"
-};
-for (const table of [ROLE_VERBS, SCHOOL_DEMONYM]) Object.setPrototypeOf(table, null);
-
-// packages/core/src/drafts/validate.ts
-var NEED_DETAIL = {
-  news: "Say what you are congratulating them on.",
-  target: "Name the person you would like to be introduced to.",
-  answer: "Answer their question in your own words.",
-  role: "Name the role and company you are applying to.",
-  takeaway: "Add one thing they said that stuck with you.",
-  posting: "Add the link to the posting they asked for.",
-  mutual: "Name the person you both know, so they can place the connection."
-};
-var COMMON_CAPS = new Set(
-  `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
-  monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
-  january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
-  et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
-  would could can will should do does did is are was were have has had may might must
-  what which why how when where who whatever whenever however
-  quick small just also and but so or if as at in on for to of from by with about after before since though
-  the a an this that these those there here it its my your our their his her we you they he she
-  no yes not completely totally absolutely happy glad sorry hope hoping looking last one two few next
-  any anything anyone someone something all some most many much more still even only really
-  saw read found noticed met came floating following followed surfacing congratulations congrats well
-  speaking also especially again either neither both each every other another mostly for context
-  resume cv professor prof dr phd postdoc lab undergraduate it's it'll it'd that's that'd there's let's you're you'll you'd
-  we're we'll we'd they're they'll they'd isn't aren't wasn't don't doesn't didn't can't won't wouldn't couldn't
-  api apis ai ml llm llms sql ui ux pm cs ceo cto coo cfo vp mba ib
-  json csv html css sdk sdks ios aws gcp gpu gpus nlp cv saas b2b b2c mvp seo kpi okr crm url urls pdf faq`.split(
-    /\s+/
-  )
-);
-for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/email/triage.ts
 var LATER_WHEN = "(?:(?:in|after|around|by|come|until|closer to|sometime in|once|early|mid|late)\\s+)?(?:the\\s+)?(?:new year|holidays|break|next (?:month|quarter|semester|term|year|fall|spring|summer|winter|cycle)|q[1-4]|january|february|march|april|may|june|july|august|september|october|november|december|spring|summer|fall|autumn|winter|(?:a\\s+)?(?:few|couple(?: of)?|several) (?:weeks|months)|later|then)\\b";
@@ -6689,6 +6693,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
     reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
     thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
+    known: 'Help from a banker the student has already talked with is never asked as "can you refer me" or "can you get me an interview". In the thread they already have, around when the student applies: say which program or group the application is for and ask what else would help, or who else on the team is worth a conversation, and offer the resume. An update (an application in, a superday, an offer) is one or two lines and asks for nothing.',
     firstWords: [60, 120],
     sources: [
       "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
@@ -6702,6 +6707,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
     thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
+    known: "Help from a consultant the student has already talked with is asked lightly: say which office and role the application is for, ask what would help or whether they would be comfortable passing the resume along, and make no easy to say. An update after a case interview or an offer is one or two lines and asks for nothing.",
     firstWords: [60, 120],
     sources: [
       "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
@@ -6714,6 +6720,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
     thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "Someone in private equity, venture or trading the student has already talked with is never asked outright for a job or a referral: say what the student is applying to and ask what would help or who else is worth talking to. An update is one or two lines and asks for nothing.",
     firstWords: [60, 120],
     sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
   },
@@ -6723,6 +6730,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
     thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "Between people who have talked, a direct referral ask is normal in tech: one named role, with its link or job ID when the inputs give one, one line on fit by way of something the student built, the resume offered, and an easy out. One role, never a list.",
     firstWords: [50, 110],
     sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
   },
@@ -6732,6 +6740,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
     reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
     thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
+    known: "Short and concrete: where things stand with the role, one new piece of work or a result (its link when the inputs give one), and the one next step asked for.",
     firstWords: [60, 130],
     sources: [
       "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
@@ -6745,6 +6754,7 @@ var NICHE_PLAYBOOKS = {
     followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
     reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
     thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
+    known: 'A professor or lab member the student has met or worked with is still written to in full sentences, with the greeting the conversation already uses ("Professor X" until they sign with a first name). A recommendation letter is asked as whether they could write a strong one, with the program, the deadline when the inputs give it, the course or project and term they know the student from, and the offer of a CV, transcript and draft statement; three to four weeks of notice at least. An update names the work done, not feelings about it.',
     firstWords: [80, 180],
     sources: [
       "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
@@ -6759,6 +6769,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
     thankYou: "After the call: the one idea agreed on and the next step with its owner.",
+    known: "Collegial and exact: the result, draft or question since they last spoke, the one decision or next step wanted, and who does what.",
     firstWords: [50, 150],
     sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
   },
@@ -6768,6 +6779,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
     thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
+    known: "An investor the founder has met gets news, never a nudge: one or two numbers or milestones since they last talked when the inputs give them, anything that was promised (the deck, an answer) or when it comes, and one clear next step. Under about 120 words. After two notes with no answer, stop asking and only send updates.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/fundraising.md"]
   },
@@ -6777,6 +6789,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said and offer times from the free slots. No feature list.",
     thankYou: "After the call: the one problem they named and the next step.",
+    known: "Someone already spoken with: the problem they named, the one thing that changed since (a result, a release, a date), and the next step in one line. No feature list, no pressure.",
     firstWords: [40, 90],
     sources: ["packages/core/src/knowledge/sales.md"]
   },
@@ -6786,6 +6799,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they asked and offer times from the free slots.",
     thankYou: "After the call: thank them and the next step.",
+    known: "A candidate already spoken with: what was agreed last, the one new fact about the role or the team, and the next step. They have a job: no pressure and an easy no.",
     firstWords: [50, 110],
     sources: ["packages/core/src/knowledge/hiring.md"]
   },
@@ -6795,6 +6809,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
     thankYou: "Within a day: what they said and what the student will do with it.",
+    known: "A mentor or adviser hears from the student every month or two at most: what the student did with their last advice and what came of it, then at most one small question. Never an update on everything, never a new favour each time.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/advice.md"]
   },
@@ -6804,6 +6819,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said and offer times from the free slots.",
     thankYou: "After the call: the one thing to try next and who does it.",
+    known: "Peer to peer: what moved on the problem since they last talked, and the one thing to try or decide next.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/cofounder.md"]
   },
@@ -6813,8 +6829,87 @@ var NICHE_PLAYBOOKS = {
     followUp: "Closer to the date, one line with the details and the invitation again.",
     reply: "Confirm the details they asked about.",
     thankYou: "After the event: thank them for coming and one thing from it.",
+    known: "Friendly and short: the date, the place and the one thing wanted from them.",
     firstWords: [40, 100],
     sources: ["packages/core/src/knowledge/community.md"]
+  },
+  medicine: {
+    label: "a pre-health student writing to a clinician",
+    first: '"Dear Dr. <last name>," (a physician assistant or nurse practitioner by Ms. or Mr.), 80 to 150 words. Who the student is comes first: year, school and that they are pre-med or pre-health. Why this clinician or specialty in one honest line, and how the student found them. Any clinical or volunteer experience from the inputs, or plainly that they are starting out. One ask: whether their clinic or hospital allows students to shadow and, if so, whether the student could; or a short conversation about the path when shadowing is not what the student is after. Offer to complete whatever paperwork or training the site requires, and give availability only when the inputs give it. Never assume shadowing is allowed, never mention patients or cases, never ask for a letter of recommendation in a first message.',
+    followUp: "After about a week, two or three sentences: point back to the first note, year and school in one clause, the same ask, and availability when the inputs give it. Clinicians are busy and one follow-up is normal.",
+    reply: "They said yes: thank them in a few words, give concrete days and times, and say the student will complete any HIPAA or site requirements they named. They said no: thank them and ask whether a short conversation, or a colleague who takes students, would be possible.",
+    thankYou: "Within a few days of shadowing or talking: one specific thing the student learned, never anything that could identify a patient, and what they will do next.",
+    known: 'A clinician the student has shadowed or talked with: something specific the student learned, never anything that could identify a patient. A letter of recommendation is asked only once shadowing or work with them went well, naming the program and the deadline when the inputs give it, with three to four weeks of notice. "Dr. X" stays until they sign with a first name.',
+    firstWords: [80, 150],
+    sources: [
+      "https://students-residents.aamc.org/aspiring-docs-fact-sheets-get-experience/shadowing-doctor",
+      "https://prehealth.wisc.edu/wp-content/uploads/2016/06/Sample-Shadowing-Request-E-mail.pdf",
+      "https://aed.ua.edu/wp-content/uploads/2013/05/Shadowing-Etiquette.pdf"
+    ]
+  },
+  law: {
+    label: "a student writing to a lawyer",
+    first: 'Polite and exact, 90 to 160 words. "Dear Ms. or Mr. <last name>," unless the inputs show a first-name tie; a judge is "Judge <last name>". Open with the referrer or the shared school when there is one, else one specific thing about their practice, a matter or an article of theirs from the facts. One line on the student: year, school and the area of law they are drawn to, with a clinic, internship or course when the inputs give one. Ask for 15 to 20 minutes of advice on their practice area and path, and make plain that advice is what the student is after. Never ask for a job or an interview, never send a list of questions to answer by email, never mention pay.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, offer to call or come to their office, and stop.",
+    thankYou: "Within a day or two: the one or two things they said that helped and what the student will do with them; when they named people to talk to, say the student will write to them.",
+    known: "A lawyer the student has talked with: what the student did with their advice, and whether they wrote to the people the lawyer named. More names or a view on a decision can be asked; a job never is. The greeting the conversation already uses stays.",
+    firstWords: [90, 160],
+    sources: [
+      "https://hls.harvard.edu/bernard-koteen-office-of-public-interest-advising/opia-job-search-toolkit/sample-networking-emails-and-thank-you-notes/",
+      "https://hls.harvard.edu/wp-content/uploads/2022/08/UC-Hastings-School-of-Law-Informational-Interviews.pdf"
+    ]
+  },
+  public_service: {
+    label: "a student writing to someone in government, policy or a nonprofit",
+    first: `Four to six sentences, 70 to 130 words. Open with the real connection: the same state or district, the same school, a referrer, or one specific piece of their work (a report, a bill, a program) from the facts. Year, major and the issue the student cares about in one line. Ask for 20 minutes by phone, video or coffee to hear how they got into the office or organization and what experience helps. "Dear Ms., Mr. or Dr. <last name>," to someone senior or not yet met. Never ask to be hired, never ask about a posted vacancy in their own office, never ask about their principal's positions or any work that is not public.`,
+    followUp: "After about a week, once, two or three sentences: point back to the first note and make the ask smaller (15 minutes, or the name of someone else to talk to). Then stop.",
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots around their schedule, and keep to the length asked for.",
+    thankYou: "Within a day or two: one specific thing they said and what the student will do with it, and a light ask to stay in touch.",
+    known: "Someone in government, policy or a nonprofit the student has talked with: one specific thing they said and what came of it, a line on where the search stands, and at most a pointer wanted (who else to talk to, where openings are posted). Never ask them to hire, never ask about work of their office that is not public.",
+    firstWords: [70, 130],
+    sources: [
+      "https://employment.senate.gov/wp-content/uploads/2023/05/Guide-to-Networking.pdf",
+      "https://alumni.stanford.edu/career-connections/cold-contacting-an-alum-here-s-what-you-should-do/"
+    ]
+  },
+  creative: {
+    label: "a student writing to someone in media or creative work",
+    first: `Short, 60 to 120 words, by first name. Open with one specific piece of their work from the facts (an article, an episode, a film, a design) and the student's own short reaction to it, never a summary. Who the student is in one line, and the link to their own clips or portfolio when the inputs give one (the link itself, never "attached"). One ask: 20 minutes on how they got in and which skills to build, or one specific piece of feedback on the linked work. Never ask for a job or openings, never an essay, never anything a search would answer, never a note that could go to any outlet or studio.`,
+    followUp: "After about a week, two or three sentences in the same thread: point back to the first note and add one new true thing (a new clip or piece, with its link when the inputs give one), then the same ask.",
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots with the zone; when they offered feedback, put the work one click away with its link from the inputs.",
+    thankYou: "Within a day: one or two points from the conversation and what the student will make or change because of them.",
+    known: 'New work is the reason to write to someone in media or creative work the student has talked with: one link when the inputs give one, one line on what changed since they last saw it, and one specific reaction wanted, never "any feedback". Every two or three months at most.',
+    firstWords: [60, 120],
+    sources: [
+      "https://roselynromero.com/2023/03/15/informational-interview-101-how-i-build-connections/",
+      "https://muddycolors.com/2022/12/how-to-cold-call-email-art-directors/"
+    ]
+  },
+  recruiter: {
+    label: "a note to a recruiter",
+    first: `Three to five sentences, under 100 words, by first name. The exact role or program in the first line, with its job ID when the inputs give one. Year, major, school and one proof point from the inputs. One easy, factual question a recruiter can answer in a line: eligibility, the timeline, or how to prepare for the next stage. Offer the resume. Never "do you have any open roles", never a long call in a first message, never a question the careers page answers, never questions about the team's day-to-day work (those go to people doing the job).`,
+    followUp: "Once, after seven to ten days, two sentences: the role again, one new true thing (an application sent, a deadline), and the same question.",
+    reply: "Answer exactly what they asked and send or offer what they asked for (the resume, availability, a link from the inputs). Then at most one question about the process: the timeline, the next stage, how to prepare.",
+    thankYou: "Within a day or two of a call or a fair: one specific thing they said about the process and the step the student took because of it.",
+    known: "A recruiter the student is already in touch with: answer what they asked and send or offer what they asked for, then at most one question about the process (timeline, the next stage, how to prepare). Questions about the team's daily work go to people doing the job.",
+    firstWords: [40, 100],
+    sources: [
+      "https://joinhandshake.com/blog/students/recruiters-vs-hiring-managers-what-you-need-to-know-to-ace-the-job-search/"
+    ]
+  },
+  peer: {
+    label: "a note to another student or a recent graduate",
+    first: 'Short and plain, 40 to 80 words, "Hey" and their first name. Open with what the two share (a club, a class, a major, the school). One or two specific questions the student actually wants answered (how they chose or got the role, what they would do differently), or 15 minutes to talk. Never the tone of a cover letter, never a referral in a first message, never their pay or the details of their offer, never something a search would answer.',
+    followUp: "Once, after about a week, one or two lines: the same question, made easier to answer by message.",
+    reply: "Answer the way they wrote, short, and take their time or offer two or three concrete times from the free slots.",
+    thankYou: "The same day or the next, two lines: what helped and what the student will do with it.",
+    known: "Two students: short and plain, the way they already write to each other, one specific question or a time to meet, nothing formal.",
+    firstWords: [40, 80],
+    sources: [
+      "https://career.umn.edu/career-resources/build-career-skills/expand-your-networkmentor",
+      "https://alumni.stanford.edu/career-connections/cold-contacting-an-alum-here-s-what-you-should-do/"
+    ]
   },
   general: {
     label: "a networking message",
@@ -6822,6 +6917,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
     thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "What came of what they last said or did, in a line, then the one thing this message is for. A favour is asked once, plainly, with an easy no.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/etiquette.md"]
   }

@@ -7,6 +7,7 @@ import {
   type Niche,
   nicheFor,
   nicheRules,
+  targetCodes,
 } from '../drafts/niche';
 import type { GoalKind } from '../types';
 
@@ -109,6 +110,107 @@ describe('nicheFor (plan 30)', () => {
   });
 });
 
+describe('who the recipient is comes before the industry the student is aiming at', () => {
+  const to = (title: string | undefined, org: string | undefined, fns: string[], goalText = '') =>
+    nicheFor({ goalKind: 'recruiting', goalText, recipient: { title, org }, targetFunctions: fns });
+
+  it.each([
+    ['Attorney', 'Kirkland & Ellis', 'law'],
+    ['Associate', 'Kirkland & Ellis LLP', 'law'],
+    ['General Counsel', 'Stripe', 'law'],
+    ['Physician', 'Mass General Hospital', 'medicine'],
+    ['Nurse Practitioner', 'Kaiser', 'medicine'],
+    ['Legislative Assistant', 'U.S. Senate', 'public_service'],
+    ['Program Officer', 'Gates Foundation', 'public_service'],
+    ['Reporter', 'The Atlantic', 'creative'],
+    ['Film Producer', 'A24', 'creative'],
+    ['Student', 'Stanford University', 'peer'],
+    ['Incoming Analyst', 'Goldman Sachs', 'peer'],
+    ['Incoming Investment Banking Analyst', 'Evercore', 'peer'],
+    ['Campus Recruiter', 'Goldman Sachs', 'recruiter'],
+    ['Technical Recruiter', 'Stripe', 'recruiter'],
+    ['Teacher', 'KIPP', 'general'],
+    ['Brand Manager', 'Procter & Gamble', 'general'],
+  ] as const)('%s at %s is never written to as a banker or an engineer', (title, org, niche) => {
+    for (const fns of [['ib'], ['consulting'], ['swe'], []]) expect(to(title, org, fns), fns[0]).toBe(niche);
+  });
+
+  it('the people the student is recruiting with keep their own playbook', () => {
+    expect(to('Analyst', 'Goldman Sachs', ['ib'])).toBe('ib_coffee_chat');
+    expect(to('Analyst', 'Harris Williams', ['ib'])).toBe('ib_coffee_chat');
+    expect(to(undefined, undefined, ['ib'])).toBe('ib_coffee_chat');
+    expect(to('Vice President, Healthcare Investment Banking', 'Jefferies', ['ib'])).toBe('ib_coffee_chat');
+    expect(to('Engagement Manager', 'McKinsey & Company', ['consulting'])).toBe('consulting_coffee_chat');
+    expect(to('Product Designer', 'Figma', ['ib'])).toBe('tech_recruiting');
+    expect(to('Software Engineer', 'The New York Times', ['swe'])).toBe('tech_recruiting');
+    expect(to('Professor of Law', 'Yale Law School', ['ib'], 'research assistant position')).toBe(
+      'research_position',
+    );
+    // a startup hiring for a role now is written to about that role, whoever answers its mail
+    expect(to('Head of Talent', 'Ramp', ['swe'], 'founding engineer role at a seed startup')).toBe(
+      'startup_job',
+    );
+  });
+
+  it('a recruiter is asked about the process, a student is written to as a student', () => {
+    const r = draftPlaybook({
+      goalKind: 'recruiting',
+      recipient: { title: 'Campus Recruiter', org: 'Goldman Sachs' },
+      targetFunctions: ['ib'],
+      kind: 'first_touch',
+    });
+    expect(r.lines.join(' ')).toMatch(/eligibility, the timeline/);
+    expect(r.lines.join(' ')).not.toMatch(/A banker is asked about their group/);
+    const peer = draftPlaybook({
+      goalKind: 'recruiting',
+      recipient: { title: 'Student', org: 'UT Austin' },
+      targetFunctions: ['ib'],
+      kind: 'first_touch',
+    });
+    expect(peer.lines[0]).toMatch(/another student/);
+    expect(peer.form.ask).toBe('question');
+  });
+});
+
+describe('a field between two people who already know each other', () => {
+  const known = (
+    kind: Parameters<typeof draftPlaybook>[0]['kind'],
+    recipient: { title: string; org: string },
+  ) => draftPlaybook({ goalKind: 'recruiting', recipient, targetFunctions: [], kind, known: true }).lines;
+
+  it('never carries the stranger rules, and keeps what the field still expects', () => {
+    const banker = known('referral_ask', { title: 'Analyst', org: 'Goldman Sachs' });
+    expect(banker).toHaveLength(1);
+    expect(banker[0]).toMatch(/already know each other/);
+    expect(banker[0]).toMatch(/never asked as "can you refer me"/);
+    expect(banker[0]).not.toMatch(/Four to six short sentences/);
+    expect(known('referral_ask', { title: 'Software Engineer', org: 'Stripe' })[0]).toMatch(
+      /a direct referral ask is normal in tech/,
+    );
+    expect(known('nurture', { title: 'Professor', org: 'MIT' })[0]).toMatch(/recommendation letter/);
+    expect(known('bump', { title: 'Partner', org: 'Sequoia Capital' })[0]).toMatch(/already know each other/);
+  });
+
+  it('a thank-you keeps its own rule as well, and a stranger gets no such line', () => {
+    const lines = known('thank_you', { title: 'Analyst', org: 'Goldman Sachs' });
+    expect(lines[0]).toMatch(/already know each other/);
+    expect(lines[1]).toMatch(/Within a day of the call/);
+    const cold = draftPlaybook({
+      goalKind: 'recruiting',
+      recipient: { title: 'Analyst', org: 'Goldman Sachs' },
+      kind: 'first_touch',
+    }).lines;
+    expect(cold.join(' ')).not.toMatch(/already know each other/);
+  });
+
+  it('every field has such a line, plain and without a dash or an exclamation mark', () => {
+    for (const [niche, p] of Object.entries(NICHE_PLAYBOOKS)) {
+      expect(p.known.trim().length, niche).toBeGreaterThan(40);
+      expect(p.known, niche).not.toMatch(DASH_OR_BANG);
+    }
+  });
+});
+
 describe('the niche playbooks', () => {
   it('every niche has every step, a sane word range, cited sources and no dash or exclamation mark', () => {
     for (const [niche, p] of Object.entries(NICHE_PLAYBOOKS)) {
@@ -153,5 +255,39 @@ describe('the niche playbooks', () => {
     });
     expect(lab.lines.some((l) => /^Greeting: "Dear Professor/.test(l))).toBe(true);
     expect(lab.lines.some((l) => /A banker|A professor is asked/.test(l))).toBe(false);
+  });
+});
+
+describe("the student's target, read from the goal when no code is stored", () => {
+  it('reads the field out of the goal in their own words', () => {
+    expect(
+      targetCodes({ goalKind: 'recruiting', goalText: 'Investment banking summer analyst 2027' }),
+    ).toEqual(['ib']);
+    expect(
+      targetCodes({ goalKind: 'recruiting', goalText: 'Software engineering internship, summer 2027' }),
+    ).toEqual(['swe']);
+    expect(
+      targetCodes({ goalKind: 'recruiting', goalText: '', targetFunctions: ['Product Manager intern'] }),
+    ).toEqual(['pm']);
+    // codes that are stored win, and a founder's goal says nothing about a field to recruit for
+    expect(
+      targetCodes({ goalKind: 'recruiting', goalText: 'software roles', targetFunctions: ['ib'] }),
+    ).toEqual(['ib']);
+    expect(
+      targetCodes({ goalKind: 'fundraising', goalText: 'Raise from investment banking alumni' }),
+    ).toEqual([]);
+  });
+
+  it('picks the same playbook with or without a stored code', () => {
+    const to = (title: string, org: string) =>
+      nicheFor({
+        goalKind: 'recruiting',
+        goalText: 'Investment banking summer analyst 2027',
+        recipient: { title, org },
+        targetFunctions: [],
+      });
+    expect(to('Analyst', 'Harris Williams')).toBe('ib_coffee_chat');
+    expect(to('Associate', 'Kirkland & Ellis LLP')).toBe('law');
+    expect(to('University Recruiter', 'Evercore')).toBe('recruiter');
   });
 });
