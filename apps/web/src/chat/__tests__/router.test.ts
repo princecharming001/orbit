@@ -587,9 +587,9 @@ describe('router: small talk with data', () => {
     ['who are you', /^(?:I'm Orbit's helper|Orbit's helper here)/],
     ['What can you do?', /^I help you find who to reach out to/],
     ['help', /^I help you find who to reach out to/],
-    ['thanks', /^(?:Anytime|Of course|Sure thing|You got it)\. /],
+    ['thanks', /^(?:Anytime|Gotchu|Anytime, dude|You got it)\. /],
     ['ok', /^(?:Okay|Cool)\. /],
-    ['Thank you!', /^(?:Anytime|Of course|Sure thing|You got it)\. /],
+    ['Thank you!', /^(?:Anytime|Gotchu|Anytime, dude|You got it)\. /],
   ])('%s gets a short warm reply with choices', (u, re) => {
     const { r, text, options } = reply(u);
     expect(r).toMatchObject({ kind: 'tool', tool: 'offer_choices' });
