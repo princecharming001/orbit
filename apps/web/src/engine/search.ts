@@ -1,12 +1,7 @@
-import {
-  contactViewOf,
-  interactionCount,
-  isColdPitch,
-  isRecruiter,
-  normalizeCompany,
-  type Person,
-  RELATIONSHIP_LABELS,
-} from '@orbit/core';
+import { isColdPitch, isRecruiter, normalizeCompany, type Person, RELATIONSHIP_LABELS } from '@orbit/core';
+import { lastTouch } from '@orbit/core/scoring/lastTouch';
+
+export { lastTouch };
 
 const plain = (v: string | undefined) => (v ?? '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 
@@ -145,28 +140,6 @@ export function rankPeople<P extends Person>(people: P[], query: string, limit =
     .sort((a, b) => last(a.p) - last(b.p) || a.rank - b.rank || b.p.strength - a.p.strength)
     .slice(0, limit)
     .map((x) => x.p);
-}
-
-/**
- * When the student last actually dealt with them: a message, a meeting, a note. Becoming LinkedIn connections (the
- * date in the LinkedIn file) or sharing a CC line is not a touch.
- */
-export function lastTouch(p: Person): string | undefined {
-  // worked out from the whole mailbox (plan 48): the last direct contact either way, or none at all
-  // (a connection request is not a message: the first one is still to be written)
-  if (p.contact) {
-    const v = contactViewOf(p);
-    return v.via === 'request' ? undefined : v.lastAt;
-  }
-  const b = p.strengthBreakdown;
-  if (!b) {
-    // before closeness is worked out, the connect date can sit in "last interaction": it is the one thing on that day
-    // (a single interaction, on the day they connected), so it is not a touch (audit NU-13)
-    const day = p.linkedinConnectedOn?.slice(0, 10);
-    if (day && p.lastInteractionAt?.slice(0, 10) === day && (p.interactionCount ?? 0) <= 1) return undefined;
-    return p.lastInteractionAt;
-  }
-  return b.lastConversationAt ?? (interactionCount(b.counts) > 0 ? p.lastInteractionAt : undefined);
 }
 
 /** "March 2024": the month a LinkedIn connection began, or undefined for a date that is not one. */

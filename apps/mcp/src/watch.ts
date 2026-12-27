@@ -1,4 +1,11 @@
-/** Every five minutes: is more than a small share of calls failing? One line in the log that says `alert` if so. */
+/**
+ * What the server does on its own. Every five minutes: is more than a small share of calls failing? One line in the log
+ * that says `alert` if so. Every minute: a batch of messages whose server stopped halfway is taken up again.
+ */
+import { noSpendQueue } from '../../../supabase/functions/_shared/connect/noSpend.ts';
+import { resumeStalled } from '../../../supabase/functions/_shared/connect/sends.ts';
+import { sqlQueue } from '../../../supabase/functions/_shared/queue.ts';
+import { makeServices } from '../../../supabase/functions/_shared/services.ts';
 import type { Deps } from './deps.ts';
 
 const EVERY_MS = 5 * 60_000;
@@ -34,6 +41,17 @@ export function watch(deps: Deps): () => void {
   const timer = setInterval(() => {
     check(deps).catch((e) => deps.log({ step: 'watch_error', error: e instanceof Error ? e.name : 'error' }));
   }, EVERY_MS);
+  const { db, agent, now, behind, log } = deps;
+  const batches = setInterval(() => {
+    const s = makeServices(agent, { db, now, behind, queue: noSpendQueue(sqlQueue(db)) });
+    resumeStalled(s, behind)
+      .then((n) => n && log({ step: 'batches_resumed', n }))
+      .catch((e) => log({ step: 'watch_error', error: e instanceof Error ? e.name : 'error' }));
+  }, 60_000);
   timer.unref();
-  return () => clearInterval(timer);
+  batches.unref();
+  return () => {
+    clearInterval(timer);
+    clearInterval(batches);
+  };
 }

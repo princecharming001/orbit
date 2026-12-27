@@ -9,12 +9,12 @@ import {
 import { loadDraft } from '../../../../supabase/functions/_shared/compose/drafts.ts';
 import type { ComposeOutput } from '../../../../supabase/functions/_shared/compose/prompts.ts';
 import { sendCards } from '../../../../supabase/functions/_shared/connect/sends.ts';
-import { openIntroRequest } from '../../../../supabase/functions/_shared/paths/outcomes.ts';
+import { type IntroVia, openIntroRequest } from '../../../../supabase/functions/_shared/paths/outcomes.ts';
 import { discardDraft } from '../../../../supabase/functions/_shared/sending/send.ts';
 import { HttpError } from '../db.ts';
 import { clean, joined, line } from '../text.ts';
 import { type Call, tool } from '../tool.ts';
-import { few, readyToWrite, WANTED_SCHEMA, type Wanted } from '../writing.ts';
+import { few, GROUP_SCHEMA, isGroup, readyToWrite, WANTED_SCHEMA, type Wanted } from '../writing.ts';
 
 const MAX = 25;
 
@@ -31,7 +31,7 @@ type Saved =
   | { ok: true; ids: string[]; name: string; body?: string }
   | { ok: false; name: string; fix: string[] };
 
-export const saveDrafts = tool<{ drafts: Draft[]; say?: string }>({
+export const saveDrafts = tool<{ drafts: Draft[]; say?: string; group?: boolean }>({
   name: 'save_drafts',
   title: 'Save drafts',
   description:
@@ -85,6 +85,7 @@ export const saveDrafts = tool<{ drafts: Draft[]; say?: string }>({
         maxLength: 1500,
         description: 'The same words given to get_writing_context.',
       },
+      group: GROUP_SCHEMA,
     },
     required: ['drafts'],
     additionalProperties: false,
@@ -93,7 +94,7 @@ export const saveDrafts = tool<{ drafts: Draft[]; say?: string }>({
   hints: { readOnly: false, idempotent: true },
   card: 'drafts',
   async run(c, a) {
-    const shared = { say: a.say, group: a.drafts.length > 1 };
+    const shared = { say: a.say, group: isGroup(a, a.drafts.length), said: a.group !== undefined };
     // the network is read once for all of them
     await c.world();
     const out = await few(a.drafts, async (d): Promise<Saved> => {
@@ -127,12 +128,18 @@ export const saveDrafts = tool<{ drafts: Draft[]; say?: string }>({
   },
 });
 
-async function saveOne(c: Call, d: Draft, shared: { say?: string; group: boolean }): Promise<Saved> {
+async function saveOne(
+  c: Call,
+  d: Draft,
+  shared: { say?: string; group: boolean; said: boolean },
+): Promise<Saved> {
   const s = c.services;
   const old = d.replaces ? await loadDraft(c.db, c.userId, d.replaces) : undefined;
   if (old && !['draft', 'failed', 'cancelled'].includes(old.status))
     throw new HttpError(409, 'not_editable', `That draft is already ${old.status}, so it cannot be changed.`);
-  const { req, name, route } = await readyToWrite(c, d, shared);
+  // a message of a group corrected by itself is still a message of the group
+  const group = shared.group || (!shared.said && old?.ask?.outreach === true);
+  const { req, name, route } = await readyToWrite(c, d, { ...shared, group });
   const body = clean(d.body).trim();
   const intro = req.kind === 'intro_request';
   const p = await prepareCompose(s, { ...req, ...(intro ? { notePair: true } : {}) });
@@ -156,7 +163,9 @@ async function saveOne(c: Call, d: Draft, shared: { say?: string; group: boolean
     const [same] = await c.db.sql<{ id: string }>`
       select id from orbit.drafts
        where user_id = ${c.userId}::uuid and person_id = ${req.personId}::uuid and kind = ${req.kind}
-         and channel = ${req.channel} and status = 'draft' and body = ${words.body}
+         and channel = ${req.channel} and status = 'draft'
+         and coalesce(left(body, -length(E'\\n\\n' || (ask->>'footer'))), body)
+             in (${words.body}, ${d.students_words ? body : words.body})
          and subject is not distinct from ${words.subject}
        order by created_at desc limit 1`;
     if (same) return { ok: true, ids: [same.id], name };
@@ -164,13 +173,22 @@ async function saveOne(c: Call, d: Draft, shared: { say?: string; group: boolean
   let ids: string[];
   let kept: string;
   if (intro && blurb && route) {
-    const via = await openIntroRequest(c.db, c.userId, {
-      introducerId: req.personId,
-      targetId: req.targetPersonId!,
-      goalId: null,
-      ...route,
-      now: c.now(),
-    });
+    // asked for already and not sent: this is the same request in other words, not a second one
+    const [open] = await c.db.sql<{ via: IntroVia }>`
+      select d.via from orbit.drafts d
+        join orbit.intro_requests i on i.id::text = d.via->>'introRequestId' and i.user_id = d.user_id
+       where d.user_id = ${c.userId}::uuid and d.person_id = ${req.personId}::uuid and d.kind = 'intro_request'
+         and d.status in ('draft', 'failed') and i.target_person_id = ${req.targetPersonId!}::uuid
+       order by d.created_at desc limit 1`;
+    const via =
+      open?.via ??
+      (await openIntroRequest(c.db, c.userId, {
+        introducerId: req.personId,
+        targetId: req.targetPersonId!,
+        goalId: null,
+        ...route,
+        now: c.now(),
+      }));
     const withVia = (x: ComposeRequest): ComposeRequest => ({ ...x, via });
     const [a2, b2] = await Promise.all([
       prepareCompose(s, withVia(p.req)),
@@ -179,16 +197,25 @@ async function saveOne(c: Call, d: Draft, shared: { say?: string; group: boolean
     const pair = await introPair(a2, b2, { request: run, blurb: blurb.run });
     ids = [pair.request.draft.id, ...(pair.blurb ? [pair.blurb.draft.id] : [])];
     kept = pair.request.draft.body;
+    if (open) {
+      const before = await c.db.sql<{ id: string }>`
+        select id from orbit.drafts
+         where user_id = ${c.userId}::uuid and via->>'introRequestId' = ${via.introRequestId ?? ''}
+           and status in ('draft', 'failed') and id <> all(${ids}::uuid[])`;
+      for (const x of before) await discardDraft(c.db, c.userId, x.id);
+    }
   } else {
     const { draft } = await p.finish(run);
     ids = [draft.id];
     kept = draft.body;
     // their own words stay as they typed them; a connection note still has to fit
-    if (d.students_words && !p.asNote && kept !== body) {
+    const footer = draft.ask?.footer;
+    const theirs = footer ? `${body}\n\n${footer}` : body;
+    if (d.students_words && !p.asNote && kept !== theirs) {
       await c.db.sql`
-        update orbit.drafts set body = ${body}, body_original = ${body}
+        update orbit.drafts set body = ${theirs}, body_original = ${theirs}
          where id = ${draft.id}::uuid and user_id = ${c.userId}::uuid and status = 'draft'`;
-      kept = body;
+      kept = theirs;
     }
   }
   if (old) await discardDraft(c.db, c.userId, old.id);

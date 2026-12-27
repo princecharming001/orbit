@@ -60,6 +60,7 @@ export function linkedinSendError(code: string | null | undefined, length?: numb
     return 'Sending is paused by Orbit for a moment. Your message is kept and will go out.';
   if (code === 'unipile_unconfigured') return 'Orbit cannot send LinkedIn messages right now.';
   if (code === NOTE_LIMIT_CODE) return NOTE_LIMIT_TEXT;
+  if (code === 'receiver_changed') return RECEIVER_CHANGED_TEXT;
   if (code === ALREADY_INVITED_CODE) return ALREADY_INVITED_TEXT;
   if (code === 'linkedin_invite_limit')
     return 'LinkedIn says you have sent too many connection requests for now. Try again in a few days.';
@@ -97,6 +98,10 @@ export function emailSendError(code: string | null | undefined): string {
   return 'Gmail did not take it just now. Try again in a moment.';
 }
 
+/** Approved for one address (or profile), and theirs is another now. */
+const RECEIVER_CHANGED_TEXT =
+  'Where this goes changed after you approved it. Check their page, then send again.';
+
 /** Why an email the student sent did not go, from the server's reason. */
 export function emailHeldError(code: string | null | undefined): string {
   if (code === 'email_invalid')
@@ -104,6 +109,7 @@ export function emailHeldError(code: string | null | undefined): string {
   if (code === 'no_email')
     return 'Orbit has no email address for them yet. Add one on their page, then send.';
   if (code === 'gmail_daily_cap') return emailSendError('email_daily_cap');
+  if (code === 'receiver_changed') return RECEIVER_CHANGED_TEXT;
   if (code === 'past_safe_expired') return 'This waited too long to go. Press Send again.';
   if (code === 'gmail_unconfirmed')
     return 'Gmail did not confirm the send. Check your Sent mail before sending again.';

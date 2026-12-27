@@ -178,7 +178,7 @@ export const editDraft = tool<{ draft_id: string; body: string; subject?: string
     properties: {
       draft_id: { type: 'string', maxLength: 60 },
       body: { type: 'string', minLength: 1, maxLength: 20_000 },
-      subject: { type: 'string', maxLength: 300 },
+      subject: { type: 'string', maxLength: 200 },
       code: CODE,
     },
     required: ['draft_id', 'body'],
@@ -197,7 +197,7 @@ export const editDraft = tool<{ draft_id: string; body: string; subject?: string
       const rows = await tx.sql<Parameters<typeof recordDraftEdit>[1]>`
         update orbit.drafts set body = ${clean(a.body).trim()},
                subject = case when channel = 'gmail' and ${a.subject ?? null}::text is not null
-                              then ${line(a.subject, 300)} else subject end
+                              then ${line(a.subject, 200)} else subject end
          where id::text = ${a.draft_id} and user_id = ${c.userId}::uuid and status in ('draft', 'failed') returning *`;
       if (rows[0]) await recordDraftEdit(tx, rows[0]);
       return rows;

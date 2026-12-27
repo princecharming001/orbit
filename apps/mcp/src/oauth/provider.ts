@@ -12,6 +12,7 @@ import Provider, { interactionPolicy } from 'oidc-provider';
 import {
   CONNECT_SCOPES,
   connectApp,
+  goodRedirect,
   openRequest,
   takeTicket,
 } from '../../../../supabase/functions/_shared/connect/apps.ts';
@@ -128,6 +129,13 @@ export async function startInteraction(
 ): Promise<void> {
   const i = await provider.interactionDetails(req, res).catch(() => undefined);
   if (!i || i.uid !== uid) return expired(res);
+  if (!goodRedirect(i.params.redirect_uri)) {
+    res.writeHead(400, { 'content-type': 'text/html; charset=utf-8' });
+    res.end(
+      page('This app cannot be connected', 'Orbit connects to apps on the web or on your own computer.'),
+    );
+    return;
+  }
   const client = await provider.Client.find(i.params.client_id);
   await openRequest(deps.db, {
     uid,

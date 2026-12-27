@@ -19,6 +19,13 @@ export const getFreeTimes = tool<{ person?: string; count?: number }>({
   scope: 'read',
   hints: { readOnly: true },
   async run(c, a) {
+    const [calendar] = await c.db.sql`
+      select 1 from orbit.integration_accounts
+       where user_id = ${c.userId}::uuid and provider = 'google' and status = 'active' limit 1`;
+    if (!calendar)
+      return {
+        text: `No calendar is connected, so Orbit cannot tell when the student is free. Ask them for times, or they can connect Google at ${c.deps.appUrl}/settings`,
+      };
     const personId = a.person ? (await findPerson(c, a.person)).person.id : undefined;
     const r = await c.route<SlotsResponse>('/calendar/slots', { personId, count: a.count });
     if (!r.slots.length) return { text: 'No free 30-minute times in the next days.' };

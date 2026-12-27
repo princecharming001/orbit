@@ -28,11 +28,13 @@ import {
   openSend,
   pollSend,
   pressSend,
+  resumeStalled,
 } from '../../functions/_shared/connect/sends.ts';
 import { connectOff, forgetConnectSwitches, switchedOff } from '../../functions/_shared/connect/switches.ts';
 import { forgetFeatures } from '../../functions/_shared/features.ts';
 import type { Queue } from '../../functions/_shared/queue.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
+import { forgetSwitches } from '../../functions/_shared/switches.ts';
 import {
   ALL_KEYS,
   addPerson,
@@ -58,12 +60,13 @@ const MIN = 60_000;
 const uid = () => `req_${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 
 const GMAIL_SEND = 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
-function gmail() {
+function gmail(onSend?: () => Promise<void>) {
   let n = 0;
   return (c: NetCall) => {
     if (c.url === GMAIL_SEND) {
       n++;
-      return jsonRes(200, { id: `gm-${Math.random()}-${n}`, threadId: `gt-${Math.random()}-${n}` });
+      const ok = jsonRes(200, { id: `gm-${Math.random()}-${n}`, threadId: `gt-${Math.random()}-${n}` });
+      return onSend ? onSend().then(() => ok) : ok;
     }
     if (c.url.startsWith('https://gmail.googleapis.com/gmail/v1/users/me/messages?'))
       return jsonRes(200, { messages: [] });
@@ -85,8 +88,8 @@ async function draft(userId: string, name: string, body = `Hi ${name}, could we 
   return { id: d!.id, personId, body };
 }
 
-async function setup(names: string[], now = new Date()) {
-  const net = fakeNet(gmail());
+async function setup(names: string[], now = new Date(), onSend?: () => Promise<void>) {
+  const net = fakeNet(gmail(onSend));
   const { userId, token } = await signedInUser(t);
   const drafts: Awaited<ReturnType<typeof draft>>[] = [];
   for (const n of names) drafts.push(await draft(userId, n));
@@ -158,6 +161,19 @@ describe('connecting an app', () => {
     const [row] = await t.db.sql<{ all: string }>`
       select to_jsonb(r)::text as all from orbit_private.connect_requests r where uid = ${id}`;
     expect(row!.all).not.toContain(ticket);
+  });
+
+  it('opens nothing for an address a sign-in must not go back to', async () => {
+    for (const redirectUri of [
+      'http://evil.example/cb',
+      'javascript:alert(1)',
+      'https://claude.ai@evil.example/cb',
+      'http://localhost.evil.example/cb',
+    ])
+      await expect(
+        openRequest(t.db, { uid: uid(), clientId: 'c', redirectUri, scopes: ['read'], now: new Date() }),
+        redirectUri,
+      ).rejects.toMatchObject({ code: 'bad_redirect' });
   });
 
   it('expires: the page after 15 minutes, the ticket after two', async () => {
@@ -347,6 +363,72 @@ describe('the Send box', () => {
     expect(sends(net)).toHaveLength(0);
   });
 
+  it('does not send to an address that changed after the box was shown', async () => {
+    const { net, userId, s, drafts, open } = await setup(['Ana Ruiz', 'Bo Chen']);
+    const box = await open();
+    await t.db.sql`
+      update orbit.people set primary_email = 'someone@else.example' where id = ${drafts[0]!.personId}::uuid`;
+    const r = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
+    expect(r.results.map((x) => x.status)).toEqual(['changed', 'sent']);
+    expect(sends(net)).toHaveLength(1);
+  });
+
+  it('does not send to an address filled in after the box was shown', async () => {
+    const { net, userId, s, drafts, open } = await setup(['Ana Ruiz']);
+    await t.db.sql`update orbit.people set primary_email = null where id = ${drafts[0]!.personId}::uuid`;
+    const box = await open();
+    await t.db.sql`
+      update orbit.people set primary_email = 'someone@else.example' where id = ${drafts[0]!.personId}::uuid`;
+    const r = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
+    expect(r.results.map((x) => x.status)).toEqual(['changed']);
+    expect(sends(net)).toHaveLength(0);
+  });
+
+  it('stops a batch at the message where sending was switched off', async () => {
+    const { net, userId, s, open } = await setup(['Ana Ruiz', 'Bo Chen', 'Cy Diaz'], new Date(), async () => {
+      await t.db.sql`update orbit_private.connect_switches set enabled = false where name = 'sending'`;
+      forgetConnectSwitches(t.db);
+    });
+    const box = await open();
+    const r = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
+    await t.db.sql`update orbit_private.connect_switches set enabled = true`;
+    forgetConnectSwitches(t.db);
+    expect(r.results.map((x) => x.status)).toEqual(['sent', 'refused', 'refused']);
+    expect(r.results[1]).toMatchObject({ error: 'switched_off' });
+    expect(sends(net)).toHaveLength(1);
+  });
+
+  it('keeps the box open when sending is switched off before the press', async () => {
+    const { net, userId, s, open } = await setup(['Ana Ruiz']);
+    const box = await open();
+    await t.db.sql`update orbit_private.connect_switches set enabled = false where name = 'sending'`;
+    forgetConnectSwitches(t.db);
+    await expect(pressSend(s, userId, { code: box.code }, { via: 'chat' })).rejects.toMatchObject({
+      code: 'switched_off',
+    });
+    await t.db.sql`update orbit_private.connect_switches set enabled = true`;
+    forgetConnectSwitches(t.db);
+    expect((await pressSend(s, userId, { code: box.code }, { via: 'chat' })).results[0]!.status).toBe('sent');
+    expect(sends(net)).toHaveLength(1);
+  });
+
+  it('says a message held up by a pause will still go, not that it failed', async () => {
+    const { net, userId, s, open } = await setup(['Ana Ruiz']);
+    const box = await open();
+    const paused = async (on: boolean) => {
+      await t.db.sql`
+        insert into orbit_private.provider_switches (provider, enabled) values ('sends', ${on}::boolean)
+        on conflict (provider) do update set enabled = excluded.enabled`;
+      forgetSwitches(t.db);
+    };
+    await paused(false);
+    const r = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
+    await paused(true);
+    expect(r.results[0]).toMatchObject({ status: 'scheduled' });
+    expect(r.results[0]!.message).toMatch(/will send it by itself/);
+    expect(sends(net)).toHaveLength(0);
+  });
+
   it('sends what the student edited in the box', async () => {
     const { net, userId, s, drafts, at, open } = await setup(['Ana Ruiz', 'Bo Chen']);
     const box = await open();
@@ -451,6 +533,28 @@ describe('the Send box', () => {
     expect(r.state).toBe('done');
     expect(r.results.map((x) => x.status)).toEqual(['sent', 'sent']);
     expect(sends(net)).toHaveLength(before);
+  });
+
+  it('goes on with a stopped batch nobody is watching, and never retries what may have gone', async () => {
+    const pressed = new Date(Date.now() - 2 * MIN);
+    const { net, userId, s, at, drafts, open } = await setup(['Ana Ruiz', 'Bo Chen', 'Cy Diaz'], pressed);
+    const box = await open();
+    await t.db.sql`
+      update orbit_private.connect_sends
+         set state = 'sending', approved_at = ${at.now}::timestamptz, progress_at = ${at.now}::timestamptz
+       where id = ${box.id}::uuid`;
+    // the first went to Gmail and the answer was lost
+    await t.db.sql`
+      update orbit.drafts set status = 'failed', error = 'gmail_unconfirmed' where id = ${drafts[0]!.id}::uuid`;
+    const work: Promise<unknown>[] = [];
+    expect(await resumeStalled(s, (p) => void work.push(p))).toBe(0);
+    at.now = new Date(at.now.getTime() + 2 * MIN);
+    expect(await resumeStalled(s, (p) => void work.push(p))).toBeGreaterThan(0);
+    await Promise.all(work);
+    const done = await getSend(t.db, userId, { id: box.id }, at.now);
+    expect(done.state).toBe('done');
+    expect(done.results.map((x) => x.status)).toEqual(['failed', 'sent', 'sent']);
+    expect(sends(net)).toHaveLength(2);
   });
 
   it('sends later only email, and only for members', async () => {

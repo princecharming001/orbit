@@ -99,7 +99,8 @@ export async function readyToWrite(
     const [m] = await c.db.sql<{ id: string; provider: string }>`
       select id, provider from orbit.messages
        where user_id = ${c.userId}::uuid and from_person_id = ${p.id}::uuid and direction = 'in'
-         and provider in ('gmail', 'linkedin')
+         and provider = any(${d.channel ? [d.channel === 'email' ? 'gmail' : 'linkedin'] : ['gmail', 'linkedin']}::text[])
+         and (${d.message_id ?? null}::text is not null or not coalesce(is_automated, false))
          and (${d.message_id ?? null}::text is null or id::text = ${d.message_id ?? null})
        order by sent_at desc limit 1`;
     if (!m) throw new HttpError(404, 'not_found', `There is no message from ${nameOf(p)} to answer.`);
@@ -128,6 +129,10 @@ export async function readyToWrite(
     const { person: target } = await findPerson(c, d.introduce_to, w);
     if (target.id === p.id)
       throw new HttpError(400, 'bad_request', 'person is who is asked; introduce_to is who they introduce.');
+    const [t] = await c.db.sql<{ do_not_contact: boolean }>`
+      select do_not_contact from orbit.people where id = ${target.id}::uuid and user_id = ${c.userId}::uuid`;
+    if (t?.do_not_contact)
+      throw new HttpError(409, 'do_not_contact', `${nameOf(target)} asked not to be contacted.`);
     const found = await c.route<PathsFindResponse>('/paths/find', { target: { personId: target.id } });
     const path = found.paths.find((x) => x.firstHopId === p.id);
     route = { path: path ?? {}, pathScore: path?.p ?? 0 };
@@ -142,6 +147,16 @@ export async function readyToWrite(
     noEmail: channel === 'gmail' && !p.primaryEmail,
   };
 }
+
+export const GROUP_SCHEMA = {
+  type: 'boolean',
+  description:
+    'true: the same message going to many people, also when only one of them is passed here. Give both tools the same. Default: true for several people with say.',
+} as const;
+
+/** Whether these are one message to many people, which follows other rules than a message to one person. */
+export const isGroup = (a: { group?: boolean; say?: string }, n: number): boolean =>
+  a.group ?? (n > 1 && !!a.say?.trim());
 
 /** Runs `f` over the items, a few at a time, in order. */
 export async function few<T, R>(items: readonly T[], f: (x: T, i: number) => Promise<R>): Promise<R[]> {

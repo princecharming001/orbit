@@ -235,9 +235,11 @@ export const searchPeople = tool<Args>({
   async run(c, a) {
     const page = a.page ?? 1;
     const w = await c.world();
-    const { name, page: _p, sort: _s, ...filters } = a;
-    if (name && !Object.keys(filters).length) {
-      const found = byName(w, name);
+    const { name } = a;
+    // an assistant often sends the other filters empty or false: those ask for nothing
+    if (name && specIsEmpty(specOf(a))) {
+      const shown = new Set(w.docs.map((d) => d.id));
+      const found = byName(w, name).filter((p) => shown.has(p.id));
       if (!found.length)
         return {
           text: `Nobody called "${line(name, 60)}" is in the student's network. search_linkedin looks outside it.`,

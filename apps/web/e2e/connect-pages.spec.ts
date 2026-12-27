@@ -104,6 +104,9 @@ const card = (n: number, over: Partial<SendBox['cards'][number]> = {}): SendBox[
   name: `Person ${n}`,
   about: 'Designer, Stripe',
   channel: 'gmail',
+  to: `person${n}@example.com`,
+  cc: null,
+  files: [],
   kind: 'first_touch',
   subject: 'Quick question',
   body: `Hi ${n},\n\nCould we talk?`,
@@ -150,6 +153,7 @@ test('approving: read, change one, send all, then the ones held at the safe amou
   await signIn(page);
   await expect(page.getByRole('heading', { name: 'Send 3 messages' })).toBeVisible();
   const first = page.getByTestId('connect-message').first();
+  await expect(first.getByText('person1@example.com')).toBeVisible();
   await first.getByRole('button', { name: 'Edit' }).click();
   await first.getByLabel('Message').fill('Hi, new words');
   await first.getByRole('button', { name: 'Save' }).click();

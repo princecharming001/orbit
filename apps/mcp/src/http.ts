@@ -3,6 +3,7 @@
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
+import { clientIp } from '../../../supabase/functions/_shared/origins.ts';
 import { ipBuckets } from '../../../supabase/functions/_shared/ratelimit.ts';
 import { callerOf } from './auth.ts';
 import { sha256Hex } from './db.ts';
@@ -91,9 +92,9 @@ export function makeHttp(deps: Deps): Server {
   }
 
   async function limited(req: IncomingMessage): Promise<boolean> {
-    const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '')
-      .split(',')[0]!
-      .trim();
+    // the address the platform says, never one the caller typed
+    const said = clientIp({ headers: headersOf(req) });
+    const ip = said === 'unknown' ? (req.socket.remoteAddress ?? '') : said;
     const visitor = (await sha256Hex(`${deps.salt}:${ip}`)).slice(0, 32);
     const verdict = await deps.take(ipBuckets('mcpauth', visitor, deps.now(), SIGN_IN_PER_MINUTE));
     return !verdict.allowed;

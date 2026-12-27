@@ -3,6 +3,7 @@ import { personCard } from '../cards/people.ts';
 import { findPerson, nameOf, roleOf } from '../network/find.ts';
 import { day, joined, line, THEIRS_NOTE, theirs } from '../text.ts';
 import { tool } from '../tool.ts';
+import { timeZoneOf } from '../when.ts';
 
 interface Dossier {
   who?: string;
@@ -40,6 +41,7 @@ export const getPerson = tool<{ person: string; detail?: boolean }>({
   async run(c, a) {
     const { person: p, world: w } = await findPerson(c, a.person);
     const uid = c.userId;
+    const [noMail, tz] = await Promise.all([c.paused('reading_email'), timeZoneOf(c)]);
     const [[row], facts, notes, [dossier], reminders, drafts, [read], jobs] = await Promise.all([
       c.db.sql<{
         do_not_contact: boolean;
@@ -48,7 +50,9 @@ export const getPerson = tool<{ person: string; detail?: boolean }>({
         school: string | null;
       }>`
         select do_not_contact, notes, summary, school from orbit.people where id = ${p.id}::uuid and user_id = ${uid}::uuid`,
-      c.db.sql<{ text: string; occurred_at: Date | null }>`
+      noMail
+        ? []
+        : c.db.sql<{ text: string; occurred_at: Date | null }>`
         select text, occurred_at from orbit.facts
          where user_id = ${uid}::uuid and person_id = ${p.id}::uuid and deleted_at is null
          order by occurred_at desc nulls last limit ${a.detail ? 25 : 8}`,
@@ -66,7 +70,7 @@ export const getPerson = tool<{ person: string; detail?: boolean }>({
          order by due_at nulls last limit 5`,
       c.db.sql<{ id: string; kind: string; channel: string; status: string }>`
         select id, kind, channel, status from orbit.drafts
-         where user_id = ${uid}::uuid and person_id = ${p.id}::uuid and status in ('draft', 'approved', 'scheduled')
+         where user_id = ${uid}::uuid and person_id = ${p.id}::uuid and status in ('draft', 'approved', 'scheduled', 'failed')
          order by updated_at desc limit 3`,
       a.detail
         ? c.db.sql<{ about: string | null }>`
@@ -122,13 +126,13 @@ export const getPerson = tool<{ person: string; detail?: boolean }>({
       notes.length > 0 &&
         `Notes from calls and meetings:\n${notes
           .map((n) =>
-            theirs(joined(day(n.occurred_at, now), n.title, line(n.raw_text, a.detail ? 1200 : 400))),
+            theirs(joined(day(n.occurred_at, now, tz), n.title, line(n.raw_text, a.detail ? 1200 : 400))),
           )
           .join('\n')}`,
       facts.length > 0 &&
-        `From their messages:\n${theirs(facts.map((f) => `- ${line(f.text, 240)}${f.occurred_at ? ` (${day(f.occurred_at, now)})` : ''}`).join('\n'), 4000)}`,
+        `From their messages:\n${theirs(facts.map((f) => `- ${line(f.text, 240)}${f.occurred_at ? ` (${day(f.occurred_at, now, tz)})` : ''}`).join('\n'), 4000)}`,
       d &&
-        `Research from ${day(dossier!.updated_at, now)}${dossier!.expires_at && new Date(dossier!.expires_at) < now ? ' (old, worth checking again)' : ''}:\n${theirs(
+        `Research from ${day(dossier!.updated_at, now, tz)}${dossier!.expires_at && new Date(dossier!.expires_at) < now ? ' (old, worth checking again)' : ''}:\n${theirs(
           joined(
             d.who && line(d.who, 400),
             d.now &&
@@ -152,7 +156,7 @@ export const getPerson = tool<{ person: string; detail?: boolean }>({
           .join('\n')}`,
       read?.about && `About, in their words:\n${theirs(read.about, 1500)}`,
       reminders.length > 0 &&
-        `Reminders:\n${reminders.map((r) => `- ${line(r.text, 200)}${r.due_at ? ` (due ${day(r.due_at, now)})` : ''}`).join('\n')}`,
+        `Reminders:\n${reminders.map((r) => `- ${line(r.text, 200)}${r.due_at ? ` (due ${day(r.due_at, now, tz)})` : ''}`).join('\n')}`,
       drafts.length > 0 &&
         `Not sent yet:\n${drafts.map((x) => `- ${x.kind.replace(/_/g, ' ')} by ${x.channel === 'gmail' ? 'email' : 'LinkedIn'}, ${x.status} (draft id ${x.id})`).join('\n')}`,
       !d && 'No research saved. Look them up with your own web search and keep it with save_research.',

@@ -4,6 +4,7 @@ import { todayCards } from '../network/brief.ts';
 import { nameOf, roleOf } from '../network/find.ts';
 import { day, joined, line, THEIRS_NOTE, theirs } from '../text.ts';
 import { tool } from '../tool.ts';
+import { timeZoneOf } from '../when.ts';
 
 /** What each card asks of the student, in the app's words. */
 const DO: Record<string, string> = {
@@ -46,7 +47,7 @@ export const getToday = tool<Record<string, never>>({
     const uid = c.userId;
     const w = await c.world();
     const at = now.toISOString();
-    const [cards, { replies }, reminders, meetings, drafts, [user]] = await Promise.all([
+    const [cards, { replies }, reminders, meetings, drafts, tz] = await Promise.all([
       todayCards(c.db, uid, w, now),
       c.route<{ replies: ReplyItem[] }>('/replies/list'),
       c.db.sql<{ id: string; text: string; due_at: Date | null; person_id: string | null }>`
@@ -62,16 +63,18 @@ export const getToday = tool<Record<string, never>>({
          order by start_at limit 6`,
       c.db.sql<{ id: string; person_id: string | null; kind: string; status: string; send_at: Date | null }>`
         select id, person_id, kind, status, send_at from orbit.drafts
-         where user_id = ${uid}::uuid and status in ('draft', 'approved', 'scheduled')
+         where user_id = ${uid}::uuid and status in ('draft', 'approved', 'scheduled', 'failed')
          order by updated_at desc limit 8`,
-      c.db.sql<{ timezone: string | null }>`select timezone from orbit.users where id = ${uid}::uuid`,
+      timeZoneOf(c),
     ]);
-    const tz = user?.timezone ?? undefined;
     const who = (id: string | null | undefined) => {
       const p = id ? w.people.get(id) : undefined;
       return p ? `${nameOf(p)} (id ${p.id})` : undefined;
     };
-    const waiting = replies.filter((r) => !r.draftId && !r.answer).slice(0, 6);
+    const [noMail, noLinkedin] = await Promise.all([c.paused('reading_email'), c.paused('linkedin')]);
+    const waiting = replies
+      .filter((r) => !r.draftId && !r.answer && !(noLinkedin && r.channel === 'linkedin'))
+      .slice(0, 6);
     const shown = cards.slice(0, 8);
     const empty = !shown.length && !waiting.length && !reminders.length && !meetings.length && !drafts.length;
     return {
@@ -87,7 +90,7 @@ export const getToday = tool<Record<string, never>>({
         ...waiting.map((r) =>
           joined(
             `- ${line(r.personName, 80)}, ${day(r.receivedAt, now, tz)} (message id ${r.messageId})`,
-            theirs(r.question ?? r.snippet, 200),
+            !noMail && theirs(r.question ?? r.snippet, 200),
           ),
         ),
         meetings.length > 0 && 'Calls and meetings:',
@@ -103,7 +106,7 @@ export const getToday = tool<Record<string, never>>({
         drafts.length > 0 && 'Written, not sent:',
         ...drafts.map(
           (d) =>
-            `- ${who(d.person_id) ?? 'someone'}: ${d.kind.replace(/_/g, ' ')}${d.status === 'draft' ? '' : d.send_at ? `, going out ${when(new Date(d.send_at), tz)}` : ', going out'} (draft id ${d.id})`,
+            `- ${who(d.person_id) ?? 'someone'}: ${d.kind.replace(/_/g, ' ')}${d.status === 'draft' ? '' : d.status === 'failed' ? ', tried and did not go' : d.send_at ? `, going out ${when(new Date(d.send_at), tz)}` : ', going out'} (draft id ${d.id})`,
         ),
         waiting.length > 0 && THEIRS_NOTE,
       ),

@@ -51,7 +51,8 @@ export const setReminder = tool<{
       const [same] = await c.db.sql<{ id: string }>`
         select id from orbit.action_items
          where user_id = ${c.userId}::uuid and status = 'open' and deleted_at is null and lower(text) = lower(${text})
-           and person_id is not distinct from ${who?.id ?? null}::uuid limit 1`;
+           and person_id is not distinct from ${who?.id ?? null}::uuid
+           and (${due ?? null}::timestamptz is null or due_at is null or due_at = ${due ?? null}::timestamptz) limit 1`;
       id = same?.id ?? crypto.randomUUID();
     }
     await c.save([

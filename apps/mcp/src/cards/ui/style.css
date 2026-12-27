@@ -82,6 +82,10 @@ ul {
   max-width: 45%;
   text-align: right;
 }
+.full {
+  display: block;
+  overflow-wrap: anywhere;
+}
 .cut {
   overflow: hidden;
   text-overflow: ellipsis;

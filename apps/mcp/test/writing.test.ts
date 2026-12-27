@@ -179,6 +179,93 @@ describe('writing a message', () => {
     expect(row).toEqual({ target_person_id: target, introducer_person_id: id });
   });
 
+  it('keeps one request when the same introduction is asked for again', async () => {
+    const id = await priya();
+    const target = await addPerson(t, me, { name: 'Lee Target', title: 'Partner', org: 'Sequoia' });
+    const ask = (body: string) =>
+      a.call('save_drafts', {
+        drafts: [
+          {
+            person: id,
+            kind: 'intro_request',
+            introduce_to: target,
+            subject: 'Intro to Lee',
+            body,
+            forward_note: 'Hi Lee,\n\nMaya is a junior at Stanford who wants to ask about early investing.',
+            students_words: true,
+          },
+        ],
+      });
+    await ask('Hi Priya, would you introduce me to Lee Target? A note you can forward is below.');
+    const first = (await drafts()).filter((d) => d.status === 'draft').length;
+    expect((await ask('Hi Priya, could you introduce me to Lee? The note is below.')).isError).toBe(false);
+    expect((await drafts()).filter((d) => d.status === 'draft')).toHaveLength(first);
+    const [n] = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.intro_requests where user_id = ${me}::uuid`;
+    expect(n!.n).toBe(1);
+  });
+
+  it('will not ask for an introduction to someone who asked not to be contacted', async () => {
+    const id = await priya();
+    const target = await addPerson(t, me, { name: 'Lee Target', org: 'Sequoia', doNotContact: true });
+    const out = await a.call('get_writing_context', {
+      messages: [{ person: id, kind: 'intro_request', introduce_to: target }],
+    });
+    expect(out.text).toContain('asked not to be contacted');
+    expect(out.isError).toBe(true);
+  });
+
+  const selling = async (people: string[]) => {
+    await t.db.sql`
+      insert into orbit.goals (user_id, kind, title, status) values (${me}::uuid, 'sales', 'Sell my app', 'active')`;
+    await t.db.sql`
+      update orbit.users set settings = settings || ${{ postal_address: '1 Main St, Palo Alto CA' }}::jsonb
+       where id = ${me}::uuid`;
+    for (const p of people)
+      await t.db.sql`
+        insert into orbit.chats (user_id, person_id, goal_id, stage, stage_entered_at)
+        select ${me}::uuid, ${p}::uuid, id, 'identified', now() from orbit.goals where user_id = ${me}::uuid`;
+  };
+
+  it("keeps the lines a sales message must carry under the student's own words, saved once", async () => {
+    const id = await priya();
+    await selling([id]);
+    const one = {
+      drafts: [
+        { person: id, subject: 'Our app', body: 'Hi Priya, want to try our app?', students_words: true },
+      ],
+    };
+    await a.call('save_drafts', one);
+    await a.call('save_drafts', one);
+    const rows = await drafts();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.body).toMatch(/^Hi Priya, want to try our app\?\n\n[\s\S]*1 Main St, Palo Alto CA/);
+  });
+
+  it('keeps the rules of a group for one message of it saved again', async () => {
+    const id = await priya();
+    const bo = await addPerson(t, me, { name: 'Bo Chen', email: 'bo@x.com' });
+    await selling([id, bo]);
+    const d = (person: string, body: string) => ({
+      person,
+      subject: 'Demo day',
+      body,
+      students_words: true,
+    });
+    await a.call('save_drafts', {
+      say: 'come to our demo day',
+      drafts: [d(id, 'Hi Priya, come to our demo day?'), d(bo, 'Hi Bo, come to our demo day?')],
+    });
+    const mine = (await drafts()).find((x) => x.body.includes('Priya'))!;
+    expect(mine.body).toBe('Hi Priya, come to our demo day?');
+    await a.call('save_drafts', {
+      drafts: [{ ...d(id, 'Hi Priya, will you come on Friday?'), replaces: mine.id }],
+    });
+    expect((await drafts()).find((x) => x.body.includes('Friday'))!.body).toBe(
+      'Hi Priya, will you come on Friday?',
+    );
+  });
+
   it('takes hidden characters out of what is saved', async () => {
     const id = await priya();
     await a.call('save_drafts', {
@@ -230,6 +317,36 @@ describe('keeping things', () => {
       select p.primary_email, c.stage from orbit.people p join orbit.chats c on c.person_id = p.id
        where p.user_id = ${me}::uuid and p.display_name = 'Ana Ruiz'`;
     expect(rows).toEqual([{ primary_email: 'ana@figma.com', stage: 'identified' }]);
+  });
+
+  it('adds nobody twice from a name alone, and says who it could be', async () => {
+    const id = await priya();
+    const out = await a.call('save_people', { people: [{ name: 'Priya Shah' }] });
+    expect(out.text).toContain(id);
+    expect(out.text).toContain('Not added again');
+    const [n] = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.people where user_id = ${me}::uuid and deleted_at is null and display_name = 'Priya Shah'`;
+    expect(n!.n).toBe(1);
+  });
+
+  it('keeps the company when only a new role was found', async () => {
+    const id = await priya();
+    const find = (x: Record<string, unknown>) =>
+      a.call('save_research', {
+        person: id,
+        findings: [{ text: `A fact ${JSON.stringify(x)}`, url: 'https://a.com/1' }],
+        ...x,
+      });
+    const now = async () =>
+      (
+        await t.db.sql<{ now: { role: string; org: string } }>`
+          select content->'now' as now from orbit.dossiers where person_id = ${id}::uuid`
+      )[0]!.now;
+    await find({ role: 'Product Manager', company: 'Stripe' });
+    await find({ role: 'Group PM' });
+    expect(await now()).toMatchObject({ role: 'Group PM', org: 'Stripe' });
+    await find({ company: 'Figma' });
+    expect(await now()).toMatchObject({ role: '', org: 'Figma' });
   });
 
   it('keeps research with its links, joins a second save, and refuses a finding with no link', async () => {
@@ -318,6 +435,13 @@ describe('keeping things', () => {
     [one, ...more] = await rows();
     expect(one!.status).toBe('done');
     expect((await a.call('set_reminder', { text: 'x', due: 'next week' })).isError).toBe(true);
+  });
+
+  it('keeps two reminders with the same words on two days', async () => {
+    for (const due of ['2027-01-15', '2027-02-15']) await a.call('set_reminder', { text: 'Check in', due });
+    const rows = await t.db.sql`
+      select id from orbit.action_items where user_id = ${me}::uuid and deleted_at is null`;
+    expect(rows).toHaveLength(2);
   });
 
   it('adds and changes goals and target companies without losing what was there', async () => {

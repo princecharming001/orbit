@@ -15,10 +15,10 @@ function stand(box: SendBox, c: Card): string {
   const r = box.results.find((x) => x.draftId === c.draftId);
   if (!r) return box.state === 'sending' ? 'Waiting' : c.channel === 'linkedin' ? 'LinkedIn' : 'Email';
   if (r.status === 'sent') return 'Sent';
-  if (r.status === 'scheduled') return 'Scheduled';
+  if (r.status === 'scheduled') return r.message ?? 'Scheduled';
   if (r.status === 'sending') return 'Sending';
   if (r.past) return 'Past today’s safe amount';
-  if (r.status === 'changed') return 'Not sent. The words changed since this opened.';
+  if (r.status === 'changed') return 'Not sent. It changed since this opened.';
   return `Not sent. ${r.message ?? ''}`.trim();
 }
 
@@ -52,13 +52,30 @@ function Message({
         <div className="min-w-0">
           <p className="font-medium">{card.name}</p>
           {card.about && <p className="truncate text-[13.5px] text-ink-3">{card.about}</p>}
+          {/* where it goes, always in full: this is what the student approves */}
+          {[
+            card.to,
+            card.cc && `Copy to ${card.cc}`,
+            card.files.length > 0 && `With ${card.files.join(', ')}`,
+          ]
+            .filter((x) => !!x)
+            .map((x) => (
+              <p key={`${x}`} className="text-[13.5px] text-ink-3 [overflow-wrap:anywhere]">
+                {x}
+              </p>
+            ))}
         </div>
         <p className="max-w-[55%] shrink-0 text-right text-[13.5px] text-ink-3">{stand(box, card)}</p>
       </div>
       {editing ? (
         <div className="mt-3 space-y-2">
           {card.channel === 'gmail' && (
-            <Input aria-label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
+            <Input
+              aria-label="Subject"
+              maxLength={200}
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+            />
           )}
           <Textarea
             aria-label="Message"

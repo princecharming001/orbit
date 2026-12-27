@@ -5,7 +5,12 @@ import type { Call } from './tool.ts';
 export async function timeZoneOf(c: Call): Promise<string> {
   const [u] = await c.db.sql<{ timezone: string | null }>`
     select timezone from orbit.users where id = ${c.userId}::uuid`;
-  const tz = u?.timezone || 'America/New_York';
+  return zoneOf(u?.timezone);
+}
+
+/** A time zone that can be used, whatever was stored. */
+export function zoneOf(stored: string | null | undefined): string {
+  const tz = stored || 'America/New_York';
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz });
     return tz;

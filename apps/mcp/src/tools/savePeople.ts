@@ -1,6 +1,7 @@
 import { createPerson } from '../../../../supabase/functions/_shared/paths/find.ts';
 import { ensureChat, knownPersonFor } from '../../../../supabase/functions/_shared/sourcing/run.ts';
 import { linkedinOk, type PersonCard, personCard } from '../cards/people.ts';
+import { byName } from '../network/find.ts';
 import { clean, joined, line } from '../text.ts';
 import { tool } from '../tool.ts';
 
@@ -50,6 +51,7 @@ export const savePeople = tool<{ people: NewPerson[] }>({
   card: 'people',
   async run(c, a) {
     const done: { id: string; name: string; added: boolean; left: string[] }[] = [];
+    const maybe: string[] = [];
     // one after another: two of them may be the same person
     for (const p of a.people) {
       const left: string[] = [];
@@ -67,6 +69,16 @@ export const savePeople = tool<{ people: NewPerson[] }>({
         linkedinUrl: linkedinOk(url) ? url : undefined,
         location: line(p.place, 200) || undefined,
       };
+      // only a name: it could be someone here already, and Orbit cannot tell which
+      if (!it.email && !it.linkedinUrl && !it.org) {
+        const same = byName(await c.world(), name).filter(
+          (x) => x.displayName.trim().toLowerCase() === name.toLowerCase(),
+        );
+        if (same.length) {
+          maybe.push(`${name}: may be ${same.map((x) => `id ${x.id}`).join(' or ')}. Not added again.`);
+          continue;
+        }
+      }
       const known = await knownPersonFor(c.db, c.userId, {
         key: '',
         entity: 'person',
@@ -111,7 +123,9 @@ export const savePeople = tool<{ people: NewPerson[] }>({
             d.left.length > 0 && `  Not saved: ${d.left.join('; ')}.`,
           ),
         ),
-        'To write to them, look them up, call save_research, then get_writing_context.',
+        maybe.length > 0 &&
+          `Already someone with that name:\n${maybe.map((m) => `- ${m}`).join('\n')}\nFor another person, add their company, email or LinkedIn link.`,
+        done.length > 0 && 'To write to them, look them up, call save_research, then get_writing_context.',
       ),
       card: {
         people: done

@@ -40,6 +40,24 @@ export function hostOf(redirectUri: string): ConnectHost {
   return 'other';
 }
 
+/**
+ * Whether an answer may go back there: a site over https, or a program on the student's own computer. An app's own kind
+ * of link (`some.app://claude.ai/…`) can be opened by any program that claims it, and reads like a site it is not.
+ */
+export function goodRedirect(uri: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(uri);
+  } catch {
+    return false;
+  }
+  if (u.username || u.password) return false;
+  return (
+    u.protocol === 'https:' ||
+    (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname))
+  );
+}
+
 /** The app's own name for itself, made safe to show; the known assistants are named by Orbit. */
 export function appName(host: ConnectHost, said: string | null | undefined): string {
   if (host === 'claude') return 'Claude';
@@ -67,6 +85,8 @@ export async function openRequest(
     now: Date;
   },
 ): Promise<void> {
+  if (!goodRedirect(r.redirectUri))
+    throw new HttpError(400, 'bad_redirect', 'Orbit cannot send an answer back to this app.');
   const host = hostOf(r.redirectUri);
   await db.sql`
     insert into orbit_private.connect_requests (uid, client_id, client_name, redirect_uri, scopes, expires_at)

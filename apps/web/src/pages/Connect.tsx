@@ -72,6 +72,34 @@ export function ConnectSignIn({ title }: { title: string }) {
 }
 
 /**
+ * True once this page has been in front of the student for a moment. A page that opens this one under a double click
+ * would otherwise have the second click land on Connect.
+ */
+function useInFront(ms = 1000): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(t);
+      const here = document.visibilityState === 'visible' && document.hasFocus();
+      if (here) t = setTimeout(() => setReady(true), ms);
+      else setReady(false);
+    };
+    look();
+    window.addEventListener('focus', look);
+    window.addEventListener('blur', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('focus', look);
+      window.removeEventListener('blur', look);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [ms]);
+  return ready;
+}
+
+/**
  * An assistant (Claude, ChatGPT, another app) asks to use this student's Orbit: who is asking, what it may do, and one
  * press. The connector started this (apps/mcp) and is told the answer through the browser that began it.
  */
@@ -82,6 +110,7 @@ export function ConnectPage() {
   const [asked, setAsked] = useState<ConnectRequest>();
   const [failure, setFailure] = useState<ApiFailure>();
   const [busy, setBusy] = useState<'yes' | 'no'>();
+  const inFront = useInFront();
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: asked again once the student is signed in
   useEffect(() => {
@@ -149,7 +178,7 @@ export function ConnectPage() {
           size="lg"
           variant="dark"
           loading={busy === 'yes'}
-          disabled={!!busy}
+          disabled={!!busy || !inFront}
           onClick={() => void answer(true)}
         >
           Connect

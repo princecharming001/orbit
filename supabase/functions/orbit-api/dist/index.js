@@ -1262,19 +1262,19 @@ async function revokeToken(cfg, token2) {
   return res.ok || res.status === 400;
 }
 function googleTokenSource(cfg, deps2) {
-  const cache4 = /* @__PURE__ */ new Map();
+  const cache5 = /* @__PURE__ */ new Map();
   const primaryOf = /* @__PURE__ */ new Map();
   const clock = () => (cfg.now ?? (() => /* @__PURE__ */ new Date()))().getTime();
   const keyOf3 = (userId, accountId) => accountId ?? primaryOf.get(userId);
   return {
     invalidate: (userId, accountId) => {
       const key2 = keyOf3(userId, accountId);
-      if (key2) cache4.delete(key2);
+      if (key2) cache5.delete(key2);
       if (!accountId) primaryOf.delete(userId);
     },
     async accessToken(userId, accountId) {
       const known2 = keyOf3(userId, accountId);
-      const hit = known2 ? cache4.get(known2) : void 0;
+      const hit = known2 ? cache5.get(known2) : void 0;
       if (hit && hit.until > clock()) return hit.token;
       const [acct] = accountId ? await deps2.db.sql`
             select id, token_secret_id, status from orbit.integration_accounts
@@ -1289,7 +1289,7 @@ function googleTokenSource(cfg, deps2) {
       if (!refresh3) throw new NeedsReauth();
       try {
         const t = await refreshAccessToken(cfg, refresh3);
-        cache4.set(acct.id, {
+        cache5.set(acct.id, {
           token: t.access_token,
           until: clock() + Math.max(0, t.expires_in - 300) * 1e3
         });
@@ -12998,7 +12998,7 @@ function cadenceActions(inp) {
     const p2 = inp.people.get(personId);
     return !!p2?.person.doNotContact || keptOutOfSuggestions(p2?.person);
   };
-  const stopped = (personId) => {
+  const stopped2 = (personId) => {
     const p2 = inp.people.get(personId);
     return !!p2?.person.doNotContact || !!p2?.person.hiddenAt;
   };
@@ -13105,7 +13105,7 @@ function cadenceActions(inp) {
   }
   for (const d of inp.drafts) {
     if (!["approved", "scheduled", "queued"].includes(d.status) || !d.sendAt) continue;
-    if (new Date(d.sendAt).getTime() > now.getTime() || stopped(d.personId)) continue;
+    if (new Date(d.sendAt).getTime() > now.getTime() || stopped2(d.personId)) continue;
     if (cancelIfReplied(d, inp.messages).cancel || !room(d.personId)) continue;
     const ptz = inp.people.get(d.personId)?.timeZone ?? tz;
     if (!isSendDay(now, ptz)) continue;
@@ -19865,9 +19865,9 @@ function sqlCache(db2, now) {
   };
 }
 function sqlResearchDb(db2, now) {
-  const cache4 = sqlCache(db2, now);
+  const cache5 = sqlCache(db2, now);
   return {
-    ...cache4,
+    ...cache5,
     internalHistory: (userId, personId) => internalHistory(db2, userId, personId),
     async getDossier(userId, personId) {
       const [r] = await db2.sql`
@@ -19998,19 +19998,19 @@ var pageKey = (url) => cacheKey("page", { url: normalizeUrl(url) });
 function normalizeUrl(u2) {
   return u2.trim().replace(/#.*$/, "").replace(/[?&](utm_[^=&]+|ref|fbclid|gclid)=[^&]*/g, "").replace(/\/+$/, "").toLowerCase();
 }
-async function cachedPages(cache4, urls) {
+async function cachedPages(cache5, urls) {
   const hit = [];
   const miss = [];
   for (const url of urls) {
-    const v = await cache4.get(await pageKey(url));
+    const v = await cache5.get(await pageKey(url));
     if (v?.text) hit.push(v);
     else miss.push(url);
   }
   return { hit, miss };
 }
-async function keepPages(cache4, pages) {
+async function keepPages(cache5, pages) {
   for (const p2 of pages)
-    if (p2.text && !isBlockedSource(p2.url)) await cache4.put(await pageKey(p2.url), "page", p2, WEB_CACHE_MS);
+    if (p2.text && !isBlockedSource(p2.url)) await cache5.put(await pageKey(p2.url), "page", p2, WEB_CACHE_MS);
 }
 var dedupe = (xs) => {
   const seen = /* @__PURE__ */ new Set();
@@ -20032,7 +20032,7 @@ function exaRequest(q, highlightQuestion) {
     contents: { highlights: { query: highlightQuestion, maxCharacters: 1200 } }
   };
 }
-function exaWeb(exa, cache4) {
+function exaWeb(exa, cache5) {
   return {
     name: "exa",
     estimateUsd(plan2) {
@@ -20047,7 +20047,7 @@ function exaWeb(exa, cache4) {
           const req = exaRequest(q, question);
           const key2 = await cacheKey("exa:search", req);
           const t0 = Date.now();
-          const hit2 = await cache4.get(key2);
+          const hit2 = await cache5.get(key2);
           if (hit2) {
             out.hits.push(...hit2);
             out.steps.push({
@@ -20097,14 +20097,14 @@ function exaWeb(exa, cache4) {
             ms: Date.now() - t0,
             n: hits.length
           });
-          await cache4.put(key2, "exa:search", hits, WEB_CACHE_MS);
+          await cache5.put(key2, "exa:search", hits, WEB_CACHE_MS);
         })
       );
       if (failures === plan2.queries.length) throw new WebUnavailable("Exa is not answering");
       out.hits = dedupe(out.hits);
       const skip = new Set((plan2.skip ?? []).map(normalizeUrl));
       const want = ctx.select(out.hits).filter((u2) => !skip.has(normalizeUrl(u2))).slice(0, plan2.maxPages);
-      const { hit, miss } = await cachedPages(cache4, want);
+      const { hit, miss } = await cachedPages(cache5, want);
       out.pages.push(...hit);
       if (miss.length) {
         const est = miss.length * EXA_PAGE_USD;
@@ -20138,7 +20138,7 @@ function exaWeb(exa, cache4) {
               ms: Date.now() - t0,
               n: pages.length
             });
-            await keepPages(cache4, pages);
+            await keepPages(cache5, pages);
           }
         }
       }
@@ -20266,7 +20266,7 @@ async function gatherCall(client, model, user, tools, timeoutMs, maxContinuation
   }
   return { blocks: blocks2, use };
 }
-function claudeWeb(client, cache4, opts = {}) {
+function claudeWeb(client, cache5, opts = {}) {
   const model = opts.model ?? GATHER_MODEL;
   const cont = opts.maxContinuations ?? 1;
   return {
@@ -20277,7 +20277,7 @@ function claudeWeb(client, cache4, opts = {}) {
       const deadline = Date.now() + ctx.timeoutMs;
       const missing = [];
       for (const q of plan2.queries) {
-        const hit2 = await cache4.get(await cacheKey("claude:search", { q: q.query }));
+        const hit2 = await cache5.get(await cacheKey("claude:search", { q: q.query }));
         if (hit2) {
           out.hits.push(...hit2);
           out.steps.push({
@@ -20323,7 +20323,7 @@ function claudeWeb(client, cache4, opts = {}) {
           for (const q of missing) {
             const mine = read3.hits.filter((h) => h.query.trim() === q.query.trim());
             if (mine.length || !r.error)
-              await cache4.put(
+              await cache5.put(
                 await cacheKey("claude:search", { q: q.query }),
                 "claude:search",
                 mine,
@@ -20335,7 +20335,7 @@ function claudeWeb(client, cache4, opts = {}) {
       out.hits = dedupe(out.hits);
       const skip = new Set((plan2.skip ?? []).map(normalizeUrl));
       const want = ctx.select(out.hits).filter((u2) => !skip.has(normalizeUrl(u2))).slice(0, plan2.maxPages);
-      const { hit, miss } = await cachedPages(cache4, want);
+      const { hit, miss } = await cachedPages(cache5, want);
       out.pages.push(...hit);
       if (miss.length) {
         const est = costUsd(model, {
@@ -20368,7 +20368,7 @@ function claudeWeb(client, cache4, opts = {}) {
           });
           if (r.error) out.notes.push(`page reading cut short (${r.error})`);
           out.pages.push(...read3.pages);
-          await keepPages(cache4, read3.pages);
+          await keepPages(cache5, read3.pages);
         }
       }
       for (const p2 of out.pages)
@@ -20815,9 +20815,9 @@ function domainPattern(known2, domain) {
   return void 0;
 }
 function dnsMx(doFetch, timeoutMs = 4e3) {
-  const cache4 = /* @__PURE__ */ new Map();
+  const cache5 = /* @__PURE__ */ new Map();
   return (domain) => {
-    let hit = cache4.get(domain);
+    let hit = cache5.get(domain);
     if (!hit) {
       hit = (async () => {
         try {
@@ -20832,7 +20832,7 @@ function dnsMx(doFetch, timeoutMs = 4e3) {
           return false;
         }
       })();
-      cache4.set(domain, hit);
+      cache5.set(domain, hit);
     }
     return hit;
   };
@@ -21174,9 +21174,9 @@ function emailVerifier(d) {
     return v;
   };
 }
-function cachedTemplate(cache4) {
+function cachedTemplate(cache5) {
   return async (domain) => {
-    const hit = await cache4.get(`pattern:${domain.toLowerCase()}`).catch(() => void 0);
+    const hit = await cache5.get(`pattern:${domain.toLowerCase()}`).catch(() => void 0);
     return hit?.t;
   };
 }
@@ -21221,7 +21221,7 @@ function asksForEmails(req) {
 }
 function emailToolsFor(s, userId, unipileAccountId) {
   const budget = sqlBudget(s.db, s.now);
-  const cache4 = sqlSharedCache(s.db, () => s.now().getTime());
+  const cache5 = sqlSharedCache(s.db, () => s.now().getTime());
   const deps2 = {
     userId,
     unipile: s.unipile,
@@ -21232,11 +21232,11 @@ function emailToolsFor(s, userId, unipileAccountId) {
     reoon: s.reoon,
     apollo: s.apollo,
     budget,
-    cache: cache4
+    cache: cache5
   };
   return {
-    cache: cache4,
-    cached: cachedTemplate(cache4),
+    cache: cache5,
+    cached: cachedTemplate(cache5),
     template: domainTemplate(deps2),
     verify: emailVerifier(deps2),
     lookup: (domainOf, o = {}) => emailLookup({ ...deps2, domainOf, ...o }),
@@ -21454,6 +21454,21 @@ async function checkBuiltAddress(s, userId, person3) {
     update orbit.people set email_confidence = ${next}, email_checked_at = ${s.now()}::timestamptz
      where id = ${person3.id}::uuid and user_id = ${userId}::uuid`;
   return v === "valid" ? "ok" : v === "invalid" ? "invalid" : "unconfirmed";
+}
+
+// supabase/functions/_shared/sending/envelope.ts
+var copyOf = (d) => d.kind === "forward_intro" && d.via?.cc || null;
+var filesOf = (d) => Array.isArray(d.attachments) ? d.attachments : [];
+function envelopeHash(d, p2) {
+  const email2 = d.channel === "gmail";
+  return sha256Hex(
+    JSON.stringify([
+      d.channel,
+      (email2 ? p2.primary_email : p2.linkedin_slug || p2.linkedin_member_id)?.trim().toLowerCase() ?? "",
+      email2 ? copyOf(d)?.trim().toLowerCase() ?? "" : d.thread_external_id ?? "",
+      filesOf(d).map((f3) => f3.id)
+    ])
+  );
 }
 
 // supabase/functions/_shared/sending/files.ts
@@ -21996,12 +22011,12 @@ async function loadForApproval(db2, userId, draftId) {
   const { checks, ...d } = r;
   return [d, checks];
 }
-async function approveAndSend(s, userId, req, behind) {
-  return await tryApprove(s, userId, req, behind, false) ?? await tryApprove(s, userId, req, behind, true) ?? {
+async function approveAndSend(s, userId, req, behind, envelope2) {
+  return await tryApprove(s, userId, req, behind, false, envelope2) ?? await tryApprove(s, userId, req, behind, true, envelope2) ?? {
     draft: toServerDraft(await loadDraft(s.db, userId, req.draftId))
   };
 }
-async function tryApprove(s, userId, req, behind, again) {
+async function tryApprove(s, userId, req, behind, again, envelope2) {
   const db2 = s.db;
   const pastSafe = req.pastSafe === true;
   if (pastSafe && (req.sendAt !== void 0 || req.pickedTime || req.paced || req.afterAccept))
@@ -22046,7 +22061,8 @@ async function tryApprove(s, userId, req, behind, again) {
         ...clicked,
         ...picked ? { picked_time: true } : {},
         ...heldForAccept ? { after_accept_wait: true } : {},
-        ...pastSafe ? { past_safe: true } : {}
+        ...pastSafe ? { past_safe: true } : {},
+        ...envelope2 ? { envelope: envelope2 } : {}
       }
     },
     ...isTap(d.channel) ? [
@@ -22591,6 +22607,11 @@ ${d.body}`)) {
     const wait = await pacedWait(s, userId, d, person3, now, zone);
     if (wait) return pacedLater(wait.at, wait.reason);
   }
+  const shown3 = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash)?.details?.envelope;
+  if (shown3 && shown3 !== await envelopeHash(d, person3)) {
+    await settle2("draft", { error: "receiver_changed" }, ["draft.hold", { reason: "receiver_changed" }]);
+    return { status: "held", reason: "receiver_changed" };
+  }
   let out;
   let guessedAddress = false;
   if (d.channel === "gmail") {
@@ -22635,7 +22656,7 @@ ${d.body}`)) {
       draftFiles(db2, userId, d.attachments)
     ]);
     const subject = d.subject ?? threadsSubject ?? "";
-    const forward = d.kind === "forward_intro" ? d.via : null;
+    const cc = copyOf(d);
     if (!files) {
       await settle2("failed", { error: "attachment_missing" }, [
         "draft.failed",
@@ -22648,7 +22669,7 @@ ${d.body}`)) {
       fromName: u2.full_name ?? void 0,
       to: person3.primary_email,
       toName: person3.display_name,
-      ...forward?.cc ? { cc: forward.cc, ccName: forward.ccName } : {},
+      ...cc ? { cc, ccName: d.via?.ccName } : {},
       subject: d.subject ? subject : subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject,
       body: d.body,
       inReplyTo: refs,
@@ -30780,8 +30801,8 @@ var HOP_CACHE_MS = 30 * 864e5;
 var HOP_EVIDENCE_JOB = "hop_evidence";
 var HOP_JOB_MUTUALS = 25;
 var doneKey = (accountId, memberId) => cacheKey("unipile", { op: "hop_done", accountId, memberId });
-async function hopEvidenceFresh(cache4, userId, accountId, memberId) {
-  return await cache4.get(userId, await doneKey(accountId, memberId)) !== void 0;
+async function hopEvidenceFresh(cache5, userId, accountId, memberId) {
+  return await cache5.get(userId, await doneKey(accountId, memberId)) !== void 0;
 }
 async function linkedinAccountOf(db2, userId) {
   const [a] = await db2.sql`
@@ -32112,7 +32133,7 @@ for (const table of [ENTITIES2]) Object.setPrototypeOf(table, null);
 
 // supabase/functions/_shared/research/engineWeb.ts
 var PAGE_FETCH_MS = 6e3;
-function engineWeb(engine, cache4, doFetch) {
+function engineWeb(engine, cache5, doFetch) {
   return {
     name: engine.name,
     estimateUsd(plan2) {
@@ -32125,7 +32146,7 @@ function engineWeb(engine, cache4, doFetch) {
         plan2.queries.map(async (q) => {
           const key2 = await cacheKey(`${engine.name}:search`, { q: q.query });
           const t02 = Date.now();
-          const hit = await cache4.get(key2).catch(() => void 0);
+          const hit = await cache5.get(key2).catch(() => void 0);
           if (hit) {
             out.hits.push(...hit);
             out.steps.push({
@@ -32173,7 +32194,7 @@ function engineWeb(engine, cache4, doFetch) {
             n: hits.length,
             searches: 1
           });
-          await cache4.put(key2, `${engine.name}:search`, hits, WEB_CACHE_MS).catch(() => void 0);
+          await cache5.put(key2, `${engine.name}:search`, hits, WEB_CACHE_MS).catch(() => void 0);
         })
       );
       if (plan2.queries.length && failures === plan2.queries.length)
@@ -32191,7 +32212,7 @@ function engineWeb(engine, cache4, doFetch) {
       const pages = await Promise.all(
         want.map(async (url) => {
           const key2 = await cacheKey("page", { url: normalizeUrl(url) });
-          const kept = await cache4.get(key2).catch(() => void 0);
+          const kept = await cache5.get(key2).catch(() => void 0);
           if (kept?.text) return kept;
           const p2 = await fetchPage(url, { fetch: doFetch, timeoutMs: PAGE_FETCH_MS });
           if (!p2?.text) return void 0;
@@ -32202,7 +32223,7 @@ function engineWeb(engine, cache4, doFetch) {
             text: p2.text.slice(0, PAGE_CHARS)
           };
           if (!isBlockedSource(page3.url))
-            await cache4.put(key2, "page", page3, WEB_CACHE_MS).catch(() => void 0);
+            await cache5.put(key2, "page", page3, WEB_CACHE_MS).catch(() => void 0);
           return page3;
         })
       );
@@ -33051,13 +33072,13 @@ var SOURCING_CACHE_TTL = {
   searchParameters: 30 * DAY_MS6
 };
 async function cachedCall(ctx, kind, req, ttlMs, call) {
-  const cache4 = ctx.deps.cache;
-  if (!cache4) return call();
+  const cache5 = ctx.deps.cache;
+  if (!cache5) return call();
   const key2 = await cacheKey(kind, req);
-  const hit = await cache4.get(key2).catch(() => void 0);
+  const hit = await cache5.get(key2).catch(() => void 0);
   if (hit !== void 0 && hit !== null) return { ok: true, value: hit };
   const r = await call();
-  if (r?.ok) await cache4.put(key2, kind, r.value, ttlMs).catch(() => void 0);
+  if (r?.ok) await cache5.put(key2, kind, r.value, ttlMs).catch(() => void 0);
   return r;
 }
 var WEIGHTS = { fit: 0.45, reach: 0.35, responsiveness: 0.2 };
@@ -34305,7 +34326,7 @@ async function runSourcing(s, userId, req, batchId) {
   const mx = dnsMx(s.fetch);
   const year = now.getUTCFullYear();
   const budget = sqlBudget(db2, s.now);
-  const cache4 = sqlSharedCache(db2, () => now.getTime());
+  const cache5 = sqlSharedCache(db2, () => now.getTime());
   const wantsEmails = asksForEmails(req);
   const emailDeps = {
     userId,
@@ -34316,7 +34337,7 @@ async function runSourcing(s, userId, req, batchId) {
     icypeas: s.icypeas,
     apollo: s.apollo,
     budget,
-    cache: cache4
+    cache: cache5
   };
   const paidLookup = emailLookup({
     ...emailDeps,
@@ -34330,7 +34351,7 @@ async function runSourcing(s, userId, req, batchId) {
     return found;
   };
   const template = domainTemplate(emailDeps);
-  const cached2 = cachedTemplate(cache4);
+  const cached2 = cachedTemplate(cache5);
   const emailsFor = async (cands) => {
     for (const c of cands) if (c.entity === "person") c.domains = domainsOf(c, ctx.orgDomains).slice(0, 4);
     await fillEmails(cands, {
@@ -34362,7 +34383,7 @@ async function runSourcing(s, userId, req, batchId) {
       web: webSourcesFor(s),
       fetch: s.fetch,
       budget,
-      cache: cache4,
+      cache: cache5,
       ...batchId ? { newId: () => batchId } : {},
       clock: () => now.getTime(),
       knownPerson: knownOf,
@@ -34651,7 +34672,7 @@ async function ensureChat(db2, userId, personId, goalId, now, o = {}) {
 }
 function webSourcesFor(s) {
   if (s.web) return s.web;
-  const cache4 = sqlSharedCache(s.db, () => s.now().getTime());
+  const cache5 = sqlSharedCache(s.db, () => s.now().getTime());
   const out = [];
   const gate = switchGate(s.db, "web_search");
   const engine = { fetch: s.fetch, timeoutMs: 1e4, maxRetries: 1, gate };
@@ -34659,12 +34680,12 @@ function webSourcesFor(s) {
     createSerperSearch({ ...engine, apiKey: s.env.serperKey }),
     createParallelSearch({ ...engine, apiKey: s.env.parallelKey })
   ])
-    if (e.configured) out.push(engineWeb(e, cache4, s.fetch));
-  if (s.exa.configured) out.push(exaWeb(s.exa, cache4));
+    if (e.configured) out.push(engineWeb(e, cache5, s.fetch));
+  if (s.exa.configured) out.push(exaWeb(s.exa, cache5));
   const client = s.anthropic ?? (s.env.anthropicKey ? new Anthropic2({ apiKey: s.env.anthropicKey, fetch: s.fetch, maxRetries: 1 }) : void 0);
   if (client)
     out.push(
-      gatedWeb(claudeWeb(client, cache4, { model: GATHER_MODEL }), [gate, switchGate(s.db, "anthropic")])
+      gatedWeb(claudeWeb(client, cache5, { model: GATHER_MODEL }), [gate, switchGate(s.db, "anthropic")])
     );
   return out;
 }
@@ -36144,6 +36165,7 @@ function linkedinSendError(code, length) {
     return "Sending is paused by Orbit for a moment. Your message is kept and will go out.";
   if (code === "unipile_unconfigured") return "Orbit cannot send LinkedIn messages right now.";
   if (code === NOTE_LIMIT_CODE) return NOTE_LIMIT_TEXT;
+  if (code === "receiver_changed") return RECEIVER_CHANGED_TEXT;
   if (code === ALREADY_INVITED_CODE) return ALREADY_INVITED_TEXT;
   if (code === "linkedin_invite_limit")
     return "LinkedIn says you have sent too many connection requests for now. Try again in a few days.";
@@ -36174,12 +36196,14 @@ function emailSendError(code) {
     return "Gmail needs to be connected again before Orbit can send. Reconnect it in Settings, then send again.";
   return "Gmail did not take it just now. Try again in a moment.";
 }
+var RECEIVER_CHANGED_TEXT = "Where this goes changed after you approved it. Check their page, then send again.";
 function emailHeldError(code) {
   if (code === "email_invalid")
     return "The address Orbit had for them did not work. Add another on their page.";
   if (code === "no_email")
     return "Orbit has no email address for them yet. Add one on their page, then send.";
   if (code === "gmail_daily_cap") return emailSendError("email_daily_cap");
+  if (code === "receiver_changed") return RECEIVER_CHANGED_TEXT;
   if (code === "past_safe_expired") return "This waited too long to go. Press Send again.";
   if (code === "gmail_unconfirmed")
     return "Gmail did not confirm the send. Check your Sent mail before sending again.";
@@ -36206,9 +36230,58 @@ var SAFE_AMOUNTS = /* @__PURE__ */ new Set([
 ]);
 var isSafeAmount = (code) => !!code && SAFE_AMOUNTS.has(code);
 
+// supabase/functions/_shared/connect/switches.ts
+var TTL_MS = 15e3;
+var cache4 = /* @__PURE__ */ new WeakMap();
+async function connectOff(db2, clock = Date.now) {
+  const hit = cache4.get(db2);
+  if (hit && clock() - hit.at < TTL_MS) return hit.off;
+  try {
+    const rows = await db2.sql`
+      select name from orbit_private.connect_switches where not enabled`;
+    const off = new Set(rows.map((r) => r.name));
+    cache4.set(db2, { at: clock(), off });
+    return off;
+  } catch {
+    return hit?.off ?? /* @__PURE__ */ new Set();
+  }
+}
+function switchedOff(off, what) {
+  if (off.has("all") || off.has(`user:${what.userId}`) || what.clientId && off.has(`app:${what.clientId}`))
+    return "Orbit is not available here right now. The Orbit site still works.";
+  if (what.tool && off.has(`tool:${what.tool}`))
+    return "This part of Orbit is switched off for the moment. The Orbit site still works.";
+  for (const n of what.needs ?? []) {
+    if (!off.has(n)) continue;
+    if (n === "sending") return "Sending from here is paused for the moment. Drafts are kept in Orbit.";
+    if (n === "reading_email") return "Reading email from here is paused for the moment.";
+    if (n === "linkedin") return "LinkedIn from here is paused for the moment.";
+  }
+  return void 0;
+}
+
 // supabase/functions/_shared/connect/sends.ts
 var SEND_TTL_MS = 15 * 6e4;
-var hashOf2 = (d) => messageHash({ channel: d.channel, subject: d.subject ?? "", body: d.body });
+var MAX_SUBJECT = 200;
+var hashOf2 = (d) => sha256Hex(JSON.stringify([d.channel, d.subject ?? "", d.body]));
+async function loadWithReceiver(db2, userId, ids2) {
+  const rows = await db2.sql`
+    select d.*, jsonb_build_object('primary_email', p.primary_email, 'linkedin_slug', p.linkedin_slug,
+                                   'linkedin_member_id', p.linkedin_member_id) as receiver
+      from orbit.drafts d left join orbit.people p on p.id = d.person_id
+     where d.user_id = ${userId}::uuid and d.id = any(${ids2}::uuid[])`;
+  return new Map(rows.map(({ receiver, ...d }) => [d.id, { d, to: receiver }]));
+}
+async function stopped(db2, now, a) {
+  const off = await connectOff(db2, () => now().getTime());
+  if (!off.size) return void 0;
+  const [app] = a.appId ? await db2.sql`
+        select client_id from orbit.connected_apps where id = ${a.appId}::uuid` : [];
+  const who = { userId: a.userId, clientId: app?.client_id };
+  if (switchedOff(off, { ...who, tool: "approve_send", needs: ["sending"] }))
+    return "Sending from here is paused for the moment. Drafts are kept in Orbit.";
+  return a.linkedin ? switchedOff(off, { ...who, needs: ["linkedin"] }) : void 0;
+}
 function view(r, now) {
   const expired = r.state === "open" && new Date(r.expires_at).getTime() <= now.getTime();
   return {
@@ -36251,7 +36324,7 @@ async function editSend(db2, userId, key2, edit3, now) {
   if (!body3) throw new HttpError(400, "empty", "The message is empty.");
   if (body3.length > 2e4) throw new HttpError(400, "too_long", "The message is too long.");
   const setSubject = edit3.subject !== void 0 && edit3.subject !== null;
-  const subject = (edit3.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const subject = (edit3.subject ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_SUBJECT);
   return db2.begin(async (tx) => {
     const [d] = await tx.sql`
       update orbit.drafts set body = ${body3},
@@ -36261,11 +36334,11 @@ async function editSend(db2, userId, key2, edit3, now) {
       returning *`;
     if (!d) throw closed();
     await recordDraftEdit(tx, d);
-    const hash = hashOf2(d);
+    const hash = await hashOf2(d);
     const [done3] = await tx.sql`
       update orbit_private.connect_sends set items = (
                select jsonb_agg(case when i->>'draftId' = ${d.id}
-                                     then jsonb_build_object('draftId', ${d.id}::text, 'hash', ${hash}::text) else i end
+                                     then i || jsonb_build_object('hash', ${hash}::text) else i end
                                 order by n)
                  from jsonb_array_elements(items) with ordinality as t(i, n))
        where id = ${r.id}::uuid and state = 'open' returning *`;
@@ -36276,6 +36349,8 @@ async function editSend(db2, userId, key2, edit3, now) {
 async function pressSend(s, userId, key2, opts) {
   const now = s.now();
   const found = await find(s.db, userId, key2);
+  const no2 = await stopped(s.db, s.now, { userId, appId: found.app_id, linkedin: false });
+  if (no2) throw new HttpError(409, "switched_off", no2);
   const [claimed] = await s.db.sql`
     update orbit_private.connect_sends
        set state = 'sending', via = ${opts.via}, approved_at = ${now}::timestamptz, progress_at = ${now}::timestamptz,
@@ -36322,15 +36397,18 @@ async function sendAll(s, userId, r) {
   let tapped = (r.results ?? []).some((x) => x.status === "sent" && channels.get(x.draftId) === "linkedin");
   for (const item of r.items) {
     if (done3.has(item.draftId)) continue;
-    if (channels.get(item.draftId) === "linkedin") {
-      if (tapped) await pause(s);
-      tapped = true;
-    }
+    const linkedin = channels.get(item.draftId) === "linkedin";
+    if (linkedin && tapped) await pause(s);
+    const no2 = await stopped(s.db, s.now, { userId, appId: r.app_id, linkedin });
+    if (linkedin && !no2) tapped = true;
     const late = s.now().getTime() - new Date(r.approved_at ?? s.now()).getTime() > RESUME_MS;
-    const result2 = late ? { draftId: item.draftId, status: "failed", error: "interrupted" } : await sendOne(s, userId, r, item);
+    const result2 = late ? { draftId: item.draftId, status: "failed", error: "interrupted" } : no2 ? { draftId: item.draftId, status: "refused", error: "switched_off", message: no2 } : await sendOne(s, userId, r, item);
     await s.db.sql`
       update orbit_private.connect_sends
-         set results = results || ${JSON.stringify([result2])}::jsonb, progress_at = ${s.now()}::timestamptz
+         set results = (select coalesce(jsonb_agg(x order by n), '[]'::jsonb)
+                          from jsonb_array_elements(results) with ordinality as t(x, n)
+                         where x->>'draftId' <> ${item.draftId}) || ${JSON.stringify([result2])}::jsonb,
+             progress_at = ${s.now()}::timestamptz
        where id = ${r.id}::uuid`;
   }
   await s.db.sql`
@@ -36347,9 +36425,14 @@ var pause = (s) => s.sleep(Math.round(5e3 + s.random() * 7e3));
 async function sendOne(s, userId, r, item) {
   const { draftId } = item;
   try {
-    const d = await loadDraft(s.db, userId, draftId);
-    if (d.status === "sent" || d.status === "sending") return resultOf(toServerDraft(d));
-    if (hashOf2(d) !== item.hash) return { draftId, status: "changed" };
+    const it = (await loadWithReceiver(s.db, userId, [draftId])).get(draftId);
+    if (!it) throw new HttpError(404, "not_found", "This draft was deleted.");
+    const { d, to } = it;
+    if (["sent", "sending", "approved", "scheduled"].includes(d.status)) return resultOf(toServerDraft(d));
+    if (d.status === "failed" && r.approved_at && new Date(d.updated_at) > new Date(r.approved_at))
+      return resultOf(toServerDraft(d));
+    if (await hashOf2(d) !== item.hash || await envelopeHash(d, to) !== item.envelope)
+      return { draftId, status: "changed" };
     const work = [];
     await approveAndSend(
       s,
@@ -36363,12 +36446,20 @@ async function sendOne(s, userId, r, item) {
         ...r.send_at ? { sendAt: new Date(r.send_at).toISOString(), pickedTime: true } : {},
         ...r.past_safe ? { pastSafe: true } : {}
       },
-      (p2) => void work.push(p2)
+      (p2) => void work.push(p2),
+      item.envelope
     );
     await Promise.allSettled(work);
     return resultOf(toServerDraft(await loadDraft(s.db, userId, draftId)));
   } catch (e) {
-    if (e instanceof HttpError) return { draftId, status: "refused", error: e.code, message: e.message };
+    if (e instanceof HttpError)
+      return {
+        draftId,
+        status: "refused",
+        error: e.code,
+        // the app's own words for this one quote the draft, and nothing a message says is kept here
+        message: e.code === "needs_input" ? "It has a blank to fill in first." : e.message
+      };
     console.error("[orbit connect send]", e instanceof Error ? e.name : "error");
     return { draftId, status: "failed", error: "failed", message: "That did not work. Try again." };
   }
@@ -36376,10 +36467,15 @@ async function sendOne(s, userId, r, item) {
 function resultOf(d) {
   if (d.status === "sent") return { draftId: d.id, status: "sent" };
   if (d.status === "sending") return { draftId: d.id, status: "sending" };
-  if ((d.status === "approved" || d.status === "scheduled") && !d.error)
-    return { draftId: d.id, status: "scheduled" };
+  if (d.status === "approved" || d.status === "scheduled")
+    return {
+      draftId: d.id,
+      status: "scheduled",
+      ...d.error ? { error: d.error, message: "It could not go just now. Orbit will send it by itself." } : {}
+    };
   const words8 = d.channel === "linkedin" ? linkedinSendError : emailHeldError;
   const why = d.error ?? d.cancelReason;
+  if (why === "receiver_changed") return { draftId: d.id, status: "changed" };
   return {
     draftId: d.id,
     status: "failed",
@@ -36391,7 +36487,7 @@ function resultOf(d) {
 async function sendCards(db2, userId, draftIds) {
   const rows = await db2.sql`
     select d.id, d.person_id, p.display_name as name, p.title, coalesce(o.name, p.org_raw) as org, d.channel, d.kind,
-           d.subject, d.body, d.status
+           d.subject, d.body, d.status, p.primary_email, p.linkedin_slug, d.via, d.attachments
       from orbit.drafts d
       join orbit.people p on p.id = d.person_id
       left join orbit.organizations o on o.id = p.org_id
@@ -36400,8 +36496,23 @@ async function sendCards(db2, userId, draftIds) {
   return draftIds.flatMap((id) => {
     const r = byId.get(id);
     if (!r) return [];
-    const { id: draftId, person_id, title, org, ...rest } = r;
-    return [{ draftId, personId: person_id, about: [title, org].filter(Boolean).join(", "), ...rest }];
+    const email2 = r.channel === "gmail";
+    return [
+      {
+        draftId: r.id,
+        personId: r.person_id,
+        name: r.name,
+        about: [r.title, r.org].filter(Boolean).join(", "),
+        channel: r.channel,
+        to: email2 ? r.primary_email : r.linkedin_slug && `linkedin.com/in/${r.linkedin_slug}`,
+        cc: email2 ? copyOf(r) : null,
+        files: filesOf(r).map((f3) => f3.name),
+        kind: r.kind,
+        subject: r.subject,
+        body: r.body,
+        status: r.status
+      }
+    ];
   });
 }
 
@@ -36620,7 +36731,7 @@ async function refresh2(ctx) {
     else waiting.push(r);
   }
   let searches = 0;
-  let stopped;
+  let stopped2;
   const progress = {};
   const [counts2] = await allowance;
   let all = counts2?.total ?? 0;
@@ -36632,13 +36743,13 @@ async function refresh2(ctx) {
       apiKey: ctx.env.unipileKey,
       baseUrl: ctx.env.unipileBase
     });
-    if (!a?.external_account_id || a.status !== "active") stopped = "not_connected";
-    else if (!unipile.configured) stopped = "unconfigured";
+    if (!a?.external_account_id || a.status !== "active") stopped2 = "not_connected";
+    else if (!unipile.configured) stopped2 = "unconfigured";
     else {
       const batchId = crypto.randomUUID();
       const accountId = a.external_account_id;
       const left = [...queries];
-      while (left.length && picked.length < want && searches < MAX_SEARCHES_PER_REFRESH && !stopped) {
+      while (left.length && picked.length < want && searches < MAX_SEARCHES_PER_REFRESH && !stopped2) {
         const wave = [];
         const needed = Math.min(
           Math.ceil((want - picked.length) / PER_QUERY_PER_REFRESH),
@@ -36653,9 +36764,9 @@ async function refresh2(ctx) {
             continue;
           }
           if (groups.has(group)) continue;
-          if (mine + wave.length >= DISCOVER_SEARCHES_PER_DAY) stopped = "budget";
-          else if (all + wave.length >= LINKEDIN_SEARCHES_PER_DAY) stopped = "limit";
-          if (stopped) break;
+          if (mine + wave.length >= DISCOVER_SEARCHES_PER_DAY) stopped2 = "budget";
+          else if (all + wave.length >= LINKEDIN_SEARCHES_PER_DAY) stopped2 = "limit";
+          if (stopped2) break;
           groups.add(group);
           wave.push(q);
           left.splice(left.indexOf(q), 1);
@@ -36689,7 +36800,7 @@ async function refresh2(ctx) {
         for (const [n, r] of answers.entries()) {
           const q = wave[n];
           if (!r.ok) {
-            stopped = r.status === 429 ? "limit" : stopped ?? "error";
+            stopped2 = r.status === 429 ? "limit" : stopped2 ?? "error";
             continue;
           }
           const people = r.value.people;
@@ -36760,8 +36871,8 @@ async function refresh2(ctx) {
     if (taken.has(r.external_id)) continue;
     take3(r, queryOf(r));
   }
-  if (!picked.length && !searches && stopped)
-    return json(200, { ok: false, reason: stopped });
+  if (!picked.length && !searches && stopped2)
+    return json(200, { ok: false, reason: stopped2 });
   if (picked.length)
     await db2.sql`
       update orbit.recommendations
@@ -36773,7 +36884,7 @@ async function refresh2(ctx) {
     searches,
     progress,
     left: Math.max(0, DISCOVER_SEARCHES_PER_DAY - mine),
-    ...stopped ? { stopped } : {}
+    ...stopped2 ? { stopped: stopped2 } : {}
   });
 }
 var discoverRoutes = {
@@ -43422,9 +43533,9 @@ function rolePlaces() {
 }
 var keyCache = /* @__PURE__ */ new Map();
 var wantCache = /* @__PURE__ */ new Map();
-var hold = (cache4, key2, value) => {
-  if (cache4.size > 2e4) cache4.clear();
-  cache4.set(key2, value);
+var hold = (cache5, key2, value) => {
+  if (cache5.size > 2e4) cache5.clear();
+  cache5.set(key2, value);
   return value;
 };
 function bare2(place) {
@@ -60089,14 +60200,14 @@ async function quietAmong(s, userId, ask3) {
   const asked = ask3.recommendationIds.length + ask3.personIds.length;
   if (!asked || !await onlyActiveOn(db2, userId)) return { quiet: [], unread: 0 };
   const now = s.now();
-  const cache4 = sqlSharedCache(db2, () => now.getTime());
+  const cache5 = sqlSharedCache(db2, () => now.getTime());
   const who = await load(db2, userId, ask3.recommendationIds, ask3.personIds);
   const marks = /* @__PURE__ */ new Map();
   await Promise.all(
     who.map(async (w) => {
       if (fresh(w.mark, now)) return void marks.set(w.id, w.mark);
       for (const k of cacheKeys(w)) {
-        const m = await cache4.get(k);
+        const m = await cache5.get(k);
         if (fresh(m, now)) return void marks.set(w.id, m);
       }
     })
@@ -60127,7 +60238,7 @@ async function quietAmong(s, userId, ask3) {
       const mark = linkedinActivityMark(posts.value, now);
       marks.set(w.id, mark);
       await Promise.all([
-        ...cacheKeys({ ...w, memberId }).map((k) => cache4.put(k, "li-active", mark, KEEP_MS2)),
+        ...cacheKeys({ ...w, memberId }).map((k) => cache5.put(k, "li-active", mark, KEEP_MS2)),
         w.personId ? db2.sql`
               update orbit.people set linkedin_activity = ${mark}::jsonb
                where id = ${w.personId}::uuid and user_id = ${userId}::uuid` : void 0

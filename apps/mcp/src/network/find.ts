@@ -25,17 +25,23 @@ export function roleOf(p: Person, w: World): string {
   return line(role || p.headline, 140);
 }
 
+/** 4: the whole name or the email address; 3: every word of it is one of theirs; 2: every word begins one of theirs. */
+type Fits = { p: Person; score: number };
+
 /** The student's people a name fits, best first. */
-export function byName(w: World, name: string): Person[] {
+export const byName = (w: World, name: string): Person[] => fits(w, name).map((x) => x.p);
+
+function fits(w: World, name: string): Fits[] {
   const q = fold(name);
   if (!q) return [];
+  const email = name.trim().toLowerCase();
   const words = q.split(' ');
-  const scored: { p: Person; score: number }[] = [];
+  const scored: Fits[] = [];
   for (const p of w.people.values()) {
     const full = fold(p.displayName ?? '');
     let score = 0;
     if (full === q) score = 4;
-    else if (p.primaryEmail && p.primaryEmail.toLowerCase() === q) score = 4;
+    else if (p.primaryEmail && p.primaryEmail.toLowerCase() === email) score = 4;
     else {
       const theirs = full.split(' ');
       if (words.every((x) => theirs.includes(x))) score = 3;
@@ -43,11 +49,12 @@ export function byName(w: World, name: string): Person[] {
     }
     if (score) scored.push({ p, score });
   }
-  const best = Math.max(0, ...scored.map((s) => s.score));
-  return scored
-    .filter((s) => s.score === best)
-    .map((s) => s.p)
-    .sort((a, b) => (b.strength ?? 0) - (a.strength ?? 0) || a.displayName.localeCompare(b.displayName));
+  return scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      (b.p.strength ?? 0) - (a.p.strength ?? 0) ||
+      a.p.displayName.localeCompare(b.p.displayName),
+  );
 }
 
 /**
@@ -73,7 +80,10 @@ export async function findPerson(
     if (!p) throw new HttpError(404, 'not_found', 'Nobody in Orbit has that id. Search by name.');
     return { person: p, world: w };
   }
-  const found = byName(w, asked);
+  const all = fits(w, asked);
+  // a full name (or an address) that is exactly one person's is that person; "Jane" alone is every Jane
+  const exact = /[\s@]/.test(asked) ? all.filter((x) => x.score === 4) : [];
+  const found = (exact.length ? exact : all).map((x) => x.p);
   if (!found.length)
     throw new HttpError(
       404,

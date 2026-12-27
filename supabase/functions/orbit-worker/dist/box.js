@@ -37164,6 +37164,21 @@ async function checkBuiltAddress(s, userId, person) {
   return v === "valid" ? "ok" : v === "invalid" ? "invalid" : "unconfirmed";
 }
 
+// supabase/functions/_shared/sending/envelope.ts
+var copyOf = (d) => d.kind === "forward_intro" && d.via?.cc || null;
+var filesOf = (d) => Array.isArray(d.attachments) ? d.attachments : [];
+function envelopeHash(d, p2) {
+  const email = d.channel === "gmail";
+  return sha256Hex(
+    JSON.stringify([
+      d.channel,
+      (email ? p2.primary_email : p2.linkedin_slug || p2.linkedin_member_id)?.trim().toLowerCase() ?? "",
+      email ? copyOf(d)?.trim().toLowerCase() ?? "" : d.thread_external_id ?? "",
+      filesOf(d).map((f) => f.id)
+    ])
+  );
+}
+
 // supabase/functions/_shared/sending/files.ts
 var MAX_FILE_BYTES = 4 * 1024 * 1024;
 var MAX_DRAFT_FILE_BYTES = 5 * 1024 * 1024;
@@ -37981,6 +37996,11 @@ ${d.body}`)) {
     const wait = await pacedWait(s, userId, d, person, now, zone);
     if (wait) return pacedLater(wait.at, wait.reason);
   }
+  const shown = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash)?.details?.envelope;
+  if (shown && shown !== await envelopeHash(d, person)) {
+    await settle2("draft", { error: "receiver_changed" }, ["draft.hold", { reason: "receiver_changed" }]);
+    return { status: "held", reason: "receiver_changed" };
+  }
   let out2;
   let guessedAddress = false;
   if (d.channel === "gmail") {
@@ -38025,7 +38045,7 @@ ${d.body}`)) {
       draftFiles(db, userId, d.attachments)
     ]);
     const subject = d.subject ?? threadsSubject ?? "";
-    const forward = d.kind === "forward_intro" ? d.via : null;
+    const cc = copyOf(d);
     if (!files) {
       await settle2("failed", { error: "attachment_missing" }, [
         "draft.failed",
@@ -38038,7 +38058,7 @@ ${d.body}`)) {
       fromName: u2.full_name ?? void 0,
       to: person.primary_email,
       toName: person.display_name,
-      ...forward?.cc ? { cc: forward.cc, ccName: forward.ccName } : {},
+      ...cc ? { cc, ccName: d.via?.ccName } : {},
       subject: d.subject ? subject : subject && !/^re:/i.test(subject) ? `Re: ${subject}` : subject,
       body: d.body,
       inReplyTo: refs,

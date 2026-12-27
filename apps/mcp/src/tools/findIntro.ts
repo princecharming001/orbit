@@ -30,6 +30,7 @@ export const findIntro = tool<{ person?: string; company?: string; linkedin_url?
     additionalProperties: false,
   },
   scope: 'read',
+  needs: ['linkedin'],
   hints: { readOnly: true },
   card: 'people',
   async run(c, a) {

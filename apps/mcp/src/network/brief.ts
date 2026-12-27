@@ -1,6 +1,6 @@
 /**
- * Today's cards. The ones the app raised are kept on the server and shown as they are; when the app has not been opened
- * today, the same rules (@orbit/core generateCandidates, selectForBrief) are run here over the same rows, so the
+ * Today's cards. The ones the app raised are kept on the server and shown while they still hold; when the app has not
+ * been opened today, the same rules (@orbit/core generateCandidates, selectForBrief) are run here over the same rows, so the
  * assistant and the Today page agree. Nothing is stored: opening the app builds its own, with the same keys.
  */
 import {
@@ -12,16 +12,20 @@ import {
   generateCandidates,
   heuristicSignal,
   isQuietDay,
+  isRuleSuggestion,
   type PersonFact,
   type Recommendation,
+  type SuggestionKind,
   scoreCandidate,
   selectForBrief,
   type TargetCompany,
   todayKey,
   type UserSettings,
 } from '@orbit/core';
+import { firstStepCandidates, withFirstSteps } from '@orbit/core/suggestions/firstStep';
 import { PULL_BY_NAME, shapeRow } from '../../../../supabase/functions/orbit-api/tables.ts';
 import type { Db } from '../db.ts';
+import { zoneOf } from '../when.ts';
 import type { World } from './world.ts';
 
 const DAY = 86_400_000;
@@ -56,6 +60,7 @@ type Stored = {
   reason_text: string;
   status: string;
   draft: string | null;
+  draft_status: string | null;
   score: number;
   open: boolean;
   decided_at: Date | null;
@@ -63,27 +68,45 @@ type Stored = {
 
 export async function todayCards(db: Db, userId: string, w: World, now: Date): Promise<TodayCard[]> {
   const at = now.toISOString();
-  const [[user], stored] = await Promise.all([
-    db.sql<{ timezone: string | null; settings: Row | null; onboarding: Row | null }>`
-      select timezone, settings, onboarding from orbit.users where id = ${userId}::uuid`,
+  const [[user], stored, unsent, goals] = await Promise.all([
+    db.sql<{
+      timezone: string | null;
+      settings: Row | null;
+      onboarding: Row | null;
+      school: string | null;
+    }>`
+      select timezone, settings, onboarding, school from orbit.users where id = ${userId}::uuid`,
     db.sql<Stored>`
       select dedupe_key, kind, person_id, reason_text, status, coalesce(draft_id, draft_ref)::text as draft,
+             (select d.status from orbit.drafts d
+               where d.id = coalesce(s.draft_id, s.draft_ref) and d.user_id = s.user_id) as draft_status,
              priority_score as score, decided_at,
              ((status = 'pending' and expires_at > ${at}::timestamptz)
                or (status = 'snoozed' and snoozed_until <= ${at}::timestamptz)) and deferred is not true as open
-        from orbit.suggestions
+        from orbit.suggestions s
        where user_id = ${userId}::uuid and deleted_at is null and updated_at > ${at}::timestamptz - interval '120 days'`,
+    // a first message the student has begun answers the "First message" card for that person
+    db.sql<{ person_id: string }>`
+      select distinct person_id from orbit.drafts
+       where user_id = ${userId}::uuid and kind = 'first_touch' and person_id is not null
+         and status in ('draft', 'approved', 'scheduled', 'sending')`,
+    db.sql<{ roles: string[] | null }>`
+      select array(select jsonb_array_elements_text(
+                     case when jsonb_typeof(targets->'roles') = 'array' then targets->'roles' else '[]' end)) as roles
+        from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`,
   ]);
-  const tz = user?.timezone ?? undefined;
+  const tz = zoneOf(user?.timezone);
+  // a card whose message went out, or is on its way, is done: the app says so itself only when it is next opened
+  const written = (s: Stored) => ['sending', 'sent', 'approved', 'scheduled'].includes(s.draft_status ?? '');
   const open = stored
-    .filter((s) => s.open)
+    .filter((s) => s.open && !written(s))
     .map(
       (s): TodayCard => ({
         key: s.dedupe_key,
         kind: s.kind,
         ...(s.person_id ? { personId: s.person_id } : {}),
         reason: s.reason_text,
-        ...(s.draft ? { draftId: s.draft } : {}),
+        ...(s.draft && ['draft', 'failed'].includes(s.draft_status ?? '') ? { draftId: s.draft } : {}),
         score: Number(s.score),
       }),
     );
@@ -91,8 +114,6 @@ export async function todayCards(db: Db, userId: string, w: World, now: Date): P
     select true as ok from orbit.briefs
      where user_id = ${userId}::uuid and kind <> 'recap' and brief_date = ${todayKey(now, tz)}::date
        and deleted_at is null limit 1`;
-  // the app made today's cards already: those are today's cards
-  if (briefed) return open.sort((a, b) => b.score - a.score);
 
   const [chats, events, actionItems, targetCompanies, recs, facts, sent, inbound, talked] = await Promise.all(
     [
@@ -170,11 +191,14 @@ export async function todayCards(db: Db, userId: string, w: World, now: Date): P
       const k = `${s.kind}:${s.person_id ?? ''}`;
       dismissCounts.set(k, (dismissCounts.get(k) ?? 0) + 1);
     }
-  const weekStart = new Date(now);
-  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-  weekStart.setHours(0, 0, 0, 0);
-  const firsts = sent.filter((d) => /first_touch/.test(d.kind) && new Date(d.sent_at) >= weekStart);
-  const cands: Candidate[] = generateCandidates({
+  // the week begins on Monday where the student is
+  const monday = new Date(`${todayKey(now, tz)}T00:00:00Z`);
+  monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
+  const weekStart = monday.toISOString().slice(0, 10);
+  const firsts = sent.filter(
+    (d) => /first_touch/.test(d.kind) && todayKey(new Date(d.sent_at), tz) >= weekStart,
+  );
+  const inp = {
     userId,
     now,
     settings,
@@ -195,28 +219,44 @@ export async function todayCards(db: Db, userId: string, w: World, now: Date): P
     recentlyContacted: new Set(sent.map((d) => d.person_id).filter((x): x is string => !!x)),
     timezone: tz,
     lastConversationByPerson: new Map(talked.map((x) => [x.person_id, new Date(x.last).toISOString()])),
-  });
+    goals: { targetRoles: goals.flatMap((g) => g.roles ?? []) },
+    school: user?.school ?? undefined,
+  };
+  const begun = new Set(unsent.map((d) => d.person_id));
+  const cands: Candidate[] = withFirstSteps(inp, generateCandidates(inp));
   // a card the student sent, did, dismissed or put off is decided, whoever raises it again
   const decided = new Set(
-    stored.filter((s) => !s.open && !['pending', 'expired'].includes(s.status)).map((s) => s.dedupe_key),
-  );
-  const have = new Set(open.map((c) => c.key));
-  const fresh = selectForBrief(
-    cands.filter((c) => !decided.has(c.dedupeKey) && !have.has(c.dedupeKey)),
-    dismissCounts,
-    7,
-    {
-      orgOf: (id) => {
-        const p = w.people.get(id);
-        return p?.currentOrganizationId ?? p?.currentOrganizationRaw;
-      },
-      quiet: isQuietDay(now, settings, tz),
-    },
+    stored
+      .filter((s) => written(s) || (!s.open && !['pending', 'expired'].includes(s.status)))
+      .map((s) => s.dedupe_key),
   );
   // a card kept from before stays only while its rule still says so
   const still = new Set(cands.map((c) => c.dedupeKey));
+  const kept = open.filter(
+    (c) => still.has(c.key) || !isRuleSuggestion({ kind: c.kind as SuggestionKind, dedupeKey: c.key }),
+  );
+  const have = new Set(kept.map((c) => c.key));
+  const raise = (from: Candidate[]) =>
+    from.filter(
+      (c) =>
+        !decided.has(c.dedupeKey) &&
+        !have.has(c.dedupeKey) &&
+        !(c.kind === 'new_outreach' && c.personId && begun.has(c.personId)),
+    );
+  // the app made today's cards already: those are today's, and the next first message once the last one is dealt with
+  const fresh = briefed
+    ? kept.some((c) => c.kind === 'new_outreach')
+      ? []
+      : raise(firstStepCandidates(inp))
+    : selectForBrief(raise(cands), dismissCounts, 7, {
+        orgOf: (id) => {
+          const p = w.people.get(id);
+          return p?.currentOrganizationId ?? p?.currentOrganizationRaw;
+        },
+        quiet: isQuietDay(now, settings, tz),
+      });
   return [
-    ...open.filter((c) => still.has(c.key) || c.draftId),
+    ...kept,
     ...fresh.map(
       (c): TodayCard => ({
         key: c.dedupeKey,

@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { forgetConnectSwitches } from '../../../supabase/functions/_shared/connect/switches.ts';
 import {
   ALL_KEYS,
   addPerson,
@@ -117,6 +118,12 @@ describe('search_people', () => {
     );
   });
 
+  it('finds by name when the other filters are sent empty', async () => {
+    const p = await network();
+    const find = () => a.call('search_people', { name: 'Priya', companies: [], fields: [] });
+    expect((await find()).text).toContain(p.priya);
+  });
+
   it('finds who was emailed on one channel', async () => {
     const p = await network();
     await addThread(t, me.id, p.priya, [{ direction: 'out', at: iso(3 * DAY), body: 'Hi Priya' }]);
@@ -152,6 +159,17 @@ describe('get_person', () => {
     expect((await a.call('get_person', { person: p.sam2 })).text).toContain('Goldman Sachs');
   });
 
+  it('finds by an email address with any characters in it, and asks when only a first name is given', async () => {
+    await network();
+    await addPerson(t, me.id, { name: 'Ana Ruiz', email: 'ana-r_x+jobs@acme.test', org: 'Acme' });
+    await addPerson(t, me.id, { name: 'Anand', org: 'Beta' });
+    await addPerson(t, me.id, { name: 'Ana', org: 'Gamma' });
+    expect((await a.call('get_person', { person: 'Ana-R_x+jobs@acme.test' })).text).toContain('Ana Ruiz');
+    const out = await a.call('get_person', { person: 'Ana' });
+    expect(out.isError).toBe(true);
+    expect(out.text).toContain('Ana Ruiz');
+  });
+
   it("does not open another student's person by id", async () => {
     const other = { id: (await signedInUser(t)).userId };
     const id = await addPerson(t, other.id, { name: 'Secret Person', org: 'Stripe' });
@@ -179,6 +197,34 @@ describe('read_messages', () => {
     const rep = await a.call('read_messages', { show: 'replies' });
     expect(rep.text).toContain('Priya Shah');
     expect(rep.text).toContain('interested');
+  });
+
+  it('gives none of their words while reading email is switched off', async () => {
+    const p = await network();
+    await addThread(t, me.id, p.priya, [
+      { direction: 'out', at: iso(3 * DAY), body: 'Could we talk?' },
+      { direction: 'in', at: iso(DAY), body: 'SECRETWORDS, when are you free?', replyClass: 'interested' },
+    ]);
+    const read = async () => {
+      const seen: string[] = [];
+      for (const [name, args] of [
+        ['read_messages', { person: 'Priya Shah' }],
+        ['get_writing_context', { messages: [{ person: 'Priya Shah', kind: 'reply' }] }],
+        ['get_person', { person: 'Priya Shah', detail: true }],
+        ['get_today', {}],
+      ] as const) {
+        const o = await a.call(name, args as Record<string, unknown>);
+        if (`${o.text}${JSON.stringify(o.card ?? {})}`.includes('SECRETWORDS')) seen.push(name);
+      }
+      return seen;
+    };
+    expect(await read()).toContain('read_messages');
+    await t.db.sql`update orbit_private.connect_switches set enabled = false where name = 'reading_email'`;
+    forgetConnectSwitches(t.db);
+    const seen = await read();
+    await t.db.sql`update orbit_private.connect_switches set enabled = true`;
+    forgetConnectSwitches(t.db);
+    expect(seen).toEqual([]);
   });
 
   it('says how to connect email when it is not connected', async () => {
@@ -239,13 +285,49 @@ describe('get_today', () => {
     const p = await network();
     await t.db
       .sql`insert into orbit.briefs (user_id, kind, brief_date) values (${me.id}::uuid, 'daily', (now() at time zone 'America/New_York')::date)`;
-    await t.db.sql`
+    await chat(p.priya, 'outreach_sent', { lastOutboundAt: iso(16 * DAY), bumpCount: 0, channel: 'gmail' });
+    const [c] = await t.db.sql<{ id: string }>`select id from orbit.chats where user_id = ${me.id}::uuid`;
+    const add = (person: string, kind: string, key: string) => t.db.sql`
       insert into orbit.suggestions (user_id, kind, person_id, reason_text, status, dedupe_key, expires_at)
-      values (${me.id}::uuid, 'reconnect', ${p.jose}::uuid, 'You last spoke in the spring', 'pending', 'reconnect:x',
+      values (${me.id}::uuid, ${kind}, ${person}::uuid, ${`Said by the app about ${key}`}, 'pending', ${key},
               now() + interval '1 day')`;
+    await add(p.priya, 'follow_up_bump', `bump:${c!.id}:1`);
+    // its reason is over, and nothing in the app has been opened since to say so
+    await add(p.jose, 'reconnect', 'reconnect:x');
     const out = await a.call('get_today');
-    expect(out.text).toContain('Reconnect: José Núñez');
-    expect(out.text).toContain('You last spoke in the spring');
+    expect(out.text).toContain(`Said by the app about bump:${c!.id}:1`);
+    expect(out.text).not.toContain('José');
+
+    // the message of a card went out: the card is done
+    const [d] = await t.db.sql<{ id: string }>`
+      insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, sent_at)
+      values (${me.id}::uuid, ${p.priya}::uuid, 'gmail', 'bump', 'x', 'x', 'sent', now()) returning id`;
+    await t.db.sql`update orbit.suggestions set draft_id = ${d!.id}::uuid where person_id = ${p.priya}::uuid`;
+    expect((await a.call('get_today')).text).not.toContain('Follow up: Priya');
+  });
+
+  it('names the same first person to write to as the app, until a message to them is begun', async () => {
+    await t.db.sql`
+      update orbit.users set onboarding = ${{ completedAt: new Date().toISOString() }}::jsonb where id = ${me.id}::uuid`;
+    await t.db
+      .sql`insert into orbit.target_companies (user_id, name_raw, priority) values (${me.id}::uuid, 'Google', 1)`;
+    const chloe = await addPerson(t, me.id, {
+      name: 'Chloe Muller',
+      email: 'c@google.test',
+      title: 'University Recruiter',
+      org: 'Google',
+    });
+    expect((await a.call('get_today')).text).toContain('Chloe recruits students at Google');
+    await t.db.sql`
+      insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, error)
+      values (${me.id}::uuid, ${chloe}::uuid, 'gmail', 'first_touch', 'Hi', 'Hi Chloe', 'draft', null)`;
+    const after = await a.call('get_today');
+    expect(after.text).not.toContain('Chloe recruits students');
+    expect(after.text).toContain('Written, not sent');
+    // one that was tried and did not go is still to be dealt with
+    await t.db.sql`update orbit.drafts set status = 'failed' where person_id = ${chloe}::uuid`;
+    expect((await a.call('get_today')).text).toContain('tried and did not go');
+    expect((await a.call('get_person', { person: chloe })).text).toContain('Not sent yet');
   });
 });
 
@@ -257,6 +339,9 @@ describe('introductions and free times', () => {
     const times = await a.call('get_free_times', {});
     expect(times.isError).toBe(false);
     expect(times.text).toContain('Free times');
+    // no calendar, no made-up times
+    await t.db.sql`delete from orbit.integration_accounts where user_id = ${me.id}::uuid`;
+    expect((await a.call('get_free_times', {})).text).toContain('No calendar is connected');
     expect(r.refused).toEqual([]);
   });
 });

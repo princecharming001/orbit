@@ -77,6 +77,9 @@ const draft = (n: number, over: Card = {}): Card => ({
   name: `Person ${n}`,
   about: 'Product Manager, Stripe',
   channel: 'gmail',
+  to: `person${n}@example.com`,
+  cc: null,
+  files: [],
   kind: 'first_touch',
   subject: `Your talk ${n}`,
   body: `Hi Person ${n},\n\nCould we talk for 15 minutes?`,
@@ -127,6 +130,7 @@ test('a draft: edited in place, then sent from the same card with one press', as
       results: state === 'done' ? [{ draftId: 'd1', status: 'sent' }] : [],
     });
   });
+  await expect(card.getByText('person1@example.com')).toBeVisible();
   await card.getByRole('button', { name: 'Edit' }).click();
   await card.getByLabel('Message').fill('New words');
   await card.getByRole('button', { name: 'Save' }).click();

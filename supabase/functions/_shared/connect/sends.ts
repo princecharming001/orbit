@@ -3,13 +3,14 @@
  *
  * `openSend` fixes the drafts in the box and the exact words of each, and makes a one-time code. The code goes to the
  * box alone, never to the assistant, so the assistant can open a box but cannot press Send. Pressing it (`pressSend`)
- * works once, for 15 minutes, for the student it was made for. Words changed since the box was shown are not sent:
- * that message comes back as `changed` for another look. A second press answers with what the first one did.
+ * works once, for 15 minutes, for the student it was made for. A message whose words, address, copy or files changed
+ * since the box was shown is not sent: it comes back as `changed` for another look. A second press answers with what
+ * the first one did. The off switches (switches.ts) are read here, on the press and before each message, so they hold
+ * on Orbit's own page and in the middle of a batch too.
  *
  * Everything the app enforces on a send (safe amounts, do not contact, who may be written to) is the same code
  * (sending/send.ts). Nothing here adds a limit of its own.
  */
-import { messageHash } from '@orbit/core/safety/rules';
 import { emailHeldError, isSafeAmount, linkedinSendError } from '@orbit/core/safety/sendWords';
 import type { ServerDraft } from '@orbit/core/server/api';
 import type { Behind } from '../behind.ts';
@@ -17,23 +18,30 @@ import { type DraftRow, loadDraft, toServerDraft } from '../compose/drafts.ts';
 import { isUuid, randomToken, sha256Hex } from '../crypto.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
+import { copyOf, envelopeHash, filesOf, type Receiver } from '../sending/envelope.ts';
 import { approveAndSend } from '../sending/send.ts';
 import type { Services } from '../services.ts';
 import { recordDraftEdit } from '../voice/voice.ts';
+import { connectOff, switchedOff } from './switches.ts';
 
 export const SEND_TTL_MS = 15 * 60_000;
 /** The most messages one approval covers, as many as the app's own Send many handles in one go. */
 export const MAX_BATCH = 100;
+/** The longest subject a send takes (sending/send.ts). */
+export const MAX_SUBJECT = 200;
 
 export type SendVia = 'chat' | 'page';
 export type SendState = 'open' | 'sending' | 'done' | 'cancelled' | 'expired';
 export interface SendItem {
   draftId: string;
+  /** the words the box showed */
   hash: string;
+  /** who it goes to and what goes with it, as the box showed them */
+  envelope: string;
 }
 export interface SendResult {
   draftId: string;
-  /** `changed`: the words are not the ones the box showed. `refused`: Orbit would not send it, `error` says why */
+  /** `changed`: the message, or where it goes, is not what the box showed. `refused`: Orbit would not send it, `error` says why */
   status: 'sent' | 'scheduled' | 'sending' | 'changed' | 'refused' | 'failed';
   error?: string;
   /** why, in the student's words */
@@ -65,7 +73,39 @@ type Row = {
 };
 
 const hashOf = (d: Pick<DraftRow, 'channel' | 'subject' | 'body'>) =>
-  messageHash({ channel: d.channel, subject: d.subject ?? '', body: d.body });
+  sha256Hex(JSON.stringify([d.channel, d.subject ?? '', d.body]));
+
+/** These drafts with who each one goes to, read together. */
+async function loadWithReceiver(
+  db: Db,
+  userId: string,
+  ids: string[],
+): Promise<Map<string, { d: DraftRow; to: Receiver }>> {
+  const rows = await db.sql<DraftRow & { receiver: Receiver }>`
+    select d.*, jsonb_build_object('primary_email', p.primary_email, 'linkedin_slug', p.linkedin_slug,
+                                   'linkedin_member_id', p.linkedin_member_id) as receiver
+      from orbit.drafts d left join orbit.people p on p.id = d.person_id
+     where d.user_id = ${userId}::uuid and d.id = any(${ids}::uuid[])`;
+  return new Map(rows.map(({ receiver, ...d }) => [d.id, { d: d as unknown as DraftRow, to: receiver }]));
+}
+
+/** Why nothing may go out from here right now (the off switches), in the student's words; undefined when it may. */
+async function stopped(
+  db: Db,
+  now: () => Date,
+  a: { userId: string; appId?: string | null; linkedin: boolean },
+): Promise<string | undefined> {
+  const off = await connectOff(db, () => now().getTime());
+  if (!off.size) return undefined;
+  const [app] = a.appId
+    ? await db.sql<{ client_id: string }>`
+        select client_id from orbit.connected_apps where id = ${a.appId}::uuid`
+    : [];
+  const who = { userId: a.userId, clientId: app?.client_id };
+  if (switchedOff(off, { ...who, tool: 'approve_send', needs: ['sending'] }))
+    return 'Sending from here is paused for the moment. Drafts are kept in Orbit.';
+  return a.linkedin ? switchedOff(off, { ...who, needs: ['linkedin'] }) : undefined;
+}
 
 function view(r: Row, now: Date): SendView {
   const expired = r.state === 'open' && new Date(r.expires_at).getTime() <= now.getTime();
@@ -95,17 +135,20 @@ export async function openSend(
   if (!ids.length || !ids.every(isUuid)) throw new HttpError(400, 'bad_request', 'draft ids are required');
   if (ids.length > MAX_BATCH)
     throw new HttpError(400, 'too_many', `one approval covers at most ${MAX_BATCH} messages`);
-  const rows = await db.sql<DraftRow>`
-    select * from orbit.drafts where user_id = ${a.userId}::uuid and id = any(${ids}::uuid[])`;
-  const byId = new Map(rows.map((r) => [r.id, r]));
+  const byId = await loadWithReceiver(db, a.userId, ids);
   const drafts = ids.map((id) => {
-    const d = byId.get(id);
+    const d = byId.get(id)?.d;
     if (!d) throw new HttpError(404, 'not_found', 'no such draft');
     const open =
       ['draft', 'failed'].includes(d.status) || (d.status === 'cancelled' && d.cancel_reason === 'user');
     if (!open) throw new HttpError(409, 'not_sendable', `one of these drafts is already ${d.status}`);
     return d;
   });
+  const no = await stopped(db, () => a.now, {
+    ...a,
+    linkedin: drafts.some((d) => d.channel === 'linkedin'),
+  });
+  if (no) throw new HttpError(409, 'switched_off', no);
   if (a.sendAt) {
     if (drafts.some((d) => d.channel !== 'gmail'))
       throw new HttpError(
@@ -123,7 +166,13 @@ export async function openSend(
       throw new HttpError(400, 'too_soon', 'Pick a later time, or send now.');
   }
   const code = randomToken();
-  const items = drafts.map((d) => ({ draftId: d.id, hash: hashOf(d) }));
+  const items: SendItem[] = await Promise.all(
+    drafts.map(async (d) => ({
+      draftId: d.id,
+      hash: await hashOf(d),
+      envelope: await envelopeHash(d, byId.get(d.id)!.to),
+    })),
+  );
   const [row] = await db.sql<Row>`
     insert into orbit_private.connect_sends (user_id, app_id, code_hash, items, send_at, expires_at)
     values (${a.userId}::uuid, ${a.appId ?? null}::uuid, ${await sha256Hex(code)}, ${JSON.stringify(items)}::jsonb,
@@ -161,7 +210,7 @@ export async function cancelSend(db: Db, userId: string, key: SendKey, now: Date
   return view(done ?? (await find(db, userId, { id: r.id })), now);
 }
 
-/** The student changed the words in the box: saved to the draft, and the box now stands for the new words. */
+/** The student changed the words in the box: saved to the draft, and the box now stands for them (never for another address). */
 export async function editSend(
   db: Db,
   userId: string,
@@ -177,7 +226,7 @@ export async function editSend(
   if (!body) throw new HttpError(400, 'empty', 'The message is empty.');
   if (body.length > 20_000) throw new HttpError(400, 'too_long', 'The message is too long.');
   const setSubject = edit.subject !== undefined && edit.subject !== null;
-  const subject = (edit.subject ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const subject = (edit.subject ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_SUBJECT);
   return db.begin(async (tx) => {
     const [d] = await tx.sql<DraftRow>`
       update orbit.drafts set body = ${body},
@@ -187,11 +236,11 @@ export async function editSend(
       returning *`;
     if (!d) throw closed();
     await recordDraftEdit(tx, d);
-    const hash = hashOf(d);
+    const hash = await hashOf(d);
     const [done] = await tx.sql<Row>`
       update orbit_private.connect_sends set items = (
                select jsonb_agg(case when i->>'draftId' = ${d.id}
-                                     then jsonb_build_object('draftId', ${d.id}::text, 'hash', ${hash}::text) else i end
+                                     then i || jsonb_build_object('hash', ${hash}::text) else i end
                                 order by n)
                  from jsonb_array_elements(items) with ordinality as t(i, n))
        where id = ${r.id}::uuid and state = 'open' returning *`;
@@ -214,6 +263,8 @@ export async function pressSend(
 ): Promise<SendView> {
   const now = s.now();
   const found = await find(s.db, userId, key);
+  const no = await stopped(s.db, s.now, { userId, appId: found.app_id, linkedin: false });
+  if (no) throw new HttpError(409, 'switched_off', no);
   const [claimed] = await s.db.sql<Row>`
     update orbit_private.connect_sends
        set state = 'sending', via = ${opts.via}, approved_at = ${now}::timestamptz, progress_at = ${now}::timestamptz,
@@ -261,6 +312,16 @@ export async function pollSend(
   return carryOn(s, userId, claimed, behind);
 }
 
+/** Every batch whose server stopped halfway, taken up again. The connector asks once a minute (apps/mcp/src/watch.ts). */
+export async function resumeStalled(s: Services, behind: Behind): Promise<number> {
+  const rows = await s.db.sql<{ id: string; user_id: string }>`
+    select id, user_id from orbit_private.connect_sends
+     where state = 'sending' and progress_at <= ${new Date(s.now().getTime() - STALLED_MS)}::timestamptz
+     order by progress_at limit 20`;
+  for (const r of rows) await pollSend(s, r.user_id, { id: r.id }, behind);
+  return rows.length;
+}
+
 async function carryOn(s: Services, userId: string, r: Row, behind: Behind | undefined): Promise<SendView> {
   if (r.items.length > 1 && behind) {
     behind(sendAll(s, userId, r));
@@ -277,17 +338,22 @@ async function sendAll(s: Services, userId: string, r: Row): Promise<void> {
   let tapped = (r.results ?? []).some((x) => x.status === 'sent' && channels.get(x.draftId) === 'linkedin');
   for (const item of r.items) {
     if (done.has(item.draftId)) continue;
-    if (channels.get(item.draftId) === 'linkedin') {
-      if (tapped) await pause(s);
-      tapped = true;
-    }
+    const linkedin = channels.get(item.draftId) === 'linkedin';
+    if (linkedin && tapped) await pause(s);
+    const no = await stopped(s.db, s.now, { userId, appId: r.app_id, linkedin });
+    if (linkedin && !no) tapped = true;
     const late = s.now().getTime() - new Date(r.approved_at ?? s.now()).getTime() > RESUME_MS;
     const result: SendResult = late
       ? { draftId: item.draftId, status: 'failed', error: 'interrupted' }
-      : await sendOne(s, userId, r, item);
+      : no
+        ? { draftId: item.draftId, status: 'refused', error: 'switched_off', message: no }
+        : await sendOne(s, userId, r, item);
     await s.db.sql`
       update orbit_private.connect_sends
-         set results = results || ${JSON.stringify([result])}::jsonb, progress_at = ${s.now()}::timestamptz
+         set results = (select coalesce(jsonb_agg(x order by n), '[]'::jsonb)
+                          from jsonb_array_elements(results) with ordinality as t(x, n)
+                         where x->>'draftId' <> ${item.draftId}) || ${JSON.stringify([result])}::jsonb,
+             progress_at = ${s.now()}::timestamptz
        where id = ${r.id}::uuid`;
   }
   await s.db.sql`
@@ -307,9 +373,15 @@ const pause = (s: Services) => s.sleep(Math.round(5_000 + s.random() * 7_000));
 async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Promise<SendResult> {
   const { draftId } = item;
   try {
-    const d = await loadDraft(s.db, userId, draftId);
-    if (d.status === 'sent' || d.status === 'sending') return resultOf(toServerDraft(d));
-    if (hashOf(d) !== item.hash) return { draftId, status: 'changed' };
+    const it = (await loadWithReceiver(s.db, userId, [draftId])).get(draftId);
+    if (!it) throw new HttpError(404, 'not_found', 'This draft was deleted.');
+    const { d, to } = it;
+    if (['sent', 'sending', 'approved', 'scheduled'].includes(d.status)) return resultOf(toServerDraft(d));
+    // it failed on this same press, just before the server stopped: it may have gone, so it is not tried again
+    if (d.status === 'failed' && r.approved_at && new Date(d.updated_at) > new Date(r.approved_at))
+      return resultOf(toServerDraft(d));
+    if ((await hashOf(d)) !== item.hash || (await envelopeHash(d, to)) !== item.envelope)
+      return { draftId, status: 'changed' };
     // with `behind` the approval also stores a job that sends it, should this server stop before it went
     const work: Promise<unknown>[] = [];
     await approveAndSend(
@@ -325,11 +397,19 @@ async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Pro
         ...(r.past_safe ? { pastSafe: true } : {}),
       },
       (p) => void work.push(p),
+      item.envelope,
     );
     await Promise.allSettled(work);
     return resultOf(toServerDraft(await loadDraft(s.db, userId, draftId)));
   } catch (e) {
-    if (e instanceof HttpError) return { draftId, status: 'refused', error: e.code, message: e.message };
+    if (e instanceof HttpError)
+      return {
+        draftId,
+        status: 'refused',
+        error: e.code,
+        // the app's own words for this one quote the draft, and nothing a message says is kept here
+        message: e.code === 'needs_input' ? 'It has a blank to fill in first.' : e.message,
+      };
     console.error('[orbit connect send]', e instanceof Error ? e.name : 'error');
     return { draftId, status: 'failed', error: 'failed', message: 'That did not work. Try again.' };
   }
@@ -338,11 +418,19 @@ async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Pro
 function resultOf(d: ServerDraft): SendResult {
   if (d.status === 'sent') return { draftId: d.id, status: 'sent' };
   if (d.status === 'sending') return { draftId: d.id, status: 'sending' };
-  if ((d.status === 'approved' || d.status === 'scheduled') && !d.error)
-    return { draftId: d.id, status: 'scheduled' };
+  // still approved: it goes at its time, or by itself once what held it up is over (a busy Gmail, a pause)
+  if (d.status === 'approved' || d.status === 'scheduled')
+    return {
+      draftId: d.id,
+      status: 'scheduled',
+      ...(d.error
+        ? { error: d.error, message: 'It could not go just now. Orbit will send it by itself.' }
+        : {}),
+    };
   const words = d.channel === 'linkedin' ? linkedinSendError : emailHeldError;
   // a message stopped right before it went carries its reason as a cancel, as the app reads it
   const why = d.error ?? d.cancelReason;
+  if (why === 'receiver_changed') return { draftId: d.id, status: 'changed' };
   return {
     draftId: d.id,
     status: 'failed',
@@ -361,6 +449,12 @@ export interface SendCard {
   /** "Recruiter, Stripe" */
   about: string;
   channel: ServerDraft['channel'];
+  /** where it goes: the email address, or "linkedin.com/in/ana-ruiz" */
+  to: string | null;
+  /** who gets a copy */
+  cc: string | null;
+  /** the names of the files that go with it */
+  files: string[];
   kind: string;
   subject: string | null;
   body: string;
@@ -380,9 +474,13 @@ export async function sendCards(db: Db, userId: string, draftIds: readonly strin
     subject: string | null;
     body: string;
     status: ServerDraft['status'];
+    primary_email: string | null;
+    linkedin_slug: string | null;
+    via: unknown;
+    attachments: unknown;
   }>`
     select d.id, d.person_id, p.display_name as name, p.title, coalesce(o.name, p.org_raw) as org, d.channel, d.kind,
-           d.subject, d.body, d.status
+           d.subject, d.body, d.status, p.primary_email, p.linkedin_slug, d.via, d.attachments
       from orbit.drafts d
       join orbit.people p on p.id = d.person_id
       left join orbit.organizations o on o.id = p.org_id
@@ -391,7 +489,22 @@ export async function sendCards(db: Db, userId: string, draftIds: readonly strin
   return draftIds.flatMap((id) => {
     const r = byId.get(id);
     if (!r) return [];
-    const { id: draftId, person_id, title, org, ...rest } = r;
-    return [{ draftId, personId: person_id, about: [title, org].filter(Boolean).join(', '), ...rest }];
+    const email = r.channel === 'gmail';
+    return [
+      {
+        draftId: r.id,
+        personId: r.person_id,
+        name: r.name,
+        about: [r.title, r.org].filter(Boolean).join(', '),
+        channel: r.channel,
+        to: email ? r.primary_email : r.linkedin_slug && `linkedin.com/in/${r.linkedin_slug}`,
+        cc: email ? copyOf(r) : null,
+        files: filesOf(r).map((f) => f.name),
+        kind: r.kind,
+        subject: r.subject,
+        body: r.body,
+        status: r.status,
+      },
+    ];
   });
 }

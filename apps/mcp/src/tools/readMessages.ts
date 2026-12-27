@@ -1,7 +1,9 @@
 import type { InboxListResponse, ReplyItem } from '@orbit/core/server/api';
+import { HttpError } from '../db.ts';
 import { findPerson, nameOf } from '../network/find.ts';
 import { cut, day, joined, line, THEIRS_NOTE, theirs } from '../text.ts';
 import { type Call, tool } from '../tool.ts';
+import { timeZoneOf } from '../when.ts';
 
 interface Args {
   person?: string;
@@ -71,6 +73,7 @@ async function withPerson(c: Call, a: Args) {
     }
   }
   const now = c.now();
+  const tz = await timeZoneOf(c);
   if (!shown.length)
     return {
       text: `No messages with ${nameOf(p)}${words || since || provider ? ' that fit' : ''} in Orbit.`,
@@ -82,22 +85,27 @@ async function withPerson(c: Call, a: Args) {
       `${shown.length} newest of ${h.messages.length} messages with ${nameOf(p)} (id ${p.id}), newest first:`,
       ...shown.map((m) =>
         joined(
-          `${m.direction === 'out' ? 'The student' : nameOf(p)}, ${day(m.sentAt, now)}, ${m.provider === 'gmail' ? 'email' : 'LinkedIn'}${m.subject ? `, "${line(m.subject, 100)}"` : ''} (message id ${m.id})`,
+          `${m.direction === 'out' ? 'The student' : nameOf(p)}, ${day(m.sentAt, now, tz)}, ${m.provider === 'gmail' ? 'email' : 'LinkedIn'}${m.subject ? `, "${line(m.subject, 100)}"` : ''} (message id ${m.id})`,
           m.direction === 'out'
             ? cut(m.bodyText ?? m.snippet ?? '(no text kept)', each)
             : theirs(m.bodyText ?? m.snippet ?? '(no text kept)', each),
         ),
       ),
       met.length > 0 &&
-        `Meetings: ${met.map((e) => `${line(e.title, 80) || 'untitled'} (${day(e.startAt, now)})`).join('; ')}`,
+        `Meetings: ${met.map((e) => `${line(e.title, 80) || 'untitled'} (${day(e.startAt, now, tz)})`).join('; ')}`,
       THEIRS_NOTE,
     ),
   };
 }
 
-async function replies(c: Call) {
-  const { replies: rs } = await c.route<{ replies: ReplyItem[] }>('/replies/list');
+async function replies(c: Call, channel: Args['channel']) {
+  const all = (await c.route<{ replies: ReplyItem[] }>('/replies/list')).replies;
+  const rs =
+    channel && channel !== 'all'
+      ? all.filter((r) => (r.channel === 'linkedin') === (channel === 'linkedin'))
+      : all;
   const now = c.now();
+  const tz = await timeZoneOf(c);
   if (!rs.length) return { text: 'No replies to the student in the last 30 days.' };
   return {
     text: joined(
@@ -106,7 +114,7 @@ async function replies(c: Call) {
         .slice(0, 20)
         .map((r) =>
           joined(
-            `- ${line(r.personName, 80)}${r.company ? `, ${line(r.company, 60)}` : ''}, ${day(r.receivedAt, now)}, ${r.channel === 'linkedin' ? 'LinkedIn' : 'email'}, reads as ${String(r.replyClass).replace(/_/g, ' ')}${r.draftId ? ', an answer is drafted' : ', not answered in Orbit'} (${r.personId ? `person id ${r.personId}, ` : ''}message id ${r.messageId})`,
+            `- ${line(r.personName, 80)}${r.company ? `, ${line(r.company, 60)}` : ''}, ${day(r.receivedAt, now, tz)}, ${r.channel === 'linkedin' ? 'LinkedIn' : 'email'}, reads as ${String(r.replyClass).replace(/_/g, ' ')}${r.draftId ? ', an answer is drafted' : ', not answered in Orbit'} (${r.personId ? `person id ${r.personId}, ` : ''}message id ${r.messageId})`,
             theirs(r.question ? `${r.snippet}\nAsks: ${r.question}` : r.snippet, 300),
           ),
         ),
@@ -150,8 +158,13 @@ export const readMessages = tool<Args>({
   needs: ['reading_email'],
   hints: { readOnly: true },
   async run(c, a) {
+    if (await c.paused('linkedin')) {
+      if (a.channel === 'linkedin')
+        throw new HttpError(503, 'switched_off', 'LinkedIn from here is paused for the moment.');
+      a = { ...a, channel: 'email' };
+    }
     if (a.person) return withPerson(c, a);
-    if (a.show === 'replies') return replies(c);
+    if (a.show === 'replies') return replies(c, a.channel);
     const r = await c.route<InboxListResponse>('/inbox/list', {
       channel: a.channel ?? 'all',
       days: Math.min(a.days ?? 7, 30),
@@ -160,6 +173,7 @@ export const readMessages = tool<Args>({
       ...(a.search ? { query: a.search } : {}),
     });
     const now = c.now();
+    const tz = await timeZoneOf(c);
     const note = connectNote(c, r);
     if (!r.items.length) return { text: joined('No conversations fit.', note) };
     return {
@@ -167,7 +181,7 @@ export const readMessages = tool<Args>({
         `${r.items.length} conversations, newest first:`,
         ...r.items.map((i) =>
           joined(
-            `- ${line(i.fromName, 80)}, ${day(i.receivedAt, now)}, ${i.channel === 'linkedin' ? 'LinkedIn' : 'email'}${i.unread ? ', unread' : ''}${i.replyToYou ? ', a reply to the student' : ''}${i.personId ? ` (person id ${i.personId})` : ''}`,
+            `- ${line(i.fromName, 80)}, ${day(i.receivedAt, now, tz)}, ${i.channel === 'linkedin' ? 'LinkedIn' : 'email'}${i.unread ? ', unread' : ''}${i.replyToYou ? ', a reply to the student' : ''}${i.personId ? ` (person id ${i.personId})` : ''}`,
             theirs(joined(i.subject && line(i.subject, 120), line(i.snippet, 240)), 400),
           ),
         ),

@@ -718,6 +718,10 @@ export interface SendBox {
     name: string;
     about: string;
     channel: string;
+    /** the email address, or the LinkedIn profile, it goes to */
+    to: string | null;
+    cc: string | null;
+    files: string[];
     kind: string;
     subject: string | null;
     body: string;

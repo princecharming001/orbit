@@ -122,6 +122,11 @@ export class Call {
       throw new HttpError(400, bad.error.code, `Orbit did not save that: ${bad.error.message}.`);
   }
 
+  /** One of the off switches that takes something out of an answer without ending the tool. */
+  async paused(what: 'reading_email' | 'linkedin'): Promise<boolean> {
+    return (await connectOff(this.db, () => this.now().getTime())).has(what);
+  }
+
   member(): Promise<boolean> {
     this.#member ??= isMember(this.db, this.userId, this.deps.ownerId);
     return this.#member;
@@ -223,7 +228,15 @@ export async function runTool(deps: Deps, caller: Caller, t: Tool, args: unknown
         tool: t.name,
         error,
         at:
-          e instanceof Error ? (e.stack ?? '').split('\n').slice(1, 4).join(' | ').slice(0, 400) : undefined,
+          // the places in the code only: an error's own words can run over several lines and quote a message
+          e instanceof Error
+            ? (e.stack ?? '')
+                .split('\n')
+                .filter((l) => l.startsWith('    at '))
+                .slice(0, 3)
+                .join(' | ')
+                .slice(0, 400)
+            : undefined,
       });
       out = {
         ok: false,

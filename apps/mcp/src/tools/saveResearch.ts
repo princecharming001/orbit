@@ -138,13 +138,21 @@ export const saveResearch = tool<{
         added++;
       }
       if (a.summary) content.who = line(a.summary, 600);
-      if (a.role || a.company)
+      if (a.role || a.company) {
+        const was = (typeof content.now === 'object' ? content.now : null) as {
+          role?: string;
+          org?: string;
+        } | null;
+        const org = line(a.company, 200) || (was?.org ?? '');
+        // a new company with no role given leaves the old company's role behind
+        const same = org.toLowerCase() === (was?.org ?? '').toLowerCase();
         content.now = {
-          role: line(a.role, 200),
-          org: line(a.company, 200),
+          role: line(a.role, 200) || (same ? (was?.role ?? '') : ''),
+          org,
           since: null,
           source_ids: [idOf(a.findings[0]!.url)],
         };
+      }
       const now = c.now();
       await tx.sql`
         insert into orbit.dossiers (user_id, person_id, status, content, sources, model, prompt_version, created_at,

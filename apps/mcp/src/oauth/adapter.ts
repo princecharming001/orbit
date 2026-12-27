@@ -32,6 +32,11 @@ export function sqlAdapter(db: Db, now: () => Date) {
 
     async upsert(id: string, payload: Payload, expiresIn?: number) {
       const { jti: _, ...kept } = payload;
+      // an app may say who it thinks is signing in: the student says that themselves, so it is not kept
+      if (kept.params) {
+        const { login_hint: _hint, id_token_hint: _token, ...params } = kept.params as Payload;
+        kept.params = params;
+      }
       const grantId = this.model === 'Grant' ? id : payload.grantId;
       const expires = expiresIn ? new Date(now().getTime() + expiresIn * 1000) : null;
       await db.sql`

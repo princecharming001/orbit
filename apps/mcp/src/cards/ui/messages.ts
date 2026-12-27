@@ -29,10 +29,10 @@ function stand(d: SendCard): string {
   const r = resultOf(d.draftId);
   if (!r) return box?.state === 'sending' ? 'Waiting' : by(d);
   if (r.status === 'sent') return 'Sent';
-  if (r.status === 'scheduled') return 'Scheduled';
+  if (r.status === 'scheduled') return r.message ?? 'Scheduled';
   if (r.status === 'sending') return 'Sending';
   if (r.past) return 'Past today’s safe amount';
-  if (r.status === 'changed') return 'Not sent. The words changed since this opened.';
+  if (r.status === 'changed') return 'Not sent. It changed since this opened.';
   return `Not sent. ${r.message ?? ''}`.trim();
 }
 
@@ -109,9 +109,14 @@ async function look() {
   if (!code) return;
   try {
     const a = await callTool('approve_send', { code, look: true });
-    if (!a.isError) take(a._meta?.['orbit/card'] as Record<string, unknown> | undefined);
-    // it could not be checked, so nothing is claimed about it
-    else problem = textOf(a);
+    if (!a.isError) {
+      problem = '';
+      take(a._meta?.['orbit/card'] as Record<string, unknown> | undefined);
+    } else {
+      // it could not be checked, so nothing is claimed about it, and it is asked again
+      problem = textOf(a);
+      if (box?.state === 'sending') setTimeout(look, POLL_MS * 4);
+    }
   } catch {
     if (box?.state === 'sending') setTimeout(look, POLL_MS * 2);
   }
@@ -144,6 +149,12 @@ function save(d: SendCard) {
   });
 }
 
+/** Where it goes, always in full: this is what the student approves. */
+const goes = (d: SendCard, tag: 'div' | 'span') =>
+  [d.to, d.cc && `Copy to ${d.cc}`, d.files.length > 0 && `With ${d.files.join(', ')}`]
+    .filter((x): x is string => !!x)
+    .map((x) => h(tag, { className: 'quiet full' }, x));
+
 function words(d: SendCard) {
   if (!editing)
     return h(
@@ -167,6 +178,7 @@ function words(d: SendCard) {
         id: 'subject',
         value: d.subject ?? '',
         placeholder: 'Subject',
+        maxLength: 200,
         aria: { label: 'Subject' },
       }),
     body,
@@ -183,6 +195,7 @@ function one(d: SendCard) {
         { className: 'grow' },
         h('div', { className: 'name' }, d.name),
         d.about && h('div', { className: 'quiet cut' }, d.about),
+        ...goes(d, 'div'),
       ),
       h('div', { className: 'quiet' }, stand(d)),
     ),
@@ -229,6 +242,7 @@ function many() {
               { className: 'grow' },
               h('span', { className: 'name block' }, d.name),
               d.about && h('span', { className: 'quiet cut block' }, d.about),
+              ...goes(d, 'span'),
             ),
             h('span', { className: 'quiet' }, stand(d)),
           ),
