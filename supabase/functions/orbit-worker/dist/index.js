@@ -22579,6 +22579,40 @@ var CONSULTING_TITLE = /\b(consultant|engagement manager|business analyst|associ
 var CONSULTING_ORG = /\b(mckinsey|bain|bcg|boston consulting|deloitte|accenture|kearney|oliver wyman|l\.?e\.?k\.?|roland berger|strategy&|pwc|ey|kpmg|ey-parthenon|alixpartners|fti)\b/i;
 var TECH_TITLE = /\b(software|engineer|engineering|developer|\bswe\b|\bsde\b|product manager|product lead|\bpm\b|designer|\bux\b|data scientist|machine learning|\bml\b|research scientist|technical program|devops|infrastructure|platform|frontend|backend|full[- ]?stack|security engineer|solutions engineer|founder|cto)\b/i;
 var TECH_ORG = /\b(google|meta|apple|amazon|microsoft|netflix|stripe|figma|notion|anthropic|openai|airbnb|uber|lyft|doordash|snowflake|databricks|datadog|ramp|brex|linear|vercel|coinbase|robinhood|plaid|square|block|shopify|salesforce|adobe|nvidia|palantir|scale ai|rippling|ramp)\b/i;
+var GENERIC_FINANCE_TITLE = /\b(analyst|associate|vice president|\bvp\b|director|principal|partner|banker|invest\w*|trader|research|intern|summer)\b/i;
+var GENERIC_CONSULTING_TITLE = /\b(analyst|associate|consult\w*|principal|partner|intern|summer)\b/i;
+var MEDICINE_TITLE = /\b(physician|surgeon|surgery|hospitalist|attending|medical (resident|student|director|fellow)|resident physician|chief resident|cardiolog\w*|oncolog\w*|pediatric\w*|radiolog\w*|anesthesi\w*|dermatolog\w*|psychiatr\w*|neurolog\w*|obstetric\w*|ob-?gyn|internist|family medicine|internal medicine|emergency medicine|nurse|\brn\b|physician assistant|physician associate|\bpa-c\b|dentist|orthodontist|\bdds\b|\bdmd\b|pharmacist|physical therapist|occupational therapist|veterinarian|\bdvm\b|optometrist|clinician|paramedic|\bemt\b|m\.d\.|\bmd[,/ -]+phd\b|\bdo\b,)\b/i;
+var MEDICINE_ORG = /\b(hospitals?|medical (center|centre|group|school|college)|clinics?|health (system|network|partners|care)|healthcare|school of medicine|college of medicine|children's|kaiser|mayo|cleveland clinic|mass general|johns hopkins medicine|mount sinai|cedars|dental|pharmacy|urgent care)\b/i;
+var LAW_TITLE = /\b(attorney|lawyer|counsel|paralegal|law clerk|judicial clerk|clerk to|judge|justice|magistrate|litigat\w*|solicitor|barrister|prosecutor|public defender|district attorney|esq\.?|j\.?d\.? candidate|law student|legal (intern|fellow|assistant|aid|director|officer)|summer associate)\b/i;
+var LAW_ORG = /\b(llp|l\.l\.p\.|law (firm|offices?|group|school|center|clinic)|school of law|attorneys|legal (aid|services|defense)|public defender|district attorney|court|aclu|kirkland|skadden|latham|cravath|wachtell|sullivan & cromwell|davis polk|simpson thacher|paul,? weiss|gibson,? dunn|sidley|jones day|white & case|ropes & gray|cooley|wilson sonsini|fenwick|orrick|covington|wilmerhale|debevoise|weil,? gotshal|quinn emanuel|baker mckenzie|dla piper|hogan lovells)\b/i;
+var PUBLIC_TITLE = /\b(legislative (assistant|aide|director|correspondent|fellow|counsel)|staff assistant|press secretary|communications director|policy (analyst|advisor|adviser|associate|fellow|director|manager|lead|researcher)|program officer|research fellow|senior fellow|campaign (manager|staff|organizer)|field organizer|organizer|foreign service|diplomat|city council|council ?member|mayor|senator|congress(man|woman|ional)|state representative|assembly ?member|commissioner|city manager|executive director|development (director|associate|officer)|grant(s)? (manager|writer)|case ?worker|social worker)\b/i;
+var PUBLIC_ORG = /\b(u\.?s\.? (senate|house)|senate|house of representatives|congress|white house|department of|dept\.? of|\bagency\b|administration|city of|state of|county of|town of|government|embassy|consulate|united nations|\bun\b|unicef|brookings|rand corporation|urban institute|cato|heritage foundation|\baei\b|csis|council on foreign relations|foundation|nonprofit|non-profit|\bngo\b|teach for america|peace corps|americorps|habitat for humanity|red cross|institute for)\b/i;
+var CREATIVE_TITLE = /\b(reporter|journalist|editor|correspondent|columnist|producer|screenwriter|staff writer|writer|author|showrunner|film ?maker|director of photography|cinematographer|(film|creative|art|music|casting|artistic) director|photographer|illustrator|animator|(graphic|fashion|interior|motion|game|sound|costume|set) designer|musician|composer|songwriter|actor|actress|talent agent|literary agent|agent trainee|publicist|curator|copywriter|anchor|podcaster|architect|artist|stylist)\b/i;
+var NOT_CREATIVE = /\b(underwriter|technical writer|solutions architect|software architect|cloud architect|data architect|enterprise architect|security architect|product director)\b/i;
+var CREATIVE_ORG = /\b(the (new york|los angeles|financial) times|washington post|wall street journal|the atlantic|the new yorker|new yorker|vox|buzzfeed|politico|axios|reuters|associated press|bloomberg news|npr|bbc|cnn|msnbc|nbc|abc news|cbs|fox news|espn|vice|conde nast|condé nast|hearst|magazine|newspaper|news\b|gazette|tribune|herald|media|studios?|pictures|records|entertainment|publishing|publishers|press\b|broadcasting|productions|a24|pixar|disney|warner|paramount|universal|sony music|caa|wme|uta|theat(er|re)|gallery|museum)\b/i;
+var EDUCATION_TITLE = /\b(teacher|school (principal|counselor|psychologist)|superintendent|headmaster|head of school|instructional coach|librarian|admissions (officer|counselor)|academic advis[oe]r|career (advis[oe]r|counselor|coach))\b/i;
+var EDUCATION_ORG = /\b((elementary|middle|high|public|charter|prep|preparatory|day) schools?|school district|unified school|academy|kipp|k-12|board of education)\b/i;
+var PEER_TITLE = /\b(student|undergraduate|undergrad|freshman|sophomore|class of ['’]?\d{2,4}|b\.?[sa]\.? candidate|mba candidate|graduate student|grad student|incoming\b[^,;|]{0,40}\b(analyst|intern|associate|consultant|engineer|swe|pm))\b/i;
+function fieldOf(person) {
+  const t = person.title ?? "";
+  const o = `${person.org ?? ""} ${person.industry ?? ""}`;
+  if (ACADEMIC_TITLE.test(t)) return void 0;
+  if (PEER_TITLE.test(t) && !/\b(phd|ph\.d|doctoral)\b/i.test(t) && !/\b(affairs|services|success|life|programs?)\b/i.test(t))
+    return "peer";
+  if (LAW_TITLE.test(t) || LAW_ORG.test(o) && !/\b(engineer|developer|recruit|marketing|analyst)\b/i.test(t))
+    return "law";
+  if (MEDICINE_TITLE.test(t) || /\b(m\.?d\.?|doctor|dr\.?|resident|fellow)\b/i.test(t) && MEDICINE_ORG.test(o))
+    return "medicine";
+  if (CREATIVE_TITLE.test(t) && !NOT_CREATIVE.test(t) && !TECH_ORG.test(o)) return "creative";
+  if (PUBLIC_TITLE.test(t) && !/\bexecutive director\b/i.test(t)) return "public_service";
+  if (PUBLIC_ORG.test(o) && !TECH_TITLE.test(t) && !FINANCE_TITLE.test(t)) return "public_service";
+  if (/\bexecutive director\b/i.test(t) && !FINANCE_ORG.test(o) && !FINANCE_ORG_WORD.test(person.org ?? ""))
+    return "public_service";
+  if (EDUCATION_TITLE.test(t) || EDUCATION_ORG.test(o) && !TECH_TITLE.test(t)) return "education";
+  if (CREATIVE_ORG.test(o) && !TECH_TITLE.test(t) && !FINANCE_TITLE.test(t) && !isRecruiter(t) && t.trim())
+    return "creative";
+  return void 0;
+}
 function sectorOf(person, userFunctions = []) {
   const t = `${person.title ?? ""}`;
   const o = `${person.org ?? ""} ${person.industry ?? ""}`;
@@ -22590,15 +22624,18 @@ function sectorOf(person, userFunctions = []) {
     return "finance";
   }
   if (CONSULTING_ORG.test(o) || /\bconsulting\b/i.test(person.industry ?? "")) return "consulting";
+  if (fieldOf(person)) return "general";
   if (FINANCE_TITLE.test(t) && !TECH_TITLE.test(t) && !TECH_ORG.test(o)) return "finance";
   if (CONSULTING_TITLE.test(t) && !TECH_TITLE.test(t)) return "consulting";
   if (TECH_TITLE.test(t) || TECH_ORG.test(o) || /\b(software|technology|tech|ai|saas|internet)\b/i.test(person.industry ?? ""))
     return "tech";
   if (ACADEMIC_TITLE.test(t)) return "general";
   const f = userFunctions[0];
-  if (f === "ib" || f === "finance" || f === "vc" || f === "quant") return "finance";
-  if (f === "consulting") return "consulting";
-  if (f === "swe" || f === "pm" || f === "design" || f === "data") return "tech";
+  const none = !t.trim();
+  if (f === "ib" || f === "finance" || f === "vc" || f === "quant")
+    return none || GENERIC_FINANCE_TITLE.test(t) ? "finance" : "general";
+  if (f === "consulting") return none || GENERIC_CONSULTING_TITLE.test(t) ? "consulting" : "general";
+  if (f === "swe" || f === "pm" || f === "design" || f === "data") return none ? "tech" : "general";
   return "general";
 }
 var ACADEMIC_TITLE = /\b(professor|prof\.|lecturer|faculty|dean|provost|postdoc(toral)?|principal investigator|department chair)\b/i;
@@ -22636,6 +22673,11 @@ var RECRUITER_TITLE = new RegExp(
   ].join("|"),
   "i"
 );
+var NOT_RECRUITER = /\b(?:chair(?:man|woman|person)?|ambassador|captain|rush|procurement|supply)\b/i;
+function isRecruiter(title) {
+  const t = title?.trim() ?? "";
+  return RECRUITER_TITLE.test(t) && !NOT_RECRUITER.test(t);
+}
 function yearLabel(gradYear, degree, now) {
   const d = (degree ?? "").toUpperCase();
   const grad = /\b(MBA|MS|MSC|MENG|MA|PHD|JD|MPA|MPP|MFIN)\b/.test(d);
@@ -23216,6 +23258,7 @@ var NEED_DETAIL = {
 };
 var COMMON_CAPS = new Set(
   `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
+  ms mr mrs mx dr prof professor judge justice dean senator representative
   monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
   january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
   et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
@@ -23267,8 +23310,31 @@ var PHRASE_CHECKS = [
     what: "an academic honor"
   }
 ];
+var OTHER_BLANK = /\{\{?\s*(?:first|last|full|your|their|my)?[ _]?(?:first|last|name|company|title|role|school|topic|date|time|link)\s*\}?\}|<(?:your|their|insert|add|fill)\b[^<>\n]{0,60}>|<(?:first |last |full )?(?:name|company|title|role|school|topic|date|time|link)>|\((?:insert|fill in)\b[^()\n]{0,80}\)|_{4,}/i;
+function withoutBlanks(body2) {
+  if (!placeholderIn(body2)) return body2;
+  const MARK = "";
+  const marked = body2.replace(/\[[^\]]{3,}\]/g, MARK).replace(new RegExp(OTHER_BLANK.source, "gi"), MARK);
+  const kept = marked.split("\n").map((line) => {
+    if (!line.trim()) return line;
+    const greeting = line.match(
+      new RegExp(`^\\s*(hi|hey|hello|dear|yo)\\b[^,.!?${MARK}]*${MARK}\\s*([,.!]?)`, "i")
+    );
+    const rest = greeting ? line.slice(greeting[0].length) : line;
+    const said = rest.split(/(?<=[.!?]["”')]?)\s+/).filter((x) => !x.includes(MARK) && !placeholderIn(x)).join(" ").trim();
+    const hello = greeting ? `${greeting[1]}${greeting[2] || ","}` : "";
+    return [hello, said].filter(Boolean).join(" ") || void 0;
+  }).filter((l) => l !== void 0).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  if (placeholderIn(kept)) return void 0;
+  const says = kept.split("\n").filter(
+    (l) => l.trim() && !/^\s*(?:(?:hi|hey|hello|dear|yo)\b[^.!?]{0,40}|(?:best|thanks|thank you|cheers|regards|warmly|sincerely)[,.!]?|\S+)\s*$/i.test(
+      l
+    )
+  );
+  return says.length ? kept : void 0;
+}
 function placeholderIn(body2) {
-  const bracketed = body2.match(/\[[^\]]{3,}\]/);
+  const bracketed = body2.match(/\[[^\]]{3,}\]/) ?? body2.match(OTHER_BLANK);
   if (bracketed) return bracketed[0];
   const prompt = body2.match(
     /\b(?:Why them|ASK USER)\s*:[^.\n\]]*|\bone line only true of\b[^.\n\]]*|\blike how you found them\b[^.\n\]]*|\bwhat you are congratulating\b[^.\n\]]*|\brole you are applying for\b|\bone real update\b[^.\n\]]*/i
@@ -23347,7 +23413,7 @@ function validateDraft(d, opts) {
       detail: "dash reads as machine-written; use a comma or a period",
       blocking: true
     });
-  const gap2 = placeholderIn(body2);
+  const gap2 = placeholderIn(body2) ?? (d.subject ? placeholderIn(d.subject) : void 0);
   if (gap2) issues.push({ code: "placeholder", detail: gap2, blocking: true });
   for (const n of d.needsInput ?? []) {
     if (n === "connection")
@@ -23389,7 +23455,7 @@ function validateDraft(d, opts) {
       issues.push({ code: "ungrounded_claim", detail: c.text, blocking: true });
   const lastName = opts.recipientFullName?.trim().split(/\s+/).slice(1).pop();
   if (opts.recipientFirstName && !body2.includes(opts.recipientFirstName) && !(opts.recipientFullName && body2.includes(opts.recipientFullName)) && !(lastName && new RegExp(
-    `\\b(Professor|Prof\\.?|Dr\\.?)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
+    `\\b(Professor|Prof\\.?|Dr\\.?|Ms\\.?|Mrs?\\.?|Mx\\.?|Judge|Justice|Dean|Senator|Representative)\\s+${lastName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`
   ).test(body2)))
     issues.push({ code: "missing_name", detail: opts.recipientFirstName, blocking: true });
   const school = opts.school?.trim() ? [opts.school.trim(), schoolShort(opts.school)] : [];
@@ -24592,6 +24658,29 @@ async function linkedinReachOf(db, userId, person) {
 }
 
 // packages/core/src/knowledge/index.ts
+function functionsFromText(text6) {
+  const t = text6.toLowerCase();
+  const out = [];
+  const add2 = (f) => {
+    if (!out.includes(f)) out.push(f);
+  };
+  if (/\b(investment bank\w*|banking|\bib\b|m&a|leveraged finance|capital markets)\b/.test(t)) add2("ib");
+  if (/\bconsult/.test(t)) add2("consulting");
+  if (/\b(quant\w*|trader|trading)\b/.test(t)) add2("quant");
+  if (/\b(venture|\bvc\b|investor|investing)\b/.test(t)) add2("vc");
+  if (/\b(private equity|equity research|asset management|hedge fund|wealth management|corporate finance)\b/.test(
+    t
+  ))
+    add2("finance");
+  if (/\b(product manager|product management|\bapm\b|\bpm\b)\b/.test(t)) add2("pm");
+  if (/\b(software|engineer\w*|developer|\bswe\b|\bsde\b|programm\w*)\b/.test(t)) add2("swe");
+  if (/\b(data scien\w*|data analy\w*|machine learning|\bml\b|analytics|designer|\bux\b|product design)\b/.test(
+    t
+  ))
+    add2("data");
+  if (/\b(research assistant|research\b|\blab\b|phd)\b/.test(t)) add2("research");
+  return out;
+}
 var ASK_RULES = {
   bank: 'A banker is asked about their group and path: how they chose it, what the first year looks like, what separates the summer analysts who do well. Never about staffing or an office (consulting words), never whether the group still has seats, never off-cycle or diversity programs. When the summer cycle is already late, ask how they would approach recruiting from here, never "before recruiting starts".',
   pe: `Someone in private equity is asked how they made the move and what surprised them about the work, or, if senior, what they look for in the analysts they hire. Never about a bank's group, summer analyst seats or "your bank".`,
@@ -24611,10 +24700,19 @@ var STARTUP_GOAL = /\b(startups?|seed|series [ab]|early[- ]stage|yc|y combinator
 var RESEARCH_GOAL = /\b(research (position|assistant|opportunit|experience|lab)|undergrad(uate)? research|\bRA\b|lab position|join (a|the|their|his|her) (lab|group)|(a|the) lab\b|reu\b|urop\b|pura\b|research this (summer|fall|spring|winter))/i;
 var COLLAB_GOAL = /\b(collaborat|co-?author|joint (paper|project)|research partner)/i;
 var GRAD_DEGREE = /\b(phd|ph\.d|doctoral|postdoc)\b/i;
+var FUNCTION_CODES = /* @__PURE__ */ new Set(["ib", "finance", "vc", "quant", "consulting", "swe", "pm", "design", "data"]);
+function targetCodes(i) {
+  const given = i.targetFunctions ?? [];
+  const codes = given.filter((f) => FUNCTION_CODES.has(f));
+  if (codes.length) return codes;
+  if (i.goalKind !== "recruiting" && i.goalKind !== "advice") return [];
+  return functionsFromText([...given, i.goalText ?? ""].join(". ")).filter((f) => FUNCTION_CODES.has(f));
+}
 function nicheFor(i) {
   const goal = i.goalText ?? "";
-  const sector = sectorOf(i.recipient, i.targetFunctions ?? []);
-  const firm = firmKindOf(i.recipient, sector, i.targetFunctions ?? []);
+  const fns = targetCodes(i);
+  const sector = sectorOf(i.recipient, fns);
+  const firm = firmKindOf(i.recipient, sector, fns);
   switch (i.goalKind) {
     case "fundraising":
     case "sales":
@@ -24629,8 +24727,13 @@ function nicheFor(i) {
   }
   if (firm === "academic" || RESEARCH_GOAL.test(goal))
     return GRAD_DEGREE.test(i.degree ?? "") || COLLAB_GOAL.test(goal) ? "research_collaboration" : "research_position";
+  const field = fieldOf(i.recipient);
+  if (field === "peer") return "peer";
   if (firm === "startup" && (JOB_NOW.test(goal) || STARTUP_GOAL.test(goal))) return "startup_job";
-  if (STARTUP_GOAL.test(goal) && JOB_NOW.test(goal)) return "startup_job";
+  if (STARTUP_GOAL.test(goal) && JOB_NOW.test(goal) && !field) return "startup_job";
+  if (isRecruiter(i.recipient.title)) return "recruiter";
+  if (field === "medicine" || field === "law" || field === "public_service" || field === "creative")
+    return field;
   if (firm === "bank") return "ib_coffee_chat";
   if (firm === "consulting") return "consulting_coffee_chat";
   if (firm === "pe" || firm === "vc" || firm === "trading") return "finance_coffee_chat";
@@ -24665,6 +24768,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
     reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
     thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
+    known: 'Help from a banker the student has already talked with is never asked as "can you refer me" or "can you get me an interview". In the thread they already have, around when the student applies: say which program or group the application is for and ask what else would help, or who else on the team is worth a conversation, and offer the resume. An update (an application in, a superday, an offer) is one or two lines and asks for nothing.',
     firstWords: [60, 120],
     sources: [
       "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
@@ -24678,6 +24782,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
     thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
+    known: "Help from a consultant the student has already talked with is asked lightly: say which office and role the application is for, ask what would help or whether they would be comfortable passing the resume along, and make no easy to say. An update after a case interview or an offer is one or two lines and asks for nothing.",
     firstWords: [60, 120],
     sources: [
       "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
@@ -24690,6 +24795,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
     thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "Someone in private equity, venture or trading the student has already talked with is never asked outright for a job or a referral: say what the student is applying to and ask what would help or who else is worth talking to. An update is one or two lines and asks for nothing.",
     firstWords: [60, 120],
     sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
   },
@@ -24699,6 +24805,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
     thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "Between people who have talked, a direct referral ask is normal in tech: one named role, with its link or job ID when the inputs give one, one line on fit by way of something the student built, the resume offered, and an easy out. One role, never a list.",
     firstWords: [50, 110],
     sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
   },
@@ -24708,6 +24815,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
     reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
     thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
+    known: "Short and concrete: where things stand with the role, one new piece of work or a result (its link when the inputs give one), and the one next step asked for.",
     firstWords: [60, 130],
     sources: [
       "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
@@ -24721,6 +24829,7 @@ var NICHE_PLAYBOOKS = {
     followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
     reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
     thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
+    known: 'A professor or lab member the student has met or worked with is still written to in full sentences, with the greeting the conversation already uses ("Professor X" until they sign with a first name). A recommendation letter is asked as whether they could write a strong one, with the program, the deadline when the inputs give it, the course or project and term they know the student from, and the offer of a CV, transcript and draft statement; three to four weeks of notice at least. An update names the work done, not feelings about it.',
     firstWords: [80, 180],
     sources: [
       "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
@@ -24735,6 +24844,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
     thankYou: "After the call: the one idea agreed on and the next step with its owner.",
+    known: "Collegial and exact: the result, draft or question since they last spoke, the one decision or next step wanted, and who does what.",
     firstWords: [50, 150],
     sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
   },
@@ -24744,6 +24854,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
     thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
+    known: "An investor the founder has met gets news, never a nudge: one or two numbers or milestones since they last talked when the inputs give them, anything that was promised (the deck, an answer) or when it comes, and one clear next step. Under about 120 words. After two notes with no answer, stop asking and only send updates.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/fundraising.md"]
   },
@@ -24753,6 +24864,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said and offer times from the free slots. No feature list.",
     thankYou: "After the call: the one problem they named and the next step.",
+    known: "Someone already spoken with: the problem they named, the one thing that changed since (a result, a release, a date), and the next step in one line. No feature list, no pressure.",
     firstWords: [40, 90],
     sources: ["packages/core/src/knowledge/sales.md"]
   },
@@ -24762,6 +24874,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they asked and offer times from the free slots.",
     thankYou: "After the call: thank them and the next step.",
+    known: "A candidate already spoken with: what was agreed last, the one new fact about the role or the team, and the next step. They have a job: no pressure and an easy no.",
     firstWords: [50, 110],
     sources: ["packages/core/src/knowledge/hiring.md"]
   },
@@ -24771,6 +24884,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
     thankYou: "Within a day: what they said and what the student will do with it.",
+    known: "A mentor or adviser hears from the student every month or two at most: what the student did with their last advice and what came of it, then at most one small question. Never an update on everything, never a new favour each time.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/advice.md"]
   },
@@ -24780,6 +24894,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said and offer times from the free slots.",
     thankYou: "After the call: the one thing to try next and who does it.",
+    known: "Peer to peer: what moved on the problem since they last talked, and the one thing to try or decide next.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/cofounder.md"]
   },
@@ -24789,8 +24904,87 @@ var NICHE_PLAYBOOKS = {
     followUp: "Closer to the date, one line with the details and the invitation again.",
     reply: "Confirm the details they asked about.",
     thankYou: "After the event: thank them for coming and one thing from it.",
+    known: "Friendly and short: the date, the place and the one thing wanted from them.",
     firstWords: [40, 100],
     sources: ["packages/core/src/knowledge/community.md"]
+  },
+  medicine: {
+    label: "a pre-health student writing to a clinician",
+    first: '"Dear Dr. <last name>," (a physician assistant or nurse practitioner by Ms. or Mr.), 80 to 150 words. Who the student is comes first: year, school and that they are pre-med or pre-health. Why this clinician or specialty in one honest line, and how the student found them. Any clinical or volunteer experience from the inputs, or plainly that they are starting out. One ask: whether their clinic or hospital allows students to shadow and, if so, whether the student could; or a short conversation about the path when shadowing is not what the student is after. Offer to complete whatever paperwork or training the site requires, and give availability only when the inputs give it. Never assume shadowing is allowed, never mention patients or cases, never ask for a letter of recommendation in a first message.',
+    followUp: "After about a week, two or three sentences: point back to the first note, year and school in one clause, the same ask, and availability when the inputs give it. Clinicians are busy and one follow-up is normal.",
+    reply: "They said yes: thank them in a few words, give concrete days and times, and say the student will complete any HIPAA or site requirements they named. They said no: thank them and ask whether a short conversation, or a colleague who takes students, would be possible.",
+    thankYou: "Within a few days of shadowing or talking: one specific thing the student learned, never anything that could identify a patient, and what they will do next.",
+    known: 'A clinician the student has shadowed or talked with: something specific the student learned, never anything that could identify a patient. A letter of recommendation is asked only once shadowing or work with them went well, naming the program and the deadline when the inputs give it, with three to four weeks of notice. "Dr. X" stays until they sign with a first name.',
+    firstWords: [80, 150],
+    sources: [
+      "https://students-residents.aamc.org/aspiring-docs-fact-sheets-get-experience/shadowing-doctor",
+      "https://prehealth.wisc.edu/wp-content/uploads/2016/06/Sample-Shadowing-Request-E-mail.pdf",
+      "https://aed.ua.edu/wp-content/uploads/2013/05/Shadowing-Etiquette.pdf"
+    ]
+  },
+  law: {
+    label: "a student writing to a lawyer",
+    first: 'Polite and exact, 90 to 160 words. "Dear Ms. or Mr. <last name>," unless the inputs show a first-name tie; a judge is "Judge <last name>". Open with the referrer or the shared school when there is one, else one specific thing about their practice, a matter or an article of theirs from the facts. One line on the student: year, school and the area of law they are drawn to, with a clinic, internship or course when the inputs give one. Ask for 15 to 20 minutes of advice on their practice area and path, and make plain that advice is what the student is after. Never ask for a job or an interview, never send a list of questions to answer by email, never mention pay.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, offer to call or come to their office, and stop.",
+    thankYou: "Within a day or two: the one or two things they said that helped and what the student will do with them; when they named people to talk to, say the student will write to them.",
+    known: "A lawyer the student has talked with: what the student did with their advice, and whether they wrote to the people the lawyer named. More names or a view on a decision can be asked; a job never is. The greeting the conversation already uses stays.",
+    firstWords: [90, 160],
+    sources: [
+      "https://hls.harvard.edu/bernard-koteen-office-of-public-interest-advising/opia-job-search-toolkit/sample-networking-emails-and-thank-you-notes/",
+      "https://hls.harvard.edu/wp-content/uploads/2022/08/UC-Hastings-School-of-Law-Informational-Interviews.pdf"
+    ]
+  },
+  public_service: {
+    label: "a student writing to someone in government, policy or a nonprofit",
+    first: `Four to six sentences, 70 to 130 words. Open with the real connection: the same state or district, the same school, a referrer, or one specific piece of their work (a report, a bill, a program) from the facts. Year, major and the issue the student cares about in one line. Ask for 20 minutes by phone, video or coffee to hear how they got into the office or organization and what experience helps. "Dear Ms., Mr. or Dr. <last name>," to someone senior or not yet met. Never ask to be hired, never ask about a posted vacancy in their own office, never ask about their principal's positions or any work that is not public.`,
+    followUp: "After about a week, once, two or three sentences: point back to the first note and make the ask smaller (15 minutes, or the name of someone else to talk to). Then stop.",
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots around their schedule, and keep to the length asked for.",
+    thankYou: "Within a day or two: one specific thing they said and what the student will do with it, and a light ask to stay in touch.",
+    known: "Someone in government, policy or a nonprofit the student has talked with: one specific thing they said and what came of it, a line on where the search stands, and at most a pointer wanted (who else to talk to, where openings are posted). Never ask them to hire, never ask about work of their office that is not public.",
+    firstWords: [70, 130],
+    sources: [
+      "https://employment.senate.gov/wp-content/uploads/2023/05/Guide-to-Networking.pdf",
+      "https://alumni.stanford.edu/career-connections/cold-contacting-an-alum-here-s-what-you-should-do/"
+    ]
+  },
+  creative: {
+    label: "a student writing to someone in media or creative work",
+    first: `Short, 60 to 120 words, by first name. Open with one specific piece of their work from the facts (an article, an episode, a film, a design) and the student's own short reaction to it, never a summary. Who the student is in one line, and the link to their own clips or portfolio when the inputs give one (the link itself, never "attached"). One ask: 20 minutes on how they got in and which skills to build, or one specific piece of feedback on the linked work. Never ask for a job or openings, never an essay, never anything a search would answer, never a note that could go to any outlet or studio.`,
+    followUp: "After about a week, two or three sentences in the same thread: point back to the first note and add one new true thing (a new clip or piece, with its link when the inputs give one), then the same ask.",
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots with the zone; when they offered feedback, put the work one click away with its link from the inputs.",
+    thankYou: "Within a day: one or two points from the conversation and what the student will make or change because of them.",
+    known: 'New work is the reason to write to someone in media or creative work the student has talked with: one link when the inputs give one, one line on what changed since they last saw it, and one specific reaction wanted, never "any feedback". Every two or three months at most.',
+    firstWords: [60, 120],
+    sources: [
+      "https://roselynromero.com/2023/03/15/informational-interview-101-how-i-build-connections/",
+      "https://muddycolors.com/2022/12/how-to-cold-call-email-art-directors/"
+    ]
+  },
+  recruiter: {
+    label: "a note to a recruiter",
+    first: `Three to five sentences, under 100 words, by first name. The exact role or program in the first line, with its job ID when the inputs give one. Year, major, school and one proof point from the inputs. One easy, factual question a recruiter can answer in a line: eligibility, the timeline, or how to prepare for the next stage. Offer the resume. Never "do you have any open roles", never a long call in a first message, never a question the careers page answers, never questions about the team's day-to-day work (those go to people doing the job).`,
+    followUp: "Once, after seven to ten days, two sentences: the role again, one new true thing (an application sent, a deadline), and the same question.",
+    reply: "Answer exactly what they asked and send or offer what they asked for (the resume, availability, a link from the inputs). Then at most one question about the process: the timeline, the next stage, how to prepare.",
+    thankYou: "Within a day or two of a call or a fair: one specific thing they said about the process and the step the student took because of it.",
+    known: "A recruiter the student is already in touch with: answer what they asked and send or offer what they asked for, then at most one question about the process (timeline, the next stage, how to prepare). Questions about the team's daily work go to people doing the job.",
+    firstWords: [40, 100],
+    sources: [
+      "https://joinhandshake.com/blog/students/recruiters-vs-hiring-managers-what-you-need-to-know-to-ace-the-job-search/"
+    ]
+  },
+  peer: {
+    label: "a note to another student or a recent graduate",
+    first: 'Short and plain, 40 to 80 words, "Hey" and their first name. Open with what the two share (a club, a class, a major, the school). One or two specific questions the student actually wants answered (how they chose or got the role, what they would do differently), or 15 minutes to talk. Never the tone of a cover letter, never a referral in a first message, never their pay or the details of their offer, never something a search would answer.',
+    followUp: "Once, after about a week, one or two lines: the same question, made easier to answer by message.",
+    reply: "Answer the way they wrote, short, and take their time or offer two or three concrete times from the free slots.",
+    thankYou: "The same day or the next, two lines: what helped and what the student will do with it.",
+    known: "Two students: short and plain, the way they already write to each other, one specific question or a time to meet, nothing formal.",
+    firstWords: [40, 80],
+    sources: [
+      "https://career.umn.edu/career-resources/build-career-skills/expand-your-networkmentor",
+      "https://alumni.stanford.edu/career-connections/cold-contacting-an-alum-here-s-what-you-should-do/"
+    ]
   },
   general: {
     label: "a networking message",
@@ -24798,6 +24992,7 @@ var NICHE_PLAYBOOKS = {
     followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
     reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
     thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "What came of what they last said or did, in a line, then the one thing this message is for. A favour is asked once, plainly, with an easy no.",
     firstWords: [50, 120],
     sources: ["packages/core/src/knowledge/etiquette.md"]
   }
@@ -24826,6 +25021,23 @@ var NICHE_FORM = {
   advice: { ask: "call", gradeMax: 7, callMinutes: 15 },
   cofounder: { ask: "call", gradeMax: 7, callMinutes: 20 },
   community: { ask: "question", gradeMax: 7 },
+  medicine: {
+    ask: "question",
+    gradeMax: 9,
+    greeting: '"Dear Dr. <last name>," for a physician or dentist not yet met, whatever <voice> uses for greetings',
+    callMinutes: 15
+  },
+  law: {
+    ask: "call",
+    gradeMax: 9,
+    greeting: '"Dear Ms. or Mr. <last name>," for a lawyer not yet met ("Judge <last name>" for a judge), whatever <voice> uses for greetings',
+    callMinutes: 20
+  },
+  public_service: { ask: "call", gradeMax: 8, callMinutes: 20 },
+  creative: { ask: "call", gradeMax: 7, callMinutes: 20 },
+  // a role, a program and a school named in full are long words: the note is still three to five plain sentences
+  recruiter: { ask: "question", gradeMax: 9 },
+  peer: { ask: "question", gradeMax: 7, callMinutes: 15 },
   general: { ask: "call", gradeMax: 7, callMinutes: 15 }
 };
 var FIRM_ASK_NICHES = /* @__PURE__ */ new Set([
@@ -24859,13 +25071,14 @@ function draftPlaybook(i) {
       niche,
       label: NICHE_PLAYBOOKS[niche].label,
       form,
-      lines: nicheRules(niche, "nurture", i.goalBrief)
+      lines: [...i.known ? [knownRule(niche)] : [], ...nicheRules(niche, "nurture", i.goalBrief)]
     };
   const lines = nicheRules(niche, i.kind, i.goalBrief);
   const step = stepOf(i.kind);
+  if (i.known && (step === "other" || step === "thank_you")) lines.unshift(knownRule(niche));
   if (step === "first" && FIRM_ASK_NICHES.has(niche)) {
-    const sector = sectorOf(i.recipient, i.targetFunctions ?? []);
-    lines.push(ASK_RULES[firmKindOf(i.recipient, sector, i.targetFunctions ?? [])]);
+    const fns = targetCodes(i);
+    lines.push(ASK_RULES[firmKindOf(i.recipient, sectorOf(i.recipient, fns), fns)]);
   }
   if (form.greeting && step !== "other") lines.push(`Greeting: ${form.greeting}.`);
   if (form.callMinutes && (step === "first" || step === "reply"))
@@ -24873,6 +25086,10 @@ function draftPlaybook(i) {
       `A call here is ${form.callMinutes} minutes unless they named a length; a reply that sets one up says the length and phone or video.`
     );
   return { niche, label: NICHE_PLAYBOOKS[niche].label, form, lines };
+}
+function knownRule(niche) {
+  const p2 = NICHE_PLAYBOOKS[niche];
+  return `The two already know each other, so how a stranger is written to here does not apply. What this field still expects (${p2.label}), when this message is of that kind: ${p2.known}`;
 }
 function nicheRules(niche, kind, goalBrief) {
   const p2 = NICHE_PLAYBOOKS[niche];
@@ -24936,8 +25153,15 @@ function linkedinMax(o) {
 var LONG_SUBJECT_NICHES = /* @__PURE__ */ new Set([
   "research_position",
   "research_collaboration",
-  "startup_job"
+  "startup_job",
+  // a subject that names the program or the role in full ("Software engineering internship, summer 2027")
+  "recruiter",
+  "medicine",
+  "law"
 ]);
+function subjectLimits(niche) {
+  return niche && LONG_SUBJECT_NICHES.has(niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
+}
 var COMPOSE_BANNED_PHRASES = [
   "amazing",
   "incredible",
@@ -25073,15 +25297,17 @@ function validateComposed(msg, ctx) {
         block3("subject_missing", "no subject");
     } else {
       const n = subject.split(/\s+/).length;
-      const [maxWords, maxChars] = ctx.niche && LONG_SUBJECT_NICHES.has(ctx.niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
+      const [maxWords, maxChars] = subjectLimits(ctx.niche);
       if (n < 2 || n > maxWords || subject.length > maxChars)
         block3(
           "subject_length",
           `${n} words, ${subject.length} characters (2–${maxWords} words, ≤ ${maxChars})`
         );
-      const caps = subject.split(/\s+/).slice(1).filter(
-        (w2) => /^[A-Z]/.test(w2) && !new RegExp(`\\b${w2.replace(/[^A-Za-z0-9]/g, "")}\\b`).test(ctx.inputs)
-      );
+      const caps = subject.split(/\s+/).slice(1).filter((w2) => {
+        if (!/^[A-Z]/.test(w2)) return false;
+        const name = w2.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return !new RegExp(`(^|[^A-Za-z0-9])${name}([^A-Za-z0-9]|$)`).test(ctx.inputs);
+      });
       if (caps.length) block3("subject_case", `capitalised: ${caps.join(", ")}`);
       if (BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) || COMPOSE_BANNED_PHRASES.some((p2) => wordHit(subject.toLowerCase(), p2)) || /[!?]{2,}|\b(urgent|re:|fwd:)/i.test(subject))
         block3("subject_banned", subject);
@@ -25132,7 +25358,7 @@ var FUNCTION_LABELS = {
   vc: "Venture capital",
   ops: "Operations"
 };
-var FUNCTION_CODES = Object.keys(FUNCTION_LABELS);
+var FUNCTION_CODES2 = Object.keys(FUNCTION_LABELS);
 for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/pipeline/transitions.ts
@@ -27044,7 +27270,6 @@ var contentWords = (t) => [...new Set(t.toLowerCase().match(/[a-z][a-z'’]{3,}/
 var stem = (w2) => w2.replace(/(?:ing|ed|es|s|ly)$/, "");
 var words6 = (s) => s.trim() ? s.trim().split(/\s+/).length : 0;
 function dealsWith(body2, item) {
-  if (/\[ASK USER:/.test(body2)) return true;
   const said = new Set(contentWords(body2).map(stem));
   if (contentWords(item.text).some((w2) => said.has(stem(w2)))) return true;
   const figures = item.text.match(/\$?\d[\d,.]*\d|\$\d/g) ?? [];
@@ -28067,7 +28292,7 @@ function recipientText(p2) {
 
 // supabase/functions/_shared/compose/prompts.ts
 import { z as z3 } from "npm:zod@3.25.76/v4";
-var PROMPT_VERSION = "compose-v4.0";
+var PROMPT_VERSION = "compose-v4.2";
 var composeSchema = z3.object({
   subject: z3.string().nullable(),
   body: z3.string(),
@@ -28080,6 +28305,8 @@ var composeSchema = z3.object({
   addresses: z3.array(z3.string()).optional(),
   /** something they are still waiting on that <open> does not list */
   open_seen: z3.array(z3.string()).optional(),
+  /** what they asked that the inputs hold no answer to, as it follows "Orbit does not know" */
+  unanswered: z3.array(z3.string()).optional(),
   /** anything written as true that the inputs only suggest */
   assumed: z3.array(z3.string()).optional()
 });
@@ -28108,6 +28335,9 @@ function askKindFor(kind, goal, replyWantsCall = false, nicheAsk) {
       return replyWantsCall ? "call" : "none";
     case "schedule":
       return "call";
+    // a referral is a favour asked in a line, never a call to set up
+    case "referral_ask":
+      return "question";
     default:
       return nicheAsk ?? GOAL_ASK[goal];
   }
@@ -28135,16 +28365,17 @@ var ROBOTIC_PHRASES = [
   "leverage",
   "delve"
 ];
-function kindShape(kind, channel, asNote, introNote) {
+function kindShape(kind, channel, asNote, introNote, ask = "call") {
   const linkedin = channel === "linkedin";
+  const theAsk = ask === "question" ? "ask the one question the numbered rules name, easy to answer in a line or two" : ask === "interest" ? "ask only whether they are open to it" : 'ask for a short call of the length the numbered rules give (15 minutes when they give none) in one sentence that says what the user wants to hear about ("Would you have 15 minutes to tell me how you chose the group?")';
   if (asNote)
     return "Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.";
   switch (kind) {
     case "outreach":
     case "first_touch":
-      return linkedin ? "Shape: a LinkedIn message to someone who has never talked with the user. Open with the specific tie right after their name, say who the user is in one line, ask the one question the user wants answered and for 15 minutes, close with an easy out. No subject, no formal sign-off." : "Shape: a cold email. The subject names the tie or the topic in plain lower-case words. The first line is the tie, then who the user is, why this person and not anyone else, one ask for 15 minutes and an easy out, then the first name.";
+      return linkedin ? `Shape: a LinkedIn message to someone who has never talked with the user. Open with the specific tie right after their name, say who the user is in one line, ${theAsk}, close with an easy out. No subject, no formal sign-off.` : `Shape: a cold email. The subject names the tie or the topic in plain words, lower-case except names (a school, a company, a person). The tie and who the user is come first, in the order the numbered rules give, then why this person and not anyone else; ${theAsk}, with an easy out; then the sign-off.`;
     case "warm_first_touch":
-      return "Shape: the mutual connection from <via> by name in the first sentence, then the tie, who the user is in one line, one specific question and a 15 minute ask, and an easy out.";
+      return `Shape: the mutual connection from <via> by name in the first sentence, then the tie, who the user is in one line; ${theAsk}, with an easy out.`;
     case "bump":
       return "Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.";
     case "intro_request":
@@ -28190,8 +28421,9 @@ var COMPOSE_RULES = [
   "Facts:",
   "- Everything said as true comes from the inputs. Never claim familiarity, shared history or a mutual connection that isn't in the inputs. When a fact is missing, write around it; list anything you took for granted in `assumed`.",
   "- <conversation> is what the two of them actually wrote to each other, on any channel, oldest first. Write what the user would send next, given all of it. Do not repeat a line the user already sent, do not ask what was already answered, and do not explain to them what they already know.",
+  "- It is sent exactly as you write it. Never leave a blank, a bracket, a placeholder, a note to the user or two wordings to choose from, and never point to a link, a file or a time the inputs do not give.",
   "- <open> lists what is waiting between them. Deal with every line in it before anything else, in the message itself, briefly and in the user's own way, then go on to what this message is for. Say in `addresses` how each was dealt with, in a few words. If they are waiting on something <open> misses, put it in `open_seen`.",
-  "- Cite the source id in `hooks` for anything taken from <research>; leave `hooks` empty when nothing was.",
+  '- Cite the source id in `hooks` for anything taken from <research>, exactly as <research> writes it ("F1"); leave `hooks` empty when nothing was. A line taken from <recipient>, <via> or <user_context> needs no hook.',
   "Voice:",
   "- <register> is how the user really writes this kind of message to this person: length, casing, greeting, sign-off, punctuation, short forms. Stay inside it. If they almost never greet or sign off, do neither. If they write in lower-case, so do you.",
   "- <examples> are messages the user really sent, the ones to this same person first. Sound like them. Take the rhythm, the length and the way in; never a fact, a name or a plan.",
@@ -28207,7 +28439,7 @@ function composeSystem(p2) {
   const lines = [
     `You write one message that ${me} will send as themselves.`,
     "Hard rules for this one:",
-    `- ${p2.wordRange} words; ${p2.told ? `ask only what ${me} wants to ask, given below` : p2.noAsk ? "no ask of any kind" : `one ask: ${p2.askKind}`}${p2.channel === "linkedin" || p2.kind === "reply" ? "; no subject" : "; subject 2–6 words"}.`
+    `- ${p2.wordRange} words; ${p2.told ? `ask only what ${me} wants to ask, given below` : p2.noAsk ? "no ask of any kind" : `one ask: ${p2.askKind}`}${p2.channel === "linkedin" || p2.kind === "reply" ? "; no subject" : `; subject 2–${p2.subject?.[0] ?? 6} words, at most ${p2.subject?.[1] ?? 45} characters`}.`
   ];
   const third = p2.kind === "forwardable_blurb";
   if (p2.known && !third)
@@ -28222,19 +28454,23 @@ function composeSystem(p2) {
     lines.push(
       p2.told ? "- <research> is there if what the user wants to say needs a fact from it; cite its source id in hooks." : "- Use at least one opener from <research> when there is one and keep it true; cite its source id in hooks.",
       `- Plain words, short sentences (reading grade ≤ ${p2.gradeMax ?? 7}).`,
-      '- They do not know the user and owe them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, the way the user would write to a TA they like. <register>, <voice> or a numbered rule below can ask for something else (a professor, an investor); follow it.',
+      p2.formal ? "- They do not know the user and owe them nothing. Polite and plain, in full sentences, with the greeting the numbered rules give for this field; warm and direct, never stiff, corporate or flattering." : '- They do not know the user and owe them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, the way the user would write to a TA they like. <register>, <voice> or a numbered rule below can ask for something else (a professor, an investor); follow it.',
       ...p2.told ? [] : [
         '- Specific beats general. Name at least one concrete fact about them from <recipient>, <research> or <via> (their role and company, a post, a move from one place to another, the school they share with the user, the mutual) and one about the user from <user_context> (their year, school, what they are going for). A line that could go to anyone ("tell me about your work") is a failure.'
       ],
       ...p2.told ? [] : p2.asNote ? [
         "- The ask is one specific question the user actually wants answered, or a small, bounded time ask. There is no room for both, nor for an easy out."
+      ] : p2.askKind === "question" ? [
+        '- The ask is one specific question the user actually wants answered, the one the numbered rules name, easy to answer in a line or two, with an easy out ("no worries if not"). No call is asked for unless a numbered rule says so.'
+      ] : p2.askKind === "interest" ? [
+        '- The ask is only whether they are open to it ("open to a look?"), with an easy out. No time is asked for.'
       ] : [
-        `- The ask is one specific question the user actually wants answered (how they made the jump from one place to the other, what they would do in the user's shoes) and a small, bounded time ask, with an easy out ("no worries if not").`
+        '- The ask is one sentence with one question mark: a small, bounded time ask that carries the one thing the user actually wants to hear about ("Would you have 15 minutes to tell me how you made the jump from one place to the other?"), with an easy out ("no worries if not"). A second question anywhere else in the message is a second ask.'
       ]
     );
   if (p2.open)
     lines.push(
-      p2.told && !p2.strict ? `- ${me} chose what this message says. When something in <open> can be answered truthfully from the inputs, answer it first, in a few words. When it cannot, leave it out and list it in open_seen: no blank, no excuse and no promise.` : p2.mayAsk ? `- Something in <open> may need a fact only ${me} has (what they are working on, whether a time works for them, what they decided). Look for it in <user_context>, <conversation> and <task> first. If it is not there, write [ASK USER: what you need, in a few words] exactly where the answer goes, once, and write the rest of the message around it. Never invent the answer and never fill the gap with a vague line.` : `- When something in <open> needs a fact that is not in the inputs, answer it the way ${me} would when getting to it, in a few words. Never say it is done, never name a time or a decision of ${me}'s, and never say ${me} does not know.`
+      p2.told && !p2.strict ? `- ${me} chose what this message says. When something in <open> can be answered truthfully from the inputs, answer it first, in a few words. When it cannot, leave it out and list it in open_seen: no blank, no excuse and no promise.` : `- When something in <open> needs a fact, an opinion or a decision of ${me}'s, look for it in <user_context>, <goal>, <conversation>, <voice> and <task> first, and answer with what they show. When it is not there, never make it up and never leave a gap: write what holds whatever the answer is, the way ${me} would when getting to it (take up what they said, ask them the next thing about it, or offer to talk it through), and put what was missing in \`unanswered\`, worded to follow "Orbit does not know" ("what you think of the new app"). Never say it is done, never name a time or a decision of ${me}'s that the inputs do not give, and never say ${me} does not know.`
     );
   if (p2.noAsk && !third && !p2.told)
     lines.push(
@@ -28248,7 +28484,7 @@ function composeSystem(p2) {
     lines.push(
       "- A numbered rule about length, sentences or a closing is for a full message, not for this note."
     );
-  const shape = p2.told && !third ? `Shape: ${p2.asNote ? "a LinkedIn connection note, one or two sentences. Say" : "say"} what ${me} wants to say, in ${me}'s own way, and stop. Nothing is added to fill it out: no ask, no reason for writing, no reaction to what they said last, and no introduction ${me} did not give. ${p2.channel === "linkedin" ? `Their name, photo and headline are beside every LinkedIn message, so who ${me} is, what ${me} studies and where is never said.` : `Only in a first email that would make no sense without it, a few words on who ${me} is.`}` : p2.known && !p2.asNote && p2.kind !== "reply" && !third ? knownShape(p2.kind, p2.introNote) : kindShape(p2.kind, p2.channel, p2.asNote, p2.introNote);
+  const shape = p2.told && !third ? `Shape: ${p2.asNote ? "a LinkedIn connection note, one or two sentences. Say" : "say"} what ${me} wants to say, in ${me}'s own way, and stop. Nothing is added to fill it out: no ask, no reason for writing, no reaction to what they said last, and no introduction ${me} did not give. ${p2.channel === "linkedin" ? `Their name, photo and headline are beside every LinkedIn message, so who ${me} is, what ${me} studies and where is never said.` : `Only in a first email that would make no sense without it, a few words on who ${me} is.`}` : p2.known && !p2.asNote && p2.kind !== "reply" && !third ? knownShape(p2.kind, p2.introNote) : kindShape(p2.kind, p2.channel, p2.asNote, p2.introNote, p2.askKind);
   if (shape) lines.push(shape);
   if (p2.kind === "forwardable_blurb" && p2.blurb)
     lines.push(
@@ -28258,7 +28494,7 @@ function composeSystem(p2) {
   if (p2.kind === "reply")
     lines.push(
       "",
-      `${p2.told ? `Say what ${me} asked to say.` : "Answer what they said, all of it."} If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. ${p2.mayAsk ? "Apart from that one marker, never leave a blank, a bracket or a placeholder." : "Never leave a blank, a bracket or a placeholder: the message must be ready to send as written. If a fact is needed that is not in the inputs, write around it (offer to cover it on a call, or ask them) instead of guessing it."} When <task> carries the user's own answer to what they asked, the reply gives that answer in the user's words and asks nothing back. When <task> says the call is booked, the reply confirms that one time and offers no other.`
+      `${p2.told ? `Say what ${me} asked to say.` : "Answer what they said, all of it."} If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. The message must be ready to send as written: if a fact is needed that is not in the inputs, write around it (offer to cover it on a call, or ask them) instead of guessing it. When <task> carries the user's own answer to what they asked, the reply gives that answer in the user's words and asks nothing back. When <task> says the call is booked, the reply confirms that one time and offers no other.`
     );
   return lines.join("\n");
 }
@@ -28404,6 +28640,7 @@ async function runComposeModel(s, p2, first, onWords) {
   const run = { attempts: 0, lastIssues: [] };
   if (!p2.useModel) return run;
   let turn = p2.user;
+  let last;
   for (let i = 0; i < 2; i++) {
     run.attempts++;
     const r = i === 0 && first ? first : await s.claude.structured({
@@ -28429,6 +28666,14 @@ async function runComposeModel(s, p2, first, onWords) {
     if (!all.length) break;
     run.lastIssues = all;
     turn = p2.user + retryNote(all, r.data);
+    last = r.data;
+  }
+  if (!run.output && last) {
+    if (run.lastIssues.length && run.lastIssues.every((i) => LABEL_ONLY.test(i))) run.output = last;
+    else {
+      const body2 = withoutBlanks(last.body);
+      if (body2 && body2 !== last.body && !p2.check({ ...last, body: body2 }).length) run.output = { ...last, body: body2 };
+    }
   }
   return run;
 }
@@ -28709,7 +28954,6 @@ ${windows.join("\n")}` : ""
   const talk = third ? "" : conversationText(brief, thread.text, replyTo?.id, clock);
   const openLines = third ? "" : openText(plan2, brief, first, now, clock);
   const strict = req.kind === "intro_request" || req.kind === "referral_ask";
-  const mayAsk2 = (!told || strict) && !answer && !confirms && !asNote && !req.orbitStarted && plan2.addresses.some((x) => x.kind === "question");
   const blocks2 = {
     task,
     userContext,
@@ -28750,8 +28994,9 @@ ${e.text}`).join("\n\n"),
     noAsk: plan2.noAsk,
     told,
     registered: register.basis !== "preset",
-    mayAsk: mayAsk2,
-    strict
+    strict,
+    formal: !!playbook.form.greeting && !known,
+    subject: subjectLimits(playbook.niche)
   })}${[
     ...playbook.lines,
     ...groupRules({
@@ -28807,7 +29052,7 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     ...limits
   };
   const theirWords2 = brief.conversation.filter((m) => m.from === "them").map((m) => m.text);
-  const check = (out) => checkComposed(asNote ? { ...out, body: fitConnectionNote(out.body) } : out, req, ctx, research).concat(
+  const check = (out) => checkComposed(asNote ? { ...out, body: fitConnectionNote(out.body) } : out, req, ctx).concat(
     // the note that is passed on never repeats what the person asked wrote to the student
     third && quotesThem(out.body, theirWords2) ? [`private: "${quotesThem(out.body, theirWords2)}" is from a private conversation; leave it out`] : []
   );
@@ -28853,7 +29098,7 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
         subject: req.channel === "gmail" && req.kind !== "reply" ? cleanSubject(output.subject ?? "") || null : null,
         body: output.body.trim(),
         ask: output.ask,
-        hooks: output.hooks.filter((h) => h.text.trim() && h.sourceId.trim()),
+        hooks: researchHooks(output.hooks, research),
         ...req.via ? { via: { introducerId: req.via.introducerId, pathScore: req.via.pathScore } } : {},
         sendWindow: window,
         promptVersion,
@@ -28883,35 +29128,29 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
       composed = t;
       promptVersion = t.promptVersion;
     }
-    if (answer && askUserMarkers(composed.body).length)
-      composed = { ...composed, body: composed.body.replace(ASK_USER, answer) };
-    if (!askUserMarkers(composed.body).length) {
-      const style = register.basis === "preset" ? learnTyping(
-        sent.map((r) => r.text),
-        meFirst
-      ) : register.casing === "mixed" ? void 0 : { casing: register.casing, signs: register.signs >= 0.3, from: register.n };
-      const typed = applyTyping(composed.body, style, { channel: req.channel, firstName: meFirst });
-      composed = {
-        ...composed,
-        body: third || sample ? typed : tidyToRegister(typed, register, { channel: req.channel, firstName: meFirst })
-      };
-    }
-    if (asNote && !askUserMarkers(composed.body).length)
-      composed = { ...composed, body: fitConnectionNote(composed.body) };
+    composed = { ...composed, body: withoutBlanks(composed.body) ?? composed.body };
+    const style = register.basis === "preset" ? learnTyping(
+      sent.map((r) => r.text),
+      meFirst
+    ) : register.casing === "mixed" ? void 0 : { casing: register.casing, signs: register.signs >= 0.3, from: register.n };
+    const typed = applyTyping(composed.body, style, { channel: req.channel, firstName: meFirst });
+    composed = {
+      ...composed,
+      body: third || sample ? typed : tidyToRegister(typed, register, { channel: req.channel, firstName: meFirst })
+    };
+    if (asNote) composed = { ...composed, body: fitConnectionNote(composed.body) };
     let footer;
     if (salesFirstTouch) {
       const company = typeof user.settings.company === "string" ? user.settings.company.trim() : "";
       footer = [[user.full_name ?? meFirst, company].filter(Boolean).join(", "), postal, OPT_OUT_LINE].filter(Boolean).join("\n");
     }
-    const forCheck = composed.body.replace(ASK_USER, "").trim();
-    const v = validateComposed({ ...composed, body: forCheck }, ctx);
-    const markers = askUserMarkers(composed.body);
-    const needs = markers.length ? ["answer"] : [];
-    const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`).concat(markers.map((m) => `needs_input: ${m}`));
-    const note2 = sample || confirms || third || asNote ? void 0 : fitOf2(composed.body, output?.addresses).notes[0];
-    const reason2 = plan2.addresses.some((x) => !dealsWith(composed.body, x)) ? "" : plan2.reason;
+    const v = validateComposed(composed, ctx);
+    const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
+    const unanswered = output && plan2.addresses.length ? tidyUnknown(output.unanswered?.[0]) ?? "" : "";
+    const note2 = sample || confirms || third || asNote ? void 0 : unanswered ? `Orbit doesn't know ${unanswered}, so this leaves it open` : fitOf2(composed.body, output?.addresses).notes[0];
+    const reason2 = unanswered || plan2.addresses.some((x) => !dealsWith(composed.body, x)) ? "" : plan2.reason;
     const validator = {
-      ok: v.ok && markers.length === 0,
+      ok: v.ok,
       issues,
       words: v.words,
       grade: v.grade,
@@ -28949,7 +29188,7 @@ ${footer}` : composed.body;
       ...req.reason ? { reason: req.reason } : {},
       ...footer ? { footer } : {},
       ...req.outreach ? { outreach: true } : {},
-      ...markers.length ? { question: markers[0] } : {},
+      ...unanswered ? { question: unanswered } : {},
       ...answer ? { answer } : {}
     };
     const offeredSlots = confirms ? [confirms.start] : slots.length ? slots.map((x) => x.start) : null;
@@ -28994,7 +29233,7 @@ ${footer}` : composed.body;
                 ${req.kind}, ${composed.subject}, ${body2}, ${meta2}::jsonb, ${JSON.stringify(composed.hooks)}::jsonb,
                 ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null},
                 'draft', ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
-                ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${needs}::text[],
+                ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${[]}::text[],
                 ${askedKind !== req.kind ? askedKind : null}, ${brief.version}, ${kept}::jsonb)
         returning *),
       logged as (
@@ -29010,6 +29249,10 @@ ${footer}` : composed.body;
       ...note2 ? { note: note2 } : {}
     };
   }
+}
+function tidyUnknown(raw) {
+  const t = raw?.replace(/\s+/g, " ").replace(/^orbit (?:does not|doesn['’]t) know\s+/i, "").replace(/[\s.?!]+$/, "").trim();
+  return t && t.length <= 140 && !placeholderIn(t) ? t.charAt(0).toLowerCase() + t.slice(1) : void 0;
 }
 async function otherDraftWaits(db, userId, personId) {
   const [row] = await db.sql`
@@ -29045,8 +29288,8 @@ function examplesFor(sent, register, o) {
   const shown = sent.filter((m) => m.toThem || !o.onlyThem).map((m) => {
     if (m.toThem) return m;
     let text6 = stripQuotedReply(m.text);
-    for (const n of m.names) text6 = text6.replace(new RegExp(`\\b${escapeRe3(n)}\\b`, "gi"), "[name]");
-    text6 = text6.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (x) => `${x.split(/\s+/)[0]} [name]`);
+    text6 = text6.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (x) => x.split(/\s+/)[0]);
+    for (const n of m.names) text6 = text6.replace(new RegExp(`\\b${escapeRe3(n)}\\b`, "gi"), "them");
     return { ...m, text: text6 };
   });
   return pickExamples(shown, register, { standing: o.standing });
@@ -29095,8 +29338,8 @@ function goalTopic(goal) {
   return ["collaboration", "community", "cofounder", "advice"].includes(goal.kind) ? goal.title : void 0;
 }
 var BUSINESS_GOALS = /* @__PURE__ */ new Set(["sales", "fundraising", "hiring", "cofounder"]);
-function checkComposed(out, req, ctx, research) {
-  const body2 = out.body.replace(ASK_USER, "").trim();
+function checkComposed(out, req, ctx) {
+  const body2 = out.body.trim();
   const v = validateComposed(
     {
       kind: req.kind,
@@ -29108,13 +29351,13 @@ function checkComposed(out, req, ctx, research) {
     },
     ctx
   );
-  const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
-  const known = new Set(research.ids);
-  for (const h of out.hooks)
-    if (h.sourceId.trim() && !known.has(h.sourceId.trim()))
-      issues.push(`hook_source: ${h.sourceId} is not a source id in <research>`);
-  return issues;
+  return v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
 }
+function researchHooks(hooks, research) {
+  const known = new Set(research.ids);
+  return hooks.filter((h) => h.text.trim() && known.has(h.sourceId.trim()));
+}
+var LABEL_ONLY = /^hook_missing:/;
 async function resolveGoal(db, req, personId) {
   const register = req.outreach && req.register === "sales" ? "advice" : req.register;
   if (register) {
@@ -49416,7 +49659,7 @@ function dmProblems(text6) {
   if (t.includes("!")) out.push("has an exclamation mark");
   if (EMOJI2.test(t)) out.push("has an emoji");
   if (/https?:\/\/|www\./i.test(t)) out.push("has a link");
-  if (/\{\{|\[ASK USER/i.test(t)) out.push("has a blank to fill in");
+  if (/\{\{/.test(t) || placeholderIn(t)) out.push("has a blank to fill in");
   if (PRAISE.test(t)) out.push("uses a stock phrase");
   if (FALSE_CLAIM.test(t)) out.push("says the student did something they have not done");
   return out;

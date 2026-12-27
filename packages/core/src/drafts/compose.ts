@@ -159,7 +159,16 @@ const LONG_SUBJECT_NICHES: ReadonlySet<Niche> = new Set([
   'research_position',
   'research_collaboration',
   'startup_job',
+  // a subject that names the program or the role in full ("Software engineering internship, summer 2027")
+  'recruiter',
+  'medicine',
+  'law',
 ]);
+
+/** The most words and characters a subject may have: one that names an area, a role or a program runs longer. */
+export function subjectLimits(niche?: Niche): [words: number, chars: number] {
+  return niche && LONG_SUBJECT_NICHES.has(niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
+}
 
 /** Flattery and filler §7.5 adds to the v1 list. */
 export const COMPOSE_BANNED_PHRASES = [
@@ -366,8 +375,7 @@ export function validateComposed(
       const n = subject.split(/\s+/).length;
       // a lab or a startup subject names the area or the role and the student ("Undergraduate interested in sleep
       // research"), so it may run a little longer than a coffee chat's
-      const [maxWords, maxChars] =
-        ctx.niche && LONG_SUBJECT_NICHES.has(ctx.niche) ? [8, 60] : [6, SUBJECT_MAX_CHARS];
+      const [maxWords, maxChars] = subjectLimits(ctx.niche);
       if (n < 2 || n > maxWords || subject.length > maxChars)
         block(
           'subject_length',
@@ -377,9 +385,12 @@ export function validateComposed(
       const caps = subject
         .split(/\s+/)
         .slice(1)
-        .filter(
-          (w) => /^[A-Z]/.test(w) && !new RegExp(`\\b${w.replace(/[^A-Za-z0-9]/g, '')}\\b`).test(ctx.inputs),
-        );
+        .filter((w) => {
+          if (!/^[A-Z]/.test(w)) return false;
+          // "M&A," is the name "M&A": the punctuation around a word is not part of it, what is inside it is
+          const name = w.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          return !new RegExp(`(^|[^A-Za-z0-9])${name}([^A-Za-z0-9]|$)`).test(ctx.inputs);
+        });
       if (caps.length) block('subject_case', `capitalised: ${caps.join(', ')}`);
       if (
         BANNED_SUBJECT_PATTERNS.some((re) => re.test(subject)) ||

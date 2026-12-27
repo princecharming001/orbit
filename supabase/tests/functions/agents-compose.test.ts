@@ -125,7 +125,7 @@ describe('compose (§7)', () => {
     expect(q.system[0]!.cache_control).toEqual({ type: 'ephemeral' });
     const sys = systemText(q);
     expect(sys).toContain('You write one message that Sam will send as themselves.');
-    expect(sys).toContain('- 50–110 words; one ask: call; subject 2–6 words.');
+    expect(sys).toContain('- 50–110 words; one ask: call; subject 2–6 words, at most 45 characters.');
     expect(sys).toContain(
       "Never claim familiarity, shared history or a mutual connection that isn't in the inputs.",
     );
@@ -148,7 +148,8 @@ describe('compose (§7)', () => {
     ])
       expect(u).toContain(`<${tag}>`);
     expect(u).toContain('[S2]');
-    expect(u).toContain('Hi [name], I would love to hear');
+    expect(u).toContain('Hi, I would love to hear');
+    expect(u).not.toContain('[name]');
     expect(u).toContain('they have never written to each other');
     const [row] = await t.db.sql<{ prompt_version: string; generated_by: string }>`
       select prompt_version, generated_by from orbit.drafts where person_id = ${jane}::uuid`;
@@ -210,11 +211,53 @@ describe('compose (§7)', () => {
     expect(r.body.draft.generatedBy).toBe('llm');
   });
 
-  it('a hook must cite a research id; [ASK USER: …] becomes needsInput', async () => {
+  it('a hook that names its source by another name costs no second try and is not stored', async () => {
+    const claude = anthropic(() => ({
+      ...GOOD_FIRST_TOUCH,
+      hooks: [...GOOD_FIRST_TOUCH.hooks, { text: 'VP Engineering at Northwind', sourceId: 'recipient' }],
+    }));
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    const r = await call<{ draft: { id: string; generatedBy: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'gmail',
+    });
+    expect(claude.requests).toHaveLength(1);
+    expect(r.body.draft.generatedBy).toBe('llm');
+    const [row] = await t.db.sql<{ hooks: { sourceId: string }[] }>`
+      select hooks from orbit.drafts where id = ${r.body.draft.id}::uuid`;
+    expect(row!.hooks.map((h) => h.sourceId)).toEqual(['S2']);
+  });
+
+  it("a first message that twice names no source for its opener is still the writer's, never the template", async () => {
+    const claude = anthropic(() => ({ ...GOOD_FIRST_TOUCH, hooks: [] }));
+    const call = api(t, fakeNet(claude.answer));
+    const { userId, token } = await signedInUser(t);
+    const jane = await janeWithDossier(userId);
+    const r = await call<{ draft: { generatedBy: string; body: string } }>('/drafts/compose', token, {
+      personId: jane,
+      kind: 'first_touch',
+      channel: 'gmail',
+    });
+    expect(claude.requests).toHaveLength(2);
+    expect(userText(claude.requests[1]!)).toContain('hook_missing');
+    expect(r.body.draft.generatedBy).toBe('llm');
+    expect(r.body.draft.body).toContain('Your talk on warehouse robots');
+  });
+
+  it('a blank the model leaves is never stored', async () => {
     let n = 0;
     const claude = anthropic(() =>
       n++ === 0
-        ? { ...GOOD_FIRST_TOUCH, hooks: [{ text: 'Your talk', sourceId: 'S9' }] }
+        ? {
+            ...GOOD_FIRST_TOUCH,
+            body: GOOD_FIRST_TOUCH.body.replace(
+              'I build small robot arms in our club.',
+              'I build [what you build] in our club.',
+            ),
+          }
         : {
             ...GOOD_FIRST_TOUCH,
             body: GOOD_FIRST_TOUCH.body.replace(
@@ -227,12 +270,19 @@ describe('compose (§7)', () => {
     const { userId, token } = await signedInUser(t);
     const jane = await janeWithDossier(userId);
     const r = await call<{
-      draft: { generatedBy: string; needsInput: string[]; validator: { ok: boolean; issues: string[] } };
+      draft: {
+        generatedBy: string;
+        body: string;
+        needsInput: string[];
+        validator: { ok: boolean; issues: string[] };
+      };
     }>('/drafts/compose', token, { personId: jane, kind: 'first_touch', channel: 'gmail' });
-    expect(userText(claude.requests[1]!)).toContain('hook_source: S9');
+    expect(userText(claude.requests[1]!)).toContain('placeholder');
     expect(r.body.draft.generatedBy).toBe('llm');
-    expect(r.body.draft.needsInput).toEqual(['what you build in the club']);
-    expect(r.body.draft.validator.ok).toBe(false);
+    expect(r.body.draft.needsInput).toEqual([]);
+    expect(r.body.draft.body).not.toContain('[');
+    expect(r.body.draft.body).not.toContain('what you build');
+    expect(r.body.draft.validator.ok).toBe(true);
   });
 
   it('refuses do-not-contact people, and sales first touches before a postal address is set (§14.8 test 3)', async () => {

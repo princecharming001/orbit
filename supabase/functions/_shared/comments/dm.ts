@@ -12,6 +12,7 @@
  *                     with them: they get a pipeline card too, once.
  */
 import { COMMENT_DM_MAX_CHARS } from '@orbit/core/comments/index';
+import { placeholderIn } from '@orbit/core/drafts/validate';
 import { draftById } from '../compose/drafts.ts';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
@@ -168,7 +169,7 @@ export async function sendDm(s: Services, userId: string, id: string, raw: strin
   if (!text) return { ok: false, problem: 'Write a message first.' };
   if (text.length > COMMENT_DM_MAX_CHARS)
     return { ok: false, problem: dmProblemWords('linkedin_note_too_long') };
-  if (text.includes('{{') || /\[ASK USER/i.test(text))
+  if (text.includes('{{') || placeholderIn(text))
     return { ok: false, problem: 'Fill in the blanks in the message first.' };
   const acct = accountProblem(await ownLinkedin(db, userId));
   if (acct)

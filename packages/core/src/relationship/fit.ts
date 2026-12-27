@@ -37,7 +37,6 @@ const words = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
 
 /** A word of the item, or a plain answer to its kind, is in the draft. */
 export function dealsWith(body: string, item: OpenItem): boolean {
-  if (/\[ASK USER:/.test(body)) return true;
   const said = new Set(contentWords(body).map(stem));
   if (contentWords(item.text).some((w) => said.has(stem(w)))) return true;
   // a figure they named ("$65") is about what they asked, whatever is said about it

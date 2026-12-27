@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { contextText, type DraftContext, generateDraft } from '../drafts/templates';
-import { placeholderIn, validateDraft } from '../drafts/validate';
+import { placeholderIn, validateDraft, withoutBlanks } from '../drafts/validate';
 import { defaultStyleCard } from '../style/card';
 import type { MessageKind } from '../types';
 
@@ -121,7 +121,32 @@ describe('a blank is caught even with its brackets gone', () => {
     ["I came across your profile and thought I'd introduce myself.", false],
     ["I'm curious what you wish you'd known when you were starting out.", false],
     ['Here is the link: https://example.com/a[1]', false],
+    ['I saw {company} is hiring.', true],
+    ['Hi {{first_name}}, good to meet you.', true],
+    ['Hi <your name>, good to meet you.', true],
+    ['I work on (insert project) these days.', true],
+    ['I am free on ____ if that works.', true],
+    ['I like it a lot <3 and my notes (short ones) are done.', false],
+    ['The set {1, 2} is small.', false],
   ])('%s', (text, caught) => {
     expect(!!placeholderIn(text)).toBe(caught);
+  });
+});
+
+describe('a message with a blank is made whole', () => {
+  it.each([
+    [
+      'yo sam sorry, totally missed this. [ASK USER: what you think of the app]',
+      'yo sam sorry, totally missed this.',
+    ],
+    [
+      'Hi [name],\n\nLoved the talk. I work on [your project].\n\nBest,\nRiley',
+      'Hi,\n\nLoved the talk.\n\nBest,\nRiley',
+    ],
+    ['Hey Sam, nothing is missing here.', 'Hey Sam, nothing is missing here.'],
+    ['Hi Sam,\n\n[ASK USER: your answer]\n\nBest,\nRiley', undefined],
+    ['[ASK USER: your answer]', undefined],
+  ])('%s', (text, whole) => {
+    expect(withoutBlanks(text)).toBe(whole);
   });
 });

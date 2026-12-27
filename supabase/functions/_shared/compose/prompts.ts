@@ -1,5 +1,5 @@
 /**
- * compose-v4.0 (§7.6, plan 53): one message the user sends as themselves, on Opus 5.5 at medium effort, with structured
+ * compose-v4.2 (§7.6, plan 53): one message the user sends as themselves, on Opus 5.5 at medium effort, with structured
  * output = the ComposedMessage fields the model writes; the server fills the rest. The rules that hold for every student
  * and every kind come first and are the cached part. What is about this one draft follows: where the two people stand,
  * what is waiting, how the student writes to this person, the kind's shape. A stranger and someone the student talks to
@@ -8,7 +8,7 @@
 import type { ComposedMessage, GoalKind, MessageKind } from '@orbit/core/types';
 import { z } from 'zod/v4';
 
-export const PROMPT_VERSION = 'compose-v4.0';
+export const PROMPT_VERSION = 'compose-v4.2';
 
 export const composeSchema = z.object({
   subject: z.string().nullable(),
@@ -22,6 +22,8 @@ export const composeSchema = z.object({
   addresses: z.array(z.string()).optional(),
   /** something they are still waiting on that <open> does not list */
   open_seen: z.array(z.string()).optional(),
+  /** what they asked that the inputs hold no answer to, as it follows "Orbit does not know" */
+  unanswered: z.array(z.string()).optional(),
   /** anything written as true that the inputs only suggest */
   assumed: z.array(z.string()).optional(),
 });
@@ -62,6 +64,9 @@ export function askKindFor(
       return replyWantsCall ? 'call' : 'none';
     case 'schedule':
       return 'call';
+    // a referral is a favour asked in a line, never a call to set up
+    case 'referral_ask':
+      return 'question';
     default:
       return nicheAsk ?? GOAL_ASK[goal];
   }
@@ -93,10 +98,12 @@ export interface SystemParams {
   registered?: boolean;
   /** the user said what this message says and asks (the last rule below) */
   told?: boolean;
-  /** what the user asked for in this draft may need an answer only they have */
-  mayAsk?: boolean;
   /** an ask of the user's own, which deals with what is waiting on them first, whatever they said to write */
   strict?: boolean;
+  /** the field fixes a formal greeting for someone not yet met (a professor, a physician, a lawyer) */
+  formal?: boolean;
+  /** the most words and characters the subject may have (6 and 45 unless the field's subjects run longer) */
+  subject?: [words: number, chars: number];
 }
 
 /**
@@ -137,18 +144,26 @@ export function kindShape(
   asNote?: boolean,
   /** an intro request that carries the note to forward: it is added under the message once written */
   introNote?: boolean,
+  /** what a first message asks for in this field: a short call, one question, or whether they are open to it */
+  ask: AskKind = 'call',
 ): string {
   const linkedin = channel === 'linkedin';
+  const theAsk =
+    ask === 'question'
+      ? 'ask the one question the numbered rules name, easy to answer in a line or two'
+      : ask === 'interest'
+        ? 'ask only whether they are open to it'
+        : 'ask for a short call of the length the numbered rules give (15 minutes when they give none) in one sentence that says what the user wants to hear about ("Would you have 15 minutes to tell me how you chose the group?")';
   if (asNote)
     return 'Shape: a LinkedIn connection note, one or two sentences. Their first name, then the tie (the specific thing the user saw or shares with them), who the user is in under ten words, and one small specific ask. No link, no thanks line, no sign-off. It reads like a text from a student, not a cover letter.';
   switch (kind) {
     case 'outreach':
     case 'first_touch':
       return linkedin
-        ? 'Shape: a LinkedIn message to someone who has never talked with the user. Open with the specific tie right after their name, say who the user is in one line, ask the one question the user wants answered and for 15 minutes, close with an easy out. No subject, no formal sign-off.'
-        : 'Shape: a cold email. The subject names the tie or the topic in plain lower-case words. The first line is the tie, then who the user is, why this person and not anyone else, one ask for 15 minutes and an easy out, then the first name.';
+        ? `Shape: a LinkedIn message to someone who has never talked with the user. Open with the specific tie right after their name, say who the user is in one line, ${theAsk}, close with an easy out. No subject, no formal sign-off.`
+        : `Shape: a cold email. The subject names the tie or the topic in plain words, lower-case except names (a school, a company, a person). The tie and who the user is come first, in the order the numbered rules give, then why this person and not anyone else; ${theAsk}, with an easy out; then the sign-off.`;
     case 'warm_first_touch':
-      return 'Shape: the mutual connection from <via> by name in the first sentence, then the tie, who the user is in one line, one specific question and a 15 minute ask, and an easy out.';
+      return `Shape: the mutual connection from <via> by name in the first sentence, then the tie, who the user is in one line; ${theAsk}, with an easy out.`;
     case 'bump':
       return 'Shape: a follow-up to a message that got no answer, in the same thread, two or three sentences. Add one new true thing (news from the user, a narrower question, or an easier ask such as a couple of lines by message), then the ask in one line and an easy out. Never guilt them and never say the message is a follow-up.';
     case 'intro_request':
@@ -206,8 +221,9 @@ export const COMPOSE_RULES = [
   'Facts:',
   "- Everything said as true comes from the inputs. Never claim familiarity, shared history or a mutual connection that isn't in the inputs. When a fact is missing, write around it; list anything you took for granted in `assumed`.",
   '- <conversation> is what the two of them actually wrote to each other, on any channel, oldest first. Write what the user would send next, given all of it. Do not repeat a line the user already sent, do not ask what was already answered, and do not explain to them what they already know.',
+  '- It is sent exactly as you write it. Never leave a blank, a bracket, a placeholder, a note to the user or two wordings to choose from, and never point to a link, a file or a time the inputs do not give.',
   "- <open> lists what is waiting between them. Deal with every line in it before anything else, in the message itself, briefly and in the user's own way, then go on to what this message is for. Say in `addresses` how each was dealt with, in a few words. If they are waiting on something <open> misses, put it in `open_seen`.",
-  '- Cite the source id in `hooks` for anything taken from <research>; leave `hooks` empty when nothing was.',
+  '- Cite the source id in `hooks` for anything taken from <research>, exactly as <research> writes it ("F1"); leave `hooks` empty when nothing was. A line taken from <recipient>, <via> or <user_context> needs no hook.',
   'Voice:',
   '- <register> is how the user really writes this kind of message to this person: length, casing, greeting, sign-off, punctuation, short forms. Stay inside it. If they almost never greet or sign off, do neither. If they write in lower-case, so do you.',
   '- <examples> are messages the user really sent, the ones to this same person first. Sound like them. Take the rhythm, the length and the way in; never a fact, a name or a plan.',
@@ -231,7 +247,7 @@ export function composeSystem(p: SystemParams): string {
         : p.noAsk
           ? 'no ask of any kind'
           : `one ask: ${p.askKind}`
-    }${p.channel === 'linkedin' || p.kind === 'reply' ? '; no subject' : '; subject 2–6 words'}.`,
+    }${p.channel === 'linkedin' || p.kind === 'reply' ? '; no subject' : `; subject 2–${p.subject?.[0] ?? 6} words, at most ${p.subject?.[1] ?? 45} characters`}.`,
   ];
   const third = p.kind === 'forwardable_blurb';
   if (p.known && !third)
@@ -250,7 +266,9 @@ export function composeSystem(p: SystemParams): string {
         ? '- <research> is there if what the user wants to say needs a fact from it; cite its source id in hooks.'
         : '- Use at least one opener from <research> when there is one and keep it true; cite its source id in hooks.',
       `- Plain words, short sentences (reading grade ≤ ${p.gradeMax ?? 7}).`,
-      '- They do not know the user and owe them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, the way the user would write to a TA they like. <register>, <voice> or a numbered rule below can ask for something else (a professor, an investor); follow it.',
+      p.formal
+        ? '- They do not know the user and owe them nothing. Polite and plain, in full sentences, with the greeting the numbered rules give for this field; warm and direct, never stiff, corporate or flattering.'
+        : '- They do not know the user and owe them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, the way the user would write to a TA they like. <register>, <voice> or a numbered rule below can ask for something else (a professor, an investor); follow it.',
       ...(p.told
         ? []
         : [
@@ -262,17 +280,23 @@ export function composeSystem(p: SystemParams): string {
           ? [
               '- The ask is one specific question the user actually wants answered, or a small, bounded time ask. There is no room for both, nor for an easy out.',
             ]
-          : [
-              '- The ask is one specific question the user actually wants answered (how they made the jump from one place to the other, what they would do in the user\'s shoes) and a small, bounded time ask, with an easy out ("no worries if not").',
-            ]),
+          : p.askKind === 'question'
+            ? [
+                '- The ask is one specific question the user actually wants answered, the one the numbered rules name, easy to answer in a line or two, with an easy out ("no worries if not"). No call is asked for unless a numbered rule says so.',
+              ]
+            : p.askKind === 'interest'
+              ? [
+                  '- The ask is only whether they are open to it ("open to a look?"), with an easy out. No time is asked for.',
+                ]
+              : [
+                  '- The ask is one sentence with one question mark: a small, bounded time ask that carries the one thing the user actually wants to hear about ("Would you have 15 minutes to tell me how you made the jump from one place to the other?"), with an easy out ("no worries if not"). A second question anywhere else in the message is a second ask.',
+                ]),
     );
   if (p.open)
     lines.push(
       p.told && !p.strict
         ? `- ${me} chose what this message says. When something in <open> can be answered truthfully from the inputs, answer it first, in a few words. When it cannot, leave it out and list it in open_seen: no blank, no excuse and no promise.`
-        : p.mayAsk
-          ? `- Something in <open> may need a fact only ${me} has (what they are working on, whether a time works for them, what they decided). Look for it in <user_context>, <conversation> and <task> first. If it is not there, write [ASK USER: what you need, in a few words] exactly where the answer goes, once, and write the rest of the message around it. Never invent the answer and never fill the gap with a vague line.`
-          : `- When something in <open> needs a fact that is not in the inputs, answer it the way ${me} would when getting to it, in a few words. Never say it is done, never name a time or a decision of ${me}'s, and never say ${me} does not know.`,
+        : `- When something in <open> needs a fact, an opinion or a decision of ${me}'s, look for it in <user_context>, <goal>, <conversation>, <voice> and <task> first, and answer with what they show. When it is not there, never make it up and never leave a gap: write what holds whatever the answer is, the way ${me} would when getting to it (take up what they said, ask them the next thing about it, or offer to talk it through), and put what was missing in \`unanswered\`, worded to follow "Orbit does not know" ("what you think of the new app"). Never say it is done, never name a time or a decision of ${me}'s that the inputs do not give, and never say ${me} does not know.`,
     );
   if (p.noAsk && !third && !p.told)
     lines.push(
@@ -296,7 +320,7 @@ export function composeSystem(p: SystemParams): string {
         }`
       : p.known && !p.asNote && p.kind !== 'reply' && !third
         ? knownShape(p.kind, p.introNote)
-        : kindShape(p.kind, p.channel, p.asNote, p.introNote);
+        : kindShape(p.kind, p.channel, p.asNote, p.introNote, p.askKind);
   if (shape) lines.push(shape);
   if (p.kind === 'forwardable_blurb' && p.blurb)
     lines.push(
@@ -306,11 +330,7 @@ export function composeSystem(p: SystemParams): string {
   if (p.kind === 'reply')
     lines.push(
       '',
-      `${p.told ? `Say what ${me} asked to say.` : 'Answer what they said, all of it.'} If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. ${
-        p.mayAsk
-          ? 'Apart from that one marker, never leave a blank, a bracket or a placeholder.'
-          : 'Never leave a blank, a bracket or a placeholder: the message must be ready to send as written. If a fact is needed that is not in the inputs, write around it (offer to cover it on a call, or ask them) instead of guessing it.'
-      } When <task> carries the user's own answer to what they asked, the reply gives that answer in the user's words and asks nothing back. When <task> says the call is booked, the reply confirms that one time and offers no other.`,
+      `${p.told ? `Say what ${me} asked to say.` : 'Answer what they said, all of it.'} If they proposed times, accept one that is free (given in <free_slots>) or offer those. Keep it shorter than their message unless they asked questions. The message must be ready to send as written: if a fact is needed that is not in the inputs, write around it (offer to cover it on a call, or ask them) instead of guessing it. When <task> carries the user's own answer to what they asked, the reply gives that answer in the user's words and asks nothing back. When <task> says the call is booked, the reply confirms that one time and offers no other.`,
     );
   return lines.join('\n');
 }
@@ -422,7 +442,7 @@ export function retryNote(issues: string[], first: { subject?: string | null; bo
   return `\n${firstAttempt(first)}\n<issues>\n${issues.map((i) => `- ${i}`).join('\n')}\n</issues>\nRewrite <first_attempt> so it passes every rule. Fix only these issues and keep the rest as it was.`;
 }
 
-/** `[ASK USER: …]` markers: facts only the user can give (§8.6). A draft with one is never sent. */
+/** `[ASK USER: …]` markers, which drafts from before compose-v4.1 may still hold. A draft with one is never sent. */
 export const ASK_USER = /\[ASK USER:\s*([^\]]*)\]/g;
 
 export function askUserMarkers(text: string): string[] {
