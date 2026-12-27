@@ -8,26 +8,33 @@
  *                   comment the student sent (queued, 13 to 17 seconds after the one before); a refusal leaves it failed
  *                   with the reason, so the card can say so.
  * A LinkedIn failure never throws, so the queue never retries one on its own schedule.
+ *
+ * Comments is switched off (features.ts `isRetired`): each job ends at once, so one still waiting in a queue searches,
+ * writes and posts nothing.
  */
 import { postComment } from '../../_shared/comments/post.ts';
 import { runLook } from '../../_shared/comments/run.ts';
 import { runCommentsTick } from '../../_shared/comments/tick.ts';
+import { isRetired } from '../../_shared/features.ts';
 import { type AgentConfig, makeServices } from '../../_shared/services.ts';
 import type { JobHandler } from '../worker.ts';
 
 export function commentsHandlers(config: AgentConfig = { env: {} }): Record<string, JobHandler> {
   return {
     'comments.tick': async (_job, ctx) => {
+      if (isRetired('comments')) return;
       const r = await runCommentsTick(ctx.db, ctx.queue, ctx.now());
       console.log(JSON.stringify({ fn: 'orbit-worker', step: 'comments.tick', ...r }));
     },
     'comments.look': async (job, ctx) => {
+      if (isRetired('comments')) return;
       if (!job.userId) throw new Error('comments.look needs a user');
       const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
       const r = await runLook(s, job.userId, { manual: job.payload.manual === true });
       console.log(JSON.stringify({ fn: 'orbit-worker', step: 'comments.look', ...r }));
     },
     'comments.post': async (job, ctx) => {
+      if (isRetired('comments')) return;
       const id = job.payload.id;
       if (!job.userId) throw new Error('comments.post needs a user');
       if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id))

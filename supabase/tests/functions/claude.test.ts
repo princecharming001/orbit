@@ -112,6 +112,41 @@ describe('claude helper (§13.1)', () => {
     expect(costUsd('claude-opus-5-5', { input_tokens: 1_000_000, output_tokens: 0 })).toBe(4);
   });
 
+  it('writes to someone the student already knows with Sonnet 5.6, priced as it is billed', () => {
+    expect(TASKS.compose_known).toMatchObject({ model: 'claude-sonnet-5-6', effort: 'medium' });
+    expect(costUsd('claude-sonnet-5-6', { input_tokens: 1_000_000, output_tokens: 0 })).toBe(2);
+    expect(costUsd('claude-sonnet-5-6', { input_tokens: 0, output_tokens: 1_000_000 })).toBe(10);
+  });
+
+  it('asks once more when an answer ends without matching the schema, and uses none of it', async () => {
+    const u = await makeUser(t.db);
+    const failed = message({
+      content: [{ type: 'text', text: '{"kind":"interested","confidence":0.9}' }],
+      stop_reason: 'schema_enforcement_failed',
+    });
+    const api = fakeApi([failed, message()]);
+    const c = makeClaude({ apiKey: 'sk-placeholder', fetch: api.fetch, db: t.db });
+    const r = await c.structured({ ...request, task: 'compose_known', userId: u });
+    expect(r.ok).toBe(true);
+    expect(api.calls).toHaveLength(2);
+    const rows = await t.db.sql<{ operation: string }>`
+      select operation from orbit.usage_ledger where user_id = ${u}::uuid order by id`;
+    expect(rows.map((x) => x.operation)).toEqual(['compose_known', 'compose_known:retry']);
+    // twice in a row: reported, and the text that came with it is not the answer
+    const twice = fakeApi([failed, failed]);
+    const c2 = makeClaude({ apiKey: 'sk-placeholder', fetch: twice.fetch });
+    expect(await c2.structured({ ...request, task: 'compose_known', userId: null })).toEqual({
+      ok: false,
+      error: 'invalid_output',
+      detail: 'schema_enforcement_failed',
+    });
+    // a cheap task is not paid for twice
+    const cheap = fakeApi([failed, message()]);
+    const c3 = makeClaude({ apiKey: 'sk-placeholder', fetch: cheap.fetch });
+    expect((await c3.structured({ ...request, userId: null })).ok).toBe(false);
+    expect(cheap.calls).toHaveLength(1);
+  });
+
   it('reports a refusal so the caller takes its fallback path', async () => {
     const api = fakeApi([
       message({

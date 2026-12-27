@@ -297,6 +297,8 @@ var round = (n) => Math.round(n * 1e5) / 1e5;
 var PRICES = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  // the same prices as Sonnet 5.5
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
 };
 var BATCH_DISCOUNT = 0.5;
@@ -309,6 +311,9 @@ function costUsd(model, u2) {
 // supabase/functions/_shared/claude.ts
 var TASKS = {
   compose: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
+  // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
+  // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
+  compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
   reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
   dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
@@ -444,6 +449,10 @@ function makeClaude(deps) {
         return { ok: false, refused: true, category: details?.category ?? null };
       }
       const parsed2 = msg.parsed_output;
+      if (msg.stop_reason === "schema_enforcement_failed") {
+        if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) continue;
+        return { ok: false, error: "invalid_output", detail: "schema_enforcement_failed" };
+      }
       if (msg.stop_reason === "max_tokens") {
         if (parsed2?.ok) return { ok: true, data: parsed2.value, model: setting.model, costUsd: cost, usage };
         if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) {
@@ -29282,7 +29291,9 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
   const fitOf2 = (body2, addressed) => fitCheck({ body: body2, addressed }, { brief, plan: plan2, register, first, told: told && !strict });
   return {
     req,
-    task: req.kind === "reply" ? "reply" : "compose",
+    // someone they already know, where the history between them carries the message: the mid model. A reply answers
+    // what was asked and a note that is passed on is read by a stranger, so both keep the writing model
+    task: req.kind === "reply" ? "reply" : known ? "compose_known" : "compose",
     system: COMPOSE_RULES,
     systemTail,
     user: userBlocks,
@@ -51095,6 +51106,10 @@ async function expireOld(db, userId, now) {
             or (posted_at is not null and posted_at < ${new Date(now.getTime() - (COMMENT_CAPS.maxPostAgeDays + 3) * DAY23)}::timestamptz))`;
 }
 
+// supabase/functions/_shared/features.ts
+var retired = /* @__PURE__ */ new Set(["comments"]);
+var isRetired = (f) => retired.has(f);
+
 // supabase/functions/_shared/ingest/coldPitch.ts
 var SWEEP_PEOPLE = 3e3;
 var SWEEP_MESSAGES = 3e4;
@@ -51547,6 +51562,7 @@ var BATCH_CONTINUATIONS = {
   // autopilot's first messages are gone: a request still waiting from before writes nothing
   "compose.first_touch": async () => "not_wanted",
   "comments.write": async (s, row, answer2) => {
+    if (isRetired("comments")) return "not_wanted";
     const p2 = row.payload;
     if (!row.user_id || !p2.postId) return "no_user";
     return commentFromBatch(s, row.user_id, p2.postId, () => answer2(commentSchema));
@@ -51654,16 +51670,19 @@ async function runCommentsTick(db, queue, now) {
 function commentsHandlers(config = { env: {} }) {
   return {
     "comments.tick": async (_job, ctx) => {
+      if (isRetired("comments")) return;
       const r = await runCommentsTick(ctx.db, ctx.queue, ctx.now());
       console.log(JSON.stringify({ fn: "orbit-worker", step: "comments.tick", ...r }));
     },
     "comments.look": async (job, ctx) => {
+      if (isRetired("comments")) return;
       if (!job.userId) throw new Error("comments.look needs a user");
       const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
       const r = await runLook(s, job.userId, { manual: job.payload.manual === true });
       console.log(JSON.stringify({ fn: "orbit-worker", step: "comments.look", ...r }));
     },
     "comments.post": async (job, ctx) => {
+      if (isRetired("comments")) return;
       const id = job.payload.id;
       if (!job.userId) throw new Error("comments.post needs a user");
       if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
@@ -54834,6 +54853,7 @@ function profileSlug(url) {
   return m ? decodeURIComponent(m[1]).toLowerCase() : void 0;
 }
 async function authorWrote(db, userId, o) {
+  if (isRetired("comments")) return [];
   const ids = [...new Set(o.providerIds.filter(Boolean))];
   const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x) => !!x))];
   if (!ids.length && !slugs.length) return [];

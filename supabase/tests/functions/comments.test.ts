@@ -11,6 +11,7 @@ import { postComment } from '../../functions/_shared/comments/post.ts';
 import { knowsAuthor, runLook } from '../../functions/_shared/comments/run.ts';
 import { runCommentsTick } from '../../functions/_shared/comments/tick.ts';
 import { commentSystem } from '../../functions/_shared/comments/write.ts';
+import { forgetFeatures, isRetired, reviveForTests } from '../../functions/_shared/features.ts';
 import { memoryTake } from '../../functions/_shared/ratelimit.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { forgetSwitches } from '../../functions/_shared/switches.ts';
@@ -39,8 +40,12 @@ import { freshDb, type TestDb } from '../helpers/pglite.ts';
 let t: TestDb;
 beforeAll(async () => {
   t = await freshDb();
+  // Comments is switched off for good (features.ts). These check how it works, so it is brought back for this file;
+  // "switched off", at the end, checks what is live
+  reviveForTests('comments', true);
 });
 afterAll(async () => {
+  reviveForTests('comments', false);
   await t.pg.close();
 });
 beforeEach(async () => {
@@ -1501,5 +1506,130 @@ describe('the author writes back', () => {
     for (const from of ['ACoAAStranger', 'ACoAAOld', 'ACoAALater', 'ACoAAOnlyDrafted'])
       await unipileEvent(t.db, queueFor, message(u.account, from));
     expect(await t.db.sql`select 1 from orbit.chats where user_id = ${u.userId}::uuid`).toHaveLength(0);
+  });
+});
+
+describe('switched off', () => {
+  beforeAll(() => reviveForTests('comments', false));
+  afterAll(() => reviveForTests('comments', true));
+
+  it('is retired, shown to nobody and has no switch, the owner included', async () => {
+    expect(isRetired('comments')).toBe(true);
+    // named in the env list and launched: still nobody is offered it
+    const k = setup({ features: ['comments', 'roles'] });
+    const owner = await student();
+    await t.db.sql`select public.orbit_feature_launch_set('comments', true, ${owner.userId}::uuid)`;
+    forgetFeatures(t.db);
+    const h = makeApiHandler({
+      env: {
+        googleClientId: 'client-id-placeholder.apps.googleusercontent.com',
+        googleClientSecret: 'client-secret-placeholder',
+        googleRedirectUri: `${BASE}/auth/google/callback`,
+        sessionSecret: SECRET,
+        appUrl: APP,
+        ownerId: owner.userId,
+        features: ['comments', 'roles'],
+      },
+      db: t.db,
+      fetch: k.net.fetch,
+      take: memoryTake(),
+      now: k.now,
+      agent: k.config,
+    });
+    const ask = async (method: string, path: string, body?: unknown) => {
+      const r = await h(
+        new Request(`${BASE}${path}`, {
+          method,
+          headers: { authorization: `Bearer ${owner.token}`, 'content-type': 'application/json' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      );
+      return { status: r.status, body: (await r.json()) as Record<string, unknown> };
+    };
+    const me = await ask('GET', '/auth/me');
+    expect(me.body.features).toEqual(['roles', 'assistants']);
+    const list = await ask('GET', '/admin/features');
+    expect((list.body.features as { feature: string }[]).map((f) => f.feature)).toEqual([
+      'roles',
+      'assistants',
+      'google_via_composio',
+    ]);
+    expect((await ask('PUT', '/admin/features/comments', { offered: true })).status).toBe(404);
+    await t.db.sql`select public.orbit_feature_launch_set('comments', false, ${owner.userId}::uuid)`;
+    forgetFeatures(t.db);
+  });
+
+  it('every route answers 404 not_offered to everyone, and calls nothing', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const id = await ready(u.userId);
+    const PATHS: [string, unknown][] = [
+      ['/comments/list', {}],
+      ['/comments/more', {}],
+      ['/comments/look', {}],
+      ['/comments/settings', { mode: 'auto' }],
+      ['/comments/act', { id, act: 'post', text: COMMENT }],
+      ['/comments/act', { id, act: 'redraft', style: 'shorter' }],
+      ['/comments/act', { id, act: 'dm', text: 'Hi, could we talk about the role?' }],
+    ];
+    for (const [path, body] of PATHS) {
+      const r = await k.call<{ error: { code: string } }>(path, u.token, body);
+      expect(r.status, path).toBe(404);
+      expect(r.body.error.code, path).toBe('not_offered');
+    }
+    expect(k.unipile()).toHaveLength(0);
+    expect(k.ai.requests).toHaveLength(0);
+    expect((await rows(u.userId))[0]).toMatchObject({ status: 'ready', draft: COMMENT });
+    const [q] = await t.db.sql<{ n: number }>`
+      select (select count(*) from pgmq.q_orbit_score)::int + (select count(*) from pgmq.q_orbit_cadence)::int as n`;
+    expect(q!.n).toBe(0);
+  });
+
+  it('a job still waiting in a queue searches, writes and posts nothing', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    // a student with Comments set up, in auto mode, with a look due and a draft whose time has come
+    await t.db.sql`
+      insert into orbit.comment_settings (user_id, mode, last_sourced_at)
+      values (${u.userId}::uuid, 'auto', '2026-01-01T00:00:00Z')`;
+    const id = await ready(u.userId, { due: new Date(MONDAY - HOUR) });
+    k.world.found = [hiringPost()];
+    const queue = k.services().queue;
+    await queue.enqueue({ kind: 'comments.tick', userId: null, payload: {} });
+    await queue.enqueue({ kind: 'comments.look', userId: u.userId, payload: {} });
+    await queue.enqueue({ kind: 'comments.look', userId: u.userId, payload: { manual: true } });
+    await queue.enqueue({ kind: 'comments.post', userId: u.userId, payload: { id } });
+    await queue.enqueue({ kind: 'comments.post', userId: u.userId, payload: { id, by: 'user' } });
+    const handlers = defaultHandlers(k.config);
+    for (let i = 0; i < 4; i++) {
+      const tick = await runTick({ db: t.db, handlers, now: k.now });
+      expect(tick).toMatchObject({ failed: 0 });
+    }
+    expect(k.unipile()).toHaveLength(0);
+    expect(k.ai.requests).toHaveLength(0);
+    // the tick queued nothing more, and the draft is as it was
+    const [q] = await t.db.sql<{ n: number }>`
+      select (select count(*) from pgmq.q_orbit_score)::int + (select count(*) from pgmq.q_orbit_cadence)::int as n`;
+    expect(q!.n).toBe(0);
+    expect(await rows(u.userId)).toHaveLength(1);
+    expect((await rows(u.userId))[0]).toMatchObject({ status: 'ready', draft: COMMENT });
+    expect(
+      await t.db.sql`select 1 from orbit.claude_batch_requests where user_id = ${u.userId}::uuid`,
+    ).toHaveLength(0);
+  });
+
+  it('a batch answer that was still on its way is not stored', async () => {
+    const k = setup({ features: ['comments'] });
+    const u = await student();
+    const id = await ready(u.userId, { draft: null, status: 'new' });
+    const run = BATCH_CONTINUATIONS['comments.write']!;
+    const row = { user_id: u.userId, payload: { postId: id } } as unknown as BatchRow;
+    const answer = (async () => ({ ok: true as const, data: { skip: false, comment: COMMENT } })) as never;
+    expect(await run(k.services(), row, answer)).toBe('not_wanted');
+    expect((await rows(u.userId))[0]).toMatchObject({ status: 'new', draft: null });
+  });
+
+  it('its timer is unscheduled', async () => {
+    expect(await t.db.sql`select 1 from cron.job where jobname = 'orbit-comments'`).toHaveLength(0);
   });
 });

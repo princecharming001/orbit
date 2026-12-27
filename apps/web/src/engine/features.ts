@@ -31,7 +31,8 @@ const DEMO_FEATURES: readonly Feature[] = [];
  * Features put away for now. The server shows the owner every feature so they can try one before it is launched;
  * a name here hides it on the owner's screen as well (the tab, the page, the command palette, the chat tool and its
  * cards). Only the screen changes: the server's routes, jobs and tables are untouched, so taking the name off this
- * list brings the feature back exactly as it was.
+ * list brings the feature back exactly as it was. Comments is the exception: the server retired it too
+ * (supabase/functions/_shared/features.ts), so it makes no calls and needs both lists changed to come back.
  */
 export const SHELVED_FEATURES: readonly Feature[] = ['roles', 'comments'];
 

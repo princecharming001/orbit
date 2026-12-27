@@ -201,6 +201,8 @@ var asText = {
 // supabase/functions/_shared/features.ts
 var KNOWN_FEATURES = ["roles", "comments", "assistants", "google_via_composio"];
 var isFeature = (s) => KNOWN_FEATURES.includes(s);
+var retired = /* @__PURE__ */ new Set(["comments"]);
+var isRetired = (f3) => retired.has(f3);
 function featuresFromEnv(raw) {
   const out = [];
   for (const part2 of (raw ?? "").split(",")) {
@@ -221,12 +223,12 @@ function launchedFeatures(db2, clock = Date.now) {
 async function featuresOffered(db2, envList3 = [], clock) {
   const out = envList3.filter(isFeature);
   for (const f3 of await launchedFeatures(db2, clock)) if (!out.includes(f3)) out.push(f3);
-  return out;
+  return out.filter((f3) => !isRetired(f3));
 }
 async function featuresShownTo(db2, envList3 = [], owner2 = false) {
   const out = await featuresOffered(db2, envList3);
   if (!owner2) return out;
-  return [...out, ...KNOWN_FEATURES.filter((f3) => !out.includes(f3))];
+  return [...out, ...KNOWN_FEATURES.filter((f3) => !out.includes(f3) && !isRetired(f3))];
 }
 async function featureOffered(db2, feature, envList3 = []) {
   return (await featuresOffered(db2, envList3)).includes(feature);
@@ -787,6 +789,8 @@ var round = (n) => Math.round(n * 1e5) / 1e5;
 var PRICES = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  // the same prices as Sonnet 5.5
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
 };
 var BATCH_DISCOUNT = 0.5;
@@ -799,6 +803,9 @@ function costUsd(model, u2) {
 // supabase/functions/_shared/claude.ts
 var TASKS = {
   compose: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
+  // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
+  // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
+  compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
   reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
   dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
@@ -934,6 +941,10 @@ function makeClaude(deps2) {
         return { ok: false, refused: true, category: details?.category ?? null };
       }
       const parsed = msg.parsed_output;
+      if (msg.stop_reason === "schema_enforcement_failed") {
+        if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) continue;
+        return { ok: false, error: "invalid_output", detail: "schema_enforcement_failed" };
+      }
       if (msg.stop_reason === "max_tokens") {
         if (parsed?.ok) return { ok: true, data: parsed.value, model: setting.model, costUsd: cost, usage };
         if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) {
@@ -18097,7 +18108,9 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
   const fitOf2 = (body3, addressed) => fitCheck({ body: body3, addressed }, { brief, plan: plan2, register, first, told: told2 && !strict });
   return {
     req,
-    task: req.kind === "reply" ? "reply" : "compose",
+    // someone they already know, where the history between them carries the message: the mid model. A reply answers
+    // what was asked and a note that is passed on is read by a stranger, so both keep the writing model
+    task: req.kind === "reply" ? "reply" : known2 ? "compose_known" : "compose",
     system: COMPOSE_RULES,
     systemTail,
     user: userBlocks,
@@ -25835,14 +25848,18 @@ async function featuresList(ctx) {
   forgetFeatures(ctx.db);
   const on = await featuresOffered(ctx.db, ctx.env.features ?? []);
   const out = {
-    features: KNOWN_FEATURES.map((feature) => ({ feature, offered: on.includes(feature) }))
+    // a retired feature has no switch: nothing would turn it on
+    features: KNOWN_FEATURES.filter((f3) => !isRetired(f3)).map((feature) => ({
+      feature,
+      offered: on.includes(feature)
+    }))
   };
   return json(200, out);
 }
 async function featuresPut(ctx, raw) {
   owner(ctx);
   const feature = raw.toLowerCase();
-  if (!isFeature(feature)) throw new HttpError(404, "not_found", "no such feature");
+  if (!isFeature(feature) || isRetired(feature)) throw new HttpError(404, "not_found", "no such feature");
   const b = await body(ctx);
   if (typeof b.offered !== "boolean") throw badRequest("offered is true or false");
   const [r] = await ctx.db.sql`
@@ -38474,6 +38491,7 @@ async function scheduleReady(db2, userId, now, random, on) {
 
 // supabase/functions/orbit-api/routes/comments.ts
 async function offered(ctx) {
+  if (isRetired("comments")) throw new HttpError(404, "not_offered", "Comments is switched off.");
   if (isOwner2(ctx)) return;
   if (!await featureOffered(ctx.db, "comments", ctx.env.features ?? []))
     throw new HttpError(404, "not_offered", "Comments is not offered yet.");

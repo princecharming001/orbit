@@ -12,6 +12,22 @@ export type Feature = (typeof KNOWN_FEATURES)[number];
 
 export const isFeature = (s: string): s is Feature => (KNOWN_FEATURES as readonly string[]).includes(s);
 
+/**
+ * Features switched off for good: offered to nobody and shown to nobody, the owner included, whatever ORBIT_FEATURES
+ * or a launch row says. Their routes answer `not_offered`, their jobs and batch answers do nothing, and their timers
+ * are unscheduled, so a retired feature makes no call of any kind. Their tables and code stay.
+ *
+ * Comments (plan 46): its tab was already put away in the browser (engine/features SHELVED_FEATURES) while its
+ * scheduled looks went on searching for posts and writing comments nobody read.
+ */
+const retired = new Set<Feature>(['comments']);
+export const isRetired = (f: Feature): boolean => retired.has(f);
+/** Test hook: bring a retired feature back for the tests of how it works (true), or put it away again (false). */
+export function reviveForTests(f: Feature, on: boolean): void {
+  if (on) retired.delete(f);
+  else retired.add(f);
+}
+
 /** ORBIT_FEATURES: the known names it lists, in order, once each; unset or empty is none. */
 export function featuresFromEnv(raw: string | undefined | null): Feature[] {
   const out: Feature[] = [];
@@ -51,7 +67,7 @@ export async function featuresOffered(
 ): Promise<Feature[]> {
   const out = envList.filter(isFeature);
   for (const f of await launchedFeatures(db, clock)) if (!out.includes(f)) out.push(f);
-  return out;
+  return out.filter((f) => !isRetired(f));
 }
 
 /**
@@ -66,7 +82,7 @@ export async function featuresShownTo(
 ): Promise<Feature[]> {
   const out = await featuresOffered(db, envList);
   if (!owner) return out;
-  return [...out, ...KNOWN_FEATURES.filter((f) => !out.includes(f))];
+  return [...out, ...KNOWN_FEATURES.filter((f) => !out.includes(f) && !isRetired(f))];
 }
 
 export async function featureOffered(

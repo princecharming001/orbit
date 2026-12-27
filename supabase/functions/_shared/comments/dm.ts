@@ -15,6 +15,7 @@ import { COMMENT_DM_MAX_CHARS } from '@orbit/core/comments/index';
 import { placeholderIn } from '@orbit/core/drafts/validate';
 import { draftById } from '../compose/drafts.ts';
 import type { Db } from '../db.ts';
+import { isRetired } from '../features.ts';
 import { HttpError } from '../http.ts';
 import { createPerson, resolvePersonRef } from '../paths/find.ts';
 import { iso } from '../rows.ts';
@@ -271,6 +272,8 @@ export async function authorWrote(
   userId: string,
   o: { providerIds: string[]; profileUrls?: (string | null | undefined)[]; at: Date; now: Date },
 ): Promise<string[]> {
+  // Comments is switched off: an incoming message is not looked up against old comments
+  if (isRetired('comments')) return [];
   const ids = [...new Set(o.providerIds.filter(Boolean))];
   const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x): x is string => !!x))];
   if (!ids.length && !slugs.length) return [];

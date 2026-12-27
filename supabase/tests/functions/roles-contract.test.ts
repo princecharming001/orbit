@@ -862,14 +862,13 @@ describe('the switch', () => {
     const user = await signIn(owner.userId);
     // what the real sign-in handed the browser
     const session = s.calls('/auth/session')[0]!.json as { isOwner: boolean; features: string[] };
-    expect(session).toMatchObject({ isOwner: true, features: ['roles', 'comments', 'assistants'] });
+    expect(session).toMatchObject({ isOwner: true, features: ['roles', 'assistants'] });
     expect(featureOn('roles', user.id)).toBe(true);
     expect(rolesMode(user.id)).toBe('server');
     // the public switch is still off, and the Launch row reads that
     const launch = await callApi('/admin/features', {});
     expect(launch.ok && launch.value.features).toEqual([
       { feature: 'roles', offered: false },
-      { feature: 'comments', offered: false },
       { feature: 'assistants', offered: false },
       { feature: 'google_via_composio', offered: false },
     ]);
