@@ -437,10 +437,13 @@ describe('the opening (plan 56)', () => {
     expect(alone().filter((r) => r === '/zoom/status')).toHaveLength(2);
   });
 
-  it('"not connected" is never kept, and a caller waiting for a change always asks the server', async () => {
+  it('"not connected" is kept only while a page loads, and a caller waiting for a change always asks the server', async () => {
     api.state.noOpen = true;
     await callApi('/linkedin/status', {});
+    await callApi('/linkedin/status', {});
+    expect(alone()).toEqual(['/linkedin/status']);
     api.state.linkedin = { status: 'active', relations: 3 };
+    tick(3_100);
     expect(await callApi('/linkedin/status', {})).toMatchObject({
       value: { status: 'active', relations: 3 },
     });

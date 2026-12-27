@@ -1217,8 +1217,12 @@ const READ_KEEP_MS: Record<string, number> = {
   // the page that opens and the sync engine's own look ask in the same moment
   '/sync/status': 0,
 };
-/** Reads kept only while they say connected: someone connecting right now must not be told "not connected" again. */
-const KEPT_ONCE_CONNECTED = new Set(['/linkedin/status', '/zoom/status', '/meet/status']);
+/**
+ * "Not connected" is kept only as long as a page takes to load: someone may be connecting right now. A caller that waits
+ * for a sign-in asks with `live`; Zoom's and Google's sign-ins leave the page, which starts over.
+ */
+const CONNECTIONS = new Set(['/linkedin/status', '/zoom/status', '/meet/status']);
+const NOT_CONNECTED_KEEP_MS = 3_000;
 /**
  * Reads that take input (whose people, which group, which words). They change nothing, so they drop nothing, and two
  * that ask the same thing in the same moment (the same route with the same body) share one request. Nothing is kept
@@ -1317,7 +1321,7 @@ function dropOpening(part?: string): void {
   else for (const r of Object.keys(OPEN_READS)) if (r === part || partOf(r) === part) opening?.gone.add(r);
 }
 
-type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean };
+type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean; keep: number };
 /** by route for a read with no input, by route and body for one with */
 const reads = new Map<string, Read>();
 const routeOf = (key: string) => key.split('\n')[0]!;
@@ -1382,7 +1386,7 @@ export async function callApi<R extends ClientRoute>(
   const keep = timed ?? 0;
   const key = timed === undefined ? `${route}\n${JSON.stringify(body ?? {})}` : route;
   const kept = reads.get(key);
-  if (kept && (!kept.done || Date.now() - kept.at < keep)) {
+  if (kept && (!kept.done || Date.now() - kept.at < kept.keep)) {
     const r = (await kept.answer) as ApiResult<ApiRoutes[R][1]>;
     if (opts.signal?.aborted) return failure('network', 'Stopped.');
     // each caller gets a copy of its own: one that sorts or fills in the list must not change another's
@@ -1394,17 +1398,16 @@ export async function callApi<R extends ClientRoute>(
     at: Date.now(),
     answer: fromOpening(route, body).then((r) => r ?? callServer(route, body, opts)),
     done: false,
+    keep,
   };
   reads.set(key, read);
   const r = (await read.answer) as ApiResult<ApiRoutes[R][1]>;
   read.done = true;
   read.at = Date.now();
-  // a failure is never kept, nor "not connected": the next caller asks again
-  const keepIt =
-    r.ok &&
-    keep > 0 &&
-    (!KEPT_ONCE_CONNECTED.has(route) || (r.value as { status?: string }).status === 'active');
-  if (!keepIt && reads.get(key) === read) reads.delete(key);
+  if (r.ok && CONNECTIONS.has(route) && (r.value as { status?: string }).status !== 'active')
+    read.keep = NOT_CONNECTED_KEEP_MS;
+  // a failure is never kept: the next caller asks again
+  if ((!r.ok || !read.keep) && reads.get(key) === read) reads.delete(key);
   return r.ok && keep ? structuredClone(r) : r;
 }
 
