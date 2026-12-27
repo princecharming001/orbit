@@ -10,6 +10,7 @@ import {
   ownsFeedback,
 } from '../../engine/appFeedback';
 import { rememberResolution } from '../../engine/companyRef';
+import { handOver, type Sent } from '../../engine/feedbackShots';
 import { activeGoals } from '../../engine/goals';
 import { MODEL, makeWrap } from '../../integrations/anthropic';
 import { keyRejected, ownKey, readPrefs, refreshPrefs } from '../../integrations/prefs';
@@ -208,12 +209,19 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
    * "/fb": the note is kept, or the owner's list is opened. The list is drawn by Orbi and never written into a
    * conversation: it is other people's words, and what is in a conversation is read by the model.
    */
-  const feedbackLine = async (words: string): Promise<string> => {
-    if (ownerAsksFeedback(words) || (FEEDBACK_LIST.test(words) && ownsFeedback())) {
+  const feedbackLine = async (words: string, sent?: Sent): Promise<string> => {
+    if (!sent && (ownerAsksFeedback(words) || (FEEDBACK_LIST.test(words) && ownsFeedback()))) {
       feedbackList.ask();
       return 'Here, I opened it for you in my corner.';
     }
-    return (await feedbackSaid(getUser(), words, { page: 'the chat', now: clock() })).text;
+    return (
+      await feedbackSaid(getUser(), words, {
+        page: 'the chat',
+        now: clock(),
+        shots: await sent?.shots,
+        tried: sent?.urls.length,
+      })
+    ).text;
   };
 
   /**
@@ -240,12 +248,16 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
         },
         leaveFeedback: async (words) => {
           await nameFrom(conversation, 'Feedback about Orbit');
-          await store.append(
+          const row = await store.append(
             conversation.id,
             { role: 'user', content: [{ type: 'text', text: `/fb ${words}` }] },
             clock(),
           );
-          await sayText(conversation, { kind: 'text', text: await feedbackLine(words) }, onEvent);
+          await sayText(
+            conversation,
+            { kind: 'text', text: await feedbackLine(words, handOver(row.id, words)) },
+            onEvent,
+          );
         },
       },
       args,

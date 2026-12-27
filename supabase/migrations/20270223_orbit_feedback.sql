@@ -4,7 +4,9 @@
 --
 -- `id` is made by the browser, so a note that was sent twice (a lost answer, a retry when back online) is kept once.
 --
--- Additive only: one new table with its index and RLS (service role only, like every other table). Not pulled by
+-- Its screenshots are in orbit.feedback_shots, shrunk by the browser first (at most 1 MB each), and go with the note.
+--
+-- Additive only: two new tables with their indexes and RLS (service role only, like every other table). Not pulled by
 -- /sync/pull. The account export reads it with every other user_id table, and deleting the account removes it.
 
 create table if not exists orbit.feedback (
@@ -24,3 +26,23 @@ create index if not exists feedback_user_idx on orbit.feedback (user_id, said_at
 alter table orbit.feedback enable row level security;
 revoke all on table orbit.feedback from public, anon, authenticated;
 grant all on table orbit.feedback to service_role;
+
+create table if not exists orbit.feedback_shots (
+  id uuid primary key default gen_random_uuid(),
+  feedback_id uuid not null references orbit.feedback(id) on delete cascade,
+  user_id uuid not null references orbit.users(id) on delete cascade,
+  place int not null,
+  mime_type text not null check (mime_type in ('image/jpeg', 'image/png', 'image/webp')),
+  w int not null check (w > 0),
+  h int not null check (h > 0),
+  bytes bytea not null check (octet_length(bytes) between 1 and 1000000),
+  created_at timestamptz not null default now(),
+  unique (feedback_id, place)
+);
+comment on table orbit.feedback_shots is 'Screenshots sent with a /fb note. Service role only.';
+
+create index if not exists feedback_shots_user_idx on orbit.feedback_shots (user_id, created_at desc);
+
+alter table orbit.feedback_shots enable row level security;
+revoke all on table orbit.feedback_shots from public, anon, authenticated;
+grant all on table orbit.feedback_shots to service_role;

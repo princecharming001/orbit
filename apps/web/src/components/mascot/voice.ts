@@ -90,6 +90,7 @@ export const LINES = {
   ],
   notNow: ['All good. Forget I asked.', 'Fair enough.'],
   wrongPage: ['Yeah so that was the wrong page. My bad.', 'Oops. Wrong spot, my bad. Where to?'],
+  sending: ['Sending it over...', 'On it, one sec...'],
   fbAsk: ["What's up? Tell me what's good or what's busted.", 'Go for it. What should we fix?'],
   upToNew: [
     "Practicing my landings. I've bumped into {n} so far.",

@@ -29,6 +29,8 @@ const SKIP_TABLES = new Set(['login_codes', 'oauth_states']);
 const SKIP_COLUMNS: Record<string, string[]> = {
   '*': ['embedding'],
   sessions: ['refresh_hash'],
+  // pictures, up to 40 MB a day: which there were is listed, the pictures themselves would not fit an answer
+  feedback_shots: ['bytes'],
   integration_accounts: ['token_secret_id'],
   // the code in an invite link lets whoever holds it accept the invite
   friend_invites: ['code'],

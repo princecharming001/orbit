@@ -9,6 +9,7 @@
  *   chat's own assistant, with every tool it has, read by `reply.ts`.
  * - Nothing goes out, and nothing the chat would ask about happens, before the student has seen it and said yes.
  */
+
 import type { AppFeedbackRow, OutboundMessage, Person } from '@orbit/core';
 import {
   ArrowRight,
@@ -42,6 +43,7 @@ import { usePeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { feedbackList, feedbackSaid, ownerAsksFeedback, saidAt } from '../../engine/appFeedback';
 import { featureOn } from '../../engine/features';
+import type { Sent } from '../../engine/feedbackShots';
 import { parseMapQuery } from '../../engine/mapSearch';
 import {
   askAgain,
@@ -66,6 +68,8 @@ import { useSession } from '../../state/session';
 import { Avatar } from '../../ui';
 import { conversationHref } from '../ConversationPeek';
 import { type PaletteAction, paletteActions } from '../commandActions';
+import { AddShots, DropHere, SentShots, ShotStrip, TheirShots } from '../feedback/Shots';
+import { useShots } from '../feedback/useShots';
 import { openMorningBrief } from '../morningAsk';
 import { useOpenPrep } from '../people/PrepHost';
 import { startTour } from '../tour/startTour';
@@ -117,6 +121,8 @@ interface Line {
   waiting?: boolean;
   /** said by the student */
   mine?: boolean;
+  /** the screenshots they sent with it */
+  shots?: string[];
   /** what students said about Orbit, for the owner */
   rows?: AppFeedbackRow[];
 }
@@ -248,10 +254,14 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
 
   /** the next thing said is what they think of Orbit: "/fb" was sent by itself. Anything else done ends that. */
   const fbNext = useRef(false);
+  const [fbAsked, setFbAsked] = useState(false);
+  /** screenshots being added to it. They outlast a closed window: going to take another one is why it was closed. */
+  const holding = useRef(false);
   /** when it last took the student to a page */
   const moved = useRef(0);
   const begin = useCallback(() => {
     fbNext.current = false;
+    setFbAsked(false);
     abort.current?.abort();
     abort.current = undefined;
     setWorking(false);
@@ -265,7 +275,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     show(false);
     setLine(undefined);
     setCheck(undefined);
-    setQ('');
+    if (!holding.current) setQ('');
     setPick(undefined);
     setMood('look');
     await motion.home();
@@ -319,7 +329,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setLine(undefined);
     setCheck(undefined);
-    setQ('');
+    if (!holding.current) setQ('');
     setPick(undefined);
     setMood('idle');
     if (Date.now() - spoke.current > TALK_MS) setLog([]);
@@ -745,12 +755,20 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   };
 
   /** "/fb": keeps what the student thinks of Orbit, or shows the owner what everyone said */
-  const feedback = async (words: string) => {
+  const feedback = async (words: string, pictures?: Sent) => {
     if (!user) return;
     const id = begin();
     setMood('think');
-    const said = await feedbackSaid(user, words, { page: pageOf(here.current.pathname) });
-    if (turn.current !== id) return;
+    const page = pageOf(here.current.pathname);
+    if (pictures) say(says('sending'), { busy: true });
+    const shots = await pictures?.shots;
+    const said = await feedbackSaid(user, words, { page, shots, tried: pictures?.urls.length });
+    if (turn.current !== id) {
+      // they went on with something else: only what did not go through is still said
+      if (!said.missed) return;
+      say(said.text);
+      return void settle(turn.current, 9000);
+    }
     setMood(said.ok ? 'happy' : 'stuck');
     say(said.text, said.rows ? { rows: said.rows } : {});
     void settle(id, 6000);
@@ -784,24 +802,25 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   };
 
   const hush = useRef(() => {});
-  const request = (text: string) => {
+  const request = (text: string, pictures?: Sent) => {
     const t = text.trim();
-    if (!t) return;
+    if (!t && !pictures) return;
     // said another way while it was listening: that is the request
     hush.current();
     setQ('');
     setPick(undefined);
-    hearWords(t);
-    if (userId) hear(userId, t, mentioned(t, people));
-    const mine: Line = { id: ++lineId.current, text: t, acts: [], mine: true };
+    if (t) hearWords(t);
+    if (t && userId) hear(userId, t, mentioned(t, people));
+    const mine: Line = { id: ++lineId.current, text: t, acts: [], mine: true, shots: pictures?.urls };
     // what it opened with is the first thing said in the talk it started
     const first: Line[] = opener ? [{ id: ++lineId.current, text: opener.text, acts: [] }] : [];
     const asked = opener?.q;
     setOpener(undefined);
     setLog((was) => (was.length ? [...was, mine] : [...first, mine]));
     const forFb = fbNext.current;
-    if (FB.test(t) || forFb) {
+    if (FB.test(t) || forFb || pictures) {
       const words = t.replace(FB, '').trim();
+      if (pictures) return void feedback(words, pictures);
       if (forFb && readAnswer(words) === 'pass') {
         begin();
         setMood('idle');
@@ -810,6 +829,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       if (!words) {
         begin();
         fbNext.current = true;
+        setFbAsked(true);
         setMood('ask');
         return void say(says('fbAsk'));
       }
@@ -1219,11 +1239,24 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     [open, q, actions, people],
   );
   // what is typed is said to it, unless it is plainly the name of someone or somewhere: then that is first
-  const count = q.trim() ? rows.length : 0;
+  const typed = !!q.trim() || holding.current;
+  const count = q.trim() && !holding.current ? rows.length : 0;
   const asksPlace = !!q.trim() && (!!smallTalk(q) || !!readLocally(q, { actions, people }));
   const chosen = pick ?? (sure && !asksPlace && count ? 0 : -1);
+  // a picture given to Orbi is always feedback, so it needs no "/fb" first
+  const fbOn = FB.test(q) || fbAsked || holding.current;
+  const pane = useRef<HTMLDivElement>(null);
+  const shots = useShots({
+    on: open && fbOn,
+    zone: pane,
+    onStart: () => setQ((was) => (FB.test(was) ? was : `/fb ${was}`)),
+    onProblem: (why) => say(why),
+  });
+  holding.current = shots.count > 0;
+  const speak = (text: string) => request(text, shots.take());
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
+    if (shots.count) return speak(q.replace(/^\/fb\s*$/i, ''));
     if (!q.trim()) return;
     const row = rows[chosen];
     if (row) {
@@ -1231,7 +1264,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       void doLocal(row.go);
     } else request(q);
   };
-  const voice = useVoice(setQ, request);
+  const voice = useVoice(setQ, speak);
   const dropVoice = voice.drop;
   hush.current = dropVoice;
   useEffect(() => {
@@ -1262,9 +1295,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         ) : line ? (
           <SayLine key={line.id} line={line} />
         ) : open ? (
-          <div className="mascot-panel mascot-glass mascot-window" data-testid="mascot-panel">
+          <div className="mascot-panel mascot-glass mascot-window" ref={pane} data-testid="mascot-panel">
+            {shots.over && <DropHere />}
             <div className="mascot-talk" id="mascot-list" ref={talkBox}>
-              {rows.length > 0 ? (
+              {count > 0 ? (
                 <div role="listbox" aria-label="Matches">
                   {rows.map((r, i) => (
                     <MatchRow
@@ -1288,7 +1322,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                     </button>
                   )}
                   {/* on a hard day it asks for nothing, and its own question stands alone */}
-                  {(opener?.q || opener?.kind === 'dayOff' ? [] : ideasFor(loc.pathname)).map((t) => (
+                  {(fbOn || opener?.q || opener?.kind === 'dayOff' ? [] : ideasFor(loc.pathname)).map((t) => (
                     <button key={t} type="button" onClick={() => request(t)} data-testid="mascot-idea">
                       {t}
                     </button>
@@ -1299,7 +1333,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
               <div
                 role="log"
                 aria-label="What you and Orbi said"
-                hidden={rows.length > 0 || !log.length}
+                hidden={count > 0 || !log.length}
                 data-testid="mascot-log"
               >
                 {log.map((l, i) => (
@@ -1310,7 +1344,14 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 ))}
               </div>
             </div>
-            <form className="mascot-bar" onSubmit={submit}>
+            <form className="mascot-bar" data-shots={shots.tiles.length > 0 || undefined} onSubmit={submit}>
+              <ShotStrip
+                tiles={shots.tiles}
+                onRemove={(id) => {
+                  shots.remove(id);
+                  input.current?.focus({ preventScroll: true });
+                }}
+              />
               <input
                 ref={input}
                 value={q}
@@ -1318,6 +1359,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   setQ(e.target.value);
                   setPick(undefined);
                 }}
+                onPaste={shots.onPaste}
                 onKeyDown={(e) => {
                   if (!count || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
                   e.preventDefault();
@@ -1330,12 +1372,31 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 aria-controls="mascot-list"
                 aria-activedescendant={count && chosen >= 0 ? `mascot-row-${chosen}` : undefined}
                 aria-label="Ask Orbi"
-                placeholder={voice.on ? 'Listening' : opener?.q ? 'Tell me' : 'Ask, or tell me what to do'}
+                placeholder={
+                  voice.on
+                    ? 'Listening'
+                    : shots.count
+                      ? 'Add a few words, or just send'
+                      : fbAsked
+                        ? 'Tell me, or drop a screenshot'
+                        : opener?.q
+                          ? 'Tell me'
+                          : 'Ask, or tell me what to do'
+                }
                 autoComplete="off"
                 enterKeyHint="go"
                 data-testid="mascot-input"
               />
-              {working && !q.trim() && !voice.on ? (
+              {fbOn && !working && (
+                <AddShots
+                  onFiles={(files) => {
+                    shots.add(files);
+                    input.current?.focus({ preventScroll: true });
+                  }}
+                  className="mascot-key"
+                />
+              )}
+              {working && !typed && !voice.on ? (
                 <button
                   type="button"
                   className="mascot-key"
@@ -1346,7 +1407,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 >
                   <Square size={13} fill="currentColor" aria-hidden />
                 </button>
-              ) : voice.can && (voice.on || !q.trim()) ? (
+              ) : voice.can && (voice.on || !typed) ? (
                 <button
                   type="button"
                   className="mascot-key"
@@ -1358,7 +1419,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   <Mic size={17} aria-hidden />
                 </button>
               ) : (
-                q.trim() && (
+                typed && (
                   <button type="submit" className="mascot-key" data-kind="send" aria-label="Send">
                     <ArrowUp size={17} aria-hidden />
                   </button>
@@ -1449,7 +1510,13 @@ const Words = ({ text, from = 0 }: { text: string; from?: number }) => (
 
 /** One thing said in the talk. What can be pressed about it is there only while it is the newest. */
 function Said({ line, last, children }: { line: Line; last: boolean; children?: ReactNode }) {
-  if (line.mine) return <p className="mascot-mine">{line.text}</p>;
+  if (line.mine)
+    return (
+      <div className="mascot-mine">
+        {line.shots && <SentShots urls={line.shots} />}
+        {line.text && <p>{line.text}</p>}
+      </div>
+    );
   return (
     <div className="mascot-said" data-busy={line.busy || undefined} data-testid="mascot-said">
       <p>{line.text}</p>
@@ -1461,6 +1528,7 @@ function Said({ line, last, children }: { line: Line; last: boolean; children?: 
               <b title={r.email}>{r.name}</b>
               <time dateTime={r.at}>{saidAt(r.at)}</time>
               <p>{r.text}</p>
+              {r.shots && <TheirShots shots={r.shots} />}
             </li>
           ))}
         </ul>

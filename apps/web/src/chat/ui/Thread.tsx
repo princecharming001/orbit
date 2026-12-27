@@ -17,7 +17,9 @@ import {
 import { memo, useMemo, useRef, useState } from 'react';
 import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
+import { SentShots } from '../../components/feedback/Shots';
 import { WaitGame } from '../../components/waitGame/WaitGame';
+import { sentOn } from '../../engine/feedbackShots';
 import { useEveryWhileVisible } from '../../lib/visibleClock';
 import { useSession } from '../../state/session';
 import { useShowReasoning } from '../../state/showReasoning';
@@ -60,17 +62,25 @@ export interface ThreadConversation {
 /** a message this long is a paste: the bubble shows the start, and "Show more" opens the rest */
 export const LONG_MESSAGE = 400;
 
-export function UserBubble({ text }: { text: string }) {
+export function UserBubble({ text, id = '' }: { text: string; id?: string }) {
   const long = text.length > LONG_MESSAGE;
   const [open, setOpen] = useState(false);
   const shown = long && !open ? `${text.slice(0, LONG_MESSAGE).trimEnd()}...` : text;
   // a message that ran a command shows its name as the message box did; the words are the same either way
   const name = parseSlash(text) ? (/^\/[a-z]+/i.exec(text)?.[0] ?? '') : '';
+  const [shots] = useState(() =>
+    name.toLowerCase() === '/fb' ? sentOn(id, parseSlash(text)?.args ?? '') : undefined,
+  );
   return (
     <div
       className="max-w-[85%] rounded-[8px] px-4 py-2.5 whitespace-pre-wrap break-words bg-[rgba(14,20,36,0.06)]"
       data-testid="turn-user"
     >
+      {shots && (
+        <div className="mt-1 mb-2.5">
+          <SentShots urls={shots.urls} />
+        </div>
+      )}
       {name && <span className={COMMAND_LOOK}>{name}</span>}
       {shown.slice(name.length)}
       {long && (
@@ -149,7 +159,7 @@ export function Thread({
               )}
               {t.role === 'user' ? (
                 <div className="flex justify-end">
-                  <UserBubble text={withoutRefs(t.text)} />
+                  <UserBubble text={withoutRefs(t.text)} id={t.id} />
                 </div>
               ) : t.role === 'assistant' ? (
                 <Assistant

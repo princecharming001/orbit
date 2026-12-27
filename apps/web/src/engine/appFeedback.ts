@@ -4,28 +4,41 @@
  *
  * A note is written down in this browser first and struck off once the server has it, so one typed without a
  * connection goes out later, under the same id, and is never kept twice. Without an account (the demo) there is nobody
- * to send it to: it stays here and the student is told so.
+ * to send it to: it stays here and the student is told so. Screenshots wait and go with it (feedbackShots.ts).
  */
-import { type AppFeedbackRow, FEEDBACK_LIMITS, type User } from '@orbit/core';
+import {
+  type AppFeedbackRequest,
+  type AppFeedbackRow,
+  FEEDBACK_LIMITS,
+  type FeedbackShot,
+  type User,
+} from '@orbit/core';
 import { accountUser, callApi, isServerUser } from '../integrations/orbitApi';
 import { askable } from '../lib/askable';
+import { dropShots, keepShots, onlyShots, shotsOf } from './feedbackShots';
 
 export interface FeedbackNote {
   id: string;
   text: string;
   page?: string;
   at: string;
+  /** how often it could not be sent with its screenshots */
+  tries?: number;
 }
 export interface FeedbackSaid {
   text: string;
   /** the owner's list, newest first */
   rows?: AppFeedbackRow[];
   ok: boolean;
+  /** something did not go through, and the student should hear it whatever they are doing by now */
+  missed?: boolean;
 }
 
 const keyOf = (userId: string) => `orbit:feedback:${userId}`;
 /** As many as are kept waiting: past this the oldest go. */
 const KEPT = 50;
+/** How often a note is tried with its screenshots before it goes without them. */
+const TRIES = 3;
 
 export function unsent(userId: string): FeedbackNote[] {
   try {
@@ -39,6 +52,7 @@ export function unsent(userId: string): FeedbackNote[] {
 function keep(userId: string, notes: FeedbackNote[]): boolean {
   try {
     localStorage.setItem(keyOf(userId), JSON.stringify(notes.slice(-KEPT)));
+    if (notes.length > KEPT) void dropShots(notes.slice(0, -KEPT).map((n) => n.id));
     return true;
   } catch {
     return false;
@@ -46,10 +60,22 @@ function keep(userId: string, notes: FeedbackNote[]): boolean {
 }
 
 /** 'refused': the server will never take this one, so it is not tried again */
-async function post(n: FeedbackNote): Promise<'sent' | 'later' | 'refused'> {
-  const r = await callApi('/feedback', n).catch(() => undefined);
-  if (r?.ok) return 'sent';
-  return r && 'status' in r && r.status === 400 ? 'refused' : 'later';
+async function post({ tries = 0, ...n }: FeedbackNote): Promise<'sent' | 'later' | 'refused'> {
+  const all = await shotsOf(n.id);
+  // a connection too slow for its pictures, time after time: the words go without them
+  const shots = tries < TRIES ? all : [];
+  const ask = (body: AppFeedbackRequest) => callApi('/feedback', body).catch(() => undefined);
+  const no = (r: Awaited<ReturnType<typeof ask>>) =>
+    !!r && !r.ok && 'status' in r && (r.status === 400 || r.status === 413);
+  let r = await ask(shots.length ? { ...n, shots } : n);
+  let went = r?.ok ? (r.value.shots ?? 0) : 0;
+  // the words are not lost over a picture the server will not have
+  if (shots.length && no(r)) {
+    r = await ask(n);
+    went = 0;
+  }
+  if (r?.ok && went < all.length) short.add(n.id);
+  return r?.ok ? 'sent' : no(r) ? 'refused' : 'later';
 }
 
 /** The owner asked for the list somewhere else in Orbit: Orbi opens and shows it. */
@@ -57,6 +83,8 @@ export const feedbackList = askable();
 
 /** ones the server would not take: said to the student, never sent again */
 const refused = new Set<string>();
+/** ones that went without all of their screenshots */
+const short = new Set<string>();
 let sending: Promise<void> | undefined;
 /** Sends what is still waiting, oldest first; stops at the first that does not get through. */
 export function sendWaiting(user: Pick<User, 'id'>): Promise<void> {
@@ -64,12 +92,22 @@ export function sendWaiting(user: Pick<User, 'id'>): Promise<void> {
   sending ??= (async () => {
     for (const n of unsent(user.id)) {
       const got = await post(n);
-      if (got === 'later') break;
+      if (got === 'later') {
+        if (!(await shotsOf(n.id)).length) break;
+        // its pictures may be all that is in the way: it does not hold up the ones after it
+        if (navigator.onLine !== false)
+          keep(
+            user.id,
+            unsent(user.id).map((x) => (x.id === n.id ? { ...x, tries: (x.tries ?? 0) + 1 } : x)),
+          );
+        continue;
+      }
       if (got === 'refused') refused.add(n.id);
       keep(
         user.id,
         unsent(user.id).filter((x) => x.id !== n.id),
       );
+      await dropShots([n.id]);
     }
   })().finally(() => {
     sending = undefined;
@@ -81,22 +119,30 @@ export function sendWaiting(user: Pick<User, 'id'>): Promise<void> {
 export async function leaveFeedback(
   user: Pick<User, 'id'>,
   words: string,
-  opts: { page?: string; now?: Date } = {},
-): Promise<'sent' | 'later' | 'here' | 'lost'> {
+  opts: { page?: string; now?: Date; shots?: FeedbackShot[] } = {},
+): Promise<'sent' | 'short' | 'later' | 'here' | 'lost'> {
+  const shots = opts.shots ?? [];
   const note: FeedbackNote = {
     id: crypto.randomUUID(),
-    text: words.trim().slice(0, FEEDBACK_LIMITS.text),
+    text: (words.trim() || onlyShots(shots.length)).slice(0, FEEDBACK_LIMITS.text),
     at: (opts.now ?? new Date()).toISOString(),
     ...(opts.page ? { page: opts.page.slice(0, FEEDBACK_LIMITS.page) } : {}),
   };
+  // before the note: a send already under way must not find it without them
+  if (isServerUser(user.id)) await keepShots(note.id, shots);
   const kept = keep(user.id, [...unsent(user.id), note]);
   if (!isServerUser(user.id)) return kept ? 'here' : 'lost';
-  if (!kept) return (await post(note)) === 'sent' ? 'sent' : 'lost';
+  const went = () => (short.has(note.id) ? 'short' : 'sent');
+  if (!kept) {
+    const got = await post(note);
+    await dropShots([note.id]);
+    return got === 'sent' ? went() : 'lost';
+  }
   await sendWaiting(user);
   // a send that was already under way may have read the list before this note was on it
   if (unsent(user.id).some((n) => n.id === note.id)) await sendWaiting(user);
   if (refused.has(note.id)) return 'lost';
-  return unsent(user.id).some((n) => n.id === note.id) ? 'later' : 'sent';
+  return unsent(user.id).some((n) => n.id === note.id) ? 'later' : went();
 }
 
 const ASKS =
@@ -111,9 +157,17 @@ export const LIST = /^(?:list|show|all|read)[.! ]*$/i;
 export async function feedbackSaid(
   user: Pick<User, 'id'>,
   words: string,
-  opts: { page?: string; now?: Date } = {},
+  opts: { page?: string; now?: Date; shots?: FeedbackShot[] /** how many were added */; tried?: number } = {},
 ): Promise<FeedbackSaid> {
-  if (LIST.test(words.trim()) && ownsFeedback()) {
+  const n = opts.shots?.length ?? 0;
+  const tried = Math.max(n, opts.tried ?? 0);
+  if (tried && !n && (!words.trim() || words.trim() === onlyShots(tried)))
+    return {
+      ok: false,
+      missed: true,
+      text: `I can't open ${tried === 1 ? 'that one' : 'those'}. A PNG or JPG works.`,
+    };
+  if (!tried && LIST.test(words.trim()) && ownsFeedback()) {
     const r = await callApi('/admin/feedback', {}).catch(() => undefined);
     if (!r?.ok) return { ok: false, text: "Couldn't get the feedback just now. Try again in a sec." };
     const rows = r.value.rows;
@@ -125,11 +179,21 @@ export async function feedbackSaid(
       text: more ?? (rows.length === 1 ? 'One note so far.' : `${rows.length} notes so far, newest first.`),
     };
   }
-  const where = await leaveFeedback(user, words, opts);
+  const got = await leaveFeedback(user, words, opts);
+  const where = got === 'sent' && n < tried ? 'short' : got;
   const cut = words.trim().length > FEEDBACK_LIMITS.text ? ' It was long, so I kept the first part.' : '';
   switch (where) {
     case 'sent':
-      return { ok: true, text: `Got it, passed it on. Thanks for telling me.${cut}` };
+      return {
+        ok: true,
+        text: `Got it, passed it on${n ? ` with your ${n === 1 ? 'screenshot' : `${n} screenshots`}` : ''}. Thanks for telling me.${cut}`,
+      };
+    case 'short':
+      return {
+        ok: true,
+        missed: true,
+        text: `Got it, passed on what you said. Not every screenshot made it though, so try ${tried === 1 ? 'it' : 'those'} again.${cut}`,
+      };
     case 'later':
       return { ok: true, text: `Got it. I can't reach Orbit right now, so I'll send it when I can.${cut}` };
     case 'here':
@@ -138,7 +202,7 @@ export async function feedbackSaid(
         text: "I can only keep that in this browser, so it won't reach the team. Once you have an account, tell me again and I'll pass it on.",
       };
     default:
-      return { ok: false, text: "Shoot, that didn't save. Try it again?" };
+      return { ok: false, missed: true, text: "Shoot, that didn't save. Try it again?" };
   }
 }
 

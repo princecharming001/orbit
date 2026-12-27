@@ -6,6 +6,7 @@ import { disconnectGoogle } from '../integrations/google';
 import { callApi, clearSession, isSignedIn } from '../integrations/orbitApi';
 import { clearPrefs } from '../integrations/prefs';
 import { generateBrief, recommendationsRefresh } from './brief';
+import { forgetShots } from './feedbackShots';
 
 /** The setup is done: the welcome brief and the first recommendations are built, and the chat opens. */
 export const ONBOARDING_DONE_STEP = 11;
@@ -125,6 +126,7 @@ export async function deleteAllData(): Promise<void> {
   if (isSignedIn()) await clearSession();
   await clearPrefs();
   forgetOrbi();
+  await forgetShots();
   await wipeDatabase();
   await db.kv.delete(CURRENT_USER_KEY);
 }

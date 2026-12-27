@@ -107,4 +107,69 @@ describe('/fb', () => {
     ])
       expect((await h(post(a.token, body))).status, JSON.stringify(body).slice(0, 60)).toBe(400);
   });
+
+  describe('screenshots', () => {
+    const PNG =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    const pic = { type: 'image/png', data: PNG, w: 1, h: 1 };
+    const one = (token: string, id: string) =>
+      new Request(`${BASE}/admin/feedback/shot`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+
+    it('are kept with the note once, in order, and only the owner can open them', async () => {
+      const owner = await signedIn('The Owner');
+      const a = await signedIn('Alex Kim');
+      const h = handler(owner.userId);
+      const note = {
+        id: uuid(),
+        text: 'looks off',
+        shots: [
+          { ...pic, w: 10 },
+          { ...pic, w: 20 },
+        ],
+      };
+      for (let i = 0; i < 2; i++)
+        expect(await (await h(post(a.token, note))).json()).toEqual({ saved: true, shots: 2 });
+      const { rows } = (await (await h(list(owner.token))).json()) as {
+        rows: { id: string; shots?: { id: string; w: number }[] }[];
+      };
+      const shots = rows.find((r) => r.id === note.id)!.shots!;
+      expect(shots.map((s) => s.w)).toEqual([10, 20]);
+      expect(await (await h(one(owner.token, shots[1]!.id))).json()).toEqual({ ...pic, w: 20 });
+      expect((await h(one(a.token, shots[1]!.id))).status).toBe(404);
+      expect((await h(one(owner.token, uuid()))).status).toBe(404);
+    });
+
+    it('that are not pictures, too many or too big are refused', async () => {
+      const a = await signedIn('Alex Kim');
+      const h = handler();
+      const big = PNG.slice(0, 12) + 'A'.repeat(Math.ceil(FEEDBACK_LIMITS.shotBytes / 3) * 4);
+      for (const shots of [
+        [{ ...pic, type: 'image/svg+xml' }],
+        [{ ...pic, data: btoa('<svg onload=alert(1)>') }],
+        [{ ...pic, type: 'image/jpeg' }],
+        [{ ...pic, data: big }],
+        Array(FEEDBACK_LIMITS.shots + 1).fill(pic),
+      ])
+        expect((await h(post(a.token, { id: uuid(), text: 'x', shots }))).status).toBe(400);
+    });
+
+    it('stop at the day’s limit, and the words are still kept', async () => {
+      const owner = await signedIn('The Owner');
+      const a = await signedIn('Alex Kim');
+      const h = handler(owner.userId);
+      const kept: number[] = [];
+      for (let i = 0; i <= FEEDBACK_LIMITS.shotsADay / 4; i++) {
+        const r = await h(post(a.token, { id: uuid(), text: `note ${i}`, shots: Array(4).fill(pic) }));
+        kept.push(((await r.json()) as { shots: number }).shots);
+      }
+      expect(kept.reduce((x, y) => x + y)).toBe(FEEDBACK_LIMITS.shotsADay);
+      expect(kept.at(-1)).toBe(0);
+      const { rows } = (await (await h(list(owner.token))).json()) as { rows: { text: string }[] };
+      expect(rows.some((r) => r.text === `note ${FEEDBACK_LIMITS.shotsADay / 4}`)).toBe(true);
+    });
+  });
 });

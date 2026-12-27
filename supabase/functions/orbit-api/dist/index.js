@@ -7630,6 +7630,8 @@ var SKIP_TABLES = /* @__PURE__ */ new Set(["login_codes", "oauth_states"]);
 var SKIP_COLUMNS = {
   "*": ["embedding"],
   sessions: ["refresh_hash"],
+  // pictures, up to 40 MB a day: which there were is listed, the pictures themselves would not fit an answer
+  feedback_shots: ["bytes"],
   integration_accounts: ["token_secret_id"],
   // the code in an invite link lets whoever holds it accept the invite
   friend_invites: ["code"],
@@ -29759,7 +29761,15 @@ var SOURCE_CONNECT_REASONS = {
   refused: "LinkedIn would not take the request. Saved to People instead.",
   unavailable: "Orbit cannot send connection requests right now. Saved to People instead."
 };
-var FEEDBACK_LIMITS = { text: 2e3, page: 200, rows: 500 };
+var FEEDBACK_LIMITS = {
+  text: 2e3,
+  page: 200,
+  rows: 500,
+  /** screenshots on one note, how big each may be, and how many one student may send in a day */
+  shots: 4,
+  shotBytes: 1e6,
+  shotsADay: 40
+};
 var CHAT_FEEDBACK_LIMITS = {
   id: 200,
   comment: 500,
@@ -39983,31 +39993,66 @@ var draftRoutes = {
 
 // supabase/functions/orbit-api/routes/feedback.ts
 import { z as z8 } from "npm:zod@3.25.76/v4";
+var STARTS = {
+  "image/jpeg": "/9j/",
+  "image/png": "iVBORw0KGgo",
+  "image/webp": "UklGR"
+};
+var ShotS = z8.object({
+  type: z8.enum(["image/jpeg", "image/png", "image/webp"]),
+  data: z8.string().min(16).max(Math.floor(FEEDBACK_LIMITS.shotBytes / 3) * 4).regex(/^[A-Za-z0-9+/]+={0,2}$/).refine((s) => s.length % 4 === 0, "not base64"),
+  w: z8.int().min(1).max(2e4),
+  h: z8.int().min(1).max(2e4)
+}).strict().refine((s) => s.data.startsWith(STARTS[s.type]), "not a picture");
 var FeedbackS = z8.object({
   id: z8.uuid(),
   text: z8.string().trim().min(1).max(FEEDBACK_LIMITS.text),
   page: z8.string().max(FEEDBACK_LIMITS.page).optional(),
-  at: z8.iso.datetime().optional()
+  at: z8.iso.datetime().optional(),
+  shots: z8.array(ShotS).max(FEEDBACK_LIMITS.shots).optional()
 }).strict();
 async function leave(ctx) {
-  const parsed = FeedbackS.safeParse(await readJson(ctx.req, { maxBytes: 12e3 }));
+  const parsed = FeedbackS.safeParse(
+    await readJson(ctx.req, { maxBytes: 12e3 + FEEDBACK_LIMITS.shots * (FEEDBACK_LIMITS.shotBytes * 1.34 + 200) })
+  );
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     throw badRequest(`${issue?.path.join(".") || "body"}: ${issue?.message ?? "not valid"}`);
   }
   const b = parsed.data;
+  const shots = b.shots ?? [];
+  const col = (pick3) => shots.map(pick3);
   await ctx.db.sql`
-    insert into orbit.feedback (id, user_id, text, page, said_at)
-    values (${b.id}::uuid, ${ctx.userId}::uuid, ${b.text}, ${b.page ?? null},
-            least(coalesce(${b.at ?? null}::timestamptz, now()), now()))
-    on conflict (id) do nothing`;
+    with note as (
+      insert into orbit.feedback (id, user_id, text, page, said_at)
+      values (${b.id}::uuid, ${ctx.userId}::uuid, ${b.text}, ${b.page ?? null},
+              least(coalesce(${b.at ?? null}::timestamptz, now()), now()))
+      on conflict (id) do nothing returning id, user_id
+    ), today as (
+      select count(*) as n from orbit.feedback_shots
+       where user_id = ${ctx.userId}::uuid and created_at > now() - interval '1 day'
+    )
+    insert into orbit.feedback_shots (feedback_id, user_id, place, mime_type, w, h, bytes)
+    select note.id, note.user_id, s.place, s.type, s.w, s.h, decode(s.data, 'base64')
+      from note, today,
+           unnest(${col((s) => s.type)}::text[], ${col((s) => s.data)}::text[], ${col((s) => s.w)}::int[],
+                  ${col((s) => s.h)}::int[]) with ordinality as s(type, data, w, h, place)
+     where today.n + s.place <= ${FEEDBACK_LIMITS.shotsADay}::int`;
   const out = { saved: true };
+  if (shots.length) {
+    const [kept] = await ctx.db.sql`
+      select count(*)::int as n from orbit.feedback_shots
+       where feedback_id = ${b.id}::uuid and user_id = ${ctx.userId}::uuid`;
+    out.shots = kept?.n ?? 0;
+  }
   return json(200, out);
 }
 async function list4(ctx) {
   if (!isOwner2(ctx)) throw new HttpError(404, "not_found", "not found");
   const rows = await ctx.db.sql`
-    select f.id, f.text, f.page, f.said_at, u.full_name as name, u.email
+    select f.id, f.text, f.page, f.said_at, u.full_name as name, u.email,
+           (select jsonb_agg(jsonb_build_object('id', s.id, 'w', s.w, 'h', s.h) order by s.place)
+              from orbit.feedback_shots s where s.feedback_id = f.id) as shots
       from orbit.feedback f join orbit.users u on u.id = f.user_id
      order by f.said_at desc, f.id limit ${FEEDBACK_LIMITS.rows}`;
   const out = {
@@ -40017,14 +40062,27 @@ async function list4(ctx) {
       page: r.page ?? void 0,
       at: new Date(r.said_at).toISOString(),
       name: r.name?.trim() || r.email || "Someone",
-      email: r.email ?? void 0
+      email: r.email ?? void 0,
+      ...r.shots?.length ? { shots: r.shots } : {}
     }))
   };
   return json(200, out);
 }
+async function shot(ctx) {
+  if (!isOwner2(ctx)) throw new HttpError(404, "not_found", "not found");
+  const parsed = z8.object({ id: z8.uuid() }).strict().safeParse(await readJson(ctx.req));
+  if (!parsed.success) throw badRequest("id: not valid");
+  const [r] = await ctx.db.sql`
+    select mime_type as type, w, h, translate(encode(bytes, 'base64'), E'\\n', '') as data
+      from orbit.feedback_shots where id = ${parsed.data.id}::uuid`;
+  if (!r) throw new HttpError(404, "not_found", "not found");
+  const out = { type: r.type, w: r.w, h: r.h, data: r.data };
+  return json(200, out);
+}
 var feedbackRoutes = {
   "/feedback": { method: "POST", auth: true, run: leave },
-  "/admin/feedback": { method: "GET", auth: true, run: list4 }
+  "/admin/feedback": { method: "GET", auth: true, run: list4 },
+  "/admin/feedback/shot": { method: "POST", auth: true, run: shot }
 };
 
 // supabase/functions/_shared/friends/forward.ts
