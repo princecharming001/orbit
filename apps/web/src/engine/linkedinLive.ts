@@ -36,6 +36,7 @@ import {
   startLinkedInConnect,
   unipileConfigured,
 } from '../integrations/unipile';
+import { track } from '../lib/analytics';
 import { endActivity, progressActivity, startActivity } from './activity';
 import { sliced } from './breathe';
 import { generateBrief, recommendationsRefresh } from './brief';
@@ -480,6 +481,7 @@ async function connectViaServer(
     const st = await callApi('/linkedin/status', {}, { signal: opts.signal, live: true });
     if (st.ok && st.value.status === 'active') {
       closeQuietly(win);
+      track('linkedin_connected');
       // a "not connected" answer kept from before the sign-in no longer stands: mutuals and photos read at once
       forgetAccountLinkedInReader();
       await saveAccount(user.id, {

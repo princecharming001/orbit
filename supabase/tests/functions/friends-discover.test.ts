@@ -123,9 +123,49 @@ describe('finding friends over orbit-api', () => {
     expect(JSON.stringify(r.body)).not.toMatch(/@example\.(com|org)/);
   });
 
+  it('on a full campus, someone the student knows comes before the hundreds who only share a school', async () => {
+    const w = await world();
+    // 200 more at Maya's school, more than one read takes, and Eve, whose id puts her behind every one of them
+    await t.db.sql`
+      insert into orbit.users (id, google_sub, email, full_name, first_name, school)
+      select ('00000000-0000-4000-8000-' || lpad(i::text, 12, '0'))::uuid, 'campus-' || i, 'campus' || i || '@example.com',
+             'Campus ' || i, 'Campus', 'Stanford' from generate_series(1, 200) i
+      union all
+      select 'ffffffff-ffff-4fff-8fff-ffffffffffff'::uuid, 'campus-eve', 'eve@example.com', 'Eve Rivera', 'Eve', 'Stanford'`;
+    await addPerson(t, w.maya.userId, {
+      name: 'Eve Rivera',
+      email: 'eve@example.com',
+      score: 90,
+    });
+    // the kept count is shown for someone who has one
+    await t.db
+      .sql`insert into orbit.user_marks (user_id, counts) values ('ffffffff-ffff-4fff-8fff-ffffffffffff', '{"people":321}')
+                   on conflict (user_id) do update set counts = excluded.counts`;
+    const r = await w.call<{ onOrbit: Suggestion[] }>('/friends/suggest', w.maya.token, {});
+    expect(r.body.onOrbit.slice(0, 2).map((p) => p.name)).toEqual(['Eve Rivera', 'Ana Rivera']);
+    expect(r.body.onOrbit[0]).toMatchObject({
+      reason: 'You know them well',
+      connections: 321,
+    });
+    // and the ones a page later are different people
+    const next = await w.call<{ onOrbit: Suggestion[] }>('/friends/suggest', w.maya.token, {
+      onOrbitShown: 30,
+    });
+    expect(next.body.onOrbit).toHaveLength(30);
+    const seen = new Set(r.body.onOrbit.map((p) => p.userId));
+    expect(next.body.onOrbit.filter((p) => seen.has(p.userId))).toEqual([]);
+    // the tests here share a database: the campus goes home
+    await t.db.sql`delete from orbit.users where google_sub like 'campus-%'`;
+  });
+
   it('there is always a next batch to ask for, until there is nobody left, and nobody comes twice', async () => {
     const w = await world();
-    type Page = { toInvite: Invitee[]; moreToInvite?: boolean; onOrbit: Suggestion[]; moreOnOrbit?: boolean };
+    type Page = {
+      toInvite: Invitee[];
+      moreToInvite?: boolean;
+      onOrbit: Suggestion[];
+      moreOnOrbit?: boolean;
+    };
     const first = await w.call<Page>('/friends/suggest', w.maya.token, {});
     // a handful of connections: one batch holds them all, and it says so
     expect(first.body.moreToInvite).toBe(false);
@@ -256,7 +296,9 @@ describe('finding friends over orbit-api', () => {
     const noTie = await w.call<{ results: Suggestion[] }>('/friends/search', w.maya.token, { q: 'Frank' });
     expect(noTie.body.results).toEqual([]);
     const frankEmail = (
-      await t.db.sql<{ email: string }>`select email from orbit.users where id = ${w.frank.userId}::uuid`
+      await t.db.sql<{
+        email: string;
+      }>`select email from orbit.users where id = ${w.frank.userId}::uuid`
     )[0]!.email;
     const exact = await w.call<{ results: Suggestion[] }>('/friends/search', w.maya.token, {
       q: frankEmail.toUpperCase(),
@@ -313,11 +355,11 @@ describe('finding friends over orbit-api', () => {
       email: 'someone.new@example.org',
     });
     expect(mailed.status).toBe(200);
-    const fresh = await w.call<{ code: string; link: string; expiresAt: string }>(
-      '/friends/link',
-      w.maya.token,
-      { reset: true },
-    );
+    const fresh = await w.call<{
+      code: string;
+      link: string;
+      expiresAt: string;
+    }>('/friends/link', w.maya.token, { reset: true });
     expect(fresh.status).toBe(200);
     expect(fresh.body.code).not.toBe(old.body.code);
     expect(fresh.body.code).toMatch(/^[A-Za-z0-9]{22}$/);

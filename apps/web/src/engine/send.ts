@@ -62,6 +62,7 @@ import {
 } from '../integrations/google';
 import { demoSendsFromOrbit, usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
+import { track, usageAvailable } from '../lib/analytics';
 import { keepFollowUpAfterRequest } from './afterAccept';
 import {
   type ApprovalJob,
@@ -1480,7 +1481,22 @@ export function pickedTimeProblem(
   return undefined;
 }
 
-export async function approveAndSend(
+/** Approve a message and send it. What the student approved is counted by its channel alone (lib/analytics.ts). */
+export async function approveAndSend(...args: Parameters<typeof approveMessage>): Promise<ApproveResult> {
+  const r = await approveMessage(...args);
+  // copied, or opened in the mail app or LinkedIn: not one Orbit sends
+  if (r.ok && r.status !== 'handed_off' && usageAvailable())
+    void db.outbound.get(args[1]).then(
+      (m) => {
+        if (m?.channel === 'gmail' || m?.channel === 'linkedin')
+          track('message_approved', { channel: m.channel });
+      },
+      () => undefined,
+    );
+  return r;
+}
+
+async function approveMessage(
   user: User,
   messageId: string,
   bodyFinal: string,

@@ -12,9 +12,10 @@ import {
   dismissResumeProposal,
   resumeProposal,
 } from '../../engine/resume';
+import { setUsageOn, usageAvailable, usageOn } from '../../lib/analytics';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
-import { Button, Input, Modal, Spinner, Textarea, useToast, useWorking } from '../../ui';
+import { Button, Input, Modal, Spinner, Switch, Textarea, useToast, useWorking } from '../../ui';
 import { TextAction } from '../settings/Connector';
 import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
 
@@ -162,6 +163,7 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
               </TextAction>
             }
           />
+          <UsageRow />
         </SettingsCard>
         <PostalAddress />
         {more}
@@ -242,6 +244,29 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
         </form>
       </Modal>
     </div>
+  );
+}
+
+/** The switch for counting how Orbit is used. Not shown in a build that counts nothing, or where the browser says no. */
+function UsageRow() {
+  const [on, setOn] = useState(usageOn);
+  if (!usageAvailable()) return null;
+  return (
+    <SettingsRow
+      label="Count which features I use"
+      description="Never what you write, or who to. In this browser."
+      control={
+        <Switch
+          checked={on}
+          onChange={(next) => {
+            setUsageOn(next);
+            setOn(next);
+          }}
+          label="Count which features I use"
+          data-testid="settings-usage"
+        />
+      }
+    />
   );
 }
 

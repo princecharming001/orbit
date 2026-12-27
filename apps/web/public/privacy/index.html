@@ -108,6 +108,10 @@
         <li><strong>GitHub Pages</strong> serves the website.</li>
         <li><strong>Render</strong> runs the server that connects Orbit to an assistant, if you connect one. What you ask the assistant to read or save in Orbit passes through it and is not kept there.</li>
         <li>
+          <strong>PostHog</strong>, when it is switched on, counts how Orbit is used. What it receives is described
+          under "Counting how Orbit is used" below.
+        </li>
+        <li>
           <strong>Resend</strong> sends the emails that come from Orbit itself: the note that Orbit is ready, a note
           that someone asked you something (it gives their first name, never their words), and an invitation to a
           friend when it cannot go from your own Gmail. Resend receives the address the email goes to and the words
@@ -156,7 +160,22 @@
         in use. When you ask for research, Orbit's server also reads public web pages straight from the sites that
         publish them.
       </p>
-      <p>Orbit uses no advertising or analytics trackers.</p>
+      <p>Orbit uses no advertising trackers.</p>
+
+      <h2 id="counting">Counting how Orbit is used</h2>
+      <p>
+        To see which parts of Orbit help and where people get stuck, Orbit counts a short, fixed list of things with
+        PostHog.
+      </p>
+      <ul>
+        <li>What is sent: that a screen was opened (its kind, such as "a person's page", never whose), a setup step reached, signing in, starting or paying for a membership, connecting LinkedIn or another Google account, an import finishing, a draft made and its kind, a message approved, an introduction asked for, and a question asked in the chat. With each: the time, the browser, system and kind of device, and an id made of random characters. When you are signed in, that is your Orbit account's id.</li>
+        <li>What is never sent: your name, email address or phone number, anyone you know, companies, what you write or search for, your emails, messages, notes, calendar or drafts, or the full address of a page. Your screen is never recorded.</li>
+        <li>PostHog sees the internet address a request comes from, as any website does. Orbit tells it not to work out a place from it.</li>
+        <li>Orbit keeps the id in your browser only until you close the tab, and sets no cookie for this.</li>
+        <li>To turn it off in the browser you are using: Settings, Account, "Count which features I use". Orbit also counts nothing when your browser sends Do Not Track or Global Privacy Control.</li>
+        <li>If you use Orbit without an account, nothing you do inside the app is counted. Opening the home page is.</li>
+        <li>To have what was counted under your account deleted, write to the address at the end of this page.</li>
+      </ul>
 
       <h2>Using Orbit inside Claude or another assistant</h2>
       <p>

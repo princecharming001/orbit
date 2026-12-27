@@ -5,6 +5,7 @@
  */
 import type { PathsFindResponse, PathTarget, User, WarmPath } from '@orbit/core';
 import { callApi, isAccountMode, isServerUser, NO_SERVER, SIGN_IN_FIRST } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 import { pullNow } from './serverSync';
 
 export type ServerPath = WarmPath & {
@@ -158,6 +159,7 @@ export async function askForIntro(
     path: p,
   });
   if (!r.ok) return { ok: false, message: r.message, reason: r.reason };
+  track('intro_asked', { through: 'contact' });
   // the drafts come down with the next pull; fetch them now so Drafts shows them
   await pullNow(user.id).catch(() => undefined);
   return {

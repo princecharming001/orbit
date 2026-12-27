@@ -70,11 +70,22 @@ type Candidate = {
 /**
  * Everyone on Orbit except the student and their friends, with every tie to the student read in one statement. `tied`
  * keeps only those with at least one tie; `q` narrows by name, `email` to one exact address (which skips the tie test).
+ *
+ * The strongest `limit * 4` come back, by the same score the screen ranks with (tieScore): a campus has hundreds of
+ * students at one school, and the ones the student knows must not depend on who the database happens to read first.
+ * How many people each has is looked up for those alone: counting it reads somebody's whole network.
  */
 async function candidates(
   db: Db,
   me: string,
-  opts: { tied: boolean; q?: string; email?: string; limit: number; hidden?: string[] },
+  opts: {
+    tied: boolean;
+    q?: string;
+    email?: string;
+    limit: number;
+    hidden?: string[];
+    now: Date;
+  },
 ): Promise<Candidate[]> {
   // plan 43 §3.2: people known only from an optional source out of use are not the student's contacts here
   const hidden = opts.hidden ?? NO_SOURCES.hidden;
@@ -88,58 +99,85 @@ async function candidates(
       select id, case when a = ${me}::uuid then b else a end as other, status, requested_by
         from orbit.friendships where a = ${me}::uuid or b = ${me}::uuid),
     my_friends as (select other from rel where status = 'active'),
-    mine as (
-      select pi.value_norm as email,
+    mutuals as materialized (
+      select o.other as id, count(*)::int as n
+        from my_friends mf
+        join lateral (
+          select b as other from orbit.friendships where a = mf.other and status = 'active'
+          union all
+          select a as other from orbit.friendships where b = mf.other and status = 'active') o on true
+       group by 1),
+    -- the student's contacts who are on Orbit, by address; worked out once, not again for each student below
+    mine as materialized (
+      select u.id as other_id,
              max(coalesce(ts.score, round(coalesce(p.strength, 0) * 100)))::int as closeness,
              (array_agg(p.id::text order by p.updated_at desc))[1] as person_id,
              (array_agg(p.linkedin_url order by p.updated_at desc) filter (where p.linkedin_url is not null))[1]
                as linkedin_url
-        from orbit.person_identities pi
+        from orbit.users u
+        join orbit.person_identities pi
+          on pi.user_id = ${me}::uuid and pi.kind = 'email' and pi.value_norm = lower(u.email)
         join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
          and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])
         left join orbit.tie_scores ts on ts.person_id = p.id and ts.user_id = p.user_id
-       where pi.user_id = ${me}::uuid and pi.kind = 'email'
+       where u.deleted_at is null
        group by 1),
     c as (
       select u.id, u.full_name, u.first_name, u.last_name, u.email, u.avatar_url, u.school, u.grad_year,
-             u.current_title, u.current_org, u.last_seen_at,
-             (select closeness from mine where mine.email = lower(u.email)) as in_contacts,
-             (select person_id from mine where mine.email = lower(u.email)) as person_id,
-             coalesce(
-               (select linkedin_url from mine where mine.email = lower(u.email)),
-               (select p4.linkedin_url from orbit.people p4
-                 where p4.user_id = u.id and p4.is_self and p4.deleted_at is null and p4.linkedin_url is not null
-                 limit 1)) as linkedin_url,
+             u.current_title, u.current_org, u.last_seen_at, mine.closeness as in_contacts, mine.person_id,
+             mine.linkedin_url as contact_url,
              exists (
                select 1 from orbit.person_identities pi2
                  join orbit.people p2 on p2.id = pi2.person_id and p2.deleted_at is null
                 where pi2.user_id = u.id and pi2.kind = 'email' and pi2.value_norm = (select email from me)
              ) as knows_me,
-             (select count(*) from orbit.friendships f
-               where f.status = 'active' and (f.a = u.id or f.b = u.id)
-                 and (case when f.a = u.id then f.b else f.a end) in (select other from my_friends))::int as mutual,
+             coalesce(mutuals.n, 0) as mutual,
              ((select school_domain from me) is not null and u.school_domain = (select school_domain from me))
                or ((select school from me) <> '' and lower(coalesce(u.school, '')) = (select school from me))
                as same_school,
              (u.grad_year is not null and (select grad_year from me) is not null
                and abs(u.grad_year - (select grad_year from me)) <= 1) as near_year,
              ((select org from me) <> '' and lower(coalesce(u.current_org, '')) = (select org from me)) as same_org,
-             (select count(*) from orbit.people p3
-               where p3.user_id = u.id and p3.deleted_at is null and p3.merged_into is null
-                 and not coalesce(p3.is_self, false))::int as connections,
              r.status as rel_status, r.requested_by, r.id as friendship_id
         from orbit.users u
         left join rel r on r.other = u.id
+        left join mine on mine.other_id = u.id
+        left join mutuals on mutuals.id = u.id
        where u.id <> ${me}::uuid and u.deleted_at is null
-         and coalesce(r.status, '') not in ('active', 'blocked'))
-    select * from c
-     where (${opts.email ?? null}::text is null or lower(c.email) = ${opts.email ?? null}::text)
-       and (${pattern}::text is null
-            or lower(coalesce(c.full_name, '')) like ${pattern}::text
-            or lower(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')) like ${pattern}::text)
-       and (not ${opts.tied}::boolean
-            or c.in_contacts is not null or c.knows_me or c.mutual > 0 or c.same_school or c.same_org)
-     limit ${opts.limit * 4}`;
+         and coalesce(r.status, '') not in ('active', 'blocked')
+         and (${opts.email ?? null}::text is null or lower(u.email) = ${opts.email ?? null}::text)
+         and (${pattern}::text is null
+              or lower(coalesce(u.full_name, '')) like ${pattern}::text
+              or lower(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')) like ${pattern}::text)),
+    best as (
+      select c.*,
+             (case when in_contacts is null then 0 else 5 + least(4, greatest(0, in_contacts) / 25.0) end)
+               + (case when knows_me then 3 else 0 end) + 2 * least(3, mutual)
+               + (case when same_school and near_year then 3 when same_school then 2 else 0 end)
+               + (case when same_org then 1 else 0 end)
+               + (case when last_seen_at > ${new Date(opts.now.getTime() - 14 * DAY_MS)}::timestamptz then 0.5 else 0 end)
+               as strength
+        from c
+       where not ${opts.tied}::boolean
+             or in_contacts is not null or knows_me or mutual > 0 or same_school or same_org
+       order by strength desc, id
+       limit ${opts.limit * 4})
+    select best.id, full_name, first_name, last_name, email, avatar_url, school, grad_year, current_title, current_org,
+           last_seen_at, in_contacts, person_id, knows_me, mutual, same_school, near_year, same_org, rel_status,
+           requested_by, friendship_id,
+           coalesce(
+             contact_url,
+             (select p4.linkedin_url from orbit.people p4
+               where p4.user_id = best.id and p4.is_self and p4.deleted_at is null and p4.linkedin_url is not null
+               limit 1)) as linkedin_url,
+           -- the count kept with their marks (sync.ts statusFor), or counted here for someone who has none yet
+           coalesce(
+             (select (um.counts->>'people')::int from orbit.user_marks um where um.user_id = best.id),
+             (select count(*) from orbit.people p3
+               where p3.user_id = best.id and p3.deleted_at is null and p3.merged_into is null
+                 and not coalesce(p3.is_self, false))::int) as connections
+      from best
+     order by strength desc, best.id`;
 }
 
 /** How strongly the student is likely to know them, from the ties, plus a little for being active lately. */
@@ -308,7 +346,12 @@ async function suggest(ctx: Ctx): Promise<Response> {
   const skipOrbit = shown(b, 'onOrbitShown');
   const skipInvite = shown(b, 'toInviteShown');
   const { hidden } = await sourcesFor(ctx.db, me, ctx.offered);
-  const found = await candidates(ctx.db, me, { tied: true, limit: skipOrbit + SUGGEST_ON_ORBIT + 1, hidden });
+  const found = await candidates(ctx.db, me, {
+    tied: true,
+    limit: skipOrbit + SUGGEST_ON_ORBIT + 1,
+    hidden,
+    now,
+  });
   // someone who already asked the student is under Requests, not suggested again beside it
   const ranked = found
     .filter((c) => !(c.rel_status === 'pending' && c.requested_by !== me))
@@ -339,12 +382,14 @@ async function search(ctx: Ctx): Promise<Response> {
         email,
         limit: 1,
         hidden: (await sourcesFor(ctx.db, me, ctx.offered)).hidden,
+        now,
       })
     : await candidates(ctx.db, me, {
         tied: true,
         q,
         limit: SEARCH_RESULTS,
         hidden: (await sourcesFor(ctx.db, me, ctx.offered)).hidden,
+        now,
       });
   const results = found
     .map((c) => ({ c, s: tieScore(c, now) }))

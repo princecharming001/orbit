@@ -195,6 +195,7 @@ import type {
   ZoomStatusResponse,
 } from '@orbit/core';
 import type { MembershipPlan } from '../engine/membershipPlans';
+import { track } from '../lib/analytics';
 import { noteNetworkFailure, noteNetworkSuccess } from '../state/useOnline';
 import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
 import { readLocalRow, writeLocalRow } from './prefs';
@@ -1562,7 +1563,9 @@ export function takeReturnPage(): string | undefined {
 export function startGoogleSignIn(opts: { backTo?: string } = {}): void {
   const url = googleSignInUrl();
   keepReturnPage(opts.backTo);
-  if (url) window.location.assign(url);
+  if (!url) return;
+  track('sign_in_started');
+  window.location.assign(url);
 }
 
 /** Plain words for each way a sign-in can come back without a session. */

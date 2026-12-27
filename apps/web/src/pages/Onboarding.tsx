@@ -63,6 +63,7 @@ import { pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
 import { startGoogleSignIn } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 import { useAccount } from '../state/account';
 import { useReadiness, watchReadiness } from '../state/readiness';
 import { useSession } from '../state/session';
@@ -74,6 +75,7 @@ import {
   resolveStep,
   STEP,
   STEP_TITLES,
+  type StepKey,
   starFor,
   stepAddress,
   stepFromAddress,
@@ -141,6 +143,12 @@ export function Onboarding() {
     leaving.current = false;
     window.scrollTo(0, 0);
   }, [step]);
+  // counted once the step is one that is shown: an address that moves on to another step is not one
+  const shown = user && (user.onboardingCompletedAt || step <= resolveStep(user.onboardingStep, signedIn));
+  const stepKey = shown ? (Object.keys(STEP) as StepKey[]).find((k) => STEP[k] === step) : undefined;
+  useEffect(() => {
+    if (stepKey) track('onboarding_step_viewed', { step: stepKey });
+  }, [stepKey]);
   // a LinkedIn "connection" an older version saved for a file with nobody in it does not count: LinkedIn reads as
   // not connected again, here and on the first screen
   const userId = user?.id;
@@ -196,6 +204,7 @@ export function Onboarding() {
     void clearSetupDrafts(user.id).catch(() => undefined);
     nav('/');
     if (!fresh) return;
+    if (!done) track('onboarding_finished');
     void (async () => {
       if (signedIn) await pullNow(user.id).catch(() => undefined);
       await buildFirstBrief(fresh).catch((e) => console.warn('first brief', e));
@@ -1152,6 +1161,8 @@ function StepPay({ onNext }: { onNext: () => void }) {
       const s = await membershipStatus();
       if (!live) return;
       if (s.member) {
+        // paid just now, not a member who only passes through
+        if (back) track('membership_started', { how: 'paid' });
         next.current();
         return;
       }
@@ -1171,9 +1182,15 @@ function StepPay({ onNext }: { onNext: () => void }) {
     setCodeError(undefined);
     const r = await redeemMembershipCode(code);
     setBusy(false);
-    if (r.ok) onNext();
-    else setCodeError(r.message);
+    if (r.ok) {
+      track('membership_started', { how: 'code' });
+      onNext();
+    } else setCodeError(r.message);
   };
+  const asked = !!state && !back;
+  useEffect(() => {
+    if (asked) track('membership_viewed');
+  }, [asked]);
   if (!state || waiting)
     return (
       <div className="py-10 text-center text-[14px] text-ink-3" data-testid="ob-pay-checking">
@@ -1210,7 +1227,9 @@ function StepPay({ onNext }: { onNext: () => void }) {
         className="pay-button md:mt-4"
         disabled={!payUrl}
         onClick={() => {
-          if (payUrl) window.location.assign(payUrl);
+          if (!payUrl) return;
+          track('checkout_started');
+          window.location.assign(payUrl);
         }}
         data-testid="ob-pay-go"
       >

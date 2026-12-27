@@ -24,11 +24,16 @@ function toParam(v) {
   if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
-function wrapPostgres(sql, inTx) {
+function inOneTrip(query) {
+  return Object.defineProperty(query, "describeFirst", { get: () => false, set: () => {
+  } });
+}
+function wrapPostgres(sql, inTx, oneTrip) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(text, params.map(toParam), {
+    const query = sql.unsafe(text, params.map(toParam), {
       prepare: true
     });
+    const rows = await (oneTrip ? inOneTrip(query) : query);
     return Array.from(rows);
   };
   return {
@@ -37,9 +42,9 @@ function wrapPostgres(sql, inTx) {
     begin: async (fn) => {
       if (inTx)
         return await sql.savepoint(
-          (tx) => fn(wrapPostgres(tx, true))
+          (tx) => fn(wrapPostgres(tx, true, oneTrip))
         );
-      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
+      return await sql.begin((tx) => fn(wrapPostgres(tx, true, oneTrip)));
     }
   };
 }
@@ -125,12 +130,50 @@ var arrayTypes = Object.fromEntries(
   ])
 );
 var BEHIND_IDLE_SEC = 30;
-function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
-  const pooled = new URL(url).port === "6543";
+function dbRoute(url) {
+  const u = new URL(url);
+  if (u.port !== "6543") return "direct";
+  return /(^|\.)pooler\.supabase\.com$/i.test(u.hostname) ? "shared" : "dedicated";
+}
+function pooledUrl(url) {
+  const u = new URL(url);
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || "5432") !== "5432") return url;
+  u.port = "6543";
+  return u.href;
+}
+function gate(max) {
+  let running = 0;
+  const waiting = [];
+  return async (run) => {
+    if (running >= max) await new Promise((go) => waiting.push(go));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+function oneAtATime(db2, max) {
+  const turn = gate(max);
+  return {
+    sql: (strings, ...values) => turn(() => db2.sql(strings, ...values)),
+    query: (text, params) => turn(() => db2.query(text, params)),
+    // inside a transaction the connection is the client's own until it ends
+    begin: (fn) => turn(() => db2.begin(fn))
+  };
+}
+function connectDb(address, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const url = pooledUrl(address);
+  const route = dbRoute(url);
   const sql = postgres(url, {
-    prepare: !pooled,
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
-    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    prepare: route === "direct",
+    // planned for the values given, as an unprepared statement always is: students' tables differ a hundredfold in size
+    ...route === "direct" ? {
+      connection: { plan_cache_mode: "force_custom_plan" }
+    } : {},
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
@@ -139,8 +182,15 @@ function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
     onnotice: () => {
     }
   });
-  return wrapPostgres(sql, false);
+  const db2 = wrapPostgres(sql, false, route !== "direct");
+  return route === "shared" ? oneAtATime(db2, max) : db2;
 }
+var asText = {
+  serializers: Object.fromEntries(
+    // boolean, bigint, smallint, integer, json, real, double, date, timestamp, timestamptz, numeric, jsonb
+    [16, 20, 21, 23, 114, 700, 701, 1082, 1114, 1184, 1700, 3802].map((oid) => [oid, String])
+  )
+};
 
 // supabase/functions/_shared/crypto.ts
 var enc = new TextEncoder();
@@ -2955,22 +3005,34 @@ function worstGoogle(rows) {
   };
   return pool.reduce((w, r) => !w || rank(r) < rank(w) ? r : w, void 0);
 }
-async function readinessInput(db2, userId) {
+async function readinessInput(db2, userId, { kept = false } = {}) {
   const [accounts, counts, pending] = await Promise.all([
     db2.sql`
       select provider, status, sync_state from orbit.integration_accounts
        where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
        order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
+    // (coalesce looks at the second only when there is no first)
     db2.sql`
+      with kept as (
+        select m.counts from orbit.user_marks m join orbit.users u on u.id = m.user_id
+         where ${kept}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
+           and (m.counts_at >= m.changed_at
+                or (coalesce(u.onboarding->>'completed_at', '') <> '' and m.counts_at > now() - interval '1 day')))
       select
-        (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
-           and p.deleted_at is null and p.merged_into is null
-           and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int as people,
-        (select count(*) from orbit.messages where user_id = ${userId}::uuid
-           and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int as messages,
-        (select count(*) from orbit.ties where user_id = ${userId}::uuid
-           and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int as ties`,
+        coalesce(
+          (select (counts->>'people')::int from kept),
+          (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
+             and p.deleted_at is null and p.merged_into is null
+             and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int) as people,
+        coalesce(
+          (select (counts->>'messages')::int from kept),
+          (select count(*) from orbit.messages where user_id = ${userId}::uuid
+             and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int) as messages,
+        coalesce(
+          (select (counts->>'ties')::int from kept),
+          (select count(*) from orbit.ties where user_id = ${userId}::uuid
+             and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int) as ties`,
     // the import's own work (reading, classifying, scoring, matching), due now or within a couple of minutes: a send
     // scheduled for tomorrow morning or a cadence check-in next week is not the import, and would keep it waiting
     db2.query(
@@ -3016,7 +3078,7 @@ async function channels(secret) {
 }
 async function notifyStatusOf(secret, db2, userId) {
   const [input, row, user, avail] = await Promise.all([
-    readinessInput(db2, userId),
+    readinessInput(db2, userId, { kept: true }),
     contactOf(db2, userId),
     db2.sql`select email from orbit.users where id = ${userId}::uuid`,
     channels(secret)

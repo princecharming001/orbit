@@ -5,6 +5,7 @@ import type { ChatEngine } from './chat/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MembershipRedirect } from './components/MembershipRedirect';
 import { StorageNotice } from './components/StorageNotice';
+import { UsageWatch } from './components/UsageWatch';
 import { isBrowserOnly } from './engine/ownProfile';
 import { isAccountMode } from './integrations/orbitApi';
 import { LegacyRedirect } from './legacyRoutes';
@@ -145,6 +146,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
             <RouteTitle />
             {/* the browser ran out of space, or another tab changed the database: said plainly, with Reload */}
             <StorageNotice />
+            {/* who is here and which page is open, for the usage count (off without a PostHog key) */}
+            <UsageWatch />
             <RoutesBoundary>
               <WalkOnly>
                 <Routes>
