@@ -150,7 +150,9 @@ export function placeholderIn(body: string): string | undefined {
 }
 
 /** Names, companies, posts, mutual connections and figures in `body` that are not in `context`. */
-export function unsupportedDetails(body: string, context: string): string[] {
+export function unsupportedDetails(text: string, context: string): string[] {
+  // the letters inside a link are not a name; which links may be there is checked on its own
+  const body = text.replace(/https?:\/\/\S+/g, ' ');
   const ctx = context.toLowerCase();
   const has = (w: string) => {
     const l = w.toLowerCase();
@@ -169,7 +171,9 @@ export function unsupportedDetails(body: string, context: string): string[] {
     const before = body.slice(0, m.index);
     if (/[A-Za-z0-9'@./-]$/.test(before)) continue; // inside a word, URL or email
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
-    const phrase = m[0].replace(/'s$/, '').replace(/[.'-]+$/, '');
+    // a code or a form ("L52BBS", "W2") is one word with its digits, not the letters before them
+    const digits = body.slice(m.index + m[0].length).match(/^\d[A-Za-z0-9]*/)?.[0] ?? '';
+    const phrase = (m[0] + digits).replace(/'s$/, '').replace(/[.'-]+$/, '');
     if (!phrase || has(phrase)) continue;
     const words = phrase.split(/\s+/);
     const unknown = words.filter((w, i) => {

@@ -35,6 +35,7 @@ import { noteLimitKnown } from './blankRequest';
 import { evaluateImmediateSuggestions } from './brief';
 import { connectNoteFor } from './connectRequest';
 import { messageableOnLinkedIn } from './linkedinReach';
+import { talkedAlready } from './relationship';
 import { serverIdOf } from './serverSync';
 import { retireSuggestions } from './stages';
 import { applyWarmUpRuns } from './warmupMirror';
@@ -89,6 +90,8 @@ export async function warmUpWords(
   } catch {
     // no note: the request goes blank, and the follow-up carries the words
   }
+  // the two already talk: no thank-you for accepting from a stranger is kept
+  if (await talkedAlready(user.id, person, opts.now).catch(() => false)) return { note, followUp: '' };
   // a warm-up's follow-up needs a real first name: none is written for someone known only by a display name
   const followUp = await writeFollowUp(user, person, {
     note,

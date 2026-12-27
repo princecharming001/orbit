@@ -13,9 +13,15 @@ import {
   findVoiceNote,
   mergeVoiceNotes,
   normaliseNoteText,
+  scopedNotes,
+  scopeOf,
+  scopeWords,
+  setPersonTone,
+  toneAsked,
   VOICE_NOTES_MAX,
   voiceCheck,
   voiceScore,
+  wayFor,
   withVoiceNotes,
   wordEditDistance,
 } from '../style/voice';
@@ -212,5 +218,128 @@ describe('voiceCheck', () => {
       { card: preset, exemplars: SENT },
     );
     expect(withMail.problems.map((p) => p.code)).toContain('greeting');
+  });
+});
+
+describe('notes that hold in one place', () => {
+  const everywhere = note({ text: 'You sign with your first name' });
+  const linkedin = note({ text: 'You skip the greeting', scope: { channel: 'linkedin' } });
+  const dormant = note({ text: 'You open with how long it has been', scope: { stage: 'dormant' } });
+  const maya = note({ text: "You cut 'no worries'", scope: { personId: 'p1', name: 'Maya' } });
+  const all = [everywhere, linkedin, dormant, maya];
+
+  it('are read only by a message there, narrowest first, and never by the card', () => {
+    const at = { personId: 'p1', stage: 'dormant', channel: 'linkedin' };
+    expect(scopedNotes(all, at)).toEqual([maya, dormant, linkedin]);
+    expect(scopedNotes(all, { ...at, personId: 'p2', channel: 'gmail', stage: 'active' })).toEqual([]);
+    const c = withVoiceNotes(card, all);
+    expect(c.notes).toContain('first name');
+    expect(c.notes).not.toContain('greeting');
+    expect(c.avoid).not.toContain('no worries');
+    expect(
+      voiceCheck({ body: 'no worries at all' }, { card, notes: [maya] }).problems.filter(
+        (p) => p.code === 'note',
+      ),
+    ).toEqual([]);
+    expect([undefined, linkedin.scope, dormant.scope, maya.scope].map(scopeWords)).toEqual([
+      '',
+      'On LinkedIn',
+      'With people you have not talked to in a while',
+      'With Maya',
+    ]);
+  });
+
+  it('are only as wide as every edit behind them', () => {
+    const e = (id: string, personId: string, channel: string, stage: string) => ({
+      id,
+      before: 'a',
+      after: 'b',
+      personId,
+      channel,
+      stage,
+      name: personId,
+    });
+    const edits = [e('1', 'Maya', 'linkedin', 'active'), e('2', 'Leo', 'linkedin', 'never')];
+    expect(scopeOf('channel', ['1', '2'], edits)).toEqual({ channel: 'linkedin' });
+    // what the reader said does not hold: the edits were to two people, so it is not about one
+    expect(scopeOf('person', ['1', '2'], edits)).toBeNull();
+    expect(scopeOf('stage', ['1', '2'], edits)).toBeNull();
+    expect(scopeOf('person', ['1'], edits)).toEqual({ personId: 'Maya', name: 'Maya' });
+  });
+
+  it('the same words in two places are two notes', () => {
+    const r = mergeVoiceNotes(
+      [linkedin],
+      [{ text: 'You skip the greeting', evidence: ['e9'], scope: { personId: 'p1' } }],
+      { now: NOW, newId },
+    );
+    expect(r.notes).toHaveLength(2);
+  });
+});
+
+describe('how the student wants to sound with someone', () => {
+  const opts = { now: NOW, newId };
+  it('hears a change that is about how it sounds, and leaves the rest alone', () => {
+    expect(toneAsked(['shorter'])).toEqual({ length: 'shorter' });
+    expect(toneAsked(['make it less formal'])).toEqual({ tone: 'casual' });
+    expect(toneAsked(['too casual'])).toEqual({ tone: 'formal' });
+    expect(toneAsked(['more professional and shorter'])).toEqual({ tone: 'formal', length: 'shorter' });
+    expect(toneAsked(['mention the career fair'])).toEqual({});
+    expect(toneAsked(['say I am in a formal dinner on Friday so not then'])).toEqual({});
+  });
+
+  it('is one note per person, set again in place, and gone when they take it back', () => {
+    let notes = setPersonTone(
+      [],
+      { personId: 'p1', name: 'Maya', stage: 'active' },
+      { tone: 'casual' },
+      opts,
+    );
+    notes = setPersonTone(
+      notes,
+      { personId: 'p1', name: 'Maya', stage: 'active' },
+      { length: 'shorter' },
+      opts,
+    );
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({
+      tone: 'casual',
+      length: 'shorter',
+      text: 'You keep it casual, and you keep it shorter',
+    });
+    expect(wayFor(notes, { personId: 'p1', stage: 'active' }, true)).toEqual({
+      tone: 'casual',
+      length: 'shorter',
+      by: 'person',
+    });
+    expect(wayFor(notes, { personId: 'p2', stage: 'active' }, false)).toEqual({});
+    expect(setPersonTone(notes, { personId: 'p1' }, { tone: null }, opts)).toEqual([]);
+  });
+
+  it('three people at one stage set how the others there start, until it is forgotten', () => {
+    let notes: VoiceNote[] = [];
+    for (const id of ['a', 'b'])
+      notes = setPersonTone(notes, { personId: id, stage: 'never' }, { tone: 'formal' }, opts);
+    expect(wayFor(notes, { personId: 'z', stage: 'never' }, false)).toEqual({});
+    notes = setPersonTone(notes, { personId: 'c', stage: 'never' }, { tone: 'formal' }, opts);
+    expect(wayFor(notes, { personId: 'z', stage: 'never' }, false)).toEqual({ tone: 'formal', by: 'stage' });
+    // their own messages to someone say more than what the student asks for with others
+    expect(wayFor(notes, { personId: 'z', stage: 'never' }, true)).toEqual({});
+    expect(wayFor(notes, { personId: 'z', stage: 'active' }, false)).toEqual({});
+    const forStage = notes.find((n) => n.scope?.stage === 'never')!;
+    notes = decideVoiceNote(notes, forStage.id, 'forget', NOW).notes;
+    notes = setPersonTone(notes, { personId: 'd', stage: 'never' }, { tone: 'formal' }, opts);
+    expect(wayFor(notes, { personId: 'z', stage: 'never' }, false)).toEqual({});
+  });
+
+  it('is never pushed out by a night of learned notes', () => {
+    const set = setPersonTone([], { personId: 'p1', name: 'Maya' }, { tone: 'casual' }, opts);
+    const learned = Array.from({ length: 12 }, (_, i) => ({
+      text: `You keep rule ${i}`,
+      evidence: [`e${i}`],
+    }));
+    const r = mergeVoiceNotes(set, learned, opts);
+    expect(r.notes).toHaveLength(VOICE_NOTES_MAX + 1);
+    expect(r.notes.some((n) => n.tone === 'casual')).toBe(true);
   });
 });

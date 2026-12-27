@@ -1195,6 +1195,11 @@ const DraftPatchS = z.object({
   channel: z.enum(['gmail', 'linkedin', 'instagram', 'x', 'imessage']).optional(),
   // the student's star on a draft; null takes it off
   starredAt: z.string().datetime({ offset: true }).nullable().optional(),
+  // why the student threw it away, when they said
+  discardReason: z
+    .enum(['too_long', 'too_formal', 'too_casual', 'wrong_context', 'not_now'])
+    .nullable()
+    .optional(),
 });
 
 /**
@@ -1208,9 +1213,10 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
     body: row.body,
     channel: row.channel,
     starredAt: row.starredAt,
+    discardReason: row.discardReason,
   });
   if (!p.success) throw new ChangeError('invalid', p.error.issues[0]?.message ?? 'invalid draft change');
-  const { status, subject, body, channel, starredAt } = p.data;
+  const { status, subject, body, channel, starredAt, discardReason } = p.data;
   const hasSubject = 'subject' in row;
   const hasStar = starredAt !== undefined;
   if (!status && !hasSubject && body === undefined && !channel && !hasStar)
@@ -1224,6 +1230,7 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       channel = coalesce(${channel ?? null}::text, t.channel),
       starred_at = case when ${hasStar}::boolean then ${starredAt ?? null}::timestamptz else t.starred_at end,
       status = coalesce(${status ?? null}::text, t.status),
+      discard_reason = coalesce(${discardReason ?? null}::text, t.discard_reason),
       cancel_reason = case when ${status ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
      where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
        and (t.status = 'draft' or (t.status = 'failed' and ${dismissing}::boolean))
@@ -1233,8 +1240,13 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       select status, to_jsonb(t) as row from orbit.drafts t where id = ${id}::uuid and user_id = ${userId}::uuid`;
     if (!cur) throw new ChangeError('not_found', `drafts ${id} was not found`);
     // dismissing a draft that is already dismissed is the same answer, not a conflict: nothing is left to save
-    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status))
+    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status)) {
+      // the reason is pressed after the draft is gone
+      if (discardReason)
+        await db.sql`update orbit.drafts set discard_reason = ${discardReason}
+                      where id = ${id}::uuid and user_id = ${userId}::uuid`;
       return shape('drafts', cur.row);
+    }
     throw new ChangeError('conflict', `the draft is already ${cur.status}`);
   }
   const changed = ['status', 'subject', 'body', 'channel', 'starredAt'].filter((k) => k in row);
@@ -1253,6 +1265,11 @@ const DraftEditS = z.object({
   after: z.string().min(1).max(20_000),
   distance: z.number().int().min(0).max(100_000),
   createdAt: tsS.nullable().optional(),
+  personId: uuidS.nullable().optional(),
+  channel: z.string().max(20).nullable().optional(),
+  stage: z.string().max(20).nullable().optional(),
+  move: z.string().max(20).nullable().optional(),
+  basis: z.string().max(20).nullable().optional(),
 });
 
 /** An edit the browser recorded: a new row, or the server's own row for the same draft brought up to date. */

@@ -67,7 +67,22 @@ async function ask(ctx: Ctx): Promise<Response> {
   const introducer = await loadPerson(ctx.db, userId, introducerId);
   const target = await loadPerson(ctx.db, userId, targetId);
   if (target.do_not_contact) throw new HttpError(409, 'do_not_contact', 'they asked not to be contacted');
-  const channel = introducer.primary_email || !introducer.linkedin_member_id ? 'gmail' : 'linkedin';
+  // the ask goes where the two of them already talk; with nothing between them, by email when there is an address
+  const [last] = await ctx.db.sql<{ provider: 'gmail' | 'linkedin' }>`
+    select m.provider from orbit.messages m join orbit.threads t on t.id = m.thread_id
+     where m.user_id = ${userId}::uuid and m.provider in ('gmail', 'linkedin') and not m.is_automated
+       and coalesce(t.participant_count, 2) <= 3
+       and (m.from_person_id = ${introducerId}::uuid or m.to_person_ids @> array[${introducerId}]::uuid[])
+     order by m.sent_at desc limit 1`;
+  const byEmail = !!introducer.primary_email || !introducer.linkedin_member_id;
+  const channel =
+    last?.provider === 'linkedin' && introducer.linkedin_member_id
+      ? 'linkedin'
+      : last?.provider === 'gmail' && introducer.primary_email
+        ? 'gmail'
+        : byEmail
+          ? 'gmail'
+          : 'linkedin';
   const [row] = await ctx.db.sql<{ id: string }>`
     insert into orbit.intro_requests (user_id, target_person_id, introducer_person_id, goal_id, path, path_score, rank,
                                       status, asked_at, hop_features)

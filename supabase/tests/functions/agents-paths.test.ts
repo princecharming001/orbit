@@ -5,12 +5,14 @@ import villageCompany from '../../functions/_shared/__fixtures__/village-company
 import villagePerson from '../../functions/_shared/__fixtures__/village-person-paths.json';
 import villageToken from '../../functions/_shared/__fixtures__/village-token.json';
 import {
-  type AnthropicRequest,
   addPerson,
+  addThread,
   addTie,
   anthropic,
   api,
+  DAY,
   fakeNet,
+  iso,
   jsonRes,
   type NetCall,
   signedInUser,
@@ -287,6 +289,34 @@ describe('intros/ask (§4.3, §7.3)', () => {
       select status, introducer_person_id, target_person_id from orbit.intro_requests where id = ${r.body.introRequestId}::uuid`;
     expect(ir).toEqual({ status: 'asked', introducer_person_id: intro, target_person_id: target });
     expect(net.calls).toHaveLength(0);
+  });
+
+  it('the ask goes where the two of them already talk', async () => {
+    const call = api(t, fakeNet(), { env: {} });
+    const { token, intro, target, path } = await setUp(call);
+    const [u] = await t.db.sql<{ user_id: string }>`
+      update orbit.people set linkedin_member_id = 'ACoAAintro', linkedin_connected_on = now()
+       where id = ${intro}::uuid returning user_id`;
+    await addThread(
+      t,
+      u!.user_id,
+      intro,
+      [
+        { direction: 'out', at: iso(3 * DAY), body: 'good to see you friday' },
+        { direction: 'in', at: iso(2 * DAY), body: 'you too!' },
+      ],
+      { provider: 'linkedin' },
+    );
+    const r = await call<{ draftIds: string[] }>('/intros/ask', token, {
+      introducerPersonId: intro,
+      targetPersonId: target,
+      pathScore: path.p,
+      path,
+    });
+    expect(r.status).toBe(200);
+    const rows = await t.db.sql<{ channel: string }>`
+      select channel from orbit.drafts where id = any(${r.body.draftIds}::uuid[])`;
+    expect(rows.map((x) => x.channel)).toEqual(r.body.draftIds.map(() => 'linkedin'));
   });
 
   it('a thin tie is asked first: the ask offers a note and never says one is there; the note waits beside it', async () => {

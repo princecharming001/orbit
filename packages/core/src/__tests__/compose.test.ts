@@ -13,6 +13,7 @@ import {
   composeFallback,
   composeInputsText,
 } from '../drafts/templates';
+import { unsupportedDetails } from '../drafts/validate';
 import { GOAL_KINDS, type GoalKind } from '../types';
 
 const PER_GOAL: Record<GoalKind, Partial<ComposeTemplateInput>> = {
@@ -167,6 +168,43 @@ describe('validateComposed (§7.8 test 1)', () => {
   it('rejects a first touch without a sourced hook', () => {
     expect(validateComposed({ ...good, hooks: [] }, ctx).issues.map((i) => i.code)).toContain('hook_missing');
     expect(validateComposed({ ...good, hooks: [{ text: 'x', sourceId: '' }] }, ctx).ok).toBe(false);
+  });
+
+  it('asks for no hook when nothing is known to take one from, or the student said what it is about', () => {
+    const codes = (x: object) =>
+      validateComposed({ ...good, hooks: [] }, { ...ctx, ...x }).issues.map((i) => i.code);
+    expect(codes({ researched: true })).toContain('hook_missing');
+    expect(codes({ researched: false })).not.toContain('hook_missing');
+    expect(codes({ changed: true })).not.toContain('hook_missing');
+    const note = {
+      ...good,
+      channel: 'linkedin' as const,
+      subject: null,
+      hooks: [],
+      body: 'Hey Jane, we met at the robotics fair last week.',
+    };
+    const told = validateComposed(note, {
+      ...ctx,
+      changed: true,
+      connectionNote: true,
+      inputs: `${ctx.inputs} robotics fair`,
+    });
+    expect(told.issues.map((i) => i.code)).not.toContain('no_ask');
+    const short = { ...note, body: 'we met at the robotics fair last week' };
+    const x = { ...ctx, changed: true, connectionNote: true, recipientFirstName: '' };
+    expect(validateComposed(short, x).issues.map((i) => i.code)).toContain('words_out_of_range');
+    expect(validateComposed(short, { ...x, told: true }).issues.map((i) => i.code)).not.toContain(
+      'words_out_of_range',
+    );
+  });
+
+  it('does not take an address for a name, nor the letters of a link for one', () => {
+    const at = { ...ctx, recipientFirstName: 'crameshk', recipientEmail: 'crameshk@northwind.example' };
+    const body = good.body.replaceAll('Jane', 'there');
+    expect(validateComposed({ ...good, body }, at).issues.map((i) => i.code)).not.toContain('missing_name');
+    expect(unsupportedDetails('Join: https://zoom.example/j/9?pwd=x.Bp_L', 'Join')).toEqual([]);
+    expect(unsupportedDetails('The passcode is L52BBS.', 'passcode L52BBS')).toEqual([]);
+    expect(unsupportedDetails('The passcode is L52BBS.', 'passcode')).toEqual(['L52BBS']);
   });
 
   it('rejects LinkedIn messages over 400 characters and connection notes over 200', () => {

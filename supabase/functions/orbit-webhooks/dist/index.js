@@ -2957,8 +2957,54 @@ var composeSchema = z.object({
     kind: z.enum(["call", "question", "interest", "intro", "none"]),
     text: z.string()
   }),
-  hooks: z.array(z.object({ text: z.string(), sourceId: z.string() }))
+  hooks: z.array(z.object({ text: z.string(), sourceId: z.string() })),
+  /** how each thing in <open> was dealt with, a few words each */
+  addresses: z.array(z.string()).optional(),
+  /** something they are still waiting on that <open> does not list */
+  open_seen: z.array(z.string()).optional(),
+  /** anything written as true that the inputs only suggest */
+  assumed: z.array(z.string()).optional()
 });
+var ROBOTIC_PHRASES = [
+  "I hope this finds you well",
+  "I hope you're doing well",
+  "I came across your profile",
+  "I'd love to connect",
+  "reaching out",
+  "pick your brain",
+  "happy to work around your schedule",
+  "at your earliest convenience",
+  "I know you're busy",
+  "just following up",
+  "just checking in",
+  "circling back",
+  "bumping this",
+  "in case it got buried",
+  "touch base",
+  "learn more about your experience",
+  "tell me about your work",
+  "I am writing to",
+  "passionate",
+  "leverage",
+  "delve"
+];
+var COMPOSE_RULES = [
+  "You write one message that a college student (the user) will send as themselves. It must read as if they typed it: not a template, not a salesperson, not an assistant.",
+  "Facts:",
+  "- Everything said as true comes from the inputs. Never claim familiarity, shared history or a mutual connection that isn't in the inputs. When a fact is missing, write around it; list anything you took for granted in `assumed`.",
+  "- <conversation> is what the two of them actually wrote to each other, on any channel, oldest first. Write what the user would send next, given all of it. Do not repeat a line the user already sent, do not ask what was already answered, and do not explain to them what they already know.",
+  "- <open> lists what is waiting between them. Deal with every line in it before anything else, in the message itself, briefly and in the user's own way, then go on to what this message is for. Say in `addresses` how each was dealt with, in a few words. If they are waiting on something <open> misses, put it in `open_seen`.",
+  "- Cite the source id in `hooks` for anything taken from <research>; leave `hooks` empty when nothing was.",
+  "Voice:",
+  "- <register> is how the user really writes this kind of message to this person: length, casing, greeting, sign-off, punctuation, short forms. Stay inside it. If they almost never greet or sign off, do neither. If they write in lower-case, so do you.",
+  "- <examples> are messages the user really sent, the ones to this same person first. Sound like them. Take the rhythm, the length and the way in; never a fact, a name or a plan.",
+  '- <voice> holds what the user told Orbit about how they write. A line that starts with "never" always wins.',
+  "- Do not copy typos, and never add swearing, slang or emoji the user has not used.",
+  "- Plain words, short sentences. No flattery adjectives (amazing, incredible, inspiring), no em-dashes, no exclamation marks unless <register> or <voice> uses them.",
+  `- Never use these, they read as a template or a bot: ${ROBOTIC_PHRASES.map((x) => `"${x}"`).join(", ")}. Also never "quick question", never open with "My name is" or with a bare "Thanks for connecting".`,
+  "- Read it back as them, on a phone. If it could be sent to anyone else, or sounds written by a tool, rewrite it.",
+  `When rules pull different ways, the first of these wins: a "Never" line of the user's; what the user asked for in this message; what is in <open>; the conversation; <register>; the numbered rules; everything else.`
+].join("\n");
 
 // packages/core/src/graph/connectors.ts
 var ADJACENT_MONTHS = 6;
@@ -5726,8 +5772,8 @@ var STATES = [
   ["AK", "alaska", "America/Anchorage"],
   ["HI", "hawaii", "Pacific/Honolulu"]
 ];
-var BY_ABBR = new Map(STATES.map(([a, , z7]) => [a, z7]));
-var BY_NAME = new Map(STATES.map(([, n, z7]) => [n, z7]));
+var BY_ABBR = new Map(STATES.map(([a, , z6]) => [a, z6]));
+var BY_NAME = new Map(STATES.map(([, n, z6]) => [n, z6]));
 
 // packages/core/src/drafts/templates.ts
 var ROLE_VERBS = {
@@ -6846,8 +6892,167 @@ var LINKEDIN_PACE = {
 // packages/core/src/safety/pacing.ts
 var SCHEDULE_MIN_LEAD_MS = 2 * 6e4;
 
+// packages/core/src/email/nextAction.ts
+var REPLY_NEXT_ACTION = {
+  interested: {
+    action: "draft_slots",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "They are interested: Orbit drafts a reply with three free times for you to send."
+  },
+  scheduling: {
+    action: "book_or_slots",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "They picked a time: confirm it in your reply and book the call. Nothing goes until you send it."
+  },
+  question: {
+    action: "needs_you",
+    drafts: false,
+    doNotContact: false,
+    closes: false,
+    tells: true,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "They asked something only you know: it waits under Needs you, and your one-line answer drafts the reply."
+  },
+  objection: {
+    action: "draft",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "They raised a concern: Orbit drafts a reply for your approval."
+  },
+  not_now: {
+    action: "draft",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "Not now: Orbit drafts a short reply for your approval and reminds you when they said to come back."
+  },
+  referral: {
+    action: "draft",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "They pointed you to someone: Orbit drafts the thank-you and the next ask for your approval."
+  },
+  decline: {
+    action: "close",
+    drafts: false,
+    doNotContact: true,
+    closes: true,
+    tells: true,
+    holdsBumps: true,
+    outcome: "declined",
+    summary: "They declined: the chat closes, Orbit does not write to them again, and you are told."
+  },
+  unsubscribe: {
+    action: "close",
+    drafts: false,
+    doNotContact: true,
+    closes: true,
+    tells: true,
+    holdsBumps: true,
+    outcome: "declined",
+    summary: "They asked to stop: the chat closes, they are marked do not contact, no reply goes, and you are told."
+  },
+  thanks: {
+    action: "acknowledge",
+    drafts: true,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "They said thanks: a short acknowledgement, for you to send if you like."
+  },
+  out_of_office: {
+    action: "hold",
+    drafts: false,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: true,
+    outcome: "replied",
+    summary: "Out of office: the bumps wait, and the follow-up goes after they are back."
+  },
+  other: {
+    action: "on_request",
+    drafts: false,
+    doNotContact: false,
+    closes: false,
+    tells: false,
+    holdsBumps: false,
+    outcome: "replied",
+    summary: "Orbit could not tell what they meant: ask for a draft when you want one."
+  }
+};
+var DRAFTED_CLASSES = Object.keys(REPLY_NEXT_ACTION).filter(
+  (c) => REPLY_NEXT_ACTION[c].drafts
+);
+var CLOSING_CLASSES = Object.keys(REPLY_NEXT_ACTION).filter(
+  (c) => REPLY_NEXT_ACTION[c].closes
+);
+
+// packages/core/src/relationship/open.ts
+var SEND = /\b(?:send|share|shoot|forward|email|drop|attach|resend|text|dm)\b[^.?!\n]{0,60}\b(?:me|us|over|your|a copy|the (?:deck|link|resume|cv|doc|file|details?|plan|slides?|invite))\b/i;
+var REQUEST = [
+  /\b(?:can|could|would|will) (?:you|u) (?:please |pls |plz )?(?:send|share|forward|resend|pay|venmo|zelle)\b/i,
+  new RegExp(`\\b(?:can|could|would|will) (?:you|u)\\b[^.?!\\n]{0,40}(?:${SEND.source})`, "i"),
+  new RegExp(`(?:^|\\bplease |\\bpls |\\bplz |\\band |\\bjust |\\bfeel free to )(?:${SEND.source})`, "i"),
+  /\b(?:can|could) (?:you|u) (?:please )?(?:book|fill|confirm|pick|add|introduce|intro|connect|check|review|look)\b/i,
+  /\b(?:can|could|would|will) (?:you|u) (?:please |pls |plz |also |maybe |quickly )?(?:cover|bring|grab|order|print|sign|submit|upload|post|fix|update|finish|edit|proofread|write|draft|set up|schedule|reserve|transfer|reimburse|split|help|ask|call)\b/i,
+  /\b(?:please|pls|plz) (?:book|fill|confirm|pick|add|introduce|review|let me know)\b/i
+];
+
+// packages/core/src/style/voice.ts
+var VOICE_NOTES_MAX = 8;
+var GLUE = new Set(
+  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
+    " "
+  )
+);
+var VOICE_DISTILL_SYSTEM = [
+  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
+  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
+  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about what was said to a person or company.",
+  'Each edit names its channel, how well the student knew the person (stage: never, reached_out, they_wrote, active, dormant, closed) and who it was to. `scope` says where a note holds: "everyone" when the edits behind it differ in all three; "channel" when it shows only on one channel; "stage" when it shows only with people at one stage ("With people you talk to already you cut the greeting" is the note "You cut the greeting" with scope "stage"); "person" when it shows only with one person. Never put the channel, the stage or a name in the note itself.',
+  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
+  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
+].join("\n");
+
+// packages/core/src/relationship/fit.ts
+var STOP3 = new Set(
+  "about after again also been before being both could does doing down each even ever from have here into just know like make more most much need only other over really same should some still such take than that their them then there these they thing this those through time very want were what when where which while will with would your youre yours please thanks thank send share able".split(
+    " "
+  )
+);
+
 // supabase/functions/_shared/compose/compose.ts
-import { z as z6 } from "npm:zod@3.25.76/v4";
+import { z as z5 } from "npm:zod@3.25.76/v4";
+
+// supabase/functions/_shared/claude.ts
+import Anthropic from "npm:@anthropic-ai/sdk@0.133.0";
+import { zodOutputFormat } from "npm:@anthropic-ai/sdk@0.133.0/helpers/zod";
+var BATCH_WINDOW_MS = 24 * 3600 * 1e3;
 
 // supabase/functions/_shared/zones.ts
 function validZone(tz) {
@@ -6956,6 +7161,7 @@ async function sendsOnItsOwn(db2, userId, r, person, acceptedAt, now, random) {
      order by created_at desc limit 1`;
   if (!a) return void 0;
   if (await wroteSince(db2, userId, r.person_id, new Date(a.created_at))) return void 0;
+  if (await studentWroteSince(db2, userId, r.person_id, acceptedAt)) return void 0;
   return afterAcceptSendAt(acceptedAt, now, random);
 }
 async function wroteSince(db2, userId, personId, since) {
@@ -6968,6 +7174,17 @@ async function wroteSince(db2, userId, personId, since) {
                     where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
                       and coalesce(t.participant_count, 2) <= 2
                       and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
+  return !!r?.wrote;
+}
+var NOTE_MS = 6e4;
+async function studentWroteSince(db2, userId, personId, acceptedAt) {
+  const [r] = await db2.sql`
+    select exists (select 1 from orbit.messages m join orbit.threads t on t.id = m.thread_id
+                    where m.user_id = ${userId}::uuid and m.direction = 'out' and not m.is_automated
+                      and m.sent_at > ${new Date(acceptedAt.getTime() + NOTE_MS)}::timestamptz
+                      and coalesce(t.participant_count, 2) <= 2
+                      and (m.to_person_ids @> array[${personId}]::uuid[]
+                           or t.participant_person_ids @> array[${personId}]::uuid[])) as wrote`;
   return !!r?.wrote;
 }
 
@@ -7084,31 +7301,217 @@ async function moveChat(db2, userId, chatId, to, reason, now, actor = "system") 
       from moved`;
 }
 
-// packages/core/src/style/voice.ts
-var VOICE_NOTES_MAX = 8;
-var GLUE = new Set(
-  "a an the and or but so to of in on at for with from by is am are was be it its this that i me my you your we just very".split(
-    " "
-  )
-);
-var VOICE_DISTILL_SYSTEM = [
-  "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
-  `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
-  "A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.",
-  "When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.",
-  "Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks."
-].join("\n");
-var VOICE_JUDGE_SYSTEM = [
-  "You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.",
-  "Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.",
-  "Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks."
-].join("\n");
-
 // supabase/functions/_shared/voice/voice.ts
-import { z as z5 } from "npm:zod@3.25.76/v4";
-
-// supabase/functions/_shared/memory/memory.ts
 import { z as z4 } from "npm:zod@3.25.76/v4";
+var CARD_RECHECK_MS = 60 * 6e4;
+var text = (max) => z4.string().max(max);
+var list = (n, max) => z4.array(text(max)).max(n);
+var StyleCardS = z4.object({
+  greetingPatterns: list(6, 80),
+  signoffs: list(6, 160),
+  formality: z4.number().min(0).max(1),
+  avgSentenceWords: z4.number().min(0).max(200),
+  avgMessageWords: z4.number().min(0).max(2e3),
+  contractions: z4.boolean(),
+  exclamationsPerMessage: z4.number().min(0).max(50),
+  emoji: z4.boolean(),
+  characteristicPhrases: list(12, 120),
+  avoid: list(50, 120),
+  notes: text(4e3),
+  builtFromCount: z4.number().int().min(0).max(1e6),
+  version: z4.number().int().min(0).max(1e3),
+  sources: z4.partialRecord(z4.enum(["email", "linkedin", "orbit", "pasted"]), z4.number().int().min(0)).optional(),
+  custom: z4.boolean().optional()
+});
+var DistillS = z4.object({
+  notes: z4.array(
+    z4.object({
+      text: z4.string().max(400),
+      // "" when the note is not about one phrase
+      avoid: z4.string().max(200),
+      evidence: z4.array(z4.string().max(80)).max(40),
+      scope: z4.enum(["everyone", "channel", "stage", "person"])
+    })
+  ).max(VOICE_NOTES_MAX * 2)
+});
+
+// packages/core/src/ownWords.ts
+var OWN_WORDS_KEYS = [
+  "aim",
+  "success",
+  "story",
+  "proudOf",
+  "wantToMeet",
+  "networkingHard",
+  "neverDo"
+];
+var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
+
+// supabase/functions/_shared/compose/compose.ts
+var introPairSchema = z5.object({ request: composeSchema, blurb: composeSchema });
+
+// supabase/functions/_shared/providers/unipileSync.ts
+var when = z2.union([z2.string(), z2.number()]).nullish();
+var unipileMeSchema = z2.looseObject({
+  provider_id: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish()
+});
+var unipileRelationSchema = z2.looseObject({
+  member_id: z2.string().nullish(),
+  member_urn: z2.string().nullish(),
+  public_identifier: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  first_name: z2.string().nullish(),
+  last_name: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  profile_picture_url: z2.string().nullish(),
+  created_at: when
+});
+var unipileChatSchema = z2.looseObject({
+  id: z2.string(),
+  type: z2.union([z2.number(), z2.string()]).nullish(),
+  name: z2.string().nullish(),
+  attendee_provider_id: z2.string().nullish(),
+  timestamp: when,
+  content_type: z2.string().nullish()
+});
+var unipileAttendeeSchema = z2.looseObject({
+  id: z2.string().nullish(),
+  provider_id: z2.string().nullish(),
+  name: z2.string().nullish(),
+  is_self: z2.union([z2.number(), z2.boolean()]).nullish(),
+  profile_url: z2.string().nullish(),
+  picture_url: z2.string().nullish(),
+  specifics: z2.looseObject({ occupation: z2.string().nullish(), location: z2.string().nullish() }).nullish()
+});
+var unipileMessageSchema = z2.looseObject({
+  id: z2.string(),
+  chat_id: z2.string().nullish(),
+  sender_id: z2.string().nullish(),
+  sender_attendee_id: z2.string().nullish(),
+  text: z2.string().nullish(),
+  timestamp: when,
+  is_sender: z2.union([z2.number(), z2.boolean()]).nullish(),
+  is_event: z2.union([z2.number(), z2.boolean()]).nullish(),
+  hidden: z2.union([z2.number(), z2.boolean()]).nullish(),
+  deleted: z2.union([z2.number(), z2.boolean()]).nullish()
+});
+var unipileSearchItemSchema2 = z2.looseObject({
+  id: z2.string().nullish(),
+  name: z2.string().nullish(),
+  headline: z2.string().nullish(),
+  location: z2.string().nullish(),
+  public_profile_url: z2.string().nullish(),
+  profile_url: z2.string().nullish(),
+  profile_picture_url: z2.string().nullish(),
+  network_distance: z2.union([z2.string(), z2.number()]).nullish(),
+  shared_connections_count: z2.number().nullish()
+});
+function unipileTime(v) {
+  if (v === null || v === void 0 || v === "") return void 0;
+  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(v) ? new Date(Number(v)) : new Date(v);
+  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
+}
+function parseHeadline(headline) {
+  const r = roleFromHeadline(headline ?? void 0);
+  return { title: r.title, company: r.org };
+}
+
+// supabase/functions/_shared/ingest/chatTimes.ts
+var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
+var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
+var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
+var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
+var timesSql = (messages, chatsWhere) => `
+  with m as (${messages}),
+  x as (
+    select c.id, c.stage,
+           ${at("lastInboundAt")} as had_in,
+           ${at("lastOutboundAt")} as had_out,
+           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
+           greatest(
+             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
+             (select max(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
+           least(
+             ${at("firstOutreachAt")},
+             ${at("introducedAt")},
+             ${at("lastOutboundAt")},
+             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
+                 and m.sent_at >= c.created_at - interval '14 days'),
+             (select min(d.sent_at) from orbit.drafts d
+               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
+                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
+             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
+      from orbit.chats c
+     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
+  ),
+  y as (
+    select x.id,
+           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
+                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
+           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
+      from x
+  )
+  update orbit.chats c set data = c.data
+         || case when y.new_in is null then '{}'::jsonb
+                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
+         || case when y.new_out is null then '{}'::jsonb
+                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
+    from y
+   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
+  returning c.id`;
+var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
+var BY_THREADS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
+  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
+                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
+);
+var BY_CHATS = timesSql(
+  `select ${COLUMNS} from orbit.messages m
+    where m.user_id = $1::uuid and not m.is_automated
+      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
+        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
+  "c.id = any($5::uuid[])"
+);
+var LINK_THREADS = `
+  update orbit.threads t set chat_id = l.chat_id
+    from (select distinct on (t2.id) t2.id, d.chat_id
+            from orbit.threads t2
+            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
+                               and d.channel = t2.provider
+           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
+             and d.status = 'sent' and d.chat_id is not null
+           order by t2.id, d.sent_at desc) l
+   where t.id = l.id and t.chat_id is null`;
+async function keepChatTimes(db2, userId, scope) {
+  const byThreads = "threadIds" in scope;
+  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
+  if (!ids.length) return [];
+  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
+  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
+    userId,
+    ISO_LIKE,
+    [...AWAITING_FIRST_REPLY],
+    ISO_FORMAT,
+    ids
+  ]);
+  return rows.map((r) => r.id);
+}
+async function keepChatTimesQuietly(db2, userId, scope) {
+  try {
+    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
+  } catch (e) {
+    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
+// packages/core/src/entity/notPerson.ts
+import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
 
 // packages/core/src/entity/resolve.ts
 import { getDomain as getDomain2, getDomainWithoutSuffix as getDomainWithoutSuffix2 } from "npm:tldts@7.4.18";
@@ -8317,8 +8720,8 @@ function computeFeatures(inc, cand, ctx) {
   };
 }
 function scoreFeatures(f, w = RESOLVE_WEIGHTS) {
-  const z7 = w.bias + w.name_sim * f.name_sim + w.last_sim * f.last_sim + w.org_match * f.org_match + w.title_sim * f.title_sim + w.email_name_sim * f.email_name_sim + w.domain_org_match * f.domain_org_match + w.school_match * f.school_match + w.firstNameVariant * f.firstNameVariant;
-  return sigmoid(z7);
+  const z6 = w.bias + w.name_sim * f.name_sim + w.last_sim * f.last_sim + w.org_match * f.org_match + w.title_sim * f.title_sim + w.email_name_sim * f.email_name_sim + w.domain_org_match * f.domain_org_match + w.school_match * f.school_match + w.firstNameVariant * f.firstNameVariant;
+  return sigmoid(z6);
 }
 function addressOnlyScore(f) {
   if (f.email_name_sim >= 1 && f.domain_org_match >= 0.8) return 0.93;
@@ -8576,232 +8979,7 @@ function sameMailboxOtherName(owner, incName, people, ctx) {
   return out;
 }
 
-// supabase/functions/_shared/memory/memory.ts
-var MEMORY_SYSTEM = [
-  'Extract durable facts worth remembering for future conversations: preferences, constraints, details of goals, outcomes, and facts about specific people. Skip small talk and anything already in <known>. Each memory ≤ 200 characters, in third person about the user ("Prefers morning calls").',
-  `Return {"memories": [{kind, text, person_name|null, importance: 0..1, quote}]}; quote must be the user's own words.`
-].join("\n");
-var memorySchema = z4.object({
-  memories: z4.array(
-    z4.object({
-      kind: z4.enum(["preference", "constraint", "goal_detail", "outcome", "person_fact", "note"]),
-      text: z4.string(),
-      person_name: z4.string().nullable(),
-      importance: z4.number(),
-      quote: z4.string()
-    })
-  )
-});
-
-// supabase/functions/_shared/voice/voice.ts
-var CARD_RECHECK_MS = 60 * 6e4;
-var text = (max) => z5.string().max(max);
-var list = (n, max) => z5.array(text(max)).max(n);
-var StyleCardS = z5.object({
-  greetingPatterns: list(6, 80),
-  signoffs: list(6, 160),
-  formality: z5.number().min(0).max(1),
-  avgSentenceWords: z5.number().min(0).max(200),
-  avgMessageWords: z5.number().min(0).max(2e3),
-  contractions: z5.boolean(),
-  exclamationsPerMessage: z5.number().min(0).max(50),
-  emoji: z5.boolean(),
-  characteristicPhrases: list(12, 120),
-  avoid: list(50, 120),
-  notes: text(4e3),
-  builtFromCount: z5.number().int().min(0).max(1e6),
-  version: z5.number().int().min(0).max(1e3),
-  sources: z5.partialRecord(z5.enum(["email", "linkedin", "orbit", "pasted"]), z5.number().int().min(0)).optional(),
-  custom: z5.boolean().optional()
-});
-var DistillS = z5.object({
-  notes: z5.array(
-    z5.object({
-      text: z5.string().max(400),
-      // "" when the note is not about one phrase
-      avoid: z5.string().max(200),
-      evidence: z5.array(z5.string().max(80)).max(40)
-    })
-  ).max(VOICE_NOTES_MAX * 2)
-});
-
-// packages/core/src/ownWords.ts
-var OWN_WORDS_KEYS = [
-  "aim",
-  "success",
-  "story",
-  "proudOf",
-  "wantToMeet",
-  "networkingHard",
-  "neverDo"
-];
-var OWN_WORDS_TOTAL = OWN_WORDS_KEYS.length + 1;
-
-// supabase/functions/_shared/compose/compose.ts
-var introPairSchema = z6.object({ request: composeSchema, blurb: composeSchema });
-
-// supabase/functions/_shared/providers/unipileSync.ts
-var when = z2.union([z2.string(), z2.number()]).nullish();
-var unipileMeSchema = z2.looseObject({
-  provider_id: z2.string().nullish(),
-  public_identifier: z2.string().nullish(),
-  first_name: z2.string().nullish(),
-  last_name: z2.string().nullish()
-});
-var unipileRelationSchema = z2.looseObject({
-  member_id: z2.string().nullish(),
-  member_urn: z2.string().nullish(),
-  public_identifier: z2.string().nullish(),
-  public_profile_url: z2.string().nullish(),
-  first_name: z2.string().nullish(),
-  last_name: z2.string().nullish(),
-  headline: z2.string().nullish(),
-  profile_picture_url: z2.string().nullish(),
-  created_at: when
-});
-var unipileChatSchema = z2.looseObject({
-  id: z2.string(),
-  type: z2.union([z2.number(), z2.string()]).nullish(),
-  name: z2.string().nullish(),
-  attendee_provider_id: z2.string().nullish(),
-  timestamp: when,
-  content_type: z2.string().nullish()
-});
-var unipileAttendeeSchema = z2.looseObject({
-  id: z2.string().nullish(),
-  provider_id: z2.string().nullish(),
-  name: z2.string().nullish(),
-  is_self: z2.union([z2.number(), z2.boolean()]).nullish(),
-  profile_url: z2.string().nullish(),
-  picture_url: z2.string().nullish(),
-  specifics: z2.looseObject({ occupation: z2.string().nullish(), location: z2.string().nullish() }).nullish()
-});
-var unipileMessageSchema = z2.looseObject({
-  id: z2.string(),
-  chat_id: z2.string().nullish(),
-  sender_id: z2.string().nullish(),
-  sender_attendee_id: z2.string().nullish(),
-  text: z2.string().nullish(),
-  timestamp: when,
-  is_sender: z2.union([z2.number(), z2.boolean()]).nullish(),
-  is_event: z2.union([z2.number(), z2.boolean()]).nullish(),
-  hidden: z2.union([z2.number(), z2.boolean()]).nullish(),
-  deleted: z2.union([z2.number(), z2.boolean()]).nullish()
-});
-var unipileSearchItemSchema2 = z2.looseObject({
-  id: z2.string().nullish(),
-  name: z2.string().nullish(),
-  headline: z2.string().nullish(),
-  location: z2.string().nullish(),
-  public_profile_url: z2.string().nullish(),
-  profile_url: z2.string().nullish(),
-  profile_picture_url: z2.string().nullish(),
-  network_distance: z2.union([z2.string(), z2.number()]).nullish(),
-  shared_connections_count: z2.number().nullish()
-});
-function unipileTime(v) {
-  if (v === null || v === void 0 || v === "") return void 0;
-  const d = typeof v === "number" ? new Date(v) : /^\d+$/.test(v) ? new Date(Number(v)) : new Date(v);
-  return Number.isNaN(d.getTime()) ? void 0 : d.toISOString();
-}
-function parseHeadline(headline) {
-  const r = roleFromHeadline(headline ?? void 0);
-  return { title: r.title, company: r.org };
-}
-
-// supabase/functions/_shared/ingest/chatTimes.ts
-var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
-var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
-var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
-var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
-var timesSql = (messages, chatsWhere) => `
-  with m as (${messages}),
-  x as (
-    select c.id, c.stage,
-           ${at("lastInboundAt")} as had_in,
-           ${at("lastOutboundAt")} as had_out,
-           (select max(m.sent_at) from m where m.direction = 'in' and m.from_person_id = c.person_id) as in_at,
-           greatest(
-             (select max(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)),
-             (select max(d.sent_at) from orbit.drafts d
-               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent')) as out_at,
-           least(
-             ${at("firstOutreachAt")},
-             ${at("introducedAt")},
-             ${at("lastOutboundAt")},
-             (select min(m.sent_at) from m where m.direction = 'out' and c.person_id = any(m.to_person_ids)
-                 and m.sent_at >= c.created_at - interval '14 days'),
-             (select min(d.sent_at) from orbit.drafts d
-               where d.user_id = c.user_id and d.person_id = c.person_id and d.status = 'sent'
-                 and d.kind <> 'forwardable_blurb' and d.sent_at >= c.created_at - interval '14 days'),
-             case when c.stage in ('outreach_sent', 'no_response') then c.stage_entered_at end) as started
-      from orbit.chats c
-     where c.user_id = $1::uuid and c.archived_at is null and ${chatsWhere}
-  ),
-  y as (
-    select x.id,
-           case when x.in_at > coalesce(x.had_in, '-infinity'::timestamptz)
-                 and (x.stage <> all($3::text[]) or x.in_at >= x.started) then x.in_at end as new_in,
-           case when x.out_at > coalesce(x.had_out, '-infinity'::timestamptz) then x.out_at end as new_out
-      from x
-  )
-  update orbit.chats c set data = c.data
-         || case when y.new_in is null then '{}'::jsonb
-                 else jsonb_build_object('lastInboundAt', to_char(y.new_in at time zone 'utc', $4)) end
-         || case when y.new_out is null then '{}'::jsonb
-                 else jsonb_build_object('lastOutboundAt', to_char(y.new_out at time zone 'utc', $4)) end
-    from y
-   where c.id = y.id and (y.new_in is not null or y.new_out is not null)
-  returning c.id`;
-var COLUMNS = "m.direction, m.sent_at, m.from_person_id, m.to_person_ids";
-var BY_THREADS = timesSql(
-  `select ${COLUMNS} from orbit.messages m
-    where m.user_id = $1::uuid and m.thread_id = any($5::uuid[]) and not m.is_automated`,
-  `c.person_id in (select m.from_person_id from m where m.direction = 'in'
-                   union select unnest(m.to_person_ids) from m where m.direction = 'out')`
-);
-var BY_CHATS = timesSql(
-  `select ${COLUMNS} from orbit.messages m
-    where m.user_id = $1::uuid and not m.is_automated
-      and (m.from_person_id = any(array(select person_id from orbit.chats where id = any($5::uuid[])))
-        or m.to_person_ids && array(select person_id from orbit.chats where id = any($5::uuid[])))`,
-  "c.id = any($5::uuid[])"
-);
-var LINK_THREADS = `
-  update orbit.threads t set chat_id = l.chat_id
-    from (select distinct on (t2.id) t2.id, d.chat_id
-            from orbit.threads t2
-            join orbit.drafts d on d.user_id = t2.user_id and d.thread_external_id = t2.external_id
-                               and d.channel = t2.provider
-           where t2.user_id = $1::uuid and t2.id = any($2::uuid[]) and t2.chat_id is null
-             and d.status = 'sent' and d.chat_id is not null
-           order by t2.id, d.sent_at desc) l
-   where t.id = l.id and t.chat_id is null`;
-async function keepChatTimes(db2, userId, scope) {
-  const byThreads = "threadIds" in scope;
-  const ids = [...new Set(byThreads ? scope.threadIds : scope.chatIds)].filter(Boolean);
-  if (!ids.length) return [];
-  if (byThreads) await db2.query(LINK_THREADS, [userId, ids]);
-  const rows = await db2.query(byThreads ? BY_THREADS : BY_CHATS, [
-    userId,
-    ISO_LIKE,
-    [...AWAITING_FIRST_REPLY],
-    ISO_FORMAT,
-    ids
-  ]);
-  return rows.map((r) => r.id);
-}
-async function keepChatTimesQuietly(db2, userId, scope) {
-  try {
-    return await db2.begin((tx) => keepChatTimes(tx, userId, scope));
-  } catch (e) {
-    console.warn("[orbit chat times]", e instanceof Error ? e.message : e);
-    return [];
-  }
-}
-
 // packages/core/src/entity/notPerson.ts
-import { getDomain as getDomain3 } from "npm:tldts@7.4.18";
 var STRONG_SIGNALS = /* @__PURE__ */ new Set([
   "bulk_address",
   "role_address",
@@ -9107,7 +9285,6 @@ var KIND_QUEUE = {
   "enrich.dossier": "orbit_enrich",
   "source.search": "orbit_enrich",
   hop_evidence: "orbit_enrich",
-  "voice.embed_sent": "orbit_enrich",
   company_facts_sync: "orbit_enrich",
   search_census: "orbit_enrich",
   search_reading: "orbit_enrich",
@@ -9698,6 +9875,7 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       "affiliations",
       "chats",
       "drafts",
+      "draft_edits",
       "facts",
       "recommendations",
       "memories",
@@ -10411,7 +10589,7 @@ var STUCK_SENDING_MS = 10 * 6e4;
 var UNCONFIRMED_WAIT_MS = 2 * 60 * 6e4;
 
 // supabase/functions/_shared/sourcing/run.ts
-import Anthropic from "npm:@anthropic-ai/sdk@0.133.0";
+import Anthropic2 from "npm:@anthropic-ai/sdk@0.133.0";
 
 // supabase/functions/_shared/providers/webSearch.ts
 var parallelResponse = z2.looseObject({
