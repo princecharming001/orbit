@@ -737,7 +737,6 @@ button.underline:focus-visible {
 .stagger > * {
   animation: rise-in 0.1s ease-out both;
 }
-/* the guided tour: the words change in place, the lit item breathes, the welcome picture builds itself */
 /* the wait at the end of setup (Onboarding's HoldingMark): dots going round the Orbit mark */
 @keyframes tour-orbit {
   to {

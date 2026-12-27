@@ -4,9 +4,8 @@
  * meta tag, and GitHub Pages sends no headers of ours, so the app checks for itself before it starts: inside another
  * site's frame it draws nothing but a plain link that opens Orbit on its own, and never starts.
  *
- * Orbit frames nothing of its own (the chat's side panel is part of the page, Google sign-in is a redirect and
- * LinkedIn's is a popup: neither is a frame), so nothing legitimate is affected. A frame of Orbit's own origin is let
- * through.
+ * Orbit frames one thing of its own, the guided walkthrough (walkFrame.ts), so a frame of its own origin is let
+ * through. Google sign-in is a redirect and LinkedIn's is a popup: neither is a frame.
  */
 
 /** True when this window is drawn inside a frame that belongs to another site. */

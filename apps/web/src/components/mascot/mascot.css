@@ -532,156 +532,10 @@
   opacity: 0.5;
 }
 
-/* showing someone round (tour/Tour) */
+/* showing someone round (walk/Walk) */
 .mascot-shown {
   display: block;
   pointer-events: none;
-}
-.mascot-root[data-guide] .mascot-lines path {
-  stroke: #fff;
-  stroke-width: 1.6;
-}
-.guide-dim,
-.guide-spot {
-  position: absolute;
-  pointer-events: none;
-}
-.guide-dim {
-  inset: 0;
-  background: rgb(12 20 16 / 0.34);
-  opacity: 0;
-  transition: opacity 0.45s ease;
-  animation: guide-in 0.45s ease;
-}
-/* it takes over from the lit item's own shade the moment that goes, or the page would flash bright between them */
-.guide-dim[data-on="true"] {
-  opacity: 1;
-  transition: none;
-}
-.guide-spot {
-  border-radius: 13px;
-  outline: 1.5px solid rgb(255 255 255 / 0.9);
-  box-shadow: 0 0 0 100vmax rgb(12 20 16 / 0.34);
-  transition:
-    left 0.75s cubic-bezier(0.5, 0.05, 0.15, 1),
-    top 0.75s cubic-bezier(0.5, 0.05, 0.15, 1),
-    width 0.75s cubic-bezier(0.5, 0.05, 0.15, 1),
-    height 0.75s cubic-bezier(0.5, 0.05, 0.15, 1);
-  animation: guide-in 0.45s ease;
-}
-@keyframes guide-in {
-  from {
-    opacity: 0;
-  }
-}
-.guide-say {
-  width: min(312px, calc(100vw - 24px));
-  padding: 14px 8px 8px 16px;
-  border-radius: 20px;
-  outline: none;
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.97), rgb(255 255 255 / 0.92));
-  animation: guide-in 0.3s ease;
-}
-.guide-words {
-  padding-right: 10px;
-  font-size: 14.5px;
-  font-weight: 500;
-  line-height: 1.45;
-  letter-spacing: -0.008em;
-}
-.guide-say .w {
-  display: inline-block;
-  white-space: pre;
-  animation: mascot-word 0.3s ease-out both;
-  animation-delay: calc(90ms + var(--i) * 30ms);
-}
-.guide-foot {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin-top: 6px;
-  font-size: 12.5px;
-  color: var(--color-ink-3);
-}
-.guide-big {
-  width: min(400px, calc(100vw - 24px));
-  padding: 40px 24px 16px;
-  border-radius: 26px;
-  /* too big to be carried across the page: it comes in as Orbi arrives. A name of its own, or it would not start again */
-  animation: guide-big-in 0.4s ease 0.4s backwards;
-}
-@keyframes guide-big-in {
-  from {
-    opacity: 0;
-  }
-}
-.guide-title {
-  font-size: 23px;
-  font-weight: 600;
-  line-height: 1.2;
-  letter-spacing: -0.025em;
-  text-align: center;
-}
-.guide-under {
-  margin: 6px auto 0;
-  max-width: 300px;
-  font-size: 14px;
-  line-height: 1.55;
-  text-align: center;
-  text-wrap: balance;
-  color: var(--color-ink-2);
-}
-.guide-hello {
-  display: grid;
-  justify-items: center;
-  gap: 4px;
-  margin-top: 20px;
-}
-.guide-row {
-  position: relative;
-  display: flex;
-  gap: 14px;
-  padding: 0 0 14px;
-}
-.guide-row .line {
-  position: absolute;
-  bottom: 0;
-  left: 17px;
-  top: 39px;
-  width: 1px;
-  background: var(--color-line);
-}
-.guide-row .mark {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 35px;
-  height: 35px;
-  border-radius: 50%;
-  background: var(--color-accent-soft);
-  color: var(--color-accent);
-  transition:
-    background 0.25s,
-    color 0.25s;
-}
-.guide-row[data-on="true"] .mark {
-  background: var(--color-accent);
-  color: #fff;
-}
-.guide-row b,
-.guide-row small {
-  display: block;
-}
-.guide-row b {
-  font-size: 14px;
-  font-weight: 500;
-}
-.guide-row small {
-  margin-top: 1px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--color-ink-3);
 }
 
 @media (pointer: coarse) {
@@ -702,8 +556,6 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .guide-dim,
-  .guide-spot,
   .mascot-root *,
   .mascot-root {
     animation: none !important;

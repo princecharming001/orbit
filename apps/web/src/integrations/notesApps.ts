@@ -7,6 +7,7 @@
  *
  * Every call returns a typed outcome instead of throwing, like the LinkedIn connector.
  */
+import { inWalkFrame } from '../walkFrame';
 import { automationOverride, type ConnectorOutcome, connectorFailure } from './connectorOutcome';
 
 let override: string | null | undefined;
@@ -18,6 +19,7 @@ export function setNotesProxyUrlForTests(url: string | null | undefined): void {
 
 export function notesProxyUrl(): string | undefined {
   if (override !== undefined) return override ?? undefined;
+  if (inWalkFrame) return undefined;
   if (automationOverride() !== 'live') return undefined;
   const claude = (import.meta.env.VITE_ORBIT_CLAUDE_PROXY as string | undefined)?.trim();
   if (!claude || !/\/orbit-claude\/?$/.test(claude)) return undefined;

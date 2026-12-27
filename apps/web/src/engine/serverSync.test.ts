@@ -1,5 +1,6 @@
 import type { CoffeeChat, MeetingNote, Person, Resume, ResumeFacet, User } from '@orbit/core';
 import { newId } from '@orbit/core';
+import Dexie from 'dexie';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setOrbitApiFetchForTests } from '../integrations/orbitApi';
@@ -1093,6 +1094,41 @@ describe('push', () => {
     await pullNow(user.id);
     expect((await db.people.get(P1))?.tags).toEqual(['fintech']);
     expect(await db.outbox.count()).toBe(1);
+  });
+
+  it('an edit made while a pull is being written stays: someone taken off the pipeline just then is not put back', async () => {
+    const chat = {
+      id: 'c0000000-0000-4000-8000-000000000009',
+      userId: user.id,
+      personId: P1,
+      stage: 'warming',
+      stageEnteredAt: at,
+      bumpCount: 0,
+      createdAt: at,
+      updatedAt: at,
+    };
+    api.state.pages.push({ changes: { chats: [chat] } });
+    await pullNow(user.id);
+    expect((await db.chats.get(chat.id))?.stage).toBe('warming');
+    // the next page has a new person and the chat as the server still knows it; the student takes them off the
+    // pipeline while the person is being written, after the pull looked at what was waiting to go up
+    let removed: Promise<unknown> | undefined;
+    const during = () => {
+      removed ??= Dexie.ignoreTransaction(() => db.chats.update(chat.id, { stage: 'archived' }));
+    };
+    db.people.hook('creating', during);
+    api.state.pages.push({
+      changes: { people: [personRow(P2, 'Dan Ortiz')], chats: [{ ...chat, outreachChannel: 'linkedin' }] },
+    });
+    await pullNow(user.id).finally(() => db.people.hook('creating').unsubscribe(during));
+    expect(removed).toBeDefined();
+    await removed;
+    expect((await db.chats.get(chat.id))?.stage).toBe('archived');
+    // and that is what goes up
+    await pushOutbox();
+    expect(api.state.pushed.filter((c) => c.table === 'chats').at(-1)?.row).toMatchObject({
+      stage: 'archived',
+    });
   });
 
   it('keeps everything queued when the server cannot be reached', async () => {

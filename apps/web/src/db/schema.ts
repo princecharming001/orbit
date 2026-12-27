@@ -43,6 +43,7 @@ import { normalizeCompany, noteToReader, withNoteInline } from '@orbit/core';
 import Dexie, { type EntityTable } from 'dexie';
 import type { ChatAction, ChatConversation, ChatMessage } from '../chat/types';
 import { affiliationKey } from '../engine/roleDates';
+import { walkDb } from '../walkFrame';
 import { noteExactKeys } from './rowStore';
 import { noteChangedElsewhere, noteStorageError } from './storageHealth';
 
@@ -1024,7 +1025,8 @@ export class OrbitDB extends Dexie {
   static SLOW_SCHEMA = false;
 }
 
-export const db = new OrbitDB();
+/** In the walkthrough's frame, the made-up student's own database (walkFrame.ts). */
+export const db = new OrbitDB(walkDb);
 
 export async function wipeDatabase(): Promise<void> {
   wipes++;

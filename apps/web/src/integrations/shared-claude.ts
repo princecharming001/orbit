@@ -1,3 +1,4 @@
+import { inWalkFrame } from '../walkFrame';
 import { llmFeatures, ownKey, readPrefs, writePrefs } from './prefs';
 
 /**
@@ -16,6 +17,7 @@ export function setSharedClaudeUrlForTests(url: string | null | undefined): void
 
 export function sharedClaudeUrl(): string | undefined {
   if (override !== undefined) return override ?? undefined;
+  if (inWalkFrame) return undefined;
   if (typeof navigator !== 'undefined' && navigator.webdriver) return undefined;
   const url = (import.meta.env.VITE_ORBIT_CLAUDE_PROXY as string | undefined)?.trim();
   return url ? url.replace(/\/+$/, '') : undefined;

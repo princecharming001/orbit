@@ -15,6 +15,7 @@
  * 401. Refresh tokens rotate on every use, so tabs refresh one at a time (a Web Lock where there is one) and tell
  * each other the new pair on a BroadcastChannel.
  */
+
 import type {
   ActionResultRequest,
   ActionResultResponse,
@@ -197,6 +198,7 @@ import type {
 import type { MembershipPlan } from '../engine/membershipPlans';
 import { track } from '../lib/analytics';
 import { noteNetworkFailure, noteNetworkSuccess } from '../state/useOnline';
+import { inWalkFrame } from '../walkFrame';
 import { announceMembershipRequired, MEMBERSHIP_REQUIRED_TEXT } from './membershipRequired';
 import { readLocalRow, writeLocalRow } from './prefs';
 
@@ -839,6 +841,8 @@ const trimBase = (s: string | undefined) => s?.trim().replace(/\/+$/, '') || und
 /** orbit-api's base URL, or undefined in local mode. */
 export function orbitApiBase(): string | undefined {
   if (baseOverride !== undefined) return baseOverride ?? undefined;
+  // the walkthrough's made-up student has no account anywhere
+  if (inWalkFrame) return undefined;
   const env = trimBase(import.meta.env.VITE_ORBIT_API as string | undefined);
   if (env) return env;
   if (typeof navigator !== 'undefined' && navigator.webdriver) {
