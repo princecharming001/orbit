@@ -10,7 +10,9 @@ vi.mock('../integrations/orbitApi', () => ({
 import { checkoutUrl } from './membership';
 
 const plan = { id: 'month', months: 1, cents: 3000, payUrl: 'https://buy.stripe.com/month' };
-beforeEach(() => callApi.mockReset());
+beforeEach(() => {
+  callApi.mockReset();
+});
 
 it('goes to the page the server makes for the plan', async () => {
   callApi.mockResolvedValue({ ok: true, value: { url: 'https://checkout.stripe.com/c/pay/1' } });
@@ -21,6 +23,8 @@ it('goes to the page the server makes for the plan', async () => {
 it('keeps to the plan’s own link when the server cannot make one, or cannot be reached', async () => {
   callApi.mockResolvedValue({ ok: false, status: 503, code: 'unavailable', message: 'x' });
   expect(await checkoutUrl(plan)).toBe(plan.payUrl);
-  callApi.mockRejectedValue(new Error('offline'));
+  callApi.mockImplementation(async () => {
+    throw new Error('offline');
+  });
   expect(await checkoutUrl(plan)).toBe(plan.payUrl);
 });
