@@ -137,12 +137,6 @@ export function tourSteps({ account, roles, stays, shortcut, name }: TourOptions
       anchor: '/discover',
       say: 'This one is for meeting new people, at the places you want to work.',
     },
-    {
-      id: 'discover-search',
-      route: '/discover',
-      anchor: '[data-testid="discover-search"]',
-      say: 'Search a name, a company or a role, then add the ones worth writing to.',
-    },
     roles && {
       id: 'roles',
       route: '/roles',

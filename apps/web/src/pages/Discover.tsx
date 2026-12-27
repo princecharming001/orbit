@@ -1,13 +1,12 @@
-import { isColdPitch, normalizeCompany, type Person } from '@orbit/core';
+import { normalizeCompany, type Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Compass, Link2, type LucideIcon, Plus, RefreshCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton } from '../components/AddPerson';
 import { FindPeople } from '../components/account/FindPeople';
 import { useAskIntro } from '../components/askIntro';
-import { LogoText } from '../components/CompanyLogo';
 import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { StepDrawers, useOpenDraft } from '../components/DraftDrawer';
 import {
@@ -20,10 +19,7 @@ import {
 } from '../components/discover/cards';
 import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
 import { LinkedInImportButton } from '../components/LinkedInImport';
-import { ProfileLinkCard } from '../components/ProfileLink';
-import { StrengthDots } from '../components/people/shared';
 import { useStartWarmUp } from '../components/StartWarmUp';
-import { TargetPlanCard } from '../components/TargetPlanCard';
 import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { recommendationsRefresh, startWarmUpOrOutreach } from '../engine/brief';
@@ -56,20 +52,15 @@ import {
   undoSaveRecommendedPerson,
   unsaveRecommendation,
 } from '../engine/recommend';
-import { planFromInput } from '../engine/targetPlan';
 import { autoWarmUpMode, orbitRunsWarmUp } from '../engine/warmupAuto';
 import { isServerUser } from '../integrations/orbitApi';
-import { isJobLink, linkIn } from '../integrations/postings';
 import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
 import { readView, useViewState, writeView } from '../state/viewState';
 import {
-  Avatar,
-  Button,
   ButtonLink,
   cx,
   EmptyState,
-  Input,
   PageHeader,
   type StateAction,
   StateCard,
@@ -148,32 +139,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   // (the update itself starts once the people already listed are on screen: see below)
   const [updating, setUpdating] = useState(true);
   const [params, setParams] = useSearchParams();
-  // a company page's "Find people there" opens Discover searching for the company
-  // kept while the student is away (state/viewState): back from a profile, the same search is on the page
-  const linkedQ = params.get('q') ?? '';
-  const [q, setQ] = useViewState(`discover:q:${userId ?? ''}`, linkedQ);
-  // a link that names a search ("Find people there" on a company page) wins over what was typed before
-  const seenLinkedQ = useRef('');
-  useEffect(() => {
-    if (linkedQ && seenLinkedQ.current !== linkedQ) setQ(linkedQ);
-    seenLinkedQ.current = linkedQ;
-  }, [linkedQ, setQ]);
-  const [job, setJob] = useState<
-    { state: 'reading' } | { state: 'plan'; id: string } | { state: 'error'; message: string }
-  >();
-  const jobPlan = useLiveQuery(
-    () => (job?.state === 'plan' ? db.targetPlans.get(job.id) : undefined),
-    [job?.state === 'plan' ? job.id : ''],
-  );
-  const openJob = async (text: string) => {
-    if (!user) return;
-    setJob({ state: 'reading' });
-    const r = await planFromInput(user, text).catch(() => ({
-      ok: false as const,
-      message: "Orbit couldn't build a plan just now.",
-    }));
-    setJob(r.ok ? { state: 'plan', id: r.plan.id } : { state: 'error', message: r.message });
-  };
+  // the Map's "Find alumni there" opens Discover with the company in the address
+  const linkedQ = params.get('q')?.trim() ?? '';
   // people acted on or dismissed here leave the page at once: the feed is rebuilt from the database, which can lag a
   // few seconds behind while a LinkedIn sync is writing people
   const [goneHere, setGoneHere] = useViewState<Set<string>>(`discover:gone:${userId ?? ''}`, () => new Set());
@@ -352,39 +319,20 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     if (inView && canAutoLoad && firstLoad.current) void loadMore();
   }, [inView, canAutoLoad, loadMore]);
 
-  const searchHits = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!s) return [];
-    return (
-      people
-        .filter(
-          (p) =>
-            p.isHuman &&
-            !p.hiddenAt &&
-            (p.displayName.toLowerCase().includes(s) ||
-              (p.currentOrganizationRaw ?? '').toLowerCase().includes(s) ||
-              (p.currentTitle ?? '').toLowerCase().includes(s)),
-        )
-        // a cold pitch is still found, after everyone else
-        .sort((a, b) => (isColdPitch(a) ? 1 : 0) - (isColdPitch(b) ? 1 : 0))
-        .slice(0, 12)
-    );
-  }, [q, people]);
-  // a search for a company (a company page's old link, or a company Orbit knows typed here) where nobody in the
-  // network works: the people Orbit finds there on LinkedIn go on top, without being asked
+  // a company named in the address where nobody in the network works: the people Orbit finds there on LinkedIn go on
+  // top, without being asked
   const companyQ =
     useLiveQuery(async () => {
-      const term = q.trim();
-      const norm = normalizeCompany(term);
-      if (!norm || term.length < 2 || linkIn(term) || !userId) return '';
+      const norm = normalizeCompany(linkedQ);
+      if (!norm || linkedQ.length < 2 || !userId) return '';
       const org = await db.organizations.where('nameNormalized').equals(norm).first();
       const tc = await db.targetCompanies
         .where('userId')
         .equals(userId)
         .filter((t) => normalizeCompany(t.nameRaw) === norm)
         .first();
-      return org?.name ?? tc?.nameRaw ?? (term === linkedQ.trim() ? term : '');
-    }, [q, linkedQ, userId]) ?? '';
+      return org?.name ?? tc?.nameRaw ?? linkedQ;
+    }, [linkedQ, userId]) ?? '';
   const nobodyThere = useMemo(() => {
     const at = normalizeCompany(companyQ);
     return (
@@ -639,67 +587,8 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
           {refreshNote}
         </p>
       ) : null}
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          onKeyDown={(e) => {
-            // plan 23 §4.1: a job link pasted here becomes the plan (a LinkedIn profile is a person, shown below)
-            if (e.key === 'Enter' && linkIn(q) && isJobLink(q)) void openJob(q);
-          }}
-          placeholder="Search your network, or paste a job link"
-          aria-label="Search your network, or paste a job link"
-          className="w-full @[40rem]:w-80"
-          data-testid="discover-search"
-        />
-        {humans > 1 && (
-          // one link, as tall as the search beside it (a button inside a link was two stops for the keyboard);
-          // the typed search goes along, so the Map opens on it
-          <ButtonLink
-            to={q.trim() ? `/map?reach=1&q=${encodeURIComponent(q.trim())}` : '/map?reach=1'}
-            className="h-10"
-            title="Opens the Map, where you pick a person and see who could introduce you"
-          >
-            Find an intro on the Map
-          </ButtonLink>
-        )}
-      </div>
-      {job?.state === 'reading' && (
-        <p className="mb-4 text-[13px] text-ink-3" aria-busy="true">
-          Reading the posting and finding who can get you in…
-        </p>
-      )}
-      {job?.state === 'error' && <p className="mb-4 text-[13px] text-ink-2">{job.message}</p>}
-      {jobPlan && <TargetPlanCard plan={jobPlan} className="mb-6" reviewHere />}
-      <ProfileLinkCard user={user} text={q} className="mb-4" />
       {nobodyThere && (
         <CompanyPeopleFound company={companyQ} className="mb-6" testId="discover-company-people" />
-      )}
-      {searchHits.length > 0 && (
-        <div className="mb-6 border border-line rounded-[var(--radius-card)] divide-y divide-line">
-          {searchHits.map((p) => (
-            <div key={p.id} className="p-3 flex items-center gap-3">
-              <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={30} />
-              <div className="min-w-0 flex-1">
-                <Link to={`/people/${p.id}`} className="font-medium hover:underline">
-                  {p.displayName}
-                </Link>
-                <LogoText person={p} className="text-[12px] text-ink-3">
-                  {p.currentTitle ?? p.currentOrganizationRaw}
-                </LogoText>
-              </div>
-              <StrengthDots v={p.strength} />
-              <Button
-                size="sm"
-                variant="primary"
-                loading={isBusy(actionKey(p.id, 'start'))}
-                onClick={() => void start(p.id)}
-              >
-                Start
-              </Button>
-            </div>
-          ))}
-        </div>
       )}
       {view && !view.connected && !server && (
         <ConnectPrompt

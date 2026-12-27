@@ -125,12 +125,15 @@ test.describe('Stay where you are', () => {
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
   });
 
-  test('Discover carries what was typed to the Map', async ({ page }) => {
+  test('Discover opens on people, with no search box; a link that names a company opens the Map on it', async ({
+    page,
+  }) => {
     await loadDemo(page);
     await page.goto('discover');
-    await page.getByTestId('discover-search').fill('Stripe');
-    await page.getByRole('link', { name: 'Find an intro on the Map' }).click();
-    await expect(page).toHaveURL(/\/map\?reach=1/);
+    await expect(page.getByTestId('discover-feed')).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('main').getByRole('textbox')).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Find an intro on the Map' })).toHaveCount(0);
+    await page.goto('map?reach=1&q=Stripe');
     await expect(page.getByTestId('reach-input')).toHaveValue('Stripe');
     await expect(page.getByTestId('map-warm-intro-ask').first()).toBeVisible({ timeout: 20_000 });
   });
