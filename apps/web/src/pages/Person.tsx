@@ -101,6 +101,7 @@ import { pullUntilHere } from '../engine/sourcing';
 import { conversationCounts, groupTimeline, type TimelineEntry, type TimelineRow } from '../engine/timeline';
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
+import { track } from '../lib/analytics';
 import { useSession } from '../state/session';
 import {
   Avatar,
@@ -284,6 +285,10 @@ export function PersonPage() {
     };
   }, [found, id, user?.id, looked]);
   const person = found === null && looked !== id ? undefined : found;
+  const openedId = person?.id;
+  useEffect(() => {
+    if (openedId) track('person_opened');
+  }, [openedId]);
   // the tab says who ("Hannah Brooks, Orbit"), not "Person, Orbit"
   const chats = useLiveQuery(() => (id ? db.chats.where('personId').equals(id).toArray() : []), [id]) ?? [];
   const tpsQ = useLiveQuery(() => (id ? db.touchpoints.where('personId').equals(id).toArray() : []), [id]);

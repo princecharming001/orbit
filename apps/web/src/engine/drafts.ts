@@ -16,6 +16,7 @@ import {
   withoutNotePromise,
 } from '@orbit/core';
 import { db } from '../db/schema';
+import { track } from '../lib/analytics';
 import { followUpFor, saveFollowUp } from './afterAccept';
 import {
   type DraftInputs,
@@ -290,10 +291,19 @@ export async function composeDraft(
   if (kind === 'outreach' && (fresh || (chat!.stage === 'warming' && opts.skipWarmUp))) {
     const r = await startWarmUpOrOutreach(user, personId, channel, 'manual', { skipWarmUp: !warmUp });
     if (!r.draft) return { kind: 'warmup_started', chat: r.chat! };
-    return { kind: 'draft', draft: r.draft, reopened: r.draft.id === started?.id };
+    const reopened = r.draft.id === started?.id;
+    if (!reopened) countDraft(r.draft);
+    return { kind: 'draft', draft: r.draft, reopened };
   }
   const draft = await draftMessage(user, personId, kind, channel, chat?.id, opts.inputs);
+  countDraft(draft);
   return { kind: 'draft', draft, reopened: false };
+}
+
+/** One draft made, for the usage count: its kind and channel, nothing of what it says or who it is to. */
+function countDraft(d: Pick<OutboundMessage, 'kind' | 'channel'>): void {
+  if (d.channel === 'gmail' || d.channel === 'linkedin')
+    track('draft_made', { kind: d.kind, channel: d.channel });
 }
 
 /** Kinds that read the same wherever they are sent: one of these, untouched, can move to the channel asked for. */
@@ -464,6 +474,7 @@ export async function requestIntro(
   }
   // the student asked for this one: the server starts on it now
   if (draft && awaitsWords(draft)) writeOnServer(user, draft);
+  track('intro_asked', { through: 'contact' });
   return { suggestion: s, draft, existed: false };
 }
 

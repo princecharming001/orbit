@@ -20,6 +20,7 @@ import { DEMO_USER_ID } from '../engine/demoUser';
 import { savedProfiles } from '../engine/savedProfiles';
 import { startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId } from '../integrations/prefs';
+import { track } from '../lib/analytics';
 import { useSession } from '../state/session';
 import { useAccount } from '../state/useAccount';
 import { isOffline } from '../state/useOnline';
@@ -68,6 +69,7 @@ export function Landing() {
   const wide = useWide();
   const [menu, setMenu] = useState(false);
   const toast = useToast();
+  useEffect(() => track('landing_viewed'), []);
   // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
   // the code behind the buttons downloaded in the background, once the browser is idle, so setup opens
   // quickly; otherwise it waits for a press (or the pointer arriving on a button).

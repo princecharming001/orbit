@@ -5,6 +5,7 @@ import { ObHeader, ObPrimary, ObQuiet } from '../components/onboarding/Onboardin
 import { adoptAccountUser } from '../engine/accountMode';
 import { installOutboxHooks } from '../engine/serverSync';
 import { completeSignIn, isAccountMode, startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
+import { markTold, track } from '../lib/analytics';
 import { useSession } from '../state/session';
 import { Spinner } from '../ui';
 import { onboardingPath } from './onboardingPath';
@@ -38,7 +39,11 @@ export function AuthDone() {
       // from here the student's own changes are queued for the server (main.tsx leaves this to the moment sign-in ends)
       installOutboxHooks();
       const user = await adoptAccountUser(r.user);
+      // someone setting up now joins under the policy as it stands; anyone from before is told in the app first
+      const newAccount = !user.onboardingCompletedAt;
+      if (newAccount) markTold(user.id);
       await setUserId(user.id);
+      track('signed_in', { new_account: newAccount });
       // signed in from a page that asked for it (an app being connected): back there first
       nav(takeReturnPage() ?? (user.onboardingCompletedAt ? '/' : onboardingPath(user.onboardingStep)), {
         replace: true,
