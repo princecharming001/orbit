@@ -18390,7 +18390,7 @@ async function parkCandidates(db, now, days2, limit = PARK_PER_RUN) {
        and not exists (
          select 1 from orbit.suggestions g
           where g.user_id = u.id and g.kind = 'needs_you' and g.status in ('pending', 'snoozed')
-            and g.expires_at > ${now}::timestamptz)
+            and g.deleted_at is null and g.expires_at > ${now}::timestamptz)
        and not exists (
          select 1 from orbit.threads t
           where t.user_id = u.id and t.provider = 'linkedin' and t.last_direction = 'in'
@@ -32091,7 +32091,8 @@ var MOVED_LISTS = [
   ["messages", "cc_person_ids"],
   ["threads", "participant_person_ids"],
   ["calendar_events", "attendee_person_ids"],
-  ["notes", "person_ids"]
+  ["notes", "person_ids"],
+  ["send_batches", "person_ids"]
 ];
 var TAKEN_FIELDS = [
   "primary_email",
@@ -32568,6 +32569,11 @@ async function mergePeople(db, userId, survivor, loser, o = {}) {
         where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p2
     );
+    await tx.query(
+      `update orbit.send_batches set person_ids = ${dedupeArray("person_ids")}
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
+      p2
+    );
     for (const table of [
       "affiliations",
       "chats",
@@ -32575,7 +32581,9 @@ async function mergePeople(db, userId, survivor, loser, o = {}) {
       "facts",
       "recommendations",
       "memories",
-      "action_dismissals"
+      "action_dismissals",
+      "action_items",
+      "suggestions"
     ])
       moved(
         `${table}.person_id`,
@@ -47803,7 +47811,8 @@ async function loadCadence(db, userId, now, src = NO_SOURCES) {
     // people whose reply asked the student something that is still unanswered (plan 29 §B2.3): no bump meanwhile
     db.sql`
       select distinct person_id from orbit.suggestions
-       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`
+       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null
+         and deleted_at is null`
   ]);
   const tz = validZone(u2?.timezone) ?? "America/New_York";
   const settings = u2?.settings ?? {};
@@ -48300,6 +48309,8 @@ var CLOSED_AFTER_MS = 4 * 36e5;
 async function raiseCard(db, userId, c) {
   const expires = new Date(c.now.getTime() + CARD_TTL_DAYS * 864e5);
   const [row] = await db.sql`
+    with had as (select origin, status from orbit.suggestions
+                  where user_id = ${userId}::uuid and dedupe_key = ${c.dedupeKey})
     insert into orbit.suggestions (user_id, kind, person_id, chat_id, draft_id, message_id, priority_score, reason_text,
                                    signals, payload, status, dedupe_key, expires_at, created_at, updated_at)
     values (${userId}::uuid, ${c.kind}, ${c.personId ?? null}::uuid, ${c.chatId ?? null}::uuid, ${c.draftId ?? null}::uuid,
@@ -48308,8 +48319,9 @@ async function raiseCard(db, userId, c) {
             ${c.now}::timestamptz)
     on conflict (user_id, dedupe_key) do update
       set reason_text = excluded.reason_text, signals = excluded.signals, payload = excluded.payload,
-          expires_at = excluded.expires_at, updated_at = excluded.updated_at
-    returning id, (xmax = 0) as inserted`;
+          expires_at = excluded.expires_at, updated_at = excluded.updated_at, origin = 'server', deleted_at = null
+    returning id, (xmax = 0 or exists (select 1 from had where origin = 'browser' and status in ('pending', 'snoozed')))
+                  as inserted`;
   if (row?.inserted && c.notify)
     await db.sql`
       insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
