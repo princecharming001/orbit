@@ -356,7 +356,7 @@ async function toInvite(
       photoUrl: r.photo_url,
       headline: r.title && r.org_raw ? `${r.title} at ${r.org_raw}` : (r.org_raw ?? r.title),
       reason: inviteReason(r, school, now),
-      via: r.has_email ? 'email' : 'linkedin',
+      via: canMessage ? 'linkedin' : 'email',
     }),
   );
   return { rows: page, more: ranked.length > skip + SUGGEST_TO_INVITE };

@@ -40599,6 +40599,15 @@ async function list4(ctx) {
          and not exists (select 1 from orbit.users u where lower(u.email) = to_email and u.deleted_at is null)
        order by to_email, created_at desc`
   );
+  const onLinkedIn = started(
+    db2.sql`
+      select i.id, p.id as person_id, p.display_name as name, p.photo_url, i.created_at
+        from orbit.friend_invites i
+        join orbit.people p on p.id = i.to_person_id and p.user_id = i.from_user_id and p.deleted_at is null
+       where i.from_user_id = ${me2}::uuid and i.status = 'pending' and i.to_email is null
+         and i.expires_at > ${ctx.now()}::timestamptz
+       order by i.created_at`
+  );
   const [rows, targets] = await Promise.all([
     db2.sql`
       select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
@@ -40642,6 +40651,17 @@ async function list4(ctx) {
       status: i.status,
       createdAt: iso2(i.created_at),
       emailed: !!i.emailed_at
+    });
+  for (const i of await onLinkedIn)
+    pending.push({
+      id: i.id,
+      direction: "out",
+      email: null,
+      name: i.name,
+      avatarUrl: i.photo_url,
+      personId: i.person_id,
+      status: "pending",
+      createdAt: iso2(i.created_at)
     });
   const out = { friends, pending };
   return json(200, out);
@@ -40720,6 +40740,7 @@ async function invite2(ctx) {
   const personId = optUuid(b, "personId");
   const student = started(userLite(db2, me2));
   let personEmail = null;
+  let personName = null;
   let viaLinkedIn;
   if (personId) {
     const [p2] = await db2.sql`
@@ -40730,30 +40751,33 @@ async function invite2(ctx) {
         from orbit.people
        where id = ${personId}::uuid and user_id = ${me2}::uuid and deleted_at is null and not do_not_contact`;
     if (!p2) throw new HttpError(404, "not_found", "no such person");
-    if (p2.primary_email) personEmail = p2.primary_email;
-    else {
-      if (!p2.linkedin_member_id || !p2.account)
-        throw new HttpError(404, "not_found", "Orbit has no address or LinkedIn for them");
+    personEmail = p2.primary_email;
+    personName = p2.display_name;
+    if (p2.linkedin_member_id && p2.account)
       viaLinkedIn = {
         member: p2.linkedin_member_id,
         first: p2.first_name || p2.display_name.split(/\s+/)[0] || "",
         accountId: p2.account
       };
-    }
+    else if (!personEmail) throw new HttpError(404, "not_found", "Orbit has no address or LinkedIn for them");
   }
   const rawEmail = personEmail ?? (typeof b.email === "string" ? b.email : "");
-  const email2 = rawEmail.trim() ? normalizeEmail(rawEmail.trim()) : null;
+  let email2 = rawEmail.trim() ? normalizeEmail(rawEmail.trim()) : null;
   if (email2 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email2)) throw badRequest("that is not an email address");
   const u2 = await student;
   if (email2 && email2 === normalizeEmail(u2.email)) throw badRequest("that is your own address");
+  const [other] = email2 ? await db2.sql`
+        select id, email, full_name, first_name, school, grad_year, avatar_url, settings from orbit.users
+         where lower(email) = ${email2} and deleted_at is null` : [];
+  if (other) viaLinkedIn = void 0;
   const linkedInTo = viaLinkedIn ? personId : null;
   const waiting = async () => email2 || linkedInTo ? (await db2.sql`
-            select id, code, created_at, emailed_at from orbit.friend_invites
+            select id, code, created_at, emailed_at, to_person_id from orbit.friend_invites
              where from_user_id = ${me2}::uuid and status = 'pending' and expires_at > ${now}::timestamptz
                and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)
              order by created_at desc limit 1`)[0] : void 0;
   let row = await waiting();
-  const already = !!row;
+  let already = !!row;
   if (!row) {
     if (email2 || linkedInTo)
       await db2.sql`
@@ -40768,11 +40792,14 @@ async function invite2(ctx) {
     const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS8);
     [row] = await db2.sql`
       insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
-      values (${me2}::uuid, ${email2}, ${linkedInTo}::uuid, ${inviteCode()}, 'pending',
+      values (${me2}::uuid, ${linkedInTo ? null : email2}, ${linkedInTo}::uuid, ${inviteCode()}, 'pending',
               ${now}::timestamptz, ${expires}::timestamptz)
       on conflict do nothing
-      returning id, code, created_at, emailed_at`;
-    row ??= await waiting();
+      returning id, code, created_at, emailed_at, to_person_id`;
+    if (!row) {
+      row = await waiting();
+      already = !!row;
+    }
     if (!row) throw new HttpError(409, "conflict", "that invite is being sent already");
   }
   const code = row.code;
@@ -40781,15 +40808,26 @@ async function invite2(ctx) {
   let name = null;
   let via;
   let notSent;
-  if (viaLinkedIn && already) status4 = "linkedin";
-  else if (viaLinkedIn) {
+  if (viaLinkedIn && already && row.to_person_id) {
+    status4 = "linkedin";
+    email2 = null;
+  } else if (viaLinkedIn && !row.emailed_at) {
+    if (!row.to_person_id)
+      await db2.sql`update orbit.friend_invites set to_email = null, to_person_id = ${personId}::uuid
+                    where id = ${row.id}::uuid`;
     const sent = await linkedinSend(ctx.services(), {
       accountId: viaLinkedIn.accountId,
       attendeeId: viaLinkedIn.member,
       connected: true,
       text: `${viaLinkedIn.first ? `Hi ${viaLinkedIn.first}, ` : ""}I'm using Orbit to keep track of my network and make intros easier. Want to pool our networks? Here's my invite: ${link2}`
     });
-    if (!sent.ok) {
+    if (sent.ok) {
+      status4 = "linkedin";
+      email2 = null;
+    } else if (email2 && !sent.ambiguous) {
+      await db2.sql`update orbit.friend_invites set to_email = ${email2}, to_person_id = null
+                    where id = ${row.id}::uuid`;
+    } else {
       await db2.sql`update orbit.friend_invites set status = 'revoked' where id = ${row.id}::uuid`;
       throw new HttpError(
         502,
@@ -40797,12 +40835,9 @@ async function invite2(ctx) {
         "LinkedIn did not send the invite. Try again in a moment."
       );
     }
-    status4 = "linkedin";
   }
+  if (status4 === "linkedin") name = personName;
   if (email2) {
-    const [other] = await db2.sql`
-      select id, email, full_name, first_name, school, grad_year, avatar_url, settings from orbit.users
-       where lower(email) = ${email2} and deleted_at is null`;
     if (other) {
       await requestFriendship(db2, u2, other.id, now);
       status4 = "requested";
@@ -40930,7 +40965,8 @@ async function accept(ctx) {
         company_domains = excluded.company_domains, updated_at = now()`;
     if (p2.inviteId)
       await tx.sql`update orbit.friend_invites set status = 'accepted', answered_at = ${now}::timestamptz
-                     where id = ${p2.inviteId}::uuid and to_email is not null`;
+                     where id = ${p2.inviteId}::uuid
+                       and (to_email is not null or to_person_id is not null)`;
     return id;
   });
   const [[f3], targets] = await Promise.all([
@@ -41819,7 +41855,7 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
       photoUrl: r.photo_url,
       headline: r.title && r.org_raw ? `${r.title} at ${r.org_raw}` : r.org_raw ?? r.title,
       reason: inviteReason(r, school, now),
-      via: r.has_email ? "email" : "linkedin"
+      via: canMessage ? "linkedin" : "email"
     })
   );
   return { rows: page3, more: ranked.length > skip + SUGGEST_TO_INVITE };

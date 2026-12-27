@@ -452,7 +452,7 @@ export function FriendsPage() {
       tile(s.personId, 'none');
       return void toast.push({ text: `Your invite to ${first} did not go. ${r.message}`, tone: 'bad' });
     }
-    if (r.value.status === 'sent') toast.push({ text: `Invite sent to ${first}.`, tone: 'good' });
+    if (r.value.status === 'sent') toast.push({ text: `Invite emailed to ${first}.`, tone: 'good' });
     else if (r.value.status === 'linkedin')
       toast.push({ text: `Invite sent to ${first} on LinkedIn.`, tone: 'good' });
     else if (r.value.status === 'requested')
