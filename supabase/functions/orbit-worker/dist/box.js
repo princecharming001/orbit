@@ -1156,7 +1156,8 @@ function connectDb(address2, max = 4, idleSec = BEHIND_IDLE_SEC) {
   const sql = postgres(url, {
     prepare: route !== "shared",
     // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
-    // A pooler takes no such setting from a client: there it is the login's default (20270220_orbit_fresh_plans.sql).
+    // A pooler takes no such setting from a client: there Postgres may keep one plan for everybody, so a statement over
+    // a student's big tables must read well with one (scripts/loadtest shows it as pages_read).
     ...route === "direct" ? {
       connection: { plan_cache_mode: "force_custom_plan" }
     } : {},

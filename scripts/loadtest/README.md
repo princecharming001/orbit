@@ -26,13 +26,14 @@ first: their work shows up in the times.
 
 | | Before | After |
 | --- | --- | --- |
-| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 2,480 |
+| Requests that failed because of Orbit | 1,285 of 2,311 | 0 of 2,420 |
 | Database connections, of 60 | 58, and refused | 16 |
 | Answers with another student's data | 0 | 0 |
 
 The times were taken on a busy computer, so read `pages_read` instead:
 
-- A page of ties: 14,529 to 2,044. Postgres expected the hidden-source test to drop two people in three (`tables.ts`).
-- Friend suggestions: 151,734 to 5,299 at worst. The student's own contacts were worked out again for every other student.
-- Every statement needs a plan of its own through the pooler (`20270220_orbit_fresh_plans.sql`): without it a page of
-  500 ties read 160,385 pages where 4,224 do.
+- A page of ties: 14,529 to 2,044, and of a person's addresses 4,527 to 897. Postgres expected the hidden-source test
+  to leave few rows, so it read all of a student's to send 500 (`tables.ts`). Through the pooler it may keep one plan for
+  everybody, which made this worse: write a filter most rows pass so that Postgres expects them to.
+- Friend suggestions: 151,734 to 5,399 at worst. The student's own contacts were worked out again for every other
+  student (`friendsDiscover.ts`).

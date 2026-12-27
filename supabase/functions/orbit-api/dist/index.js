@@ -167,7 +167,8 @@ function connectDb(address2, max = 4, idleSec = BEHIND_IDLE_SEC) {
   const sql = postgres(url, {
     prepare: route !== "shared",
     // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
-    // A pooler takes no such setting from a client: there it is the login's default (20270220_orbit_fresh_plans.sql).
+    // A pooler takes no such setting from a client: there Postgres may keep one plan for everybody, so a statement over
+    // a student's big tables must read well with one (scripts/loadtest shows it as pages_read).
     ...route === "direct" ? {
       connection: { plan_cache_mode: "force_custom_plan" }
     } : {},
@@ -26090,7 +26091,7 @@ var TABLES = [
     table: "person_identities",
     key: "id",
     cursor: "created_at",
-    sources: `t.kind <> all($identityKinds::text[]) and ${personInUse("t.person_id")}`
+    sources: `(t.kind = any($identityKinds::text[])) is not true and ${personInUse("t.person_id")}`
   },
   {
     table: "affiliations",
@@ -26119,7 +26120,7 @@ var TABLES = [
     key: "id",
     cursor: "updated_at",
     filter: "t.is_networking and coalesce(t.last_at, t.created_at) > now() - interval '180 days'",
-    sources: "t.provider <> all($providers::text[])",
+    sources: "(t.provider = any($providers::text[])) is not true",
     // which Google account brought the thread in is the server's (replies, per-account sync), not the browser's
     omit: ["account_id"],
     // LinkedIn threads carry their channel, as the browser's own LinkedIn reader writes them
@@ -26136,7 +26137,7 @@ var TABLES = [
     key: "id",
     cursor: "updated_at",
     filter: "t.sent_at > now() - interval '180 days' and exists (select 1 from orbit.threads th where th.id = t.thread_id and th.is_networking)",
-    sources: "t.provider <> all($providers::text[])",
+    sources: "(t.provider = any($providers::text[])) is not true",
     omit: ["embedding", "account_id"],
     map: (r) => ({
       ...r,
@@ -26166,7 +26167,7 @@ var TABLES = [
     table: "ties",
     key: "id",
     cursor: "updated_at",
-    sources: `t.kind <> all($tieKinds::text[]) and ${personInUse("t.a_person_id")} and ${personInUse("t.b_person_id")}`,
+    sources: `(t.kind = any($tieKinds::text[])) is not true and ${personInUse("t.a_person_id")} and ${personInUse("t.b_person_id")}`,
     // an Edge: type = kind, weight = w · c
     map: (r) => ({
       ...r,
@@ -26248,7 +26249,7 @@ var TABLES = [
     table: "social_links",
     key: "id",
     cursor: "updated_at",
-    sources: `t.platform <> all($hidden::text[]) and ${personInUse("t.person_id")}`,
+    sources: `(t.platform = any($hidden::text[])) is not true and ${personInUse("t.person_id")}`,
     omit: ["accepts_dms_at", "refreshed_at"],
     extra: SOCIAL_LINK_EXTRA,
     fromRow: (r) => ({ ...socialLinkFromRow(r) })
@@ -26257,14 +26258,14 @@ var TABLES = [
     table: "social_match_asks",
     key: "id",
     cursor: "updated_at",
-    sources: `t.platform <> all($hidden::text[]) and ${personInUse("t.person_id")}`,
+    sources: `(t.platform = any($hidden::text[])) is not true and ${personInUse("t.person_id")}`,
     fromRow: (r) => ({ ...socialMatchAskFromRow(r) })
   },
   {
     table: "social_lookups",
     key: "id",
     cursor: "updated_at",
-    sources: "t.platform <> all($hidden::text[])",
+    sources: "(t.platform = any($hidden::text[])) is not true",
     omit: ["state", "quoted_usd", "cost_usd", "notified", "target_account_id"],
     fromRow: (r) => ({ ...socialLookupFromRow(r) })
   },
@@ -26273,7 +26274,7 @@ var TABLES = [
     key: "day_key",
     keySql: "t.person_id::text || ':' || t.day::text",
     cursor: "updated_at",
-    sources: `'imessage' <> all($hidden::text[]) and ${personInUse("t.person_id")}`,
+    sources: `('imessage' = any($hidden::text[])) is not true and ${personInUse("t.person_id")}`,
     fromRow: (r) => ({ ...textDayFromRow(r) })
   },
   // the automated LinkedIn warm-ups under way and over, each with its steps (a preview the student has not started
