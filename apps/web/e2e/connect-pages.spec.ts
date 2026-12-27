@@ -166,10 +166,9 @@ test('approving: read, change one, send all, then the ones held at the safe amou
   await expect(page.getByTestId('connect-send')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send 1 more anyway' }).click();
   await expect(page.getByRole('heading', { name: '3 messages sent' })).toBeVisible();
-  expect(asked.filter((a) => a.route.endsWith('/approve')).map((a) => a.body)).toEqual([
-    { id: BOX },
-    { id: BOX, pastSafe: true },
-  ]);
+  await expect
+    .poll(() => asked.filter((a) => a.route.endsWith('/approve')).map((a) => a.body))
+    .toEqual([{ id: BOX }, { id: BOX, pastSafe: true }]);
 });
 
 test('a press that did not reach Orbit is undone, and says so', async ({ page }) => {

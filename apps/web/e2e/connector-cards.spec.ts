@@ -139,10 +139,10 @@ test('a draft: edited in place, then sent from the same card with one press', as
   await card.getByRole('button', { name: 'Send', exact: true }).dblclick();
   await expect(card.getByText('Sent', { exact: true })).toBeVisible();
   await expect(card.getByRole('button')).toHaveCount(0);
+  await expect.poll(async () => (await said(page)).at(-1)?.[1]).toContain('1 of 1 sent');
   expect(calls.filter(([n, a]) => n === 'approve_send' && !a.look)).toEqual([
     ['approve_send', { code: 'a-one-time-code-for-this-box' }],
   ]);
-  await expect.poll(async () => (await said(page)).at(-1)?.[1]).toContain('1 of 1 sent');
 });
 
 test('a group: counts, results, and the separate press past the safe amount', async ({ page }) => {
@@ -170,7 +170,7 @@ test('a group: counts, results, and the separate press past the safe amount', as
   await expect(card.getByText('10 of 12 sent.')).toBeVisible();
   await card.getByRole('button', { name: 'Send 2 more anyway' }).click();
   await expect(card.getByText('12 messages sent.')).toBeVisible();
-  expect(calls.filter(([, a]) => a.past_safe)).toHaveLength(1);
+  await expect.poll(() => calls.filter(([, a]) => a.past_safe).length).toBe(1);
 });
 
 test('without the code it opens Orbit, and a box opened again later cannot send twice', async ({ page }) => {
