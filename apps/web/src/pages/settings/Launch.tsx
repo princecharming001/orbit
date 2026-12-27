@@ -74,6 +74,10 @@ const FEATURE_NAMES: Record<string, { name: string; line: string; icon?: 'commen
     line: 'Hiring posts on LinkedIn with a comment written for each, posted from the student’s own account',
     icon: 'comments',
   },
+  google_via_composio: {
+    name: 'Gmail through Composio',
+    line: 'New sign-ins give a name only, then connect Gmail and Calendar through Composio',
+  },
 };
 
 /**

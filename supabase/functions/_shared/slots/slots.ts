@@ -7,7 +7,13 @@
  * Booking (§8.3, §14.6 rule 4) creates the event only on the user's request, with sendUpdates=all, and asks for the
  * calendar.events scope incrementally the first time.
  */
-import type { BookResponse, Slot, SlotsResponse } from '@orbit/core/server/api';
+import type {
+  BookResponse,
+  InviteRequest,
+  InviteResponse,
+  Slot,
+  SlotsResponse,
+} from '@orbit/core/server/api';
 import { addBusinessDays, usHolidays } from '@orbit/core/suggestions/calendar';
 import { randomToken } from '../crypto.ts';
 import type { Db } from '../db.ts';
@@ -300,8 +306,8 @@ export async function bookSlot(
        where user_id = ${userId}::uuid and start_at = ${start}::timestamptz
          and attendee_person_ids @> array[${d.person_id}]::uuid[] and coalesce(status, 'confirmed') <> 'cancelled'
        limit 1`,
-    s.db.sql<{ scopes: string[]; status: string }>`
-      select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+    s.db.sql<{ scopes: string[]; status: string; via: string }>`
+      select scopes, status, via from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
        order by is_primary desc, created_at, id limit 1`,
     s.db.sql<{ display_name: string; first_name: string | null; primary_email: string | null }>`
       select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`,
@@ -315,8 +321,11 @@ export async function bookSlot(
         from orbit.users where id = ${userId}::uuid`,
   ]);
   if (had) return { eventId: had.external_id };
+  // an account connected through Composio allows its calendar in Settings, not on Orbit's own Google screen
+  const consentUrl = async () =>
+    acct?.via === 'composio' ? `${appUrl}/settings/integrations` : calendarConsentUrl(s, userId, appUrl);
   if (!acct?.scopes.some((x) => x.endsWith('calendar.events')))
-    return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
+    return { needsConsent: { url: await consentUrl() } };
 
   if (!p?.primary_email) throw new HttpError(409, 'no_email', 'this person has no email address to invite');
   const tz = validZone(u?.timezone) ?? 'America/New_York';
@@ -354,7 +363,7 @@ export async function bookSlot(
     if (e instanceof NeedsReauth) throw new HttpError(409, 'needs_reauth', 'reconnect Google to book');
     throw e;
   }
-  if (r.status === 403) return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
+  if (r.status === 403) return { needsConsent: { url: await consentUrl() } };
   if (r.status !== 200 || typeof r.json.id !== 'string')
     throw new HttpError(502, 'upstream', `calendar ${r.status}`);
   const eventId = r.json.id;
@@ -375,6 +384,64 @@ export async function bookSlot(
     on conflict (user_id, external_id) do nothing`;
   if (d.chat_id) await moveChat(s.db, userId, d.chat_id, 'scheduled', 'call booked', s.now());
   return meetingUrl ? { eventId, meetingUrl } : { eventId };
+}
+
+/**
+ * Puts a chat the student scheduled in the app on their calendar and invites the other person. The browser does this
+ * with its own Google sign-in; an account connected through Composio has none there, so it asks here. Sent once.
+ */
+export async function inviteToChat(s: Services, userId: string, r: InviteRequest): Promise<InviteResponse> {
+  let out: { status: number; json: Record<string, unknown> };
+  try {
+    out = await googleCall(
+      s,
+      userId,
+      `${EVENTS_URL}?sendUpdates=all${r.meet ? '&conferenceDataVersion=1' : ''}`,
+      {
+        summary: r.summary,
+        ...(r.description ? { description: r.description } : {}),
+        ...(r.location ? { location: r.location } : {}),
+        start: { dateTime: r.startAt, timeZone: validZone(r.timeZone) ?? 'UTC' },
+        end: { dateTime: r.endAt, timeZone: validZone(r.timeZone) ?? 'UTC' },
+        attendees: [
+          { email: r.attendee.email, ...(r.attendee.name ? { displayName: r.attendee.name } : {}) },
+        ],
+        ...(r.meet
+          ? {
+              conferenceData: {
+                createRequest: {
+                  requestId: r.requestId,
+                  conferenceSolutionKey: { type: 'hangoutsMeet' },
+                },
+              },
+            }
+          : {}),
+        reminders: { useDefault: true },
+      },
+    );
+  } catch (e) {
+    if (e instanceof NeedsReauth)
+      throw new HttpError(
+        409,
+        'needs_reauth',
+        'Connect Google again in Settings, Integrations, then try again.',
+      );
+    throw e;
+  }
+  if (out.status === 403)
+    throw new HttpError(
+      409,
+      'needs_consent',
+      'Connect your calendar in Settings, Integrations, then try again.',
+    );
+  if (out.status !== 200 || typeof out.json.id !== 'string')
+    throw new HttpError(502, 'upstream', 'Google did not add the event.');
+  const meetUrl = r.meet ? hangoutUrl(out.json) : undefined;
+  return {
+    eventId: out.json.id,
+    title: String(out.json.summary ?? r.summary),
+    ...(meetUrl ? { meetUrl } : {}),
+  };
 }
 
 /** The Meet link Google made for an event (hangoutLink, else the first https entry point). */

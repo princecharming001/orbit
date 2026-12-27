@@ -328,6 +328,7 @@ describe('the feature switch', () => {
     expect(listed.body.features).toEqual([
       { feature: 'roles', offered: false },
       { feature: 'comments', offered: false },
+      { feature: 'google_via_composio', offered: false },
     ]);
     expect((await h.call('/admin/features/roles', owner.token, { offered: true }, 'PUT')).body).toEqual({
       ok: true,
@@ -366,6 +367,7 @@ describe('the feature switch', () => {
     expect((await listed()).body.features).toEqual([
       { feature: 'roles', offered: false },
       { feature: 'comments', offered: false },
+      { feature: 'google_via_composio', offered: false },
     ]);
     // launched: everyone has it, and the owner's list names it once
     await h.call('/admin/features/roles', owner.token, { offered: true }, 'PUT');
@@ -374,6 +376,7 @@ describe('the feature switch', () => {
     expect((await listed()).body.features).toEqual([
       { feature: 'roles', offered: true },
       { feature: 'comments', offered: false },
+      { feature: 'google_via_composio', offered: false },
     ]);
     // taken away again: back to the owner alone, and the routes follow
     await h.call('/admin/features/roles', owner.token, { offered: false }, 'PUT');

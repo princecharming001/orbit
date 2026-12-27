@@ -93,6 +93,10 @@ import type {
   GoalUpsertResponse,
   GoogleAddStartRequest,
   GoogleAddStartResponse,
+  GoogleConnectFinishRequest,
+  GoogleConnectFinishResponse,
+  GoogleConnectStartRequest,
+  GoogleConnectStartResponse,
   GoogleDisconnectRequest,
   GoogleSyncRequest,
   IdRequest,
@@ -100,6 +104,8 @@ import type {
   InboxListResponse,
   IntroAskRequest,
   IntroAskResponse,
+  InviteRequest,
+  InviteResponse,
   LinkedinConnectStartResponse,
   LinkedinStatusResponse,
   MeetConnectStartResponse,
@@ -242,6 +248,8 @@ export interface SyncIntegration {
   id?: string;
   /** Google only: the account the student signed in with, the one Orbit sends from (an older server does not say) */
   isPrimary?: boolean;
+  /** Google only: 'composio' when its mail and calendar are connected through Composio instead of Orbit's own app */
+  via?: string;
   provider: string;
   status: string;
   email: string | null;
@@ -451,6 +459,9 @@ export interface ApiRoutes {
   // more Google accounts for one Orbit account: the consent screen's address, and letting one go (not the sign-in one)
   '/google/accounts/add/start': [GoogleAddStartRequest, GoogleAddStartResponse];
   '/google/accounts/disconnect': [GoogleDisconnectRequest, { ok: true }];
+  // mail and calendar through Composio, for a student the owner's switch shows it to (engine/googleConnect.ts)
+  '/google/connect/start': [GoogleConnectStartRequest, GoogleConnectStartResponse];
+  '/google/connect/finish': [GoogleConnectFinishRequest, GoogleConnectFinishResponse];
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
   '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
   '/linkedin/search': [
@@ -552,6 +563,7 @@ export interface ApiRoutes {
   '/replies/answer': [ReplyAnswerRequest, ReplyAnswerResponse];
   '/calendar/slots': [SlotsRequest, SlotsResponse];
   '/calendar/book': [BookRequest, BookResponse];
+  '/calendar/invite': [InviteRequest, InviteResponse];
   '/memory/search': [MemorySearchRequest, MemorySearchResponse];
   '/memory/add': [MemoryAddRequest, MemoryAddResponse];
   '/memory/list': [Record<string, never>, MemoryListResponse];

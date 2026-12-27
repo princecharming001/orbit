@@ -317,8 +317,8 @@ export async function zoomMeetings(ctx: Ctx): Promise<Response> {
 // ---- Google Meet ---------------------------------------------------------------------------------------------------
 
 async function googleRow(ctx: Ctx) {
-  const [g] = await ctx.db.sql<{ scopes: string[]; status: string; email: string | null }>`
-    select scopes, status, email from orbit.integration_accounts
+  const [g] = await ctx.db.sql<{ scopes: string[]; status: string; email: string | null; via: string }>`
+    select scopes, status, email, via from orbit.integration_accounts
      where user_id = ${ctx.userId!}::uuid and provider = 'google'
      order by is_primary desc, created_at, id limit 1`;
   return g;
@@ -350,7 +350,8 @@ async function meetOffered(ctx: Ctx): Promise<boolean> {
         (await providerSecret(() => undefined, ctx.db, 'ORBIT_MEET_TRANSCRIPTS'))?.trim().toLowerCase() ===
         'on',
     };
-  return meetOn.on;
+  // Composio's Google app does not ask for the Meet permission, so an account connected through it has no transcripts
+  return meetOn.on && (await googleRow(ctx))?.via !== 'composio';
 }
 
 const meetNotSetUp = () =>

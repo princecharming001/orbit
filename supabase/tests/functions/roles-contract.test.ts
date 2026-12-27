@@ -870,6 +870,7 @@ describe('the switch', () => {
     expect(launch.ok && launch.value.features).toEqual([
       { feature: 'roles', offered: false },
       { feature: 'comments', offered: false },
+      { feature: 'google_via_composio', offered: false },
     ]);
     await seedResume(user.id);
     const read = await readProfile(user, { resume: true, linkedin: false });

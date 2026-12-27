@@ -5,10 +5,16 @@
  */
 import type { OptionalSource } from '@orbit/core/sources';
 import type { Claude } from '../../_shared/claude.ts';
+import { composioFetch } from '../../_shared/composio.ts';
 import { isUuid } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
-import type { TokenSource } from '../../_shared/google.ts';
-import { type GoogleClient, googleClient, type QuotaPacer } from '../../_shared/googleApi.ts';
+import { NeedsReauth, type TokenSource } from '../../_shared/google.ts';
+import {
+  DailyCallsSpent,
+  type GoogleClient,
+  googleClient,
+  type QuotaPacer,
+} from '../../_shared/googleApi.ts';
 import { type Account, loadAccount } from '../../_shared/ingest/util.ts';
 import type { TargetLimits } from '../../_shared/linkedinTargets.ts';
 import type { Embed } from '../../_shared/services.ts';
@@ -20,6 +26,8 @@ export interface HandlerDeps {
   fetch?: typeof fetch;
   /** Google access tokens; undefined when Orbit's Google client is not configured (Google jobs are skipped) */
   google?: TokenSource;
+  /** COMPOSIO_API_KEY, for the accounts connected through Composio */
+  composioKey?: string;
   /** GMAIL_PUBSUB_TOPIC; without it watch registration is skipped and Orbit relies on the 10-minute poll */
   gmailTopic?: string;
   unipile?: { apiKey?: string; baseUrl?: string };
@@ -72,6 +80,16 @@ export async function jobAccount(job: Job, ctx: JobContext): Promise<{ userId: s
   return { userId, acct };
 }
 
+/**
+ * What a Google job's error means for the job: an account that must be reconnected, or a Composio account that has
+ * used its calls for today, ends it as skipped (the next poll goes on from the saved place). Anything else is thrown on.
+ */
+export function googleSkip(e: unknown): never {
+  if (e instanceof NeedsReauth) throw new JobSkipped('needs_reauth');
+  if (e instanceof DailyCallsSpent) throw new JobSkipped('daily_cap');
+  throw e;
+}
+
 /** One Google client per handler set; pacers are kept per Google account across jobs. */
 export function googleFor(deps: HandlerDeps): (db: Db) => GoogleClient {
   const pacers = new Map<string, QuotaPacer>();
@@ -80,7 +98,7 @@ export function googleFor(deps: HandlerDeps): (db: Db) => GoogleClient {
     return googleClient({
       tokens: deps.google,
       db,
-      fetch: deps.fetch,
+      fetch: composioFetch(deps.fetch ?? fetch, { apiKey: deps.composioKey, db, capped: true }),
       clock: deps.clock,
       sleep: deps.sleep,
       random: deps.random,

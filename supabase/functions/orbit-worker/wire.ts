@@ -110,6 +110,7 @@ export async function wireWorker(get: Env, connections: number, connect = connec
             { db, vault: sqlVault(db) },
           )
         : undefined,
+    composioKey: agentEnv.composioKey,
     gmailTopic: env('GMAIL_PUBSUB_TOPIC'),
     unipile: { apiKey: unipileKey, baseUrl: unipileBase },
     storage: { url: env('SUPABASE_URL'), serviceKey: env('SUPABASE_SERVICE_ROLE_KEY') },

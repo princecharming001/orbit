@@ -93,8 +93,9 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       last_synced_at: Date | null;
       last_error: string | null;
       watch_expires_at: Date | null;
+      via: string;
     }>`
-    select id, is_primary, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
+    select id, is_primary, via, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
            last_synced_at, last_error, watch_expires_at
       from orbit.integration_accounts where user_id = ${userId}::uuid
      order by provider, is_primary desc, created_at, id`,
@@ -113,6 +114,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       // the account's own id (a student may have several Google accounts) and whether it is the one they signed in with
       id: a.id,
       isPrimary: a.is_primary,
+      ...(a.via === 'composio' ? { via: 'composio' } : {}),
       provider: a.provider,
       status: a.status,
       email: a.email,

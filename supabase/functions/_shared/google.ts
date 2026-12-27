@@ -5,6 +5,7 @@
  * fetch, the JWKS and the clock are injectable for tests.
  */
 import { createRemoteJWKSet, type JWTVerifyGetKey, jwtVerify } from 'jose';
+import { type ConnectionIds, composioTicket, DAILY_CALLS, IMPORT_DAILY_CALLS } from './composio.ts';
 import { base64url, randomToken, sha256Bytes } from './crypto.ts';
 import type { Db } from './db.ts';
 import type { Vault } from './vault.ts';
@@ -184,7 +185,8 @@ export async function revokeToken(cfg: Pick<GoogleConfig, 'fetch'>, token: strin
 export interface TokenSource {
   /**
    * An access token for one of the user's Google accounts (their primary when none is named); throws NeedsReauth when
-   * it must be reconnected.
+   * it must be reconnected. For an account connected through Composio it is a ticket that `composioFetch` turns into a
+   * proxied call (composio.ts), so the fetch it is used with must be that one.
    */
   accessToken(userId: string, accountId?: string): Promise<string>;
   /** Drops the cached token (after a 401 from Google). */
@@ -195,7 +197,13 @@ type TokenRow = {
   id: string;
   token_secret_id: string | null;
   status: string;
+  via: string;
+  connection_ids: ConnectionIds | null;
+  importing: boolean;
 };
+
+/** How long a Composio ticket is kept: a reconnect in another instance is seen within this long. */
+const TICKET_MS = 60_000;
 
 /**
  * Access tokens per Google account, minted from the refresh token in Vault and cached for their lifetime minus 5
@@ -220,13 +228,27 @@ export function googleTokenSource(cfg: GoogleConfig, deps: { db: Db; vault: Vaul
       if (hit && hit.until > clock()) return hit.token;
       const [acct] = accountId
         ? await deps.db.sql<TokenRow>`
-            select id, token_secret_id, status from orbit.integration_accounts
+            select id, token_secret_id, status, via, connection_ids,
+                   coalesce(sync_state->'gmail'->'backfill'->>'phase', '') <> 'complete' as importing
+              from orbit.integration_accounts
              where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'`
         : await deps.db.sql<TokenRow>`
-            select id, token_secret_id, status from orbit.integration_accounts
+            select id, token_secret_id, status, via, connection_ids,
+                   coalesce(sync_state->'gmail'->'backfill'->>'phase', '') <> 'complete' as importing
+              from orbit.integration_accounts
              where user_id = ${userId}::uuid and provider = 'google'
              order by is_primary desc, created_at, id limit 1`;
       if (acct && !accountId) primaryOf.set(userId, acct.id);
+      if (acct?.via === 'composio') {
+        if (acct.status === 'needs_reauth' || acct.status === 'revoked') throw new NeedsReauth();
+        const token = composioTicket({
+          userId,
+          ids: acct.connection_ids ?? {},
+          cap: acct.importing ? IMPORT_DAILY_CALLS : DAILY_CALLS,
+        });
+        cache.set(acct.id, { token, until: clock() + TICKET_MS });
+        return token;
+      }
       if (!acct?.token_secret_id || acct.status === 'needs_reauth' || acct.status === 'revoked')
         throw new NeedsReauth();
       const refresh = await deps.vault.get(acct.token_secret_id);

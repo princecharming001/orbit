@@ -50,6 +50,8 @@ export interface Account {
   /** a Google account: the one the student signed in with, and the only one Orbit sends from */
   isPrimary: boolean;
   syncState: Record<string, Record<string, unknown>>;
+  /** a Google account connected through Composio (composio.ts), where every call costs money */
+  viaComposio: boolean;
 }
 
 /**
@@ -70,8 +72,9 @@ export async function loadAccount(
     external_account_id: string | null;
     is_primary: boolean;
     sync_state: Record<string, Record<string, unknown>> | null;
+    via: string;
   }>`
-    select id, status, email, scopes, external_account_id, is_primary, sync_state
+    select id, status, email, scopes, external_account_id, is_primary, sync_state, via
       from orbit.integration_accounts
      where user_id = ${userId}::uuid and provider = ${provider}
        and (${accountId ?? null}::uuid is null or id = ${accountId ?? null}::uuid)
@@ -86,6 +89,7 @@ export async function loadAccount(
     externalAccountId: a.external_account_id,
     isPrimary: a.is_primary,
     syncState: a.sync_state ?? {},
+    viaComposio: a.via === 'composio',
   };
 }
 

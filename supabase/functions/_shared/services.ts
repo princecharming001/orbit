@@ -8,6 +8,7 @@
 import type Anthropic from '@anthropic-ai/sdk';
 import type { Behind } from './behind.ts';
 import { batchFlagOn, type Claude, makeClaude } from './claude.ts';
+import { composioFetch } from './composio.ts';
 import type { Db } from './db.ts';
 import { type GoogleConfig, googleTokenSource, type TokenSource } from './google.ts';
 import { sqlTargetTake, type TargetTake } from './linkedinTargets.ts';
@@ -60,6 +61,17 @@ export interface AgentEnv {
   googleClientId?: string;
   googleClientSecret?: string;
   googleRedirectUri?: string;
+  /**
+   * COMPOSIO_API_KEY and the ids of its auth configs, for students whose Google is connected through Composio
+   * (composio.ts): COMPOSIO_GOOGLE_AUTH_CONFIG for mail and calendar in one connection, else COMPOSIO_GMAIL_AUTH_CONFIG
+   * and COMPOSIO_CALENDAR_AUTH_CONFIG for one each. Unset: nobody can connect that way.
+   */
+  composioKey?: string;
+  composioGoogleConfig?: string;
+  composioMailConfig?: string;
+  composioCalendarConfig?: string;
+  /** COMPOSIO_MAX_STUDENTS: how many students may be connected that way (each one has to reconnect later); 300 */
+  composioMaxStudents?: string;
   /** RESEND_API_KEY (+ RESEND_FROM): the transactional mailer plan 10 §1 names; unset, nothing is mailed */
   resendKey?: string;
   resendFrom?: string;
@@ -256,7 +268,10 @@ export function makeServices(
   base: { db: Db; now?: () => Date; queue?: Queue; behind?: Behind },
 ): Services {
   const now = base.now ?? (() => new Date());
-  const doFetch = timedFetch(cfg.fetch ?? ((...a) => fetch(...a)), OUTSIDE_CALL_MS);
+  const doFetch = composioFetch(timedFetch(cfg.fetch ?? ((...a) => fetch(...a)), OUTSIDE_CALL_MS), {
+    apiKey: cfg.env.composioKey,
+    db: base.db,
+  });
   const p = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
   // each paid provider answers budget_exceeded (reason 'off') while its switch is off (switches.ts, plan 34 A5)
   const gate = (name: Parameters<typeof switchGate>[1]) => switchGate(base.db, name);
@@ -341,6 +356,11 @@ export const AGENT_SECRET_NAMES = [
   'RESEND_FROM',
   'SERPER_API_KEY',
   'PARALLEL_API_KEY',
+  'COMPOSIO_API_KEY',
+  'COMPOSIO_GOOGLE_AUTH_CONFIG',
+  'COMPOSIO_GMAIL_AUTH_CONFIG',
+  'COMPOSIO_CALENDAR_AUTH_CONFIG',
+  'COMPOSIO_MAX_STUDENTS',
 ] as const;
 
 /**
@@ -392,5 +412,10 @@ export function agentEnvFrom(get: (name: string) => string | undefined): AgentEn
     resendFrom: get('RESEND_FROM'),
     serperKey: get('SERPER_API_KEY'),
     parallelKey: get('PARALLEL_API_KEY'),
+    composioKey: get('COMPOSIO_API_KEY'),
+    composioGoogleConfig: get('COMPOSIO_GOOGLE_AUTH_CONFIG'),
+    composioMailConfig: get('COMPOSIO_GMAIL_AUTH_CONFIG'),
+    composioCalendarConfig: get('COMPOSIO_CALENDAR_AUTH_CONFIG'),
+    composioMaxStudents: get('COMPOSIO_MAX_STUDENTS'),
   };
 }

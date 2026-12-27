@@ -795,6 +795,23 @@ describe('the phone step (plan 40)', () => {
     done();
   });
 
+  it('has a Gmail step only where the sign-in does not bring the mail', () => {
+    expect(visibleSteps(true)).not.toContain(STEP.mail);
+    expect(visibleSteps(false, true)).not.toContain(STEP.mail);
+    expect(countedSteps(true, true)).toEqual([
+      STEP.you,
+      STEP.goals,
+      STEP.companies,
+      STEP.pay,
+      STEP.mail,
+      STEP.linkedin,
+      STEP.phone,
+    ]);
+    expect(stepFromAddress(stepAddress(STEP.mail))).toBe(STEP.mail);
+    // left on it when the switch goes off: on to adding people
+    expect(resolveStep(STEP.mail, true)).toBe(STEP.linkedin);
+  });
+
   it('Skip saves nothing', async () => {
     const { host, q, done } = await renderSetup('/onboarding/phone', STEP.phone, { account: true });
     await act(async () => q('ob-phone-skip')!.click());

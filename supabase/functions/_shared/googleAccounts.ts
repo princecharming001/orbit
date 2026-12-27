@@ -3,6 +3,7 @@
  * with (users.email, users.google_sub), the only one Orbit sends from. The rest only sync. These helpers find the
  * rows; a job or a call that names no account means the primary.
  */
+import type { ConnectionIds } from './composio.ts';
 import type { Db } from './db.ts';
 import { type GoogleConfig, refreshAccessToken, revokeToken } from './google.ts';
 import { sqlVault } from './vault.ts';
@@ -15,6 +16,9 @@ export interface GoogleAccountRow {
   isPrimary: boolean;
   externalAccountId: string | null;
   tokenSecretId: string | null;
+  /** how its Google is connected: Orbit's own app, or Composio (composio.ts) */
+  via: 'google' | 'composio';
+  connectionIds: ConnectionIds | null;
 }
 
 /**
@@ -39,8 +43,10 @@ export async function googleAccounts(db: Db, userId: string): Promise<GoogleAcco
     is_primary: boolean;
     external_account_id: string | null;
     token_secret_id: string | null;
+    via: string;
+    connection_ids: ConnectionIds | null;
   }>`
-    select id, email, status, scopes, is_primary, external_account_id, token_secret_id
+    select id, email, status, scopes, is_primary, external_account_id, token_secret_id, via, connection_ids
       from orbit.integration_accounts
      where user_id = ${userId}::uuid and provider = 'google'
      order by is_primary desc, created_at, id`;
@@ -52,6 +58,8 @@ export async function googleAccounts(db: Db, userId: string): Promise<GoogleAcco
     isPrimary: r.is_primary || i === 0,
     externalAccountId: r.external_account_id,
     tokenSecretId: r.token_secret_id,
+    via: r.via === 'composio' ? 'composio' : 'google',
+    connectionIds: r.connection_ids,
   }));
 }
 

@@ -13,6 +13,7 @@
  * in the state. An address that belongs to another Orbit account is refused (`?google=in_use`).
  */
 import { normalizeEmail } from '@orbit/core/text/normalize';
+import { deleteConnections } from '../../_shared/composio.ts';
 import { isUuid, randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import {
@@ -68,6 +69,13 @@ export async function googleAddStart(ctx: Ctx): Promise<Response> {
       409,
       'too_many',
       `You can connect up to ${MAX_GOOGLE_ACCOUNTS} Google accounts. Disconnect one to add another.`,
+    );
+  // an added account goes through Orbit's own app, which is not what a student on the other path should be shown
+  if (accounts.some((a) => a.via === 'composio'))
+    throw new HttpError(
+      409,
+      'not_yet',
+      'Adding a second Google account is not available for your account yet.',
     );
   const now = ctx.now();
   const state = randomToken(32);
@@ -279,6 +287,23 @@ async function audit(db: Db, userId: string, action: string, accountId: string, 
     values (${userId}::uuid, 'user', ${action}, 'integration_accounts', ${accountId}, ${{ scopes }}::jsonb)`;
 }
 
+/**
+ * The sign-in account's mail and calendar, connected through Composio: both connections are deleted there and the
+ * account goes back to being the sign-in only. Said to have worked only when Composio let go.
+ */
+async function disconnectMail(ctx: Ctx, acct: GoogleAccountRow): Promise<Response> {
+  const released = await deleteConnections(ctx.services().env.composioKey, ctx.fetch, acct.connectionIds);
+  if (released === 'failed')
+    throw new HttpError(502, 'upstream', 'That did not go through. Try again in a minute.');
+  await ctx.db.sql`
+    update orbit.integration_accounts
+       set via = 'google', connection_ids = null, scopes = ${['openid', 'email', 'profile']}::text[],
+           status = 'active', last_error = null
+     where id = ${acct.id}::uuid and user_id = ${ctx.userId!}::uuid and provider = 'google'`;
+  await audit(ctx.db, ctx.userId!, 'google.mail_disconnected', acct.id, 0);
+  return json(200, { ok: true });
+}
+
 export async function googleDisconnect(ctx: Ctx): Promise<Response> {
   const body = await readJson(ctx.req);
   const id = body.id;
@@ -286,6 +311,7 @@ export async function googleDisconnect(ctx: Ctx): Promise<Response> {
   const userId = ctx.userId!;
   const acct: GoogleAccountRow | undefined = await googleAccountById(ctx.db, userId, id);
   if (!acct) throw notFound('No such Google account');
+  if (acct.isPrimary && acct.via === 'composio') return disconnectMail(ctx, acct);
   if (acct.isPrimary)
     throw new HttpError(
       409,
@@ -294,6 +320,7 @@ export async function googleDisconnect(ctx: Ctx): Promise<Response> {
     );
   // best effort at Google: the watch is stopped and the token revoked; the row goes either way
   await releaseGoogleToken({ db: ctx.db, google: ctx.google, fetch: ctx.fetch }, acct.tokenSecretId);
+  await deleteConnections(ctx.services().env.composioKey, ctx.fetch, acct.connectionIds);
   await ctx.db.sql`
     delete from orbit.integration_accounts
      where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google' and not is_primary`;

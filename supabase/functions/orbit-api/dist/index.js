@@ -144,7 +144,7 @@ function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
 }
 
 // supabase/functions/_shared/features.ts
-var KNOWN_FEATURES = ["roles", "comments"];
+var KNOWN_FEATURES = ["roles", "comments", "google_via_composio"];
 var isFeature = (s) => KNOWN_FEATURES.includes(s);
 function featuresFromEnv(raw) {
   const out = [];
@@ -265,8 +265,8 @@ function originPolicy(appUrl) {
   return (origin) => defaultOrigins(origin) || !!extra && origin === extra;
 }
 var EXPOSE = "x-orbit-connector, x-orbit-limit, x-request-id, retry-after";
-function corsHeaders(origin, allowed) {
-  if (!origin || !allowed) return { Vary: "Origin" };
+function corsHeaders(origin, allowed2) {
+  if (!origin || !allowed2) return { Vary: "Origin" };
   return { "Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": EXPOSE, Vary: "Origin" };
 }
 function preflight(req, h, methods = "GET, POST, OPTIONS") {
@@ -1261,6 +1261,7 @@ async function revokeToken(cfg, token2) {
   await res.body?.cancel();
   return res.ok || res.status === 400;
 }
+var TICKET_MS = 6e4;
 function googleTokenSource(cfg, deps2) {
   const cache4 = /* @__PURE__ */ new Map();
   const primaryOf = /* @__PURE__ */ new Map();
@@ -1277,12 +1278,26 @@ function googleTokenSource(cfg, deps2) {
       const hit = known2 ? cache4.get(known2) : void 0;
       if (hit && hit.until > clock()) return hit.token;
       const [acct] = accountId ? await deps2.db.sql`
-            select id, token_secret_id, status from orbit.integration_accounts
+            select id, token_secret_id, status, via, connection_ids,
+                   coalesce(sync_state->'gmail'->'backfill'->>'phase', '') <> 'complete' as importing
+              from orbit.integration_accounts
              where id = ${accountId}::uuid and user_id = ${userId}::uuid and provider = 'google'` : await deps2.db.sql`
-            select id, token_secret_id, status from orbit.integration_accounts
+            select id, token_secret_id, status, via, connection_ids,
+                   coalesce(sync_state->'gmail'->'backfill'->>'phase', '') <> 'complete' as importing
+              from orbit.integration_accounts
              where user_id = ${userId}::uuid and provider = 'google'
              order by is_primary desc, created_at, id limit 1`;
       if (acct && !accountId) primaryOf.set(userId, acct.id);
+      if (acct?.via === "composio") {
+        if (acct.status === "needs_reauth" || acct.status === "revoked") throw new NeedsReauth();
+        const token2 = composioTicket({
+          userId,
+          ids: acct.connection_ids ?? {},
+          cap: acct.importing ? IMPORT_DAILY_CALLS : DAILY_CALLS
+        });
+        cache4.set(acct.id, { token: token2, until: clock() + TICKET_MS });
+        return token2;
+      }
       if (!acct?.token_secret_id || acct.status === "needs_reauth" || acct.status === "revoked")
         throw new NeedsReauth();
       const refresh3 = await deps2.vault.get(acct.token_secret_id);
@@ -1433,6 +1448,357 @@ function stableJson(value) {
 }
 function cacheKey(provider, request2) {
   return sha256Hex2(`${provider}:${stableJson(request2)}`);
+}
+
+// supabase/functions/_shared/googleApi.ts
+var UNITS_PER_SECOND = 90;
+var MAX_IN_FLIGHT = 5;
+var MAX_RETRIES = 3;
+var GoogleApiError = class extends Error {
+  constructor(status4, reason2) {
+    super(`google ${status4} ${reason2}`);
+    this.status = status4;
+    this.reason = reason2;
+    this.name = "GoogleApiError";
+  }
+};
+var DailyCallsSpent = class extends GoogleApiError {
+  constructor() {
+    super(429, "daily_cap");
+    this.name = "DailyCallsSpent";
+  }
+};
+var realSleep = (ms2) => new Promise((r) => setTimeout(r, ms2));
+var QuotaPacer = class {
+  rate;
+  max;
+  clock;
+  sleep;
+  spent = [];
+  inFlight = 0;
+  waiting = [];
+  constructor(o = {}) {
+    this.rate = o.unitsPerSecond ?? UNITS_PER_SECOND;
+    this.max = o.maxInFlight ?? MAX_IN_FLIGHT;
+    this.clock = o.clock ?? Date.now;
+    this.sleep = o.sleep ?? realSleep;
+  }
+  async run(units, fn) {
+    await this.acquire();
+    try {
+      return await this.spend(units, fn);
+    } finally {
+      this.release();
+    }
+  }
+  acquire() {
+    if (this.inFlight < this.max) {
+      this.inFlight++;
+      return Promise.resolve();
+    }
+    return new Promise((r) => this.waiting.push(r));
+  }
+  release() {
+    const next = this.waiting.shift();
+    if (next) next();
+    else this.inFlight--;
+  }
+  /** Records the spend and starts the request in one synchronous step, so the recorded time is the start time. */
+  async spend(units, fn) {
+    const u2 = Math.min(Math.max(0, units), this.rate);
+    for (; ; ) {
+      const now = this.clock();
+      this.spent = this.spent.filter((e) => e.t > now - 1e3);
+      const used = this.spent.reduce((s, e) => s + e.u, 0);
+      if (used + u2 <= this.rate) {
+        this.spent.push({ t: now, u: u2 });
+        return fn();
+      }
+      let over = used + u2 - this.rate;
+      let wait = 1;
+      for (const e of this.spent) {
+        over -= e.u;
+        wait = e.t + 1e3 - now;
+        if (over <= 0) break;
+      }
+      await this.sleep(Math.max(1, wait));
+    }
+  }
+};
+async function reason(res) {
+  try {
+    const body3 = await res.json();
+    if (typeof body3.error === "string") return body3.error;
+    return body3.error?.errors?.[0]?.reason ?? body3.error?.status ?? "error";
+  } catch {
+    return "error";
+  }
+}
+var RATE_REASONS = /* @__PURE__ */ new Set([
+  "rateLimitExceeded",
+  "userRateLimitExceeded",
+  "RESOURCE_EXHAUSTED"
+]);
+function googleClient(deps2) {
+  const doFetch = deps2.fetch ?? fetch;
+  const clock = deps2.clock ?? Date.now;
+  const sleep = deps2.sleep ?? realSleep;
+  const random = deps2.random ?? Math.random;
+  const pacers = deps2.pacers ?? /* @__PURE__ */ new Map();
+  const pacer = (key2) => {
+    let p2 = pacers.get(key2);
+    if (!p2) {
+      p2 = new QuotaPacer({ clock, sleep });
+      pacers.set(key2, p2);
+    }
+    return p2;
+  };
+  return {
+    async request(userId, r, accountId) {
+      let refreshed = false;
+      let attempt = 0;
+      for (; ; ) {
+        const token2 = await deps2.tokens.accessToken(userId, accountId);
+        const res = await pacer(accountId ?? userId).run(
+          r.units,
+          () => doFetch(r.url, {
+            method: r.method ?? (r.body === void 0 ? "GET" : "POST"),
+            headers: {
+              authorization: `Bearer ${token2}`,
+              accept: "application/json",
+              ...r.body === void 0 ? {} : { "content-type": "application/json" }
+            },
+            body: r.body === void 0 ? void 0 : JSON.stringify(r.body),
+            // a call Google never answers fails the job (which is retried) instead of holding the worker
+            signal: AbortSignal.timeout(3e4)
+          })
+        );
+        if (res.status === 401) {
+          await res.body?.cancel();
+          if (!refreshed) {
+            deps2.tokens.invalidate(userId, accountId);
+            refreshed = true;
+            continue;
+          }
+          if (deps2.db)
+            await deps2.db.sql`
+              update orbit.integration_accounts set status = 'needs_reauth', last_error = 'unauthorized'
+               where user_id = ${userId}::uuid and provider = 'google'
+                 and id = coalesce(${accountId ?? null}::uuid,
+                                   (select p.id from orbit.integration_accounts p
+                                     where p.user_id = ${userId}::uuid and p.provider = 'google'
+                                     order by p.is_primary desc, p.created_at, p.id limit 1))`;
+          throw new NeedsReauth();
+        }
+        if (res.ok) return await res.json();
+        const why = res.status === 429 || res.status >= 500 ? "retry" : await reason(res);
+        const retryable = why === "retry" || res.status === 403 && RATE_REASONS.has(why);
+        if (retryable && attempt < MAX_RETRIES) {
+          const wait = retryAfterMs(res.headers.get("retry-after"), clock()) ?? backoffMs(attempt, random);
+          if (why === "retry") await res.body?.cancel();
+          attempt++;
+          await sleep(wait);
+          continue;
+        }
+        if (why === "retry") await res.body?.cancel();
+        throw new GoogleApiError(res.status, why === "retry" ? `http_${res.status}` : why);
+      }
+    }
+  };
+}
+function qs(params) {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v === void 0 || v === null) continue;
+    if (Array.isArray(v)) for (const x of v) q.append(k, x);
+    else q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+// supabase/functions/_shared/composio.ts
+var COMPOSIO_BASE = "https://backend.composio.dev/api/v3.1";
+function composioConfigOf(env2) {
+  if (!env2.composioKey || !(env2.composioGoogleConfig || env2.composioMailConfig)) return void 0;
+  return {
+    apiKey: env2.composioKey,
+    googleConfig: env2.composioGoogleConfig,
+    mailConfig: env2.composioMailConfig,
+    calendarConfig: env2.composioCalendarConfig
+  };
+}
+var TICKET = "orbit-composio.";
+var composioTicket = (t) => `${TICKET}${btoa(JSON.stringify(t))}`;
+function readTicket(authorization) {
+  const m = authorization?.match(/^Bearer orbit-composio\.(.+)$/);
+  if (!m) return void 0;
+  try {
+    return JSON.parse(atob(m[1]));
+  } catch {
+    return void 0;
+  }
+}
+var DAILY_CALLS = 150;
+var IMPORT_DAILY_CALLS = 2e3;
+var ComposioError = class extends Error {
+  constructor(status4, slug) {
+    super(`composio ${status4} ${slug}`);
+    this.status = status4;
+    this.slug = slug;
+    this.name = "ComposioError";
+  }
+};
+async function api(apiKey, doFetch, method, path, body3) {
+  const res = await doFetch(`${COMPOSIO_BASE}${path}`, {
+    method,
+    headers: {
+      "x-api-key": apiKey,
+      accept: "application/json",
+      ...body3 === void 0 ? {} : { "content-type": "application/json" }
+    },
+    body: body3 === void 0 ? void 0 : JSON.stringify(body3),
+    signal: AbortSignal.timeout(2e4)
+  });
+  const json2 = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const slug = json2.error?.slug;
+    throw new ComposioError(res.status, typeof slug === "string" ? slug : "error");
+  }
+  return json2;
+}
+async function startConnection(cfg, doFetch, p2) {
+  const authConfig = p2.service === "google" ? cfg.googleConfig : p2.service === "mail" ? cfg.mailConfig : cfg.calendarConfig;
+  if (!authConfig) throw new ComposioError(503, "no_auth_config");
+  const j = await api(cfg.apiKey, doFetch, "POST", "/connected_accounts/link", {
+    auth_config_id: authConfig,
+    user_id: p2.userId,
+    callback_url: p2.callbackUrl
+  });
+  if (typeof j.redirect_url !== "string" || typeof j.connected_account_id !== "string")
+    throw new ComposioError(502, "no_link");
+  return { url: j.redirect_url, connectionId: j.connected_account_id };
+}
+async function connectionState(apiKey, doFetch, id) {
+  try {
+    const j = await api(apiKey, doFetch, "GET", `/connected_accounts/${encodeURIComponent(id)}`);
+    if (j.status === "ACTIVE") return j.is_disabled === true ? "ended" : "active";
+    return ["INITIALIZING", "INITIATED"].includes(String(j.status)) ? "waiting" : "ended";
+  } catch (e) {
+    if (e instanceof ComposioError && e.status === 404) return "gone";
+    throw e;
+  }
+}
+async function deleteConnection(apiKey, doFetch, id) {
+  try {
+    await api(
+      apiKey,
+      doFetch,
+      "DELETE",
+      `/connected_accounts/${encodeURIComponent(id)}?revoke_on_delete=true`
+    );
+    return true;
+  } catch (e) {
+    return e instanceof ComposioError && e.status === 404;
+  }
+}
+async function deleteConnections(apiKey, doFetch, ids) {
+  const all = [...new Set([ids?.mail, ids?.calendar].filter((x) => !!x))];
+  if (!all.length) return "skipped";
+  if (!apiKey) return "failed";
+  const gone = await Promise.all(all.map((id) => deleteConnection(apiKey, doFetch, id).catch(() => false)));
+  return gone.every(Boolean) ? "done" : "failed";
+}
+var G2 = "https://www.googleapis.com/auth/";
+function narrowScopes(granted) {
+  const out = /* @__PURE__ */ new Set();
+  for (const s of granted) {
+    if (s === "https://mail.google.com/") {
+      out.add(`${G2}gmail.readonly`);
+      out.add(`${G2}gmail.send`);
+    } else if (s === `${G2}gmail.modify`) {
+      out.add(`${G2}gmail.readonly`);
+      out.add(`${G2}gmail.send`);
+    } else if (s === `${G2}calendar`) {
+      out.add(`${G2}calendar.readonly`);
+      out.add(`${G2}calendar.events`);
+    } else out.add(s);
+  }
+  return [...out].sort();
+}
+var answer = (status4, body3, headers2) => new Response(status4 === 204 || status4 === 304 ? null : JSON.stringify(body3 ?? {}), {
+  status: status4,
+  headers: { "content-type": "application/json", ...headers2 }
+});
+var refusal = (status4, reason2, headers2) => answer(status4, { error: { code: status4, status: reason2, errors: [{ reason: reason2 }] } }, headers2);
+var isCalendar = (u2) => u2.pathname.startsWith("/calendar/");
+function base64Utf8(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(bin);
+}
+async function countCall(db2, userId) {
+  const [r] = await db2.sql`
+    insert into orbit.composio_calls (user_id, day, calls)
+    values (${userId}::uuid, (now() at time zone 'utc')::date, 1)
+    on conflict (user_id, day) do update set calls = orbit.composio_calls.calls + 1
+    returning calls`;
+  return Number(r?.calls ?? 0);
+}
+function composioFetch(doFetch, deps2) {
+  return async (input, init) => {
+    const headers2 = new Headers(init?.headers);
+    const auth = headers2.get("authorization");
+    const ticket = readTicket(auth);
+    if (!ticket) {
+      if (auth?.startsWith(`Bearer ${TICKET}`)) return refusal(503, "bad_ticket");
+      return doFetch(input, init);
+    }
+    if (!deps2.apiKey) return refusal(503, "composio_unconfigured");
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const id = isCalendar(url) ? ticket.ids.calendar : ticket.ids.mail;
+    if (!id) return refusal(403, "insufficientPermissions");
+    if (deps2.db) {
+      const calls = await countCall(deps2.db, ticket.userId);
+      if (deps2.capped && calls > ticket.cap) throw new DailyCallsSpent();
+    }
+    const type = headers2.get("content-type") ?? "";
+    const text6 = typeof init?.body === "string" ? init.body : void 0;
+    const json2 = text6 !== void 0 && type.startsWith("application/json");
+    const res = await doFetch(`${COMPOSIO_BASE}/tools/execute/proxy`, {
+      method: "POST",
+      headers: { "x-api-key": deps2.apiKey, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        connected_account_id: id,
+        user_id: ticket.userId,
+        endpoint: url.href,
+        method: (init?.method ?? "GET").toUpperCase(),
+        ...json2 ? { body: JSON.parse(text6) } : {},
+        // anything that is not JSON (Gmail's upload of a message with files) goes as its exact bytes
+        ...text6 !== void 0 && !json2 ? { binary_body: { base64: base64Utf8(text6), content_type: type } } : {}
+      }),
+      signal: init?.signal
+    });
+    if (res.ok) {
+      const out = await res.json().catch(() => null);
+      const status4 = Number(out?.status);
+      if (!Number.isInteger(status4) || status4 < 200 || status4 > 599) return refusal(502, "composio_answer");
+      const retry = out?.headers?.["retry-after"];
+      return answer(status4, out?.data, retry ? { "retry-after": String(retry) } : void 0);
+    }
+    await res.body?.cancel();
+    if (res.status === 429) {
+      const retry = res.headers.get("retry-after");
+      return refusal(429, "rateLimitExceeded", retry ? { "retry-after": retry } : void 0);
+    }
+    if (res.status === 401 || res.status === 403) return refusal(503, "composio_key");
+    if (res.status < 500) {
+      const state = await connectionState(deps2.apiKey, doFetch, id).catch(() => void 0);
+      if (state === "ended" || state === "gone") return refusal(401, "connection_ended");
+    }
+    return refusal(502, `composio_${res.status}`);
+  };
 }
 
 // apps/web/src/zod.ts
@@ -2077,7 +2443,7 @@ function createUnipileResearch(opts) {
       schema: unipileProfileSchema
     });
   };
-  const api = {
+  const api2 = {
     configured: configured2,
     async profile(accountId, identifier, o = {}) {
       if (!configured2) return notConfigured();
@@ -2226,7 +2592,7 @@ function createUnipileResearch(opts) {
       const items = [];
       let cursor;
       for (let page3 = 0; page3 < (o.maxPages ?? 1); page3++) {
-        const r = await api.searchPeople(
+        const r = await api2.searchPeople(
           accountId,
           { api: "classic", category: "people", network_distance: [1], connections_of: [memberId] },
           { cursor }
@@ -2255,7 +2621,7 @@ function createUnipileResearch(opts) {
       return { ok: true, value: items };
     }
   };
-  return api;
+  return api2;
 }
 function str(v) {
   if (typeof v === "number" && Number.isFinite(v)) return String(v);
@@ -2795,7 +3161,10 @@ var villages = /* @__PURE__ */ new WeakMap();
 var OUTSIDE_CALL_MS = 25e3;
 function makeServices(cfg, base2) {
   const now = base2.now ?? (() => /* @__PURE__ */ new Date());
-  const doFetch = timedFetch(cfg.fetch ?? ((...a) => fetch(...a)), OUTSIDE_CALL_MS);
+  const doFetch = composioFetch(timedFetch(cfg.fetch ?? ((...a) => fetch(...a)), OUTSIDE_CALL_MS), {
+    apiKey: cfg.env.composioKey,
+    db: base2.db
+  });
   const p2 = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
   const gate = (name) => switchGate(base2.db, name);
   const env2 = cfg.env;
@@ -2876,7 +3245,12 @@ var AGENT_SECRET_NAMES = [
   "RESEND_API_KEY",
   "RESEND_FROM",
   "SERPER_API_KEY",
-  "PARALLEL_API_KEY"
+  "PARALLEL_API_KEY",
+  "COMPOSIO_API_KEY",
+  "COMPOSIO_GOOGLE_AUTH_CONFIG",
+  "COMPOSIO_GMAIL_AUTH_CONFIG",
+  "COMPOSIO_CALENDAR_AUTH_CONFIG",
+  "COMPOSIO_MAX_STUDENTS"
 ];
 async function agentEnvWithSecrets(get2, db2) {
   const stored2 = /* @__PURE__ */ new Map();
@@ -2913,7 +3287,12 @@ function agentEnvFrom(get2) {
     resendKey: get2("RESEND_API_KEY"),
     resendFrom: get2("RESEND_FROM"),
     serperKey: get2("SERPER_API_KEY"),
-    parallelKey: get2("PARALLEL_API_KEY")
+    parallelKey: get2("PARALLEL_API_KEY"),
+    composioKey: get2("COMPOSIO_API_KEY"),
+    composioGoogleConfig: get2("COMPOSIO_GOOGLE_AUTH_CONFIG"),
+    composioMailConfig: get2("COMPOSIO_GMAIL_AUTH_CONFIG"),
+    composioCalendarConfig: get2("COMPOSIO_CALENDAR_AUTH_CONFIG"),
+    composioMaxStudents: get2("COMPOSIO_MAX_STUDENTS")
   };
 }
 
@@ -6234,7 +6613,7 @@ async function primaryGoogleId(db2, userId) {
 }
 async function googleAccounts(db2, userId) {
   const rows = await db2.sql`
-    select id, email, status, scopes, is_primary, external_account_id, token_secret_id
+    select id, email, status, scopes, is_primary, external_account_id, token_secret_id, via, connection_ids
       from orbit.integration_accounts
      where user_id = ${userId}::uuid and provider = 'google'
      order by is_primary desc, created_at, id`;
@@ -6245,7 +6624,9 @@ async function googleAccounts(db2, userId) {
     scopes: r.scopes ?? [],
     isPrimary: r.is_primary || i === 0,
     externalAccountId: r.external_account_id,
-    tokenSecretId: r.token_secret_id
+    tokenSecretId: r.token_secret_id,
+    via: r.via === "composio" ? "composio" : "google",
+    connectionIds: r.connection_ids
   }));
 }
 async function googleAccountById(db2, userId, accountId) {
@@ -7060,7 +7441,7 @@ async function providerCleanup(deps2, userId) {
     x: "skipped"
   };
   const accounts = await deps2.db.sql`
-    select provider, token_secret_id, external_account_id,
+    select provider, token_secret_id, external_account_id, connection_ids,
            sync_state->provider->>'accessSecretId' as access_secret_id
       from orbit.integration_accounts where user_id = ${userId}::uuid`;
   const googleRows = accounts.filter((a) => a.provider === "google");
@@ -7071,8 +7452,11 @@ async function providerCleanup(deps2, userId) {
   if (googleRows.length) {
     const released = [];
     for (const g of googleRows) released.push(await releaseGoogleToken(deps2, g.token_secret_id));
+    const composio = [];
+    for (const g of googleRows)
+      composio.push(await deleteConnections(deps2.composioKey, deps2.fetch, g.connection_ids));
     out.gmailStop = worstRelease(released.map((r) => r.gmailStop));
-    out.googleRevoke = worstRelease(released.map((r) => r.googleRevoke));
+    out.googleRevoke = worstRelease([...released.map((r) => r.googleRevoke), ...composio]);
   }
   if (linkedin?.external_account_id && deps2.unipileKey && deps2.unipileBase) {
     try {
@@ -7141,6 +7525,7 @@ async function accountDelete(ctx) {
       fetch: ctx.fetch,
       unipileKey: ctx.env.unipileKey,
       unipileBase: ctx.env.unipileBase,
+      composioKey: ctx.services().env.composioKey,
       zoom: await zoomKeys(ctx.env.zoom, ctx.db).catch(() => void 0),
       x: ctx.env.x
     },
@@ -10876,11 +11261,11 @@ function phrasesOf(bodies, firstName) {
   const name = firstName.toLowerCase();
   for (const b of bodies) {
     const lines = b.split("\n").map((l) => l.trim().replace(GREETING2, "").trim()).filter((l) => l && !SIGNOFF.test(l));
-    const words8 = lines.join(" ").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
+    const words9 = lines.join(" ").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").split(/\s+/).filter(Boolean);
     const mine = /* @__PURE__ */ new Set();
-    for (let i = 0; i + 3 <= words8.length; i++) {
-      const g = words8.slice(i, i + 3).join(" ");
-      const parts = words8.slice(i, i + 3);
+    for (let i = 0; i + 3 <= words9.length; i++) {
+      const g = words9.slice(i, i + 3).join(" ");
+      const parts = words9.slice(i, i + 3);
       if (g.includes(name) || FILLER.has(g) || parts.some((w) => /\d/.test(w))) continue;
       if (parts.filter((w) => !PLAIN.has(w) && w.length > 2).length < 2) continue;
       mine.add(g);
@@ -11197,8 +11582,8 @@ function mentionTarget(clause2) {
   if (!m) return void 0;
   const what = m[1].replace(/^that\s+/i, "").replace(/^I\s+(?:go to|attend|am at|study at|went to|transferred from|am|was|have|had)\s+/i, "").replace(/^I'm\s+(?=(an?|the)\s)/i, (x) => /\bstudent\b/i.test(m[1]) ? x : "");
   if (/^(I|I'm|I am|I go)$/i.test(what.trim())) return void 0;
-  const words8 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
-  const phrase = words8.join(" ").trim();
+  const words9 = what.replace(/^["'‘“]+|["'’”]+$/g, "").replace(/\b(in|to|on|with|when|unless|because|anywhere|ever|at all|please)\b.*$/i, "").replace(/^(my|the|that|about|any|a|an|our)\s+/i, "").trim().split(/\s+/).slice(0, 4);
+  const phrase = words9.join(" ").trim();
   if (phrase.length < 2 || VAGUE.has(phrase.toLowerCase())) return void 0;
   return phrase;
 }
@@ -11946,11 +12331,11 @@ function unsupportedDetails(body3, context) {
     const sentenceStart = /(^|[.!?:;"]\s+|\n\s*|\(\s*)$/.test(before);
     const phrase = m[0].replace(/'s$/, "").replace(/[.'-]+$/, "");
     if (!phrase || has2(phrase)) continue;
-    const words8 = phrase.split(/\s+/);
-    const unknown = words8.filter((w, i) => {
+    const words9 = phrase.split(/\s+/);
+    const unknown = words9.filter((w, i) => {
       const bare3 = w.replace(/'s$/, "").replace(/[.'-]+$/, "");
       if (!bare3 || COMMON_CAPS.has(bare3.toLowerCase()) || has2(bare3)) return false;
-      if (i === 0 && sentenceStart && words8.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare3))
+      if (i === 0 && sentenceStart && words9.length === 1 && /^[A-Z][a-z]+(?:'(?:ll|ve|re|d|s|m|t))?$/.test(bare3))
         return false;
       return true;
     });
@@ -12205,14 +12590,14 @@ function prose(body3) {
   );
   const text6 = lines.join(" ");
   const sentences3 = text6.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter((s) => /[A-Za-z]/.test(s));
-  const words8 = text6.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
-  return { words: words8, sentences: sentences3 };
+  const words9 = text6.match(/[A-Za-z][A-Za-z'’-]*/g) ?? [];
+  return { words: words9, sentences: sentences3 };
 }
 function fleschKincaidGrade(body3) {
-  const { words: words8, sentences: sentences3 } = prose(body3);
-  if (!words8.length || !sentences3.length) return 0;
-  const syl = words8.reduce((s, w) => s + syllables(w), 0);
-  return 0.39 * (words8.length / sentences3.length) + 11.8 * (syl / words8.length) - 15.59;
+  const { words: words9, sentences: sentences3 } = prose(body3);
+  if (!words9.length || !sentences3.length) return 0;
+  const syl = words9.reduce((s, w) => s + syllables(w), 0);
+  return 0.39 * (words9.length / sentences3.length) + 11.8 * (syl / words9.length) - 15.59;
 }
 var ASK_PHRASE = /\b(would you|could you|could we|can we|can you|are you open|open to|worth a (quick )?look|happy to (chat|talk|hop)|let me know if|would it be|do you have|are you up for|might you|would love (it )?if you)\b/i;
 function asksIn(body3) {
@@ -12230,7 +12615,7 @@ function validateComposed(msg, ctx) {
   const block5 = (code, detail) => issues.push({ code, detail, blocking: true });
   const body3 = msg.body;
   const lower = body3.toLowerCase();
-  const words8 = wordsIn2(body3);
+  const words9 = wordsIn2(body3);
   const grade = Math.round(fleschKincaidGrade(body3) * 10) / 10;
   const like = ctx.like?.trim() && !ctx.connectionNote ? sampleLimits(ctx.like) : void 0;
   const changed = !!ctx.changed && !ctx.connectionNote;
@@ -12266,8 +12651,8 @@ function validateComposed(msg, ctx) {
         ctx.connectionNote ? "connection_note_too_long" : "linkedin_too_long",
         `${body3.length} characters, at most ${max}`
       );
-    if (FIRST_TOUCH_KINDS.has(msg.kind) && words8 < Math.min(changed ? CHANGED_WORDS[0] : 12, like?.words[0] ?? 12))
-      block5("words_out_of_range", `${words8} words`);
+    if (FIRST_TOUCH_KINDS.has(msg.kind) && words9 < Math.min(changed ? CHANGED_WORDS[0] : 12, like?.words[0] ?? 12))
+      block5("words_out_of_range", `${words9} words`);
   } else {
     const range = wordRange(msg.kind, ctx.goal, ctx.niche);
     let min = Math.min(range[0], like?.words[0] ?? range[0]);
@@ -12276,7 +12661,7 @@ function validateComposed(msg, ctx) {
       min = Math.min(min, CHANGED_WORDS[0]);
       max = Math.max(max, Math.min(CHANGED_WORDS[1], max * 2));
     }
-    if (words8 < min || words8 > max) block5("words_out_of_range", `${words8} words, want ${min}–${max}`);
+    if (words9 < min || words9 > max) block5("words_out_of_range", `${words9} words, want ${min}–${max}`);
   }
   const gradeMax = Math.max(ctx.niche ? NICHE_FORM[ctx.niche].gradeMax : READING_GRADE_MAX, like?.grade ?? 0) + (changed ? 3 : 0);
   if (grade > gradeMax + READING_GRADE_SLACK)
@@ -12325,12 +12710,12 @@ ${body3}`, ctx.inputs))
   for (const p2 of COMPOSE_BANNED_PHRASES) if (wordHit(lower, p2)) block5("banned_phrase", p2);
   if (/[—–]/.test(body3)) block5("em_dash", "no dashes; use a comma or a period");
   const bangs = (body3.match(/!/g) ?? []).length;
-  const allowed = Math.max(
+  const allowed2 = Math.max(
     (ctx.style?.exclamationsPerMessage ?? 0) > 0 || changed ? 1 : 0,
     like?.exclamations ?? 0
   );
-  if (bangs > allowed)
-    block5("exclamation", `${bangs} exclamation marks${allowed ? ", at most one in your voice" : ""}`);
+  if (bangs > allowed2)
+    block5("exclamation", `${bangs} exclamation marks${allowed2 ? ", at most one in your voice" : ""}`);
   if (msg.kind === "forwardable_blurb") {
     if (/\b(I|I'm|I've|I'd|my|me)\b/.test(body3))
       block5("third_person", "write it about the student, not as them");
@@ -12344,7 +12729,7 @@ ${body3}`, ctx.inputs))
     seen.add(k);
     return true;
   });
-  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words8, grade };
+  return { ok: !deduped.some((i) => i.blocking), issues: deduped, words: words9, grade };
 }
 
 // packages/core/src/email/triage.ts
@@ -12464,10 +12849,10 @@ function checkIntroAsk(d) {
   return d.kind === "intro_request" || d.kind === "forwardable_blurb" ? [approval("intro_ask_needs_approval", "asking a third party for an introduction is approved")] : [];
 }
 function checkCrossThread(d, ctx) {
-  const words8 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-  const body3 = ` ${words8(d.body).join(" ")} `;
+  const words9 = (s) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const body3 = ` ${words9(d.body).join(" ")} `;
   for (const t of ctx.otherThreads ?? []) {
-    const w = words8(t);
+    const w = words9(t);
     for (let i = 0; i + 8 <= w.length; i++) {
       const run = ` ${w.slice(i, i + 8).join(" ")} `;
       if (body3.includes(run))
@@ -12589,24 +12974,24 @@ function linkedinReach(person2, facts = {}) {
   const threads = (facts.threads ?? []).filter((t) => !t.group && !isAd(t));
   const withId = (ts) => latest(ts.filter((t) => !!t.chatId))?.chatId;
   const chatId = withId(threads);
-  const answer3 = (move2, why, id = chatId) => ({
+  const answer4 = (move2, why, id = chatId) => ({
     move: move2,
     messageable: move2 === "message",
     ...why ? { why } : {},
     ...id ? { chatId: id } : {}
   });
-  if (person2?.linkedinConnectedOn) return answer3("message", "connected");
+  if (person2?.linkedinConnectedOn) return answer4("message", "connected");
   const wrote = threads.filter(theyWrote);
-  if (wrote.length) return answer3("message", "they_wrote", withId(wrote) ?? chatId);
-  if ((facts.chats ?? []).some(answeredOnLinkedin)) return answer3("message", "answered");
+  if (wrote.length) return answer4("message", "they_wrote", withId(wrote) ?? chatId);
+  if ((facts.chats ?? []).some(answeredOnLinkedin)) return answer4("message", "answered");
   const mine = threads.filter(youWrote);
-  if (mine.length) return answer3("message", "you_wrote", withId(mine) ?? chatId);
-  if (facts.requestIn) return answer3("accept");
+  if (mine.length) return answer4("message", "you_wrote", withId(mine) ?? chatId);
+  if (facts.requestIn) return answer4("accept");
   if (facts.requestOut || (facts.chats ?? []).some((c) => !!c.connectionRequestedAt && !c.archivedAt))
-    return answer3("wait");
+    return answer4("wait");
   if (person2 && !person2.linkedinUrl && !person2.linkedinSlug && !person2.linkedinMemberId && !chatId)
-    return answer3("none");
-  return answer3("connect");
+    return answer4("none");
+  return answer4("connect");
 }
 
 // packages/core/src/labels.ts
@@ -13350,8 +13735,8 @@ function firstNameOf(p2) {
 function lastNameOf(p2) {
   const l = typeof p2.last_name === "string" && p2.last_name.trim() ? p2.last_name.trim() : "";
   if (l) return l;
-  const words8 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
-  return words8.length > 1 ? words8[words8.length - 1] : void 0;
+  const words9 = (typeof p2.display_name === "string" ? p2.display_name.trim() : "").split(/\s+/);
+  return words9.length > 1 ? words9[words9.length - 1] : void 0;
 }
 
 // supabase/functions/_shared/zones.ts
@@ -13715,7 +14100,7 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
          and attendee_person_ids @> array[${d.person_id}]::uuid[] and coalesce(status, 'confirmed') <> 'cancelled'
        limit 1`,
     s.db.sql`
-      select scopes, status from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
+      select scopes, status, via from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'
        order by is_primary desc, created_at, id limit 1`,
     s.db.sql`
       select display_name, first_name, primary_email from orbit.people where id = ${d.person_id}::uuid`,
@@ -13724,8 +14109,9 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
         from orbit.users where id = ${userId}::uuid`
   ]);
   if (had) return { eventId: had.external_id };
+  const consentUrl = async () => acct?.via === "composio" ? `${appUrl}/settings/integrations` : calendarConsentUrl(s, userId, appUrl);
   if (!acct?.scopes.some((x) => x.endsWith("calendar.events")))
-    return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
+    return { needsConsent: { url: await consentUrl() } };
   if (!p2?.primary_email) throw new HttpError(409, "no_email", "this person has no email address to invite");
   const tz = validZone(u2?.timezone) ?? "America/New_York";
   const mine = u2?.first_name ?? u2?.full_name?.split(/\s+/)[0] ?? "Me";
@@ -13757,7 +14143,7 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
     if (e instanceof NeedsReauth) throw new HttpError(409, "needs_reauth", "reconnect Google to book");
     throw e;
   }
-  if (r.status === 403) return { needsConsent: { url: await calendarConsentUrl(s, userId, appUrl) } };
+  if (r.status === 403) return { needsConsent: { url: await consentUrl() } };
   if (r.status !== 200 || typeof r.json.id !== "string")
     throw new HttpError(502, "upstream", `calendar ${r.status}`);
   const eventId = r.json.id;
@@ -13776,6 +14162,57 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
     on conflict (user_id, external_id) do nothing`;
   if (d.chat_id) await moveChat(s.db, userId, d.chat_id, "scheduled", "call booked", s.now());
   return meetingUrl ? { eventId, meetingUrl } : { eventId };
+}
+async function inviteToChat(s, userId, r) {
+  let out;
+  try {
+    out = await googleCall(
+      s,
+      userId,
+      `${EVENTS_URL}?sendUpdates=all${r.meet ? "&conferenceDataVersion=1" : ""}`,
+      {
+        summary: r.summary,
+        ...r.description ? { description: r.description } : {},
+        ...r.location ? { location: r.location } : {},
+        start: { dateTime: r.startAt, timeZone: validZone(r.timeZone) ?? "UTC" },
+        end: { dateTime: r.endAt, timeZone: validZone(r.timeZone) ?? "UTC" },
+        attendees: [
+          { email: r.attendee.email, ...r.attendee.name ? { displayName: r.attendee.name } : {} }
+        ],
+        ...r.meet ? {
+          conferenceData: {
+            createRequest: {
+              requestId: r.requestId,
+              conferenceSolutionKey: { type: "hangoutsMeet" }
+            }
+          }
+        } : {},
+        reminders: { useDefault: true }
+      }
+    );
+  } catch (e) {
+    if (e instanceof NeedsReauth)
+      throw new HttpError(
+        409,
+        "needs_reauth",
+        "Connect Google again in Settings, Integrations, then try again."
+      );
+    throw e;
+  }
+  if (out.status === 403)
+    throw new HttpError(
+      409,
+      "needs_consent",
+      "Connect your calendar in Settings, Integrations, then try again."
+    );
+  if (out.status !== 200 || typeof out.json.id !== "string")
+    throw new HttpError(502, "upstream", "Google did not add the event.");
+  const meetUrl = r.meet ? hangoutUrl(out.json) : void 0;
+  return {
+    eventId: out.json.id,
+    title: String(out.json.summary ?? r.summary),
+    ...meetUrl ? { meetUrl } : {}
+  };
 }
 function hangoutUrl(ev) {
   if (typeof ev.hangoutLink === "string") return ev.hangoutLink;
@@ -13837,15 +14274,15 @@ function cardProse(card) {
   if (g && s) out.push(`${g} and ${s}.`);
   else if (g) out.push(`${g}.`);
   else if (s) out.push(`You ${s}.`);
-  const words8 = Math.round(card.avgMessageWords);
-  const length = words8 <= 70 ? "short" : words8 <= 130 ? "at medium length" : "long";
+  const words9 = Math.round(card.avgMessageWords);
+  const length = words9 <= 70 ? "short" : words9 <= 130 ? "at medium length" : "long";
   const marks = card.exclamationsPerMessage <= 0.05 ? "no exclamation marks" : card.exclamationsPerMessage < 0.5 ? "an exclamation mark now and then" : "exclamation marks often";
   const parts = [
     card.contractions ? "contractions" : "no contractions",
     marks,
     ...card.emoji ? ["the odd emoji"] : []
   ];
-  out.push(`You write ${length}, about ${words8} words, with ${listWords(parts)}.`);
+  out.push(`You write ${length}, about ${words9} words, with ${listWords(parts)}.`);
   out.push(`Your sentences run about ${Math.round(card.avgSentenceWords)} words.`);
   if (card.characteristicPhrases.length)
     out.push(`Phrases of yours: ${listWords(card.characteristicPhrases.slice(0, 5).map((p2) => `'${p2}'`))}.`);
@@ -14267,8 +14704,8 @@ function accountKind(a) {
   const name = (a.name ?? "").trim();
   if (a.business && (!name || BRAND_WORDS.test(name) || BRAND_WORDS.test(a.category ?? ""))) return "brand";
   if (name && BRAND_WORDS.test(name)) return "brand";
-  const words8 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
-  if (words8.length >= 2) return "person";
+  const words9 = name.replace(/[^\p{L}\s'.-]/gu, " ").split(/\s+/).filter((w) => w.length > 1);
+  if (words9.length >= 2) return "person";
   if (a.business) return "brand";
   return "unknown";
 }
@@ -15239,14 +15676,14 @@ async function exemplars(s, userId, personId, situation, opts = {}) {
   const names = ids.length ? await s.db.sql`
         select first_name, last_name, display_name from orbit.people
          where user_id = ${userId}::uuid and id = any(${ids}::uuid[])` : [];
-  const words8 = [
+  const words9 = [
     ...new Set(
       names.flatMap((n) => [n.display_name, n.first_name, n.last_name]).filter((x) => !!x?.trim())
     )
   ].sort((a, b) => b.length - a.length);
   return rows.map((r) => {
     let text6 = stripQuotedReply(r.body_text).trim().slice(0, opts.maxChars ?? 1200);
-    for (const w of words8) text6 = text6.replace(new RegExp(`\\b${escapeRe3(w)}\\b`, "g"), "[name]");
+    for (const w of words9) text6 = text6.replace(new RegExp(`\\b${escapeRe3(w)}\\b`, "g"), "[name]");
     return text6.replace(/^(hi|hey|hello|dear)\s+[A-Z][a-z]+/i, (m) => `${m.split(/\s+/)[0]} [name]`);
   });
 }
@@ -15858,7 +16295,7 @@ async function prepareCompose(s, req, frozen) {
   let slots2 = frozen ? [...frozen.slots] : [];
   let windows2 = frozen ? [...frozen.windows] : [];
   let slotTz = frozen?.slotTz;
-  const answer3 = replyTo?.answer?.trim() || void 0;
+  const answer4 = replyTo?.answer?.trim() || void 0;
   const confirms = req.kind === "reply" ? req.confirmSlot : void 0;
   const wantsTimes = !confirms && (replyClass === "interested" || replyClass === "scheduling");
   const freeSoon = req.kind === "reply" && wantsTimes && !frozen ? started(slotsFor(s, req.userId, { personId: person2.id, count: 3 })) : void 0;
@@ -15880,7 +16317,7 @@ async function prepareCompose(s, req, frozen) {
     req.reason ? `why now: ${req.reason}` : "",
     req.note ? `use ${meFirst}'s own note about them, in <recipient>` : "",
     schedulingLink && wantsTimes ? `scheduling link: ${schedulingLink}` : "",
-    answer3 ? `${meFirst}'s answer to what they asked, in ${meFirst}'s words: ${answer3}` : "",
+    answer4 ? `${meFirst}'s answer to what they asked, in ${meFirst}'s words: ${answer4}` : "",
     confirms ? `the call is booked for ${confirms.label} and the invite is sent: confirm that time in one line, offer no other times, ask nothing` : ""
   ].filter(Boolean).join("\n");
   const examples = confirms ? [] : await exemplars(
@@ -15961,7 +16398,7 @@ ${13 + i}. ${l}`).join("")}`;
     target ? recipientText(target) : "",
     meFirst,
     user.full_name ?? "",
-    answer3 ?? "",
+    answer4 ?? "",
     confirms?.label ?? "",
     req.brief ?? "",
     ...req.changes ?? [],
@@ -16039,7 +16476,7 @@ ${13 + i}. ${l}`).join("")}`;
         window,
         replyClass,
         slots: slots2,
-        answer: answer3,
+        answer: answer4,
         confirms,
         links: userContext.match(/^Links: (.+)$/m)?.[1]?.split(/\s+/) ?? [],
         introNote: noteInline
@@ -16047,8 +16484,8 @@ ${13 + i}. ${l}`).join("")}`;
       composed = t;
       promptVersion = t.promptVersion;
     }
-    if (answer3 && askUserMarkers(composed.body).length)
-      composed = { ...composed, body: composed.body.replace(ASK_USER, answer3) };
+    if (answer4 && askUserMarkers(composed.body).length)
+      composed = { ...composed, body: composed.body.replace(ASK_USER, answer4) };
     if (!askUserMarkers(composed.body).length) {
       const sent = await soon.typed;
       const style = learnTyping(
@@ -16100,7 +16537,7 @@ ${footer}` : composed.body;
       ...footer ? { footer } : {},
       ...req.outreach ? { outreach: true } : {},
       ...markers.length ? { question: markers[0] } : {},
-      ...answer3 ? { answer: answer3 } : {}
+      ...answer4 ? { answer: answer4 } : {}
     };
     const offeredSlots = confirms ? [confirms.start] : slots2.length ? slots2.map((x) => x.start) : null;
     const level = 0;
@@ -16937,167 +17374,6 @@ var ADMIN_PURPOSE = new RegExp(
   "u"
 );
 
-// supabase/functions/_shared/googleApi.ts
-var UNITS_PER_SECOND = 90;
-var MAX_IN_FLIGHT = 5;
-var MAX_RETRIES = 3;
-var GoogleApiError = class extends Error {
-  constructor(status4, reason2) {
-    super(`google ${status4} ${reason2}`);
-    this.status = status4;
-    this.reason = reason2;
-    this.name = "GoogleApiError";
-  }
-};
-var realSleep = (ms2) => new Promise((r) => setTimeout(r, ms2));
-var QuotaPacer = class {
-  rate;
-  max;
-  clock;
-  sleep;
-  spent = [];
-  inFlight = 0;
-  waiting = [];
-  constructor(o = {}) {
-    this.rate = o.unitsPerSecond ?? UNITS_PER_SECOND;
-    this.max = o.maxInFlight ?? MAX_IN_FLIGHT;
-    this.clock = o.clock ?? Date.now;
-    this.sleep = o.sleep ?? realSleep;
-  }
-  async run(units, fn) {
-    await this.acquire();
-    try {
-      return await this.spend(units, fn);
-    } finally {
-      this.release();
-    }
-  }
-  acquire() {
-    if (this.inFlight < this.max) {
-      this.inFlight++;
-      return Promise.resolve();
-    }
-    return new Promise((r) => this.waiting.push(r));
-  }
-  release() {
-    const next = this.waiting.shift();
-    if (next) next();
-    else this.inFlight--;
-  }
-  /** Records the spend and starts the request in one synchronous step, so the recorded time is the start time. */
-  async spend(units, fn) {
-    const u2 = Math.min(Math.max(0, units), this.rate);
-    for (; ; ) {
-      const now = this.clock();
-      this.spent = this.spent.filter((e) => e.t > now - 1e3);
-      const used = this.spent.reduce((s, e) => s + e.u, 0);
-      if (used + u2 <= this.rate) {
-        this.spent.push({ t: now, u: u2 });
-        return fn();
-      }
-      let over = used + u2 - this.rate;
-      let wait = 1;
-      for (const e of this.spent) {
-        over -= e.u;
-        wait = e.t + 1e3 - now;
-        if (over <= 0) break;
-      }
-      await this.sleep(Math.max(1, wait));
-    }
-  }
-};
-async function reason(res) {
-  try {
-    const body3 = await res.json();
-    if (typeof body3.error === "string") return body3.error;
-    return body3.error?.errors?.[0]?.reason ?? body3.error?.status ?? "error";
-  } catch {
-    return "error";
-  }
-}
-var RATE_REASONS = /* @__PURE__ */ new Set([
-  "rateLimitExceeded",
-  "userRateLimitExceeded",
-  "RESOURCE_EXHAUSTED"
-]);
-function googleClient(deps2) {
-  const doFetch = deps2.fetch ?? fetch;
-  const clock = deps2.clock ?? Date.now;
-  const sleep = deps2.sleep ?? realSleep;
-  const random = deps2.random ?? Math.random;
-  const pacers = deps2.pacers ?? /* @__PURE__ */ new Map();
-  const pacer = (key2) => {
-    let p2 = pacers.get(key2);
-    if (!p2) {
-      p2 = new QuotaPacer({ clock, sleep });
-      pacers.set(key2, p2);
-    }
-    return p2;
-  };
-  return {
-    async request(userId, r, accountId) {
-      let refreshed = false;
-      let attempt = 0;
-      for (; ; ) {
-        const token2 = await deps2.tokens.accessToken(userId, accountId);
-        const res = await pacer(accountId ?? userId).run(
-          r.units,
-          () => doFetch(r.url, {
-            method: r.method ?? (r.body === void 0 ? "GET" : "POST"),
-            headers: {
-              authorization: `Bearer ${token2}`,
-              accept: "application/json",
-              ...r.body === void 0 ? {} : { "content-type": "application/json" }
-            },
-            body: r.body === void 0 ? void 0 : JSON.stringify(r.body),
-            // a call Google never answers fails the job (which is retried) instead of holding the worker
-            signal: AbortSignal.timeout(3e4)
-          })
-        );
-        if (res.status === 401) {
-          await res.body?.cancel();
-          if (!refreshed) {
-            deps2.tokens.invalidate(userId, accountId);
-            refreshed = true;
-            continue;
-          }
-          if (deps2.db)
-            await deps2.db.sql`
-              update orbit.integration_accounts set status = 'needs_reauth', last_error = 'unauthorized'
-               where user_id = ${userId}::uuid and provider = 'google'
-                 and id = coalesce(${accountId ?? null}::uuid,
-                                   (select p.id from orbit.integration_accounts p
-                                     where p.user_id = ${userId}::uuid and p.provider = 'google'
-                                     order by p.is_primary desc, p.created_at, p.id limit 1))`;
-          throw new NeedsReauth();
-        }
-        if (res.ok) return await res.json();
-        const why = res.status === 429 || res.status >= 500 ? "retry" : await reason(res);
-        const retryable = why === "retry" || res.status === 403 && RATE_REASONS.has(why);
-        if (retryable && attempt < MAX_RETRIES) {
-          const wait = retryAfterMs(res.headers.get("retry-after"), clock()) ?? backoffMs(attempt, random);
-          if (why === "retry") await res.body?.cancel();
-          attempt++;
-          await sleep(wait);
-          continue;
-        }
-        if (why === "retry") await res.body?.cancel();
-        throw new GoogleApiError(res.status, why === "retry" ? `http_${res.status}` : why);
-      }
-    }
-  };
-}
-function qs(params) {
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v === void 0 || v === null) continue;
-    if (Array.isArray(v)) for (const x of v) q.append(k, x);
-    else q.set(k, String(v));
-  }
-  const s = q.toString();
-  return s ? `?${s}` : "";
-}
-
 // supabase/functions/_shared/gmail.ts
 var GMAIL_BASE = "https://gmail.googleapis.com/gmail/v1/users/me";
 var GMAIL_UNITS = {
@@ -17202,7 +17478,7 @@ async function threadsToFill(db2, userId, threadIds, account) {
                     where m.thread_id = t.id and m.provider = 'gmail' and m.body_text is null)`;
   return rows.map((r) => ({ id: r.id, externalId: r.external_id, accountId: r.account_id }));
 }
-async function fillThreadBodies(db2, api, userId, threads) {
+async function fillThreadBodies(db2, api2, userId, threads) {
   const out = { filled: 0, read: 0, messageIds: [] };
   let next = 0;
   let failed;
@@ -17219,7 +17495,7 @@ async function fillThreadBodies(db2, api, userId, threads) {
   async function fillOne(t) {
     let full;
     try {
-      full = await api.thread(t.externalId);
+      full = await api2.thread(t.externalId);
     } catch (e) {
       if (e instanceof GoogleApiError && e.status === 404) return;
       throw e;
@@ -17677,12 +17953,12 @@ async function detachLink(db2, userId, linkId, now) {
     };
   });
 }
-async function answerAsk(db2, userId, askId, answer3, now) {
+async function answerAsk(db2, userId, askId, answer4, now) {
   const [ask3] = await db2.sql`
     select platform, account_id, person_id, status from orbit.social_match_asks
      where id = ${askId}::uuid and user_id = ${userId}::uuid`;
   if (!ask3) return { status: "not_found" };
-  if (answer3 === "no") {
+  if (answer4 === "no") {
     await db2.sql`
       update orbit.social_match_asks set status = 'no', decided_at = ${now}::timestamptz where id = ${askId}::uuid`;
     await db2.sql`
@@ -18031,7 +18307,7 @@ var utf8Bytes = new TextEncoder();
 var utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 async function loadAccount(db2, userId, provider, accountId) {
   const [a] = await db2.sql`
-    select id, status, email, scopes, external_account_id, is_primary, sync_state
+    select id, status, email, scopes, external_account_id, is_primary, sync_state, via
       from orbit.integration_accounts
      where user_id = ${userId}::uuid and provider = ${provider}
        and (${accountId ?? null}::uuid is null or id = ${accountId ?? null}::uuid)
@@ -18045,7 +18321,8 @@ async function loadAccount(db2, userId, provider, accountId) {
     scopes: a.scopes ?? [],
     externalAccountId: a.external_account_id,
     isPrimary: a.is_primary,
-    syncState: a.sync_state ?? {}
+    syncState: a.sync_state ?? {},
+    viaComposio: a.via === "composio"
   };
 }
 async function loadSelf(db2, userId) {
@@ -18612,13 +18889,13 @@ async function storeSocialChat(db2, userId, platform, chat2, messages, o) {
     const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
     const to = m.fromStudent ? others : [];
     const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
-    const words8 = pipeline && text6 ? text6 : null;
+    const words9 = pipeline && text6 ? text6 : null;
     const [row] = await db2.sql`
       insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
                                   sent_at, snippet, body_text, social_account_id, has_words)
       values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
-              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words8 ? words8.slice(0, 200) : null},
-              ${words8}, ${stamp}, ${m.hasWords && !!text6})
+              ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words9 ? words9.slice(0, 200) : null},
+              ${words9}, ${stamp}, ${m.hasWords && !!text6})
       on conflict (user_id, provider, external_id) do update set
         thread_id = excluded.thread_id,
         body_text = coalesce(orbit.messages.body_text, excluded.body_text),
@@ -18717,11 +18994,11 @@ function unipileIso(v) {
 }
 function readRelation(v) {
   if (v == null) return void 0;
-  const words8 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
-  if (words8)
+  const words9 = typeof v === "string" ? v.toLowerCase().split(/[\s,|]+/) : Array.isArray(v) ? v.map((x) => String(x).toLowerCase()) : void 0;
+  if (words9)
     return {
-      following: words8.includes("following") || words8.includes("mutual"),
-      followedBy: words8.includes("followed_by") || words8.includes("mutual")
+      following: words9.includes("following") || words9.includes("mutual"),
+      followedBy: words9.includes("followed_by") || words9.includes("mutual")
     };
   if (typeof v === "object") {
     const o = v;
@@ -20731,9 +21008,9 @@ var PATTERNS = {
 };
 var part = (s) => norm(s).replace(/[^a-z]/g, "").slice(0, 40);
 function nameParts(name, first, last) {
-  const words8 = norm(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
-  const f2 = part(first ?? words8[0]);
-  const l = part(last ?? words8.at(-1));
+  const words9 = norm(name).replace(/\b(dr|prof|professor|mr|ms|mrs|phd|md|jr|sr|ii|iii|iv)\b\.?/g, " ").replace(/\([^)]*\)/g, " ").split(/[\s,]+/).filter(Boolean);
+  const f2 = part(first ?? words9[0]);
+  const l = part(last ?? words9.at(-1));
   if (!f2 || !l || f2 === l || l.length < 2) return void 0;
   return { f: f2, l };
 }
@@ -23387,6 +23664,12 @@ async function googleAddStart(ctx) {
       "too_many",
       `You can connect up to ${MAX_GOOGLE_ACCOUNTS} Google accounts. Disconnect one to add another.`
     );
+  if (accounts.some((a) => a.via === "composio"))
+    throw new HttpError(
+      409,
+      "not_yet",
+      "Adding a second Google account is not available for your account yet."
+    );
   const now = ctx.now();
   const state = randomToken(32);
   const { verifier, challenge } = await pkcePair();
@@ -23544,6 +23827,18 @@ async function audit3(db2, userId, action, accountId, scopes) {
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'user', ${action}, 'integration_accounts', ${accountId}, ${{ scopes }}::jsonb)`;
 }
+async function disconnectMail(ctx, acct) {
+  const released = await deleteConnections(ctx.services().env.composioKey, ctx.fetch, acct.connectionIds);
+  if (released === "failed")
+    throw new HttpError(502, "upstream", "That did not go through. Try again in a minute.");
+  await ctx.db.sql`
+    update orbit.integration_accounts
+       set via = 'google', connection_ids = null, scopes = ${["openid", "email", "profile"]}::text[],
+           status = 'active', last_error = null
+     where id = ${acct.id}::uuid and user_id = ${ctx.userId}::uuid and provider = 'google'`;
+  await audit3(ctx.db, ctx.userId, "google.mail_disconnected", acct.id, 0);
+  return json(200, { ok: true });
+}
 async function googleDisconnect(ctx) {
   const body3 = await readJson(ctx.req);
   const id = body3.id;
@@ -23551,6 +23846,7 @@ async function googleDisconnect(ctx) {
   const userId = ctx.userId;
   const acct = await googleAccountById(ctx.db, userId, id);
   if (!acct) throw notFound("No such Google account");
+  if (acct.isPrimary && acct.via === "composio") return disconnectMail(ctx, acct);
   if (acct.isPrimary)
     throw new HttpError(
       409,
@@ -23558,6 +23854,7 @@ async function googleDisconnect(ctx) {
       "This is the account you signed in with, so it cannot be disconnected. Delete your Orbit account to remove it."
     );
   await releaseGoogleToken({ db: ctx.db, google: ctx.google, fetch: ctx.fetch }, acct.tokenSecretId);
+  await deleteConnections(ctx.services().env.composioKey, ctx.fetch, acct.connectionIds);
   await ctx.db.sql`
     delete from orbit.integration_accounts
      where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google' and not is_primary`;
@@ -23590,17 +23887,24 @@ function safeRedirect(raw, appUrl) {
 function done(base2, fragment) {
   return redirect(`${base2}/auth/done#${new URLSearchParams(fragment)}`);
 }
+var SIGN_IN_SCOPES = ["openid", "email", "profile"];
+var readsMail = (scopes) => !!scopes?.some((s) => s.endsWith("gmail.readonly"));
+async function signInScopes(ctx) {
+  const on = await featureOffered(ctx.db, "google_via_composio", ctx.env.features ?? []);
+  return on && composioConfigOf(ctx.services().env) ? SIGN_IN_SCOPES : PHASE1_SCOPES;
+}
 async function googleStart(ctx) {
   const target = safeRedirect(ctx.url.searchParams.get("redirect"), ctx.env.appUrl);
   if (!target) return done(ctx.env.appUrl, { error: "bad_redirect" });
   const state = randomToken(32);
   const { verifier, challenge } = await pkcePair();
   const now = ctx.now();
+  const scopes = await signInScopes(ctx);
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, created_at, expires_at)
-    values (${state}, ${verifier}, ${target}, ${PHASE1_SCOPES}::text[], ${now}::timestamptz,
+    values (${state}, ${verifier}, ${target}, ${scopes}::text[], ${now}::timestamptz,
             ${new Date(now.getTime() + STATE_TTL_MS3)}::timestamptz)`;
-  return redirect(authUrl(ctx.google, { state, challenge, scopes: PHASE1_SCOPES }));
+  return redirect(authUrl(ctx.google, { state, challenge, scopes }));
 }
 async function googleCallback(ctx) {
   const q = ctx.url.searchParams;
@@ -23608,7 +23912,7 @@ async function googleCallback(ctx) {
   if (!state) return done(ctx.env.appUrl, { error: "invalid_state" });
   const [st] = await ctx.db.sql`
     delete from orbit.oauth_states where state = ${state}
-    returning code_verifier, redirect_to, expires_at, user_id, purpose`;
+    returning code_verifier, redirect_to, expires_at, user_id, purpose, scopes`;
   if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime())
     return done(ctx.env.appUrl, { error: "invalid_state" });
   if (st.purpose === ADD_ACCOUNT_PURPOSE) return addGoogleAccount(ctx, st);
@@ -23627,7 +23931,12 @@ async function googleCallback(ctx) {
     if (!claims.emailVerified) return done(back2, { error: "email_unverified" });
     const scopes = (tokens3.scope ?? "").split(/\s+/).filter(Boolean);
     const userId = await ctx.db.begin(
-      (tx) => upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens3.refresh_token })
+      (tx) => upsertGoogleUser(tx, {
+        ...claims,
+        scopes,
+        refreshToken: tokens3.refresh_token,
+        nameOnly: !readsMail(st.scopes) && !st.user_id
+      })
     );
     if (!userId) return done(back2, { error: "account_deleted" });
     if (scopes.some((s) => s.endsWith("gmail.readonly")) && await isMember(ctx.db, userId, ctx.env.ownerId))
@@ -23683,6 +23992,16 @@ async function upsertGoogleUser(db2, g) {
     insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
     values (${userId}::uuid, ${self.id}::uuid, 'email', ${normalizeEmail(g.email)}, ${g.email}, 'google')
     on conflict (user_id, kind, value_norm) do nothing`;
+  const [had] = await db2.sql`
+    select via, status, scopes from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'google' and external_account_id = ${g.sub}`;
+  if (had?.via === "composio" || g.nameOnly && !readsMail(g.scopes) && had?.status === "active" && readsMail(had.scopes)) {
+    await db2.sql`
+      update orbit.integration_accounts set email = ${g.email}
+       where user_id = ${userId}::uuid and provider = 'google' and external_account_id = ${g.sub}`;
+    await auditSignIn(db2, userId, had.scopes?.length ?? 0);
+    return userId;
+  }
   const secretId = g.refreshToken ? await sqlVault(db2).put(googleRefreshName(userId), g.refreshToken) : null;
   await db2.sql`
     insert into orbit.integration_accounts (user_id, provider, email, scopes, status, token_secret_id, last_error,
@@ -23697,10 +24016,13 @@ async function upsertGoogleUser(db2, g) {
       status = case when coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id) is null
                     then 'needs_reauth' else 'active' end,
       last_error = null`;
+  await auditSignIn(db2, userId, g.scopes.length);
+  return userId;
+}
+async function auditSignIn(db2, userId, scopes) {
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'auth.sign_in', 'users', ${userId}, ${{ scopes: g.scopes.length }}::jsonb)`;
-  return userId;
+    values (${userId}::uuid, 'user', 'auth.sign_in', 'users', ${userId}, ${{ scopes }}::jsonb)`;
 }
 async function loadUser2(db2, userId) {
   const [u2] = await db2.sql`
@@ -23738,8 +24060,12 @@ async function session(ctx) {
     expiresAt: t.expiresAt,
     user,
     isOwner: isOwner2({ env: ctx.env, userId }),
-    features: await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner2({ env: ctx.env, userId }))
+    features: await shownFeatures(ctx, isOwner2({ env: ctx.env, userId }))
   });
+}
+async function shownFeatures(ctx, owner2) {
+  const on = await featuresShownTo(ctx.db, ctx.env.features ?? [], owner2);
+  return on.filter((f2) => f2 !== "google_via_composio" || !!composioConfigOf(ctx.services().env));
 }
 async function refresh(ctx) {
   const body3 = await readJson(ctx.req);
@@ -23763,7 +24089,7 @@ async function me(ctx) {
   return json(200, {
     user,
     isOwner: isOwner2(ctx),
-    features: await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner2(ctx))
+    features: await shownFeatures(ctx, isOwner2(ctx))
   });
 }
 
@@ -24311,9 +24637,9 @@ function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 function initialsOf(name) {
-  const words8 = name.trim().split(/[\s._-]+/).map((w) => [...w.replace(/[^\p{L}\p{N}]/gu, "")][0]).filter((c) => !!c);
-  if (!words8.length) return "";
-  const picked = words8.length > 1 ? [words8[0], words8[words8.length - 1]] : [words8[0]];
+  const words9 = name.trim().split(/[\s._-]+/).map((w) => [...w.replace(/[^\p{L}\p{N}]/gu, "")][0]).filter((c) => !!c);
+  if (!words9.length) return "";
+  const picked = words9.length > 1 ? [words9[0], words9[words9.length - 1]] : [words9[0]];
   return picked.join("").toUpperCase();
 }
 var httpUrl = (u2) => /^https?:\/\/[^\s<>"']+$/i.test(u2.trim()) ? u2.trim() : void 0;
@@ -24577,7 +24903,7 @@ async function sideNames(db2, claimId) {
 }
 async function touchInbox(tx, claimId, m) {
   const said = m.line?.(await sideNames(tx, claimId)) ?? {};
-  const words8 = (side) => said[side] ? oneLine(said[side], LINE_MAX) : null;
+  const words9 = (side) => said[side] ? oneLine(said[side], LINE_MAX) : null;
   await tx.sql`
     insert into orbit.bounty_chats as i
       (user_id, claim_id, bounty_id, group_slug, role, other_user_id, other_name, other_avatar_url, ask, company,
@@ -24590,8 +24916,8 @@ async function touchInbox(tx, claimId, m) {
            c.status, case b.status when 'claimed' then 'open' else b.status end
       from orbit.group_bounty_claims c
       join orbit.group_bounties b on b.id = c.bounty_id
-     cross join lateral (values (c.asker_user_id, 'asker', c.user_id, ${words8("asker")}::text),
-                                (c.user_id, 'helper', c.asker_user_id, ${words8("helper")}::text)) as x(me, role, other, words)
+     cross join lateral (values (c.asker_user_id, 'asker', c.user_id, ${words9("asker")}::text),
+                                (c.user_id, 'helper', c.asker_user_id, ${words9("helper")}::text)) as x(me, role, other, words)
       join orbit.users u on u.id = x.other
      where c.id = ${claimId}::uuid
     on conflict (user_id, claim_id) do update set
@@ -25608,17 +25934,17 @@ var claim = move(async (tx, { r, b, me: me2, now, mail }) => {
              note = case when ${note2} = '' then note else ${note2} end
        where id = ${id}::uuid`;
   }
-  const words8 = note2 && note2 !== had?.note ? note2 : "";
-  if (words8) {
+  const words9 = note2 && note2 !== had?.note ? note2 : "";
+  if (words9) {
     await underMessageLimit(tx, me2, now);
-    await addMessage(tx, id, { userId: me2, kind: "note", body: words8, now });
+    await addMessage(tx, id, { userId: me2, kind: "note", body: words9, now });
   }
   await touchInbox(tx, id, {
     now,
-    ...words8 || !had ? { bump: "asker" } : {},
-    ...words8 ? { from: "helper", line: () => ({ asker: words8, helper: words8 }) } : { line: (n) => ({ asker: `${n.helper} offered to help`, helper: "You offered to help" }) }
+    ...words9 || !had ? { bump: "asker" } : {},
+    ...words9 ? { from: "helper", line: () => ({ asker: words9, helper: words9 }) } : { line: (n) => ({ asker: `${n.helper} offered to help`, helper: "You offered to help" }) }
   });
-  if (words8 || !had) mail.push({ claimId: id, to: "asker", what: live ? "message" : "claim" });
+  if (words9 || !had) mail.push({ claimId: id, to: "asker", what: live ? "message" : "claim" });
 });
 var withdraw = move(async (tx, { r, me: me2, now }) => {
   const c = await claimOf(tx, r.id, me2);
@@ -26055,8 +26381,8 @@ async function send(ctx) {
   const claimId = uuid(b, "claimId");
   const clientId = uuid(b, "clientId");
   text3(b, "body", BOUNTY_MESSAGE_MAX);
-  const words8 = optWords(b.body, "body", BOUNTY_MESSAGE_MAX, true);
-  if (!words8) throw badRequest("body is required");
+  const words9 = optWords(b.body, "body", BOUNTY_MESSAGE_MAX, true);
+  if (!words9) throw badRequest("body is required");
   const first = await partyOf(db2, claimId, me2);
   await tidyBounties(db2, [first.group_slug], now, first.bounty_id);
   const { row, fresh: fresh2, to } = await db2.begin(async (tx) => {
@@ -26074,12 +26400,12 @@ async function send(ctx) {
     const why = await chatWhy(tx, claimId, now);
     if (why) throw new HttpError(409, "closed", CLOSED_WORDS[why]);
     await underMessageLimit(tx, me2, now);
-    const row2 = await addMessage(tx, claimId, { userId: me2, kind: "text", body: words8, now, clientId });
+    const row2 = await addMessage(tx, claimId, { userId: me2, kind: "text", body: words9, now, clientId });
     await touchInbox(tx, claimId, {
       now: new Date(row2.created_at),
       from: c.side,
       bump: to2,
-      line: () => ({ asker: words8, helper: words8 })
+      line: () => ({ asker: words9, helper: words9 })
     });
     return { row: row2, fresh: true, to: to2 };
   });
@@ -26305,9 +26631,46 @@ async function book(ctx) {
   );
   return json(200, r);
 }
+var words5 = (v, max) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
+async function invite(ctx) {
+  const b = await body(ctx);
+  const who = b.attendee ?? {};
+  const email2 = words5(who.email, 320);
+  const summary = words5(b.summary, 300);
+  const requestId2 = words5(b.requestId, 100);
+  const start2 = Date.parse(String(b.startAt));
+  const end2 = Date.parse(String(b.endAt));
+  if (!email2 || !/^[^\s@,;<>]+@[^\s@,;<>]+\.[^\s@,;<>]+$/.test(email2))
+    throw badRequest("attendee.email is required");
+  if (!summary || !requestId2) throw badRequest("summary and requestId are required");
+  if (!(end2 > start2) || end2 - start2 > 24 * 36e5)
+    throw badRequest("startAt and endAt must be a real time span");
+  const [acct] = await ctx.db.sql`
+    select via from orbit.integration_accounts
+     where user_id = ${ctx.userId}::uuid and provider = 'google' and is_primary`;
+  if (acct?.via !== "composio")
+    throw new HttpError(
+      409,
+      "not_connected",
+      "Connect your calendar in Settings, Integrations, then try again."
+    );
+  const r = {
+    summary,
+    description: words5(b.description, 4e3),
+    location: words5(b.location, 1e3),
+    startAt: new Date(start2).toISOString(),
+    endAt: new Date(end2).toISOString(),
+    timeZone: words5(b.timeZone, 100),
+    attendee: { email: email2, name: words5(who.name, 200) },
+    meet: b.meet === true,
+    requestId: requestId2
+  };
+  return json(200, await inviteToChat(ctx.services(), ctx.userId, r));
+}
 var calendarRoutes = {
   "/calendar/slots": { method: "POST", auth: true, run: slots },
-  "/calendar/book": { method: "POST", auth: true, run: book }
+  "/calendar/book": { method: "POST", auth: true, run: book },
+  "/calendar/invite": { method: "POST", auth: true, run: invite }
 };
 
 // supabase/functions/_shared/meet.ts
@@ -26458,9 +26821,10 @@ function accountTokenV2(accountId, signingKey) {
 
 // supabase/functions/orbit-api/routes/integrations.ts
 var queued = (q) => json(200, q);
+var COMPOSIO_CHECK_MS = 15 * 6e4;
 async function googleMailAccounts(ctx) {
   const rows = await ctx.db.sql`
-    select id, status, scopes, sync_state from orbit.integration_accounts
+    select id, status, scopes, sync_state, via, last_synced_at from orbit.integration_accounts
      where user_id = ${ctx.userId}::uuid and provider = 'google'
      order by is_primary desc, created_at, id`;
   return rows.filter((a) => a.scopes.some((s) => s.endsWith("gmail.readonly")));
@@ -26520,8 +26884,13 @@ async function googleSync(ctx) {
   if (!accounts.length) return queued({ queued: false, reason: "not_connected" });
   const active2 = accounts.filter((a) => a.status === "active");
   if (!active2.length) return queued({ queued: false, reason: accounts[0].status });
+  const since2 = ctx.now().getTime() - COMPOSIO_CHECK_MS;
+  const due2 = active2.filter(
+    (a) => mode === "backfill" || a.via !== "composio" || !a.last_synced_at || new Date(a.last_synced_at).getTime() < since2
+  );
+  if (!due2.length) return queued({ queued: false, reason: "recent" });
   let any = false;
-  for (const acct of active2) if (await syncOneGoogle(ctx, acct, mode)) any = true;
+  for (const acct of due2) if (await syncOneGoogle(ctx, acct, mode)) any = true;
   return queued(any ? { queued: true } : { queued: false, reason: "already_running" });
 }
 function unipileFor(ctx) {
@@ -26892,7 +27261,7 @@ async function zoomMeetings(ctx) {
 }
 async function googleRow(ctx) {
   const [g] = await ctx.db.sql`
-    select scopes, status, email from orbit.integration_accounts
+    select scopes, status, email, via from orbit.integration_accounts
      where user_id = ${ctx.userId}::uuid and provider = 'google'
      order by is_primary desc, created_at, id limit 1`;
   return g;
@@ -26911,7 +27280,7 @@ async function meetOffered(ctx) {
       at: t,
       on: (await providerSecret(() => void 0, ctx.db, "ORBIT_MEET_TRANSCRIPTS"))?.trim().toLowerCase() === "on"
     };
-  return meetOn.on;
+  return meetOn.on && (await googleRow(ctx))?.via !== "composio";
 }
 var meetNotSetUp = () => json(
   503,
@@ -27164,9 +27533,9 @@ var commentWords = (s) => s.split(/\s+/).filter(Boolean).length;
 function commentProblems(text6, o = {}) {
   const out = [];
   const t = text6.trim();
-  const words8 = commentWords(t);
-  if (words8 < COMMENT_MIN_WORDS) out.push("too short to say anything specific");
-  if (words8 > (o.maxWords ?? COMMENT_MAX_WORDS)) out.push("too long for a comment");
+  const words9 = commentWords(t);
+  if (words9 < COMMENT_MIN_WORDS) out.push("too short to say anything specific");
+  if (words9 > (o.maxWords ?? COMMENT_MAX_WORDS)) out.push("too long for a comment");
   if (t.length > COMMENT_MAX_CHARS) out.push("over LinkedIn's length limit");
   if (/[—–]/.test(t)) out.push("has a dash");
   if (t.includes("!")) out.push("has an exclamation mark");
@@ -28640,14 +29009,14 @@ var ROW_SCORE = `coalesce((select ts.share_score::int from orbit.tie_scores ts
 async function sharesPage(db2, friend, o) {
   return ownerPage(db2, friend.userId, await modeIds(db2, friend), o);
 }
-async function ownerPage(db2, ownerId2, allowed, o) {
-  if (allowed && !allowed.length) return { rows: [], total: 0 };
+async function ownerPage(db2, ownerId2, allowed2, o) {
+  if (allowed2 && !allowed2.length) return { rows: [], total: 0 };
   const company = o.company?.trim().toLowerCase() || null;
   const q = o.q?.trim().toLowerCase();
   const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
   const params = [
     ownerId2,
-    allowed,
+    allowed2,
     company,
     like,
     o.personIds?.length ? [...o.personIds] : null,
@@ -29026,9 +29395,9 @@ var FIELD_WORDS = [
 var SENTENCE_START = /^(?:i|we|my|our|helping|help|making|turning|empowering|solving|bridging|playing|bringing|text|get|keep|most|it'?s|its|your|you|on a mission|driven by|passionate|obsessed)\b/i;
 var TITLE_FILLER = /^(?:head|lead|leader|leadership|director|manager|vice|president|vp|chief|officer|senior|junior|staff|principal|associate|intern|team|member|global|of|the|and|at|in|for|&|\+|\/|-)$/;
 function isFieldTitle(t) {
-  const words8 = t.trim().split(" ").filter(Boolean);
-  if (!words8.length || words8.length > 5) return false;
-  return words8.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
+  const words9 = t.trim().split(" ").filter(Boolean);
+  if (!words9.length || words9.length > 5) return false;
+  return words9.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
 }
 var EARLY = /\b(founding (?:\w+ ){0,2}(engineer|designer|team|member|pm|product|scientist|researcher|hire|employee|ae|gtm|marketer|recruiter|analyst|operator|associate|healthcare)|first (engineer|hire|employee)|employee #?\d{1,2})\b/;
 var YEAR_ONLY = /^\s*(rising\s+)?(freshman|sophomore|junior|senior|first year|second year|third year|fourth year|final year)\s*$/;
@@ -33134,7 +33503,7 @@ function plan(ctx) {
   const g = ctx.input.goal;
   if (g.peopleOnly) return planPeople(ctx);
   const roles = g.roles ?? [];
-  const words8 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
+  const words9 = (...xs) => xs.filter((x) => x?.trim()).join(" ");
   const exaPeople = (q, extra = {}) => (r) => exaCall(ctx, { query: q, category: "people", ...extra }, r, "person");
   const web = [(r) => webCall(ctx, r)];
   switch (g.kind) {
@@ -33151,16 +33520,16 @@ function plan(ctx) {
         (r) => apolloCall(ctx, r, {
           person_titles: roles.length ? roles : void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0,
-          q_keywords: g.domains?.length ? g.keywords?.join(" ") : words8(...g.orgs ?? [], ...g.keywords ?? [])
+          q_keywords: g.domains?.length ? g.keywords?.join(" ") : words9(...g.orgs ?? [], ...g.keywords ?? [])
         })
       ];
     case "fundraising":
       return [
         ...web,
         exaPeople(
-          words8(
+          words9(
             roles[0] ?? "partner",
-            `at a ${words8(g.stage) || "venture"} fund investing in`,
+            `at a ${words9(g.stage) || "venture"} fund investing in`,
             g.sector ?? g.keywords?.join(" ")
           ),
           {}
@@ -33168,7 +33537,7 @@ function plan(ctx) {
         (r) => exaCall(
           ctx,
           {
-            query: words8(g.stage, "venture fund investing in", g.sector ?? g.keywords?.join(" ")),
+            query: words9(g.stage, "venture fund investing in", g.sector ?? g.keywords?.join(" ")),
             category: "company"
           },
           r,
@@ -33176,7 +33545,7 @@ function plan(ctx) {
         ),
         (r) => apolloCall(ctx, r, {
           person_titles: ["Partner", "Principal", "General Partner", "Investor"],
-          q_keywords: words8(g.sector, g.stage, ...g.keywords ?? []) || void 0
+          q_keywords: words9(g.sector, g.stage, ...g.keywords ?? []) || void 0
         })
       ];
     case "sales":
@@ -33185,7 +33554,7 @@ function plan(ctx) {
         (r) => apolloCall(ctx, r, {
           person_titles: roles.length ? roles : void 0,
           organization_num_employees_ranges: g.employeeRanges,
-          q_keywords: words8(g.sector, ...g.keywords ?? []) || void 0,
+          q_keywords: words9(g.sector, ...g.keywords ?? []) || void 0,
           q_organization_domains_list: g.domains?.length ? g.domains : void 0
         })
       ];
@@ -33193,18 +33562,18 @@ function plan(ctx) {
       const calls = [
         ...web,
         (r) => linkedInCall(ctx, r, {
-          keywords: words8(orJoin(roles), ...g.skills ?? []),
+          keywords: words9(orJoin(roles), ...g.skills ?? []),
           pastCompanies: g.pastCompanies,
           school: ctx.input.user.school,
           distance: [2, 3]
         }),
-        exaPeople(words8(roles[0], ...g.skills ?? []))
+        exaPeople(words9(roles[0], ...g.skills ?? []))
       ];
       if (roles.some((x) => /engineer|developer|programmer|software|ml|data scientist/i.test(x)))
         calls.push(
           (r) => exaCall(
             ctx,
-            { query: words8(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
+            { query: words9(roles[0], ...g.skills ?? []), includeDomains: ["github.com"] },
             r,
             "person"
           )
@@ -33214,8 +33583,8 @@ function plan(ctx) {
     case "cofounder":
       return [
         ...web,
-        exaPeople(words8(...g.skills ?? [], g.topic, "founder")),
-        (r) => linkedInCall(ctx, r, { keywords: words8(...g.skills ?? [], g.topic), distance: [2] })
+        exaPeople(words9(...g.skills ?? [], g.topic, "founder")),
+        (r) => linkedInCall(ctx, r, { keywords: words9(...g.skills ?? [], g.topic), distance: [2] })
       ];
     case "collaboration":
       return [
@@ -33223,14 +33592,14 @@ function plan(ctx) {
         (r) => scholarCall(ctx, r),
         (r) => exaCall(
           ctx,
-          { query: words8(g.topic, ...g.keywords ?? []), category: "publication" },
+          { query: words9(g.topic, ...g.keywords ?? []), category: "publication" },
           r,
           "person"
         )
       ];
     case "community":
       return [
-        (r) => linkedInCall(ctx, r, { keywords: words8(g.topic, ...g.keywords ?? []), distance: [1, 2] }),
+        (r) => linkedInCall(ctx, r, { keywords: words9(g.topic, ...g.keywords ?? []), distance: [1, 2] }),
         ...web
       ];
   }
@@ -33846,8 +34215,8 @@ async function rank(ctx, cands, batchId) {
     const answers = fitOf2(c).checks ?? [];
     c.checks = asked.map((k, i) => {
       const read3 = answers[i] ?? "unknown";
-      const answer3 = read3 === "unknown" && k.filter && c.met?.includes(k.filter) ? "yes" : read3;
-      return { text: k.text, need: k.need, answer: answer3, ...k.filter ? { filter: k.filter } : {} };
+      const answer4 = read3 === "unknown" && k.filter && c.met?.includes(k.filter) ? "yes" : read3;
+      return { text: k.text, need: k.need, answer: answer4, ...k.filter ? { filter: k.filter } : {} };
     });
     return !c.checks.some((k) => k.need === "must" && k.answer === "no");
   }) : cands;
@@ -33921,8 +34290,8 @@ function profileSigns(f2, now = /* @__PURE__ */ new Date()) {
   const blank = f2.headline !== void 0 && blankHeadline(f2.headline);
   if (blank && f2.jobs !== true) out.push("no_headline");
   if (f2.headline !== void 0 && f2.jobs !== true) {
-    const words8 = blank ? 0 : f2.headline?.match(/\p{L}[\p{L}\p{M}'’.-]*/gu)?.length ?? 0;
-    const said = words8 >= SAYS_ENOUGH || [f2.title, f2.org].some((x) => !blankHeadline(x));
+    const words9 = blank ? 0 : f2.headline?.match(/\p{L}[\p{L}\p{M}'’.-]*/gu)?.length ?? 0;
+    const said = words9 >= SAYS_ENOUGH || [f2.title, f2.org].some((x) => !blankHeadline(x));
     if (!said) out.push("no_role");
   }
   if (f2.about === false && f2.jobs === false && !f2.whole) out.push("nothing_read");
@@ -34856,7 +35225,7 @@ async function listCards(db2, userId, view2, now, page3 = {}) {
      where user_id = ${userId}::uuid order by created_at desc limit 1`,
     ownLinkedin(db2, userId)
   ]);
-  const allowed = allowedToday({ settingsCap: settings5.dailyCap });
+  const allowed2 = allowedToday({ settingsCap: settings5.dailyCap });
   const acct = accountProblem(linkedin);
   return {
     cards: rows.map(cardOf),
@@ -34873,7 +35242,7 @@ async function listCards(db2, userId, view2, now, page3 = {}) {
       ready: c?.ready ?? 0,
       drafted: c?.drafted ?? 0,
       postedToday: c?.today ?? 0,
-      leftToday: Math.max(0, allowed - (c?.today ?? 0)),
+      leftToday: Math.max(0, allowed2 - (c?.today ?? 0)),
       skipped: c?.skipped ?? 0,
       posted: c?.posted ?? 0
     },
@@ -35444,11 +35813,11 @@ async function queueComment(s, userId, id, raw) {
            max(case when status in ('queued','posting') then coalesce(due_at, ${now}::timestamptz) else posted_at_ts end) as last
       from orbit.comment_posts
      where user_id = ${userId}::uuid and status in ('posted','queued','posting')`;
-  const allowed = allowedToday({ settingsCap: settings5.dailyCap, by: "user" });
-  if ((c?.today ?? 0) >= allowed)
+  const allowed2 = allowedToday({ settingsCap: settings5.dailyCap, by: "user" });
+  if ((c?.today ?? 0) >= allowed2)
     return {
       ok: false,
-      problem: `That's today's ${allowed}. More in a day is what gets accounts restricted, so this one waits for tomorrow.`,
+      problem: `That's today's ${allowed2}. More in a day is what gets accounts restricted, so this one waits for tomorrow.`,
       row
     };
   const [same] = await db2.sql`
@@ -35661,7 +36030,7 @@ async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLo
   for (let i = 0; i < todo.length; i += DRAFT_AT_ONCE) {
     const batch = todo.slice(i, i + DRAFT_AT_ONCE);
     const seen = [...recent];
-    const words8 = await Promise.all(
+    const words9 = await Promise.all(
       batch.map(
         (p2) => writeComment(s.claude, {
           userId,
@@ -35679,7 +36048,7 @@ async function draftSome(s, userId, user, auto, limit = COMMENT_CAPS.draftsPerLo
       )
     );
     for (const [j, p2] of batch.entries()) {
-      const w = words8[j];
+      const w = words9[j];
       if (w.comment) {
         let due2 = null;
         if (auto) {
@@ -35761,20 +36130,20 @@ async function act(ctx) {
   const now = ctx.now();
   const row = await loadRow(db2, userId, id);
   if (!row) throw new HttpError(404, "not_found", "That post is not on your list.");
-  const answer3 = async (problem) => json(200, {
+  const answer4 = async (problem) => json(200, {
     card: cardOf(await loadRow(db2, userId, id)),
     ...problem ? { problem } : {}
   });
-  const changed = async (rows) => rows[0] ? json(200, { card: cardOf(rows[0]) }) : answer3();
+  const changed = async (rows) => rows[0] ? json(200, { card: cardOf(rows[0]) }) : answer4();
   if (b.act === "post") {
     if (typeof b.text !== "string") throw badRequest("text is the comment to post");
     const r = await queueComment(ctx.services(), userId, id, b.text);
-    return r.ok ? answer3() : answer3(r.problem);
+    return r.ok ? answer4() : answer4(r.problem);
   }
   if (b.act === "dm") {
     if (typeof b.text !== "string") throw badRequest("text is the message to send");
     const r = await sendDm(ctx.services(), userId, id, b.text);
-    return r.ok ? answer3() : answer3(r.problem);
+    return r.ok ? answer4() : answer4(r.problem);
   }
   if (b.act === "skip") {
     return changed(
@@ -35785,8 +36154,8 @@ async function act(ctx) {
   }
   if (b.act === "restore") {
     const fresh2 = new Date(row.created_at).getTime() > now.getTime() - COMMENT_CAPS.readyDays * 864e5;
-    if (!["skipped", "expired"].includes(row.status)) return answer3();
-    if (!fresh2 && row.skip_reason === "old") return answer3("That post is too old to bring back.");
+    if (!["skipped", "expired"].includes(row.status)) return answer4();
+    if (!fresh2 && row.skip_reason === "old") return answer4("That post is too old to bring back.");
     return changed(
       await db2.sql`
         update orbit.comment_posts set status = 'ready', skip_reason = null, due_at = null,
@@ -35813,7 +36182,7 @@ async function act(ctx) {
     if (!style) throw badRequest(`style is ${COMMENT_REDRAFT_STYLES.join(", ")}`);
     if (b.text !== void 0 && (typeof b.text !== "string" || b.text.length > COMMENT_MAX_CHARS))
       throw badRequest("text is the comment as it stands");
-    if (!["new", "ready", "failed"].includes(row.status)) return answer3("That comment has already gone.");
+    if (!["new", "ready", "failed"].includes(row.status)) return answer4("That comment has already gone.");
     const counted3 = await db2.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       select ${userId}::uuid, 'user', 'comments.redraft', 'comment_posts', ${id}, ${{ style }}::jsonb
@@ -35822,7 +36191,7 @@ async function act(ctx) {
                  and created_at > ${new Date(now.getTime() - 36e5)}::timestamptz) < ${COMMENT_REDRAFTS_PER_HOUR}::int
       returning 1`;
     if (!counted3.length)
-      return answer3(
+      return answer4(
         "That is a lot of rewrites for one hour. Edit this one yourself, or try again a bit later."
       );
     const services = ctx.services();
@@ -35852,7 +36221,7 @@ async function act(ctx) {
       redraft: { style, current }
     });
     if (!w.comment)
-      return answer3("Orbit could not write another version just now. Edit this one, or try again.");
+      return answer4("Orbit could not write another version just now. Edit this one, or try again.");
     return changed(
       await db2.sql`
         update orbit.comment_posts set draft = ${w.comment}, draft_note = null,
@@ -36270,7 +36639,7 @@ function groupFields(b) {
   const note2 = optWords(b.note, "note", 200);
   const e = b.example;
   if (e && (typeof e !== "object" || Array.isArray(e))) throw badRequest("example is {subject?, body}");
-  const words8 = optWords(e?.body, "example.body", 2e3, true);
+  const words9 = optWords(e?.body, "example.body", 2e3, true);
   const subject = optWords(e?.subject, "example.subject", 200);
   const asked = b.changes ?? [];
   if (!Array.isArray(asked) || asked.some((c) => typeof c !== "string"))
@@ -36281,7 +36650,7 @@ function groupFields(b) {
     ...register ? { register } : {},
     ...brief ? { brief } : {},
     ...note2 ? { note: note2 } : {},
-    ...words8 ? { example: { ...subject ? { subject } : {}, body: words8 } } : {},
+    ...words9 ? { example: { ...subject ? { subject } : {}, body: words9 } } : {},
     ...changes.length ? { changes } : {},
     ...b.asMessage === true ? { asMessage: true } : {}
   };
@@ -36649,7 +37018,7 @@ var GROUP_MAX2 = 8;
 var TIES_MAX = 1e3;
 var WORD = { close: 3, know: 2, connected: 1, unclear: 1 };
 async function groupNetwork(db2, viewerId, o) {
-  const [allowed, ties] = await Promise.all([
+  const [allowed2, ties] = await Promise.all([
     Promise.all(o.friends.map((f2) => modeIds(db2, f2))),
     Promise.all(
       o.people.map(async (p2) => {
@@ -36670,9 +37039,9 @@ async function groupNetwork(db2, viewerId, o) {
       })
     )
   ]);
-  const whole = o.friends.filter((_, i) => allowed[i] === null).map((f2) => f2.userId);
-  const some = o.friends.filter((_, i) => allowed[i]?.length).map((f2) => f2.userId);
-  const someIds = allowed.flatMap((ids) => ids ?? []);
+  const whole = o.friends.filter((_, i) => allowed2[i] === null).map((f2) => f2.userId);
+  const some = o.friends.filter((_, i) => allowed2[i]?.length).map((f2) => f2.userId);
+  const someIds = allowed2.flatMap((ids) => ids ?? []);
   const entries = ties.flat();
   const hashes = entries.length ? await ownHashes(db2, viewerId, entries) : [];
   const q = o.q?.trim().toLowerCase();
@@ -37178,7 +37547,7 @@ async function requestFriendship(db2, from, otherId, now) {
       company_domains = excluded.company_domains, updated_at = now()`;
   return f2.id;
 }
-async function invite(ctx) {
+async function invite2(ctx) {
   const b = await body(ctx, true);
   const db2 = ctx.db;
   const me2 = ctx.userId;
@@ -38055,7 +38424,7 @@ function friendPatternRoute(path) {
 }
 var friendRoutes = {
   "/friends": { method: "GET|POST", auth: true, run: list4 },
-  "/friends/invite": { method: "POST", auth: true, run: invite },
+  "/friends/invite": { method: "POST", auth: true, run: invite2 },
   "/friends/accept": { method: "POST", auth: true, run: accept },
   "/friends/decline": { method: "POST", auth: true, run: decline },
   "/friends/end": { method: "POST", auth: true, run: end },
@@ -38255,12 +38624,12 @@ async function suggest(ctx) {
   const found = await candidates(ctx.db, me2, { tied: true, limit: skipOrbit + SUGGEST_ON_ORBIT + 1, hidden });
   const ranked = found.filter((c) => !(c.rel_status === "pending" && c.requested_by !== me2)).map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || b2.c.connections - a.c.connections || a.c.id.localeCompare(b2.c.id));
   const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map(({ c }) => view(c, me2));
-  const invite2 = await toInvite(ctx.db, me2, u2.school, now, skipInvite, hidden);
+  const invite3 = await toInvite(ctx.db, me2, u2.school, now, skipInvite, hidden);
   const out = {
     onOrbit,
-    toInvite: invite2.rows,
+    toInvite: invite3.rows,
     moreOnOrbit: ranked.length > skipOrbit + SUGGEST_ON_ORBIT,
-    moreToInvite: invite2.more
+    moreToInvite: invite3.more
   };
   return json(200, out);
 }
@@ -38530,6 +38899,185 @@ var goalRoutes = {
   "/goals/infer": { method: "POST", auth: true, run: goalsInfer }
 };
 
+// supabase/functions/orbit-api/routes/googleConnect.ts
+var PURPOSE = "composio_connect";
+var ATTEMPT_MS = 20 * 6e4;
+var DEFAULT_MAX_STUDENTS = 300;
+var can = (scopes, end2) => scopes.some((s) => s.endsWith(end2));
+var hasMail = (s) => can(s, "gmail.readonly") && can(s, "gmail.send");
+var hasCalendar = (s) => can(s, "calendar.events");
+function nextService(cfg, acct) {
+  const live = acct.via === "composio" && acct.status === "active";
+  const mail = live && hasMail(acct.scopes);
+  const calendar = live && hasCalendar(acct.scopes);
+  if (cfg.googleConfig) return mail && calendar ? void 0 : "google";
+  if (!mail) return "mail";
+  return cfg.calendarConfig && !calendar ? "calendar" : void 0;
+}
+async function allowed(ctx) {
+  const shown2 = await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner2(ctx));
+  if (!shown2.includes("google_via_composio"))
+    throw new HttpError(404, "not_found", "That is not available yet.");
+  const cfg = composioConfigOf(ctx.services().env);
+  if (!cfg) throw new HttpError(503, "unconfigured", "Connecting Gmail is not set up yet.");
+  return cfg;
+}
+async function primary(ctx) {
+  const acct = (await googleAccounts(ctx.db, ctx.userId))[0];
+  if (!acct) throw new HttpError(409, "not_connected", "Sign in with Google first.");
+  return acct;
+}
+async function connectStart(ctx) {
+  const body3 = await readJson(ctx.req, { optional: true });
+  const cfg = await allowed(ctx);
+  const userId = ctx.userId;
+  const acct = await primary(ctx);
+  const service = nextService(cfg, acct);
+  if (!service) throw new HttpError(409, "already_connected", "Gmail and Calendar are already connected.");
+  if (acct.via !== "composio") {
+    const max = Number(ctx.services().env.composioMaxStudents);
+    const [n] = await ctx.db.sql`
+      select count(distinct user_id)::int as n from orbit.integration_accounts where via = 'composio'`;
+    if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
+      throw new HttpError(409, "full", "Connecting Gmail is full right now. Try again in a few days.");
+  }
+  const state = randomToken(32);
+  const back2 = body3.from === "onboarding" ? "/onboarding/mail" : "/settings/integrations";
+  let made;
+  try {
+    made = await startConnection(cfg, ctx.fetch, {
+      userId,
+      service,
+      callbackUrl: `${ctx.env.appUrl}${back2}?connect=${state}`
+    });
+  } catch {
+    throw new HttpError(502, "upstream", "Google could not be opened. Try again in a minute.");
+  }
+  const now = ctx.now();
+  const details = { service, connectionId: made.connectionId };
+  await ctx.db.sql`
+    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, purpose, details, created_at,
+                                    expires_at)
+    values (${state}, '', ${back2}, ${userId}::uuid, ${[]}::text[], ${PURPOSE}, ${details}::jsonb,
+            ${now}::timestamptz, ${new Date(now.getTime() + ATTEMPT_MS)}::timestamptz)`;
+  return json(200, { url: made.url, service });
+}
+async function whose(ctx, apiKey, a) {
+  const ids = a.service === "calendar" ? { calendar: a.connectionId } : { mail: a.connectionId };
+  const ask3 = composioFetch(ctx.fetch, { apiKey, db: ctx.db });
+  const get2 = async (url) => {
+    const res = await ask3(url, {
+      headers: { authorization: `Bearer ${composioTicket({ userId: ctx.userId, ids, cap: 0 })}` },
+      signal: AbortSignal.timeout(15e3)
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return void 0;
+    }
+    return await res.json();
+  };
+  const token2 = await get2(
+    a.service === "calendar" ? "https://www.googleapis.com/calendar/v3/calendars/primary" : "https://www.googleapis.com/oauth2/v3/tokeninfo"
+  );
+  if (!token2) return void 0;
+  const text6 = (v) => typeof v === "string" && v ? v : void 0;
+  if (a.service === "calendar")
+    return { email: text6(token2.id), scopes: narrowScopes(["https://www.googleapis.com/auth/calendar"]) };
+  const verified = token2.email_verified === true || token2.email_verified === "true";
+  return {
+    sub: text6(token2.sub),
+    email: verified ? text6(token2.email) : void 0,
+    scopes: narrowScopes((text6(token2.scope) ?? "").split(/\s+/).filter(Boolean))
+  };
+}
+async function connectFinish(ctx) {
+  const body3 = await readJson(ctx.req);
+  if (typeof body3.state !== "string" || !body3.state) throw badRequest("state is required");
+  const userId = ctx.userId;
+  const cfg = await allowed(ctx);
+  const done3 = (r) => json(200, r);
+  const [st] = await ctx.db.sql`
+    select details, expires_at from orbit.oauth_states
+     where state = ${body3.state} and user_id = ${userId}::uuid and purpose = ${PURPOSE}`;
+  if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime()) return done3({ status: "expired" });
+  const attempt = st.details;
+  let where;
+  try {
+    where = await connectionState(cfg.apiKey, ctx.fetch, attempt.connectionId);
+  } catch {
+    return done3({ status: "waiting" });
+  }
+  if (where === "waiting") return done3({ status: "waiting" });
+  const [mine] = await ctx.db.sql`
+    delete from orbit.oauth_states where state = ${body3.state} and user_id = ${userId}::uuid returning state`;
+  if (!mine) return done3({ status: "expired" });
+  if (where !== "active") return done3({ status: "denied" });
+  const letGo = () => deleteConnection(cfg.apiKey, ctx.fetch, attempt.connectionId).catch(() => false);
+  const id = await whose(ctx, cfg.apiKey, attempt).catch(() => void 0);
+  if (!id) {
+    await letGo();
+    return done3({ status: "failed" });
+  }
+  const [me2] = await ctx.db.sql`
+    select google_sub, email from orbit.users where id = ${userId}::uuid and deleted_at is null`;
+  const same = id.sub ? id.sub === me2?.google_sub : !!id.email && id.email.toLowerCase() === me2?.email.toLowerCase();
+  if (!same) {
+    await letGo();
+    return done3({ status: "wrong_account", email: me2?.email });
+  }
+  if (attempt.service !== "calendar" && !hasMail(id.scopes)) {
+    await letGo();
+    return done3({ status: "missing_permission" });
+  }
+  const acct = await primary(ctx);
+  const was = acct.via === "composio" ? acct.connectionIds ?? {} : {};
+  const ids = attempt.service === "google" ? { mail: attempt.connectionId, calendar: attempt.connectionId } : { ...was, [attempt.service]: attempt.connectionId };
+  const calendar = ids.calendar;
+  const calendarDead = attempt.service === "mail" && !!calendar && ["ended", "gone"].includes(await connectionState(cfg.apiKey, ctx.fetch, calendar).catch(() => "active"));
+  if (calendarDead) delete ids.calendar;
+  const isCal = (s2) => s2.includes("/auth/calendar");
+  const kept = acct.via !== "composio" || attempt.service === "google" ? [] : acct.scopes.filter((s2) => attempt.service === "mail" ? isCal(s2) && !calendarDead : !isCal(s2));
+  const scopes = [.../* @__PURE__ */ new Set([...kept, ...id.scopes])];
+  await ctx.db.sql`
+    update orbit.integration_accounts
+       set via = 'composio', connection_ids = ${ids}::jsonb, scopes = ${scopes}::text[], status = 'active',
+           last_error = null, watch_expires_at = null
+     where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'user', 'google.connected_via_composio', 'integration_accounts', ${acct.id},
+            ${{ service: attempt.service }}::jsonb)`;
+  const inUse = new Set(Object.values(ids));
+  for (const old of new Set(Object.values(was)))
+    if (old && !inUse.has(old)) await deleteConnection(cfg.apiKey, ctx.fetch, old).catch(() => false);
+  const q = sqlQueue(ctx.db);
+  const s = slot(ctx.now());
+  const [sync] = await ctx.db.sql`
+    select sync_state->'gmail'->'backfill'->>'phase' as phase from orbit.integration_accounts
+     where id = ${acct.id}::uuid`;
+  if (attempt.service !== "calendar" && sync?.phase !== "complete") await queueFirstImport(ctx.db, userId);
+  else if (attempt.service !== "calendar")
+    await q.enqueue({
+      kind: "sync.gmail.incremental",
+      userId,
+      payload: { reason: "reconnect", accountId: acct.id },
+      dedupeKey: `gmail-reconnect:${userId}:${acct.id}:${s}`
+    });
+  if (attempt.service !== "mail" && hasCalendar(scopes))
+    await q.enqueue({
+      kind: "sync.calendar",
+      userId,
+      payload: { reason: "connect", accountId: acct.id },
+      dedupeKey: `calendar-connect:${userId}:${acct.id}:${s}`
+    });
+  const next = nextService(cfg, { ...acct, via: "composio", status: "active", scopes });
+  return done3({ status: "connected", ...next ? { next } : {} });
+}
+var googleConnectRoutes = {
+  "/google/connect/start": { method: "POST", auth: true, run: connectStart },
+  "/google/connect/finish": { method: "POST", auth: true, run: connectFinish }
+};
+
 // supabase/functions/orbit-api/routes/groups.ts
 var GROUP_FACES = 5;
 var GROUP_MEMBERS_MAX = 200;
@@ -38611,7 +39159,7 @@ async function list6(ctx) {
   const out = { groups, standing };
   return json(200, out);
 }
-var refusal = (code, message, status4 = 403) => new HttpError(status4, code, message);
+var refusal2 = (code, message, status4 = 403) => new HttpError(status4, code, message);
 async function join(ctx) {
   const def = defOf2(await body(ctx));
   const db2 = ctx.db;
@@ -38629,7 +39177,7 @@ async function join(ctx) {
   if (def.open) by = "open";
   else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
   else
-    throw refusal(
+    throw refusal2(
       "needs_proof",
       `This group is for ${def.name} students and alumni. Connect your ${domain} Google account in Settings, then join.`
     );
@@ -38681,7 +39229,7 @@ async function members(ctx) {
   const [mine] = await db2.sql`
     select true as ok from orbit.group_members
      where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member'`;
-  if (!mine) throw refusal("not_a_member", `Join ${def.name} to see who is in it.`);
+  if (!mine) throw refusal2("not_a_member", `Join ${def.name} to see who is in it.`);
   const rows = await db2.query(
     `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
             (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
@@ -39401,10 +39949,10 @@ async function fill2(ctx) {
       { "x-orbit-limit": minute ? "minute" : "day", ...minute ? { "retry-after": "30" } : {} }
     );
   }
-  const primary = await primaryGoogleId(ctx.db, userId) ?? void 0;
+  const primary2 = await primaryGoogleId(ctx.db, userId) ?? void 0;
   const byAccount = /* @__PURE__ */ new Map();
   for (const t of threads) {
-    const key2 = t.accountId ?? primary;
+    const key2 = t.accountId ?? primary2;
     byAccount.set(key2, [...byAccount.get(key2) ?? [], t]);
   }
   const client = googleClient({ tokens: s.tokens, db: ctx.db, fetch: s.fetch });
@@ -39632,9 +40180,9 @@ async function split(ctx) {
   const b = await body(ctx);
   const use = USES.find((u2) => u2 === b.use);
   if (!use) throw badRequest("use is message, split or group");
-  const words8 = optWords(b.words, "words", SPLIT_WORDS_MAX, true);
-  if (!words8) throw badRequest("words is required");
-  const req = { use, words: words8, people: peopleOf(b.people) };
+  const words9 = optWords(b.words, "words", SPLIT_WORDS_MAX, true);
+  if (!words9) throw badRequest("words is required");
+  const req = { use, words: words9, people: peopleOf(b.people) };
   const r = await splitPeople(ctx.services().claude, ctx.userId, req);
   if (r.ok) return json(200, r.split);
   if ("unconfigured" in r)
@@ -40042,9 +40590,9 @@ var DRAFT_CLASSES = new Set(
 );
 async function answerReply(s, userId, req) {
   const db2 = s.db;
-  const answer3 = req.answer.replace(/\s+/g, " ").trim();
-  if (!answer3) throw new HttpError(400, "bad_request", "an answer is needed");
-  if (answer3.length > 600) throw new HttpError(400, "bad_request", "keep the answer under 600 characters");
+  const answer4 = req.answer.replace(/\s+/g, " ").trim();
+  if (!answer4) throw new HttpError(400, "bad_request", "an answer is needed");
+  if (answer4.length > 600) throw new HttpError(400, "bad_request", "keep the answer under 600 characters");
   let messageId = req.messageId;
   if (!messageId && req.draftId) {
     const [d] = await db2.sql`
@@ -40057,7 +40605,7 @@ async function answerReply(s, userId, req) {
   if (!m.from_person_id) throw new HttpError(409, "unknown_sender", "Orbit does not know who sent this yet");
   const now = s.now();
   await db2.sql`
-    update orbit.messages set answer = ${answer3}, answered_at = ${now}::timestamptz
+    update orbit.messages set answer = ${answer4}, answered_at = ${now}::timestamptz
      where id = ${m.id}::uuid and user_id = ${userId}::uuid`;
   await db2.sql`
     update orbit.drafts set status = 'cancelled', cancel_reason = 'answered'
@@ -40066,7 +40614,7 @@ async function answerReply(s, userId, req) {
   await settleCard(db2, userId, needsYouKey(m.id), "done", now);
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'reply.answer', 'messages', ${m.id}, ${{ chars: answer3.length }}::jsonb)`;
+    values (${userId}::uuid, 'user', 'reply.answer', 'messages', ${m.id}, ${{ chars: answer4.length }}::jsonb)`;
   return draftReply(s, userId, m.id, "user");
 }
 
@@ -40082,7 +40630,7 @@ async function draft(ctx) {
   if (b.stream === true) return streamDraft(write2, behindOf(ctx.waitUntil));
   return json(200, { draft: await write2() });
 }
-async function answer(ctx) {
+async function answer2(ctx) {
   const b = await body(ctx);
   if (typeof b.answer !== "string") throw badRequest("answer is required");
   const draftId = optUuid(b, "draftId");
@@ -40094,7 +40642,7 @@ async function answer(ctx) {
 var replyRoutes = {
   "/replies/list": { method: "POST", auth: true, run: list9 },
   "/replies/draft": { method: "POST", auth: true, run: draft },
-  "/replies/answer": { method: "POST", auth: true, run: answer }
+  "/replies/answer": { method: "POST", auth: true, run: answer2 }
 };
 
 // supabase/functions/_shared/research/identity.ts
@@ -41001,10 +41549,10 @@ var dossierSchema = z.object({
   // every brief fell back to LinkedIn alone. The year goes in the sentence instead.
   deep_cuts: z.array(z.object({ text: z.string(), source_ids: sourceIds })).optional()
 });
-function retryNote2(bad, allowed) {
+function retryNote2(bad, allowed2) {
   return `
 
-Your previous answer cited source ids that do not exist (${bad.join(", ")}). Cite only these ids: ${allowed.join(", ") || "(none)"}. Leave out any claim you cannot cite.`;
+Your previous answer cited source ids that do not exist (${bad.join(", ")}). Cite only these ids: ${allowed2.join(", ") || "(none)"}. Leave out any claim you cannot cite.`;
 }
 var supportSystem = [
   "You check a research brief against its sources. For each numbered claim, read the sources it cites and give one verdict:",
@@ -41130,7 +41678,7 @@ ${text6}`);
       text: p2.text
     });
   }
-  const allowed = sources.map((s) => s.id);
+  const allowed2 = sources.map((s) => s.id);
   const prompt = {
     system: DOSSIER_SYSTEM,
     user: `${dossierStudent(input.user.firstName, input.goalSentence)}
@@ -41153,7 +41701,7 @@ ${dossierUser({
     })}`
   };
   const thin = sources.filter((s) => s.kind === "web").length === 0;
-  let dossier = await synthesize(run, prompt, allowed);
+  let dossier = await synthesize(run, prompt, allowed2);
   let model = DOSSIER_MODEL;
   if (!dossier) {
     dossier = fallbackDossier(input, linkedin.profile, history2);
@@ -41465,8 +42013,8 @@ async function contentsStep(run, urls) {
   }
   return out;
 }
-function invalidSourceIds(d, allowed) {
-  const ok = new Set(allowed);
+function invalidSourceIds(d, allowed2) {
+  const ok = new Set(allowed2);
   const all = [
     ...d.now.source_ids,
     ...d.recently.flatMap((x) => x.source_ids),
@@ -41491,7 +42039,7 @@ function carefulItems(c) {
     } : void 0
   ).filter((x) => !!x);
 }
-async function writeBrief(claude, prompt, allowed, budget, task = "dossier") {
+async function writeBrief(claude, prompt, allowed2, budget, task = "dossier") {
   let user = prompt.user;
   let first;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -41501,7 +42049,7 @@ async function writeBrief(claude, prompt, allowed, budget, task = "dossier") {
         budget.notes.push(
           "source-id retry skipped: cost cap; kept the first answer without its uncited lines"
         );
-        return { content: dropUncited(first, allowed), partial: true };
+        return { content: dropUncited(first, allowed2), partial: true };
       }
       budget.notes.push("synthesis skipped: cost cap");
       return { content: null, partial: true };
@@ -41513,7 +42061,7 @@ async function writeBrief(claude, prompt, allowed, budget, task = "dossier") {
         budget.notes.push(
           `source-id retry failed (${r.reason}); kept the first answer without its uncited lines`
         );
-        return { content: dropUncited(first, allowed), partial: true };
+        return { content: dropUncited(first, allowed2), partial: true };
       }
       budget.notes.push(
         `synthesis unavailable (${r.reason}${r.message ? `: ${r.message.slice(0, 160)}` : ""})`
@@ -41521,20 +42069,20 @@ async function writeBrief(claude, prompt, allowed, budget, task = "dossier") {
       return { content: null, partial: true };
     }
     const value = blankToNull(r.value);
-    const bad = invalidSourceIds(value, allowed);
+    const bad = invalidSourceIds(value, allowed2);
     if (bad.length === 0) return { content: value, partial: false };
     if (attempt === 1) {
       budget.notes.push("uncited claims removed");
-      return { content: dropUncited(value, allowed), partial: true };
+      return { content: dropUncited(value, allowed2), partial: true };
     }
     first = value;
-    user = prompt.user + retryNote2(bad, allowed);
+    user = prompt.user + retryNote2(bad, allowed2);
   }
-  return { content: first ? dropUncited(first, allowed) : null, partial: true };
+  return { content: first ? dropUncited(first, allowed2) : null, partial: true };
 }
-async function synthesize(run, prompt, allowed) {
+async function synthesize(run, prompt, allowed2) {
   const budget = { spent: run.spent, cap: DOSSIER_CAP_USD, notes: run.notes };
-  const out = await writeBrief(run.deps.claude, prompt, allowed, budget);
+  const out = await writeBrief(run.deps.claude, prompt, allowed2, budget);
   run.spent = budget.spent;
   if (out.partial && out.content) run.partial = true;
   return out.content;
@@ -41562,8 +42110,8 @@ function blankToNull(d) {
     } : {}
   };
 }
-function dropUncited(d, allowed) {
-  const ok = new Set(allowed);
+function dropUncited(d, allowed2) {
+  const ok = new Set(allowed2);
   const f2 = (ids) => ids.filter((i) => ok.has(i));
   const keep2 = (xs) => (xs ?? []).map((x) => ({ ...x, source_ids: f2(x.source_ids) })).filter((x) => x.source_ids.length);
   return {
@@ -41581,7 +42129,7 @@ function dropUncited(d, allowed) {
     confidence: "low"
   };
 }
-var words5 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
+var words6 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function finish(d, history2, noOutsideSources) {
   const clean6 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
   return {
@@ -41589,7 +42137,7 @@ function finish(d, history2, noOutsideSources) {
     who: stripSensitiveSentences(d.who),
     recently: clean6(d.recently).slice(0, 3),
     in_common: clean6(d.in_common),
-    openers: clean6(d.openers).filter((o) => words5(o.text) <= 25).slice(0, 3),
+    openers: clean6(d.openers).filter((o) => words6(o.text) <= 25).slice(0, 3),
     // company context only, each line cited; nothing about the person's own life (guards.ts)
     careful: carefulItems(d.careful).filter((c) => carefulAllowed(c.text) && c.source_ids.length > 0),
     career: (d.career ?? []).slice(0, 12),
@@ -42485,9 +43033,9 @@ function linesOf2(p2) {
 }
 function skillHolds(name, quote2) {
   if (skillIn(quote2, name)) return true;
-  const words8 = name.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 2);
+  const words9 = name.toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 2);
   const q = quote2.toLowerCase();
-  return words8.length > 0 && words8.every((w) => q.includes(w));
+  return words9.length > 0 && words9.every((w) => q.includes(w));
 }
 async function readsToday(db2, userId, now) {
   const day3 = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
@@ -43194,11 +43742,11 @@ function capsFor(reqs, profile3, job) {
       if (r.eligibility === "no_sponsorship" && profile3.eligibility.needsSponsorship === true)
         add4({ kind: "sponsorship", quote: r.quote, label: "Does not sponsor visas" });
       if (r.eligibility === "citizenship" || r.eligibility === "clearance") {
-        const words8 = r.eligibility === "clearance" ? "a security clearance" : "US citizenship";
+        const words9 = r.eligibility === "clearance" ? "a security clearance" : "US citizenship";
         if (profile3.eligibility.usCitizen === false)
-          add4({ kind: "citizenship_no", quote: r.quote, label: `Asks for ${words8}` });
+          add4({ kind: "citizenship_no", quote: r.quote, label: `Asks for ${words9}` });
         else if (profile3.eligibility.usCitizen === void 0)
-          add4({ kind: "citizenship_ask", quote: r.quote, label: `Asks for ${words8}. Do you hold it?` });
+          add4({ kind: "citizenship_ask", quote: r.quote, label: `Asks for ${words9}. Do you hold it?` });
       }
     }
   }
@@ -43749,14 +44297,14 @@ function wordsOf3(line, v) {
   }
   return out;
 }
-function inAList(words8, i) {
-  const w = words8[i];
-  const prev = words8[i - 1];
-  const next = words8[i + 1];
+function inAList(words9, i) {
+  const w = words9[i];
+  const prev = words9[i - 1];
+  const next = words9[i + 1];
   if (/^series$/i.test(prev?.core ?? "")) return false;
   if (/^(?:programming|language|lang)/i.test(next?.core ?? "")) return true;
   if (w.comma || w.before || prev?.comma) return true;
-  if (/^(?:and|or)$/i.test(prev?.core ?? "")) return w.stop || !next || !!words8[i - 2]?.comma;
+  if (/^(?:and|or)$/i.test(prev?.core ?? "")) return w.stop || !next || !!words9[i - 2]?.comma;
   if (/^(?:in|with|using)$/i.test(prev?.core ?? ""))
     return w.stop || !next || /^(?:and|or)$/i.test(next.core);
   return false;
@@ -43766,11 +44314,11 @@ function skillsByLine(text6) {
   if (!text6) return out;
   const v = vocab();
   const lines = text6.split("\n");
-  const keyAt = (words8, i, n, low) => {
-    const first = words8[i];
+  const keyAt = (words9, i, n, low) => {
+    const first = words9[i];
     if (n === 1 && first.core.length <= 2 && /^[A-Za-z]{1,2}$/.test(first.core)) {
       const k = v.keyOf.get(`=${first.core}`);
-      return k && (!EVERYDAY.has(first.core) || inAList(words8, i)) ? k : void 0;
+      return k && (!EVERYDAY.has(first.core) || inAList(words9, i)) ? k : void 0;
     }
     let f2 = low;
     let key2 = v.keyOf.get(f2);
@@ -43781,23 +44329,23 @@ function skillsByLine(text6) {
     if (!key2) return void 0;
     const exact = v.exact.get(f2);
     if (exact || n === 1 && EVERYDAY.has(first.core)) {
-      const written = n === 1 ? first.core : words8.slice(i, i + n).map((w) => w.core).join(" ");
+      const written = n === 1 ? first.core : words9.slice(i, i + n).map((w) => w.core).join(" ");
       if (exact && !exact.some((x) => written === x || written === `${x}s`)) return void 0;
-      if (EVERYDAY.has(written) && !inAList(words8, i)) return void 0;
+      if (EVERYDAY.has(written) && !inAList(words9, i)) return void 0;
     }
     return key2;
   };
   for (let line = 0; line < lines.length; line++) {
-    const words8 = wordsOf3(lines[line], v);
-    for (let i = 0; i < words8.length; ) {
-      let low = words8[i].low;
-      let best = keyAt(words8, i, 1, low);
+    const words9 = wordsOf3(lines[line], v);
+    for (let i = 0; i < words9.length; ) {
+      let low = words9[i].low;
+      let best = keyAt(words9, i, 1, low);
       let took = best ? 1 : 0;
-      for (let n = 2; i + n <= words8.length && v.starts.has(low); n++) {
-        const prev = words8[i + n - 2];
+      for (let n = 2; i + n <= words9.length && v.starts.has(low); n++) {
+        const prev = words9[i + n - 2];
         if (prev.comma || prev.stop) break;
-        low = `${low} ${words8[i + n - 1].low}`;
-        const k = keyAt(words8, i, n, low);
+        low = `${low} ${words9[i + n - 1].low}`;
+        const k = keyAt(words9, i, n, low);
         if (k) {
           best = k;
           took = n;
@@ -43805,7 +44353,7 @@ function skillsByLine(text6) {
       }
       if (best) out.push({ line, key: best });
       else {
-        const w = words8[i].core;
+        const w = words9[i].core;
         if (w.includes("-"))
           for (const part2 of w.split("-")) {
             if (part2.length < 3) continue;
@@ -43959,8 +44507,8 @@ function workWords(text6) {
   }
   return out;
 }
-function counted(words8, into = /* @__PURE__ */ new Map(), by = 1) {
-  for (const w of words8) into.set(w, (into.get(w) ?? 0) + by);
+function counted(words9, into = /* @__PURE__ */ new Map(), by = 1) {
+  for (const w of words9) into.set(w, (into.get(w) ?? 0) + by);
   return into;
 }
 var COMMON = Object.fromEntries(
@@ -44268,10 +44816,10 @@ function creditFor(d, name) {
     if (best >= 1) return 1;
     if (skillShownIn(d.workText, alt)) return 1;
     if (skillShownIn(d.projectText, alt)) best = Math.max(best, FIT_WEIGHTS.skill.project);
-    const words8 = [...new Set(workWords(alt))];
-    if (words8.length < 2) continue;
-    if (words8.every((w) => d.workWords.has(w))) best = Math.max(best, ESTIMATE_WEIGHTS.byWords.work);
-    else if (words8.every((w) => d.workWords.has(w) || d.projectWords.has(w)))
+    const words9 = [...new Set(workWords(alt))];
+    if (words9.length < 2) continue;
+    if (words9.every((w) => d.workWords.has(w))) best = Math.max(best, ESTIMATE_WEIGHTS.byWords.work);
+    else if (words9.every((w) => d.workWords.has(w) || d.projectWords.has(w)))
       best = Math.max(best, ESTIMATE_WEIGHTS.byWords.project);
   }
   return best;
@@ -44417,10 +44965,10 @@ function educationPart(p2, d, job, f2, reqs) {
   return V.other;
 }
 function levelPart(p2, job) {
-  const answer3 = levelAnswerOf(p2.level, job.level);
-  if (answer3) {
+  const answer4 = levelAnswerOf(p2.level, job.level);
+  if (answer4) {
     if (job.level && p2.wants?.levels?.includes(job.level)) return FIT_WEIGHTS.level.at;
-    return FIT_WEIGHTS.level[answer3];
+    return FIT_WEIGHTS.level[answer4];
   }
   return ESTIMATE_WEIGHTS.unsaidLevel[p2.level] ?? 0.5;
 }
@@ -52077,7 +52625,7 @@ var ticked = (p2) => {
 async function filterRoles(db2, userId, p2, o = {}) {
   const kinds = ticked(p2);
   const families = [...new Set(kinds.flatMap(kindFamilies))];
-  const words8 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
+  const words9 = [...new Set(kinds.flatMap((k) => [...roleTitleWords(k.title)]))].filter((w) => w.length >= 3);
   const anyKind = kinds.length === 0;
   const levels = searchLevels(p2);
   const index3 = rolePlacesReady();
@@ -52096,7 +52644,7 @@ async function filterRoles(db2, userId, p2, o = {}) {
      where j.closed_at is null and j.dupe_of is null
        and (j.level is null or j.level = any(${levels}::text[]))
        and (${anyKind}::boolean or j.id = any(${include}::uuid[]) or j.family = any(${families}::text[])
-            or exists (select 1 from unnest(${words8}::text[]) w
+            or exists (select 1 from unnest(${words9}::text[]) w
                         where lower(j.title) like '%' || w || '%' or j.title_key like '%' || w || '%'))
        and ((cardinality(${places2}::text[]) = 0 and not ${p2.wants.remote}::boolean)
             or cardinality(j.places) = 0
@@ -52594,15 +53142,15 @@ var OTHER2 = new Set(
 var NOT_ENGLISH_TITLE = /\b(ingeniero|ingeniera|desarrollador|desarrolladora|entwickler|entwicklerin|praktikant|praktikantin|werkstudent|werkstudentin|stagiaire|ingénieur|ingenieur|développeur|developpeur|analista|becario|becaria|estagiário|estagiario|pasante|mitarbeiter|mitarbeiterin|vertrieb|kaufmann|kauffrau|sachbearbeiter|leiter|leiterin|técnico|tecnico|gerente|responsable|chargé|chargée|consultor|consultora|vendedor|desenvolvedor|ausbildung|duales studium|alternance|stage)\b/i;
 function languageOf(title, text6) {
   if (text6) {
-    const words8 = text6.toLowerCase().match(/[a-zà-ÿäöüß]+/g)?.slice(0, 400) ?? [];
-    if (words8.length >= 40) {
+    const words9 = text6.toLowerCase().match(/[a-zà-ÿäöüß]+/g)?.slice(0, 400) ?? [];
+    if (words9.length >= 40) {
       let en = 0;
       let other = 0;
-      for (const w of words8) {
+      for (const w of words9) {
         if (EN.has(w)) en++;
         else if (OTHER2.has(w)) other++;
       }
-      if (en / words8.length >= 0.06 && en >= other) return "en";
+      if (en / words9.length >= 0.06 && en >= other) return "en";
       if (other > en) return "other";
     }
   }
@@ -54218,8 +54766,8 @@ var PROBED = ["greenhouse", "lever", "ashby", "smartrecruiters", "workable"];
 var NAMES_ITSELF = ["greenhouse", "smartrecruiters"];
 var ms = (d) => d ? new Date(d).getTime() : 0;
 function slugsOf(name) {
-  const words8 = companyKey(name).replace(/[^a-z0-9 ]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  return [.../* @__PURE__ */ new Set([words8.join(""), words8.join("-")])].filter((t) => t.length >= 2).slice(0, 2);
+  const words9 = companyKey(name).replace(/[^a-z0-9 ]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  return [.../* @__PURE__ */ new Set([words9.join(""), words9.join("-")])].filter((t) => t.length >= 2).slice(0, 2);
 }
 async function companyKnown(db2, userId, typed) {
   const own2 = ownCareers(typed);
@@ -54499,8 +55047,8 @@ function headingOf(raw) {
   if (!line || BULLET.test(raw)) return void 0;
   const inline = /^([^:]{2,60}):\s*(.*)$/.exec(line);
   const head = (inline ? inline[1] : line).replace(/\s*\([^)]*\)\s*$/, "").replace(/[*:]+$/, "").trim();
-  const words8 = head.split(/\s+/).length;
-  if (words8 > (inline ? 8 : 9) || /[.!?]$/.test(head)) return void 0;
+  const words9 = head.split(/\s+/).length;
+  if (words9 > (inline ? 8 : 9) || /[.!?]$/.test(head)) return void 0;
   const lower = head.toLowerCase();
   for (const [kind, re] of HEADS) if (re.test(lower)) return { kind, rest: inline ? inline[2].trim() : "" };
   return void 0;
@@ -54648,8 +55196,8 @@ function requirementsOfLine(line, need) {
     return out;
   }
   if (years || SOFT.test(line) || GENERAL_AI.test(line) || WHERE_WHEN.test(line)) return out;
-  const words8 = workWords(line);
-  if (words8.length >= 2) out.push({ kind: "skill", need, name: clip2(line, 80), quote: quote2, named: false });
+  const words9 = workWords(line);
+  if (words9.length >= 2) out.push({ kind: "skill", need, name: clip2(line, 80), quote: quote2, named: false });
   return out;
 }
 var MAX_POSTING_REQUIREMENTS = 14;
@@ -55466,7 +56014,7 @@ async function list10(s, userId, view2 = "matches", o = {}) {
     ...more3 ? { more: more3 } : {}
   };
 }
-var words6 = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
+var words7 = (q) => q.toLowerCase().split(/\s+/).filter(Boolean);
 async function listMore(s, userId, stored2, f2) {
   const base2 = stored2.profile;
   const company = f2.company ? normalizeCompany(f2.company) : "";
@@ -55482,7 +56030,7 @@ async function listMore(s, userId, stored2, f2) {
       ...company ? { companies: [f2.company] } : {}
     }
   };
-  const q = words6(f2.query ?? "");
+  const q = words7(f2.query ?? "");
   const rows = (await filterRoles(s.db, userId, laid)).filter((r) => {
     if (f2.remote && r.remote !== "remote") return false;
     if (f2.place && !placeIn(r.places ?? [], [f2.place]) && !(r.remote === "remote" && /remote/i.test(f2.place)))
@@ -58009,7 +58557,7 @@ async function instagramRow(ctx) {
   return r;
 }
 var held = (r) => r?.status === "error" && r.last_error === "different_account";
-async function connectStart(ctx) {
+async function connectStart2(ctx) {
   await mustBeOffered(ctx, "instagram");
   const b = await body(ctx, true);
   const replace = b.replace === true;
@@ -58249,7 +58797,7 @@ async function asks2(ctx) {
     }))
   });
 }
-async function answer2(ctx, id) {
+async function answer3(ctx, id) {
   const b = await body(ctx);
   if (b.answer !== "yes" && b.answer !== "no") throw new HttpError(400, "bad_request", "answer is yes or no");
   const r = await answerAsk(ctx.db, ctx.userId, id, b.answer, ctx.now());
@@ -58307,7 +58855,7 @@ async function lookupGet(ctx, id) {
   return json(200, { status: l.status, result: l.result ?? null });
 }
 var socialRoutes = {
-  "/instagram/connect/start": { method: "POST", auth: true, run: connectStart },
+  "/instagram/connect/start": { method: "POST", auth: true, run: connectStart2 },
   "/instagram/status": { method: "GET|POST", auth: true, run: status2 },
   "/instagram/connect/keep": { method: "POST", auth: true, run: keepOld },
   "/instagram/disconnect": { method: "POST", auth: true, run: disconnect },
@@ -58320,7 +58868,7 @@ function socialPatternRoute(path) {
   const link2 = new RegExp(`^/social/links/${ID}$`, "i").exec(path);
   if (link2) return { method: "DELETE", auth: true, run: (ctx) => detach(ctx, link2[1].toLowerCase()) };
   const ask3 = new RegExp(`^/social/asks/${ID}$`, "i").exec(path);
-  if (ask3) return { method: "POST", auth: true, run: (ctx) => answer2(ctx, ask3[1].toLowerCase()) };
+  if (ask3) return { method: "POST", auth: true, run: (ctx) => answer3(ctx, ask3[1].toLowerCase()) };
   const lookup2 = new RegExp(`^/social/lookups/${ID}$`, "i").exec(path);
   if (lookup2) return { method: "GET", auth: true, run: (ctx) => lookupGet(ctx, lookup2[1].toLowerCase()) };
   return void 0;
@@ -58668,8 +59216,8 @@ ${posts}
   const picked = o.candidates[r.data.post - 1] ?? first;
   const topic = r.data.topic.replace(/\s+/g, " ").trim().replace(/^(your post )?about\s+/i, "").replace(/[.\s]+$/, "");
   const comment2 = tidyWarmUpComment(r.data.comment);
-  const words8 = comment2.split(/\s+/).filter(Boolean).length;
-  const usable3 = warmUpCommentProblems(comment2).length === 0 && words8 <= DRAFT_MAX_WORDS * 2 && comment2.length <= WARMUP_AUTO_CAPS.commentMaxChars;
+  const words9 = comment2.split(/\s+/).filter(Boolean).length;
+  const usable3 = warmUpCommentProblems(comment2).length === 0 && words9 <= DRAFT_MAX_WORDS * 2 && comment2.length <= WARMUP_AUTO_CAPS.commentMaxChars;
   return {
     post: picked,
     excerpt: postExcerpt(picked.text),
@@ -58981,7 +59529,7 @@ function accountRefusal(a) {
   if (a.status !== "active" || !a.accountId) return "not_connected";
   return void 0;
 }
-async function countCall2(db2, accountId, kind) {
+async function countCall3(db2, accountId, kind) {
   await db2.sql`select public.orbit_linkedin_calls_add(${accountId}, ${kind}, 'warmup', 1, 0, 0)`.catch(
     () => void 0
   );
@@ -59110,7 +59658,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
     const p2 = await engage.profile(accountId, identifier, { visible: false });
     if (!p2.ok) return { ok: false, reason: refusalOf(p2) };
     await Promise.all([
-      countCall2(db2, accountId, "profile"),
+      countCall3(db2, accountId, "profile"),
       recordUsage(db2, { userId, provider: "unipile", operation: "profile_view", units: 1, costUsd: 0 })
     ]);
     memberId = p2.value.memberId;
@@ -59130,7 +59678,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
     if (!posts.ok && ["account", "rate_limited", "busy", "off", "unconfigured"].includes(posts.kind))
       return { ok: false, reason: refusalOf(posts) };
     if (posts.ok) {
-      await countCall2(db2, accountId, "posts");
+      await countCall3(db2, accountId, "posts");
       const mark = linkedinActivityMark(posts.value, now);
       activity = mark.verdict;
       await db2.sql`
@@ -59139,7 +59687,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
       if (activity === "active") candidates2 = warmUpPostCandidates(posts.value, now);
     } else activity = "unknown";
   }
-  const words8 = candidates2.length ? await writeWarmupWords(s.claude, {
+  const words9 = candidates2.length ? await writeWarmupWords(s.claude, {
     userId,
     studentFirstName: userFirstName(u2),
     student: await buildUserContext(db2, u2),
@@ -59164,8 +59712,8 @@ async function previewWarmup(s, userId, personId, opts = {}) {
                                post_id, post_url, post_excerpt, post_topic, post_at, comment_draft, timezone,
                                needs_request, activity)
     values (${userId}::uuid, ${personId}::uuid, 'preview', ${accountId}, ${memberId}, ${slug ?? null},
-            ${words8?.post.id ?? null}, ${words8?.post.url ?? null}, ${words8?.excerpt ?? null},
-            ${words8?.topic ?? null}, ${words8?.post.at ?? null}::timestamptz, ${words8?.comment ?? null},
+            ${words9?.post.id ?? null}, ${words9?.post.url ?? null}, ${words9?.excerpt ?? null},
+            ${words9?.topic ?? null}, ${words9?.post.at ?? null}::timestamptz, ${words9?.comment ?? null},
             ${tz}, ${needsRequest2}, ${activity})
     returning *`;
   return { ok: true, preview: previewOf(row, now, tz, s.random) };
@@ -59187,7 +59735,7 @@ function wordsOf4(input) {
 async function startWarmup(s, userId, input) {
   const db2 = s.db;
   const now = s.now();
-  const words8 = wordsOf4(input);
+  const words9 = wordsOf4(input);
   const again = () => goWarmup(s, userId, input.personId ?? "", {
     source: input.source,
     note: input.note,
@@ -59236,8 +59784,8 @@ async function startWarmup(s, userId, input) {
     active: activeRun(row),
     random: s.random
   });
-  const note2 = needsRequest2 ? words8.note ?? null : null;
-  const followUp = needsRequest2 ? words8.followUp ?? null : null;
+  const note2 = needsRequest2 ? words9.note ?? null : null;
+  const followUp = needsRequest2 ? words9.followUp ?? null : null;
   try {
     await db2.begin(async (tx) => {
       const started2 = await tx.sql`
@@ -59363,9 +59911,9 @@ async function setWarmupWords(s, userId, input) {
   const run = () => loadWarmupRun(db2, userId, row.id);
   if (typeof input.note === "string" && input.note.trim().length > WARMUP_NOTE_MAX)
     return { ok: false, reason: "too_long", run: await run() };
-  const words8 = wordsOf4(input);
-  const note2 = words8.note === void 0 ? row.note : words8.note;
-  const followUp = words8.followUp === void 0 ? row.follow_up : words8.followUp;
+  const words9 = wordsOf4(input);
+  const note2 = words9.note === void 0 ? row.note : words9.note;
+  const followUp = words9.followUp === void 0 ? row.follow_up : words9.followUp;
   const set = await db2.sql`
     with changed as (
       update orbit.warmups w
@@ -59559,14 +60107,14 @@ async function quietAmong(s, userId, ask3) {
       if (!memberId) {
         if (!await spendRead(db2, "profile", account, now, "ask")) return void (stop2 = true);
         const p2 = await engage.profile(account, w.slug, { visible: false });
-        await countCall2(db2, account, "profile");
+        await countCall3(db2, account, "profile");
         if (!p2.ok) return void (stop2 ||= p2.kind !== "not_found");
         memberId = p2.value.memberId;
         if (!memberId) return;
       }
       if (!await spendRead(db2, "profile", account, now, "ask")) return void (stop2 = true);
       const posts = await engage.posts(account, memberId, { limit: POSTS_READ });
-      await countCall2(db2, account, "posts");
+      await countCall3(db2, account, "posts");
       if (!posts.ok)
         return void (stop2 ||= ["account", "rate_limited", "busy", "off", "unconfigured"].includes(
           posts.kind
@@ -60172,7 +60720,7 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
            (counts is not null and counts_at > now() - interval '1 hour') as recent, live_topic
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db2.sql`
-    select id, is_primary, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
+    select id, is_primary, via, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
            last_synced_at, last_error, watch_expires_at
       from orbit.integration_accounts where user_id = ${userId}::uuid
      order by provider, is_primary desc, created_at, id`,
@@ -60189,6 +60737,7 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
       // the account's own id (a student may have several Google accounts) and whether it is the one they signed in with
       id: a.id,
       isPrimary: a.is_primary,
+      ...a.via === "composio" ? { via: "composio" } : {},
       provider: a.provider,
       status: a.status,
       email: a.email,
@@ -61063,9 +61612,9 @@ var count3 = (v, what, min, max) => {
     throw badRequest(`${what} is a whole number from ${min} to ${max}`);
   return v;
 };
-function onlyKeys(o, allowed, what) {
+function onlyKeys(o, allowed2, what) {
   for (const k of Object.keys(o))
-    if (!allowed.has(k)) throw badRequest(`${what} has ${k}: only counts are accepted, never the words`);
+    if (!allowed2.has(k)) throw badRequest(`${what} has ${k}: only counts are accepted, never the words`);
 }
 function parseTextDays(b, now) {
   onlyKeys(b, /* @__PURE__ */ new Set(["days", "people"]), "the body");
@@ -61233,7 +61782,7 @@ var voiceRoutes = {
 };
 
 // supabase/functions/orbit-api/routes/warmups.ts
-function words7(b) {
+function words8(b) {
   const out = {};
   for (const k of ["note", "followUp"]) {
     if (!(k in b)) continue;
@@ -61257,7 +61806,7 @@ async function go(ctx) {
   const b = await body(ctx);
   const personId = uuid(b, "personId");
   const s = ctx.services();
-  const opts = { source: source(b), ...words7(b), needsRequest: needsRequest(b) };
+  const opts = { source: source(b), ...words8(b), needsRequest: needsRequest(b) };
   const behind = b.background === true ? behindOf(ctx.waitUntil) : void 0;
   if (!behind) return json(200, await goWarmup(s, ctx.userId, personId, opts));
   const now = await warmupAtOnce(s, ctx.userId, personId, opts);
@@ -61294,7 +61843,7 @@ async function start(ctx) {
       personId,
       ..."comment" in b ? { comment: b.comment } : {},
       source: source(b),
-      ...words7(b),
+      ...words8(b),
       needsRequest: needsRequest(b)
     })
   );
@@ -61319,7 +61868,7 @@ async function setWords(ctx) {
   if (!warmupId && !personId) throw badRequest("warmupId or personId is required");
   return json(
     200,
-    await setWarmupWords({ db: ctx.db, now: ctx.now }, ctx.userId, { warmupId, personId, ...words7(b) })
+    await setWarmupWords({ db: ctx.db, now: ctx.now }, ctx.userId, { warmupId, personId, ...words8(b) })
   );
 }
 async function sendNow2(ctx) {
@@ -61565,6 +62114,8 @@ var ROUTES = {
   ...INTEGRATION_ROUTES,
   // several Google accounts per student: add (consent screen) and disconnect
   ...GOOGLE_ACCOUNT_ROUTES,
+  // mail and calendar through Composio, for a student the owner's switch shows it to
+  ...googleConnectRoutes,
   ...goalRoutes,
   ...scoreRoutes,
   ...historyRoutes,

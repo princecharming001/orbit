@@ -7,7 +7,7 @@
  */
 import type { Db } from './db.ts';
 
-export const KNOWN_FEATURES = ['roles', 'comments'] as const;
+export const KNOWN_FEATURES = ['roles', 'comments', 'google_via_composio'] as const;
 export type Feature = (typeof KNOWN_FEATURES)[number];
 
 export const isFeature = (s: string): s is Feature => (KNOWN_FEATURES as readonly string[]).includes(s);

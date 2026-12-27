@@ -31,8 +31,13 @@ import type { Ctx } from '../api.ts';
 
 const queued = (q: QueuedResponse) => json(200, q);
 
+/** An account connected through Composio, where a check costs money, is checked at most this often. */
+const COMPOSIO_CHECK_MS = 15 * 60_000;
+
 type GoogleSyncRow = {
   id: string;
+  via: string;
+  last_synced_at: Date | null;
   status: string;
   scopes: string[];
   sync_state: Record<string, Record<string, unknown>> | null;
@@ -41,7 +46,7 @@ type GoogleSyncRow = {
 /** The student's Google accounts with mail, the primary first. */
 async function googleMailAccounts(ctx: Ctx): Promise<GoogleSyncRow[]> {
   const rows = await ctx.db.sql<GoogleSyncRow>`
-    select id, status, scopes, sync_state from orbit.integration_accounts
+    select id, status, scopes, sync_state, via, last_synced_at from orbit.integration_accounts
      where user_id = ${ctx.userId!}::uuid and provider = 'google'
      order by is_primary desc, created_at, id`;
   return rows.filter((a) => a.scopes.some((s) => s.endsWith('gmail.readonly')));
@@ -117,8 +122,17 @@ export async function googleSync(ctx: Ctx): Promise<Response> {
   if (!accounts.length) return queued({ queued: false, reason: 'not_connected' });
   const active = accounts.filter((a) => a.status === 'active');
   if (!active.length) return queued({ queued: false, reason: accounts[0]!.status });
+  const since = ctx.now().getTime() - COMPOSIO_CHECK_MS;
+  const due = active.filter(
+    (a) =>
+      mode === 'backfill' ||
+      a.via !== 'composio' ||
+      !a.last_synced_at ||
+      new Date(a.last_synced_at).getTime() < since,
+  );
+  if (!due.length) return queued({ queued: false, reason: 'recent' });
   let any = false;
-  for (const acct of active) if (await syncOneGoogle(ctx, acct, mode)) any = true;
+  for (const acct of due) if (await syncOneGoogle(ctx, acct, mode)) any = true;
   return queued(any ? { queued: true } : { queued: false, reason: 'already_running' });
 }
 

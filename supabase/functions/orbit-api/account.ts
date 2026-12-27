@@ -11,6 +11,8 @@
  * recorded on THIS student's own rows in orbit.integration_accounts, and an Instagram account is released only after
  * Unipile confirms it is an Instagram account Orbit named for this student, as the student's own Disconnect does.
  */
+
+import { type ConnectionIds, deleteConnections } from '../_shared/composio.ts';
 import type { Db, Row } from '../_shared/db.ts';
 import type { GoogleConfig } from '../_shared/google.ts';
 import { releaseGoogleToken, worstRelease } from '../_shared/googleAccounts.ts';
@@ -117,6 +119,8 @@ export interface CleanupDeps {
   fetch: typeof fetch;
   unipileKey?: string;
   unipileBase?: string;
+  /** COMPOSIO_API_KEY: a Google account connected through Composio is let go there (_shared/composio.ts) */
+  composioKey?: string;
   /** Zoom's app keys, when Zoom is set up: the student's Zoom token is revoked with them */
   zoom?: { clientId: string; clientSecret: string };
   /** X's app keys, when X is set up: the student's X token is revoked with them */
@@ -160,8 +164,9 @@ export async function providerCleanup(deps: CleanupDeps, userId: string): Promis
     token_secret_id: string | null;
     external_account_id: string | null;
     access_secret_id: string | null;
+    connection_ids: ConnectionIds | null;
   }>`
-    select provider, token_secret_id, external_account_id,
+    select provider, token_secret_id, external_account_id, connection_ids,
            sync_state->provider->>'accessSecretId' as access_secret_id
       from orbit.integration_accounts where user_id = ${userId}::uuid`;
   const googleRows = accounts.filter((a) => a.provider === 'google');
@@ -174,8 +179,11 @@ export async function providerCleanup(deps: CleanupDeps, userId: string): Promis
   if (googleRows.length) {
     const released = [];
     for (const g of googleRows) released.push(await releaseGoogleToken(deps, g.token_secret_id));
+    const composio: Cleanup[] = [];
+    for (const g of googleRows)
+      composio.push(await deleteConnections(deps.composioKey, deps.fetch, g.connection_ids));
     out.gmailStop = worstRelease(released.map((r) => r.gmailStop));
-    out.googleRevoke = worstRelease(released.map((r) => r.googleRevoke));
+    out.googleRevoke = worstRelease([...released.map((r) => r.googleRevoke), ...composio]);
   }
 
   if (linkedin?.external_account_id && deps.unipileKey && deps.unipileBase) {
@@ -255,6 +263,7 @@ export async function accountDelete(ctx: Ctx): Promise<Response> {
       fetch: ctx.fetch,
       unipileKey: ctx.env.unipileKey,
       unipileBase: ctx.env.unipileBase,
+      composioKey: ctx.services().env.composioKey,
       zoom: await zoomKeys(ctx.env.zoom, ctx.db).catch(() => undefined),
       x: ctx.env.x,
     },

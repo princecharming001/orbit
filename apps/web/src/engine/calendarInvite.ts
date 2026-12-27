@@ -14,9 +14,11 @@ import { callAppOfUrl, newId } from '@orbit/core';
 import { db } from '../db/schema';
 import { ensureCalendarWrite, gcalInsertEvent, googleClientId } from '../integrations/google';
 import { usesMockConnectors } from '../integrations/mockFlag';
+import { callApi, isServerUser } from '../integrations/orbitApi';
 import { createZoomMeeting } from './callNotes';
 import { mailAddress } from './mailAddress';
 import { scheduleChatAt, upcomingMeeting } from './move';
+import { primaryGoogleStatus } from './serverSync';
 import { MANUAL_EVENT_PREFIX } from './stages';
 
 export type InviteResult =
@@ -113,6 +115,32 @@ export async function sendCalendarInvite(
     };
     await db.events.put(demo);
     return { ok: true, event: demo, meetUrl: demo.conferenceUrl, demo: true, linkNote };
+  }
+  // connected through Composio: the server holds the calendar, and this browser has no Google sign-in of its own
+  if (isServerUser(user.id) && primaryGoogleStatus()?.via === 'composio') {
+    const r = await callApi('/calendar/invite', {
+      summary: inviteTitle(user, name),
+      description: link === 'zoom' ? `Set up with Orbit.\n\nJoin on Zoom: ${zoomUrl}` : 'Set up with Orbit.',
+      startAt: ev.startAt,
+      endAt: ev.endAt,
+      timeZone: user.timezone || undefined,
+      attendee: { email, name },
+      meet: link === 'meet',
+      location: link === 'zoom' ? zoomUrl : undefined,
+      requestId: newId('meet'),
+    });
+    if (!r.ok) return { ok: false, reason: 'error', message: r.message };
+    const meetUrl = link === 'zoom' ? zoomUrl : r.value.meetUrl;
+    ev = {
+      ...ev,
+      externalEventId: r.value.eventId,
+      title: r.value.title,
+      attendees: [{ email, displayName: name }],
+      conferenceUrl: meetUrl,
+      inviteSentAt: at,
+    };
+    await db.events.put(ev);
+    return { ok: true, event: ev, meetUrl, demo: false, linkNote };
   }
   if (!googleClientId())
     return {

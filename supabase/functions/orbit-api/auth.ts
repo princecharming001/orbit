@@ -17,9 +17,10 @@
  *                                                 features, the ones offered now (plan 44 §9.4)
  */
 import { normalizeEmail, parseName } from '@orbit/core/text/normalize';
+import { composioConfigOf } from '../_shared/composio.ts';
 import { randomToken } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
-import { featuresShownTo } from '../_shared/features.ts';
+import { featureOffered, featuresShownTo } from '../_shared/features.ts';
 import { queueFirstImport } from '../_shared/firstImport.ts';
 import {
   authUrl,
@@ -74,17 +75,31 @@ function done(base: string, fragment: Record<string, string>): Response {
   return redirect(`${base}/auth/done#${new URLSearchParams(fragment)}`);
 }
 
+const SIGN_IN_SCOPES = ['openid', 'email', 'profile'];
+const readsMail = (scopes: readonly string[] | null | undefined) =>
+  !!scopes?.some((s) => s.endsWith('gmail.readonly'));
+
+/**
+ * What the sign-in asks Google for: everything, unless the owner has turned Google through Composio on for everyone. Then
+ * it is the name and the address only, and mail and calendar are connected in a step of their own (googleConnect.ts).
+ */
+async function signInScopes(ctx: Ctx): Promise<string[]> {
+  const on = await featureOffered(ctx.db, 'google_via_composio', ctx.env.features ?? []);
+  return on && composioConfigOf(ctx.services().env) ? SIGN_IN_SCOPES : PHASE1_SCOPES;
+}
+
 export async function googleStart(ctx: Ctx): Promise<Response> {
   const target = safeRedirect(ctx.url.searchParams.get('redirect'), ctx.env.appUrl);
   if (!target) return done(ctx.env.appUrl, { error: 'bad_redirect' });
   const state = randomToken(32);
   const { verifier, challenge } = await pkcePair();
   const now = ctx.now();
+  const scopes = await signInScopes(ctx);
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, created_at, expires_at)
-    values (${state}, ${verifier}, ${target}, ${PHASE1_SCOPES}::text[], ${now}::timestamptz,
+    values (${state}, ${verifier}, ${target}, ${scopes}::text[], ${now}::timestamptz,
             ${new Date(now.getTime() + STATE_TTL_MS)}::timestamptz)`;
-  return redirect(authUrl(ctx.google!, { state, challenge, scopes: PHASE1_SCOPES }));
+  return redirect(authUrl(ctx.google!, { state, challenge, scopes }));
 }
 
 export async function googleCallback(ctx: Ctx): Promise<Response> {
@@ -97,9 +112,10 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
     expires_at: Date;
     user_id: string | null;
     purpose: string | null;
+    scopes: string[];
   }>`
     delete from orbit.oauth_states where state = ${state}
-    returning code_verifier, redirect_to, expires_at, user_id, purpose`;
+    returning code_verifier, redirect_to, expires_at, user_id, purpose, scopes`;
   if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime())
     return done(ctx.env.appUrl, { error: 'invalid_state' });
   // a signed-in student adding another Google account: no sign-in, no login code (routes/googleAccounts.ts)
@@ -121,7 +137,12 @@ export async function googleCallback(ctx: Ctx): Promise<Response> {
     if (!claims.emailVerified) return done(back, { error: 'email_unverified' });
     const scopes = (tokens.scope ?? '').split(/\s+/).filter(Boolean);
     const userId = await ctx.db.begin((tx) =>
-      upsertGoogleUser(tx, { ...claims, scopes, refreshToken: tokens.refresh_token }),
+      upsertGoogleUser(tx, {
+        ...claims,
+        scopes,
+        refreshToken: tokens.refresh_token,
+        nameOnly: !readsMail(st.scopes) && !st.user_id,
+      }),
     );
     if (!userId) return done(back, { error: 'account_deleted' });
     // the first import of their mail starts only for a member; someone who has not paid yet gets it when they do
@@ -157,6 +178,8 @@ export interface GoogleSignIn {
   picture?: string;
   scopes: string[];
   refreshToken?: string;
+  /** the sign-in asked only who they are: what it was not given says nothing about the mail access they gave before */
+  nameOnly?: boolean;
 }
 
 /**
@@ -202,6 +225,22 @@ export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string 
     values (${userId}::uuid, ${self!.id}::uuid, 'email', ${normalizeEmail(g.email)}, ${g.email}, 'google')
     on conflict (user_id, kind, value_norm) do nothing`;
 
+  // mail connected through Composio is not this sign-in's to change, and neither is working mail access given to Orbit's
+  // own app before, when this sign-in asked for a name only: both keep their permissions, token and status
+  const [had] = await db.sql<{ via: string; status: string; scopes: string[] | null }>`
+    select via, status, scopes from orbit.integration_accounts
+     where user_id = ${userId}::uuid and provider = 'google' and external_account_id = ${g.sub}`;
+  if (
+    had?.via === 'composio' ||
+    (g.nameOnly && !readsMail(g.scopes) && had?.status === 'active' && readsMail(had.scopes))
+  ) {
+    await db.sql`
+      update orbit.integration_accounts set email = ${g.email}
+       where user_id = ${userId}::uuid and provider = 'google' and external_account_id = ${g.sub}`;
+    await auditSignIn(db, userId, had.scopes?.length ?? 0);
+    return userId;
+  }
+
   const secretId = g.refreshToken ? await sqlVault(db).put(googleRefreshName(userId), g.refreshToken) : null;
   // the sign-in account is the primary one; a student may have added other Google accounts, which this never touches
   await db.sql`
@@ -217,10 +256,14 @@ export async function upsertGoogleUser(db: Db, g: GoogleSignIn): Promise<string 
       status = case when coalesce(excluded.token_secret_id, orbit.integration_accounts.token_secret_id) is null
                     then 'needs_reauth' else 'active' end,
       last_error = null`;
+  await auditSignIn(db, userId, g.scopes.length);
+  return userId;
+}
+
+async function auditSignIn(db: Db, userId: string, scopes: number): Promise<void> {
   await db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'auth.sign_in', 'users', ${userId}, ${{ scopes: g.scopes.length }}::jsonb)`;
-  return userId;
+    values (${userId}::uuid, 'user', 'auth.sign_in', 'users', ${userId}, ${{ scopes }}::jsonb)`;
 }
 
 export interface UserView {
@@ -276,8 +319,14 @@ export async function session(ctx: Ctx): Promise<Response> {
     expiresAt: t.expiresAt,
     user,
     isOwner: isOwner({ env: ctx.env, userId }),
-    features: await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner({ env: ctx.env, userId })),
+    features: await shownFeatures(ctx, isOwner({ env: ctx.env, userId })),
   });
+}
+
+/** The features the app shows this student. Connecting through Composio is left out until its keys are set. */
+async function shownFeatures(ctx: Ctx, owner: boolean): Promise<string[]> {
+  const on = await featuresShownTo(ctx.db, ctx.env.features ?? [], owner);
+  return on.filter((f) => f !== 'google_via_composio' || !!composioConfigOf(ctx.services().env));
 }
 
 export async function refresh(ctx: Ctx): Promise<Response> {
@@ -305,6 +354,6 @@ export async function me(ctx: Ctx): Promise<Response> {
   return json(200, {
     user,
     isOwner: isOwner(ctx),
-    features: await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner(ctx)),
+    features: await shownFeatures(ctx, isOwner(ctx)),
   });
 }
