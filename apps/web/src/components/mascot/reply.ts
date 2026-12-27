@@ -16,6 +16,7 @@ import {
   readUndo,
   unpack,
 } from '../../chat/ui/cards/shapes';
+import { says } from './voice';
 
 export interface Undo {
   tool: string;
@@ -136,17 +137,14 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
   if (error && !last)
     return {
       kind: 'stuck',
-      line:
-        error.kind === 'network'
-          ? "I can't reach Orbit right now. Check your connection."
-          : short(error.message || "That didn't go through.").line,
+      line: error.kind === 'network' ? says('offline') : short(error.message || says('failed')).line,
       retry: error.kind !== 'cap' && error.kind !== 'no_key',
       ...(error.kind === 'cap' || error.kind === 'no_key' ? { href: '/settings/ai' } : {}),
     };
   if (!last)
     return text.trim()
       ? { kind: 'line', line: short(text).line, more: short(text).cut, names: [] }
-      : { kind: 'stuck', line: "I didn't get an answer to that.", retry: true };
+      : { kind: 'stuck', line: says('noAnswer'), retry: true };
   const env = last.envelope;
   const written = ran.filter((r) => r.envelope.kind === 'draft').at(-1);
   const draft = written && readDraft(written.envelope.data);
@@ -167,7 +165,7 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
   if (env.kind === 'error') return { kind: 'stuck', line: short(env.summary).line, retry: false };
   if (env.kind === 'choices') {
     const options = readChoices(env.data);
-    if (options.length) return { kind: 'pick', line: short(text).line || 'Which one?', options };
+    if (options.length) return { kind: 'pick', line: short(text).line || says('which'), options };
   }
   if (env.kind === 'clarify') {
     const c = readClarify(env.data) as ClarifyData | undefined;
@@ -188,7 +186,7 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
     const d = unpack(env.data) as { label?: string; what?: string; now?: string };
     return {
       kind: 'go',
-      line: d.label ? `${d.label}. ${d.now ? `${d.now}.` : (d.what ?? '')}`.trim() : 'Here it is.',
+      line: d.label ? `${d.label}. ${d.now ? `${d.now}.` : (d.what ?? '')}`.trim() : says('arrived'),
       href: env.href,
       names,
     };
@@ -199,13 +197,13 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
     // "Open drafts in the app" is for a card with a button: it is already there
     return {
       kind: 'go',
-      line: last.tool === 'open_page' || !line ? 'Here it is.' : line,
+      line: last.tool === 'open_page' || !line ? says('arrived') : line,
       href: env.href,
       names,
     };
   return {
     kind: 'line',
-    line: line || 'Done.',
+    line: line || says('done'),
     more: cut || (CARDS.has(env.kind) && !undo),
     names,
     ...(env.href ? { href: env.href } : {}),
@@ -223,22 +221,23 @@ export function sentWords(
   name: string,
   now = Date.now(),
 ): { text: string; state: 'sent' | 'waiting' | 'by_hand' | 'other' } {
-  if (m.status === 'sent' || m.status === 'sending') return { text: `Sent to ${name}.`, state: 'sent' };
+  if (m.status === 'sent' || m.status === 'sending')
+    return { text: says('sent', { who: name }), state: 'sent' };
   if (m.status === 'queued' || m.status === 'approved') {
     const at = m.sendAt ? Date.parse(m.sendAt) : now;
-    if (at - now <= 60_000) return { text: `Sent to ${name}.`, state: 'waiting' };
+    if (at - now <= 60_000) return { text: says('sent', { who: name }), state: 'waiting' };
     const when = new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
-    return { text: `It goes to ${name} on ${when}.`, state: 'waiting' };
+    return { text: says('later', { who: name, when }), state: 'waiting' };
   }
   if (m.status === 'handed_off')
     return {
       text:
         m.handoffVia === 'copy'
-          ? 'Copied. Paste it and send it yourself.'
+          ? says('copied')
           : m.channel === 'gmail'
-            ? 'It is open in your mail app. Send it there.'
-            : 'Copied, and LinkedIn is open. Paste it and send it there.',
+            ? says('inMail')
+            : says('inLinkedIn'),
       state: 'by_hand',
     };
-  return { text: 'It is not sent. It is in Drafts.', state: 'other' };
+  return { text: says('notSent'), state: 'other' };
 }

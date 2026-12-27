@@ -246,7 +246,7 @@ test('moves someone, says so in a line, and puts them back', async ({ page }) =>
   await expect(ring(page)).toBeVisible();
   const undo = page.getByTestId('mascot-line').getByRole('button', { name: 'Undo' });
   await undo.click();
-  await expect(page.getByTestId('mascot-line')).toContainText('Put back', { timeout: 10_000 });
+  await expect(page.getByTestId('mascot-line')).toContainText(/put it back|undone/i, { timeout: 10_000 });
 });
 
 test('steps off a button that is where it sleeps', async ({ page }) => {
@@ -336,7 +336,7 @@ test('with no mailbox joined, never says sent before it is', async ({ page }) =>
   await page.getByTestId('mascot-yes').click({ timeout: 20_000 });
   const line = page.getByTestId('mascot-line');
   // the demo has no mailbox, so the message opens in the mail app for the student to send
-  await expect(line).toContainText('Send it there', { timeout: 10_000 });
+  await expect(line).toContainText('open in your mail app', { timeout: 10_000 });
   await page.waitForTimeout(500);
   await page.screenshot({ path: 'test-results/mascot-sent.png' });
   await line.getByRole('button', { name: 'I sent it' }).click();
@@ -349,7 +349,7 @@ test('searches a page in front of the student, and knows who "her" is', async ({
   const field = page.locator('main input[type="search"], main [role="search"] input').first();
   const line = page.getByTestId('mascot-line');
   await expect(page).toHaveURL(/\/map/, { timeout: 10_000 });
-  await expect(line).toContainText("Here's Elena Cohen", { timeout: 15_000 });
+  await expect(line).toContainText(/(Here's|Found|There's) Elena Cohen/, { timeout: 15_000 });
   await expect(field).toHaveValue('Elena Cohen');
   // from another page, by "her": the new page's search, never the one being left
   await ask(page, 'go to people and look her up');
@@ -357,7 +357,7 @@ test('searches a page in front of the student, and knows who "her" is', async ({
   await expect(page.getByTestId('people-search').locator('input')).toHaveValue('Elena Cohen', {
     timeout: 15_000,
   });
-  await expect(line).toContainText("Here's Elena Cohen", { timeout: 10_000 });
+  await expect(line).toContainText(/(Here's|Found|There's) Elena Cohen/, { timeout: 10_000 });
   await ask(page, 'go to map screen and searh for her and show me search');
   await expect(page).toHaveURL(/\/map/, { timeout: 10_000 });
   await expect(field).toHaveValue('Elena Cohen', { timeout: 15_000 });
@@ -369,11 +369,11 @@ test('a search on a phone, with less motion, for more than one and for nobody', 
   await open(page);
   await ask(page, 'go to people and search for priya');
   const line = page.getByTestId('mascot-line');
-  await expect(line).toContainText(/\d+ people match priya/, { timeout: 15_000 });
+  await expect(line).toContainText(/\d+ people (match|for) priya/, { timeout: 15_000 });
   await ask(page, 'look up zzqx on the map');
-  await expect(line).toContainText('I searched for zzqx', { timeout: 15_000 });
+  await expect(line).toContainText(/(searched for|looked up) zzqx/, { timeout: 15_000 });
   // a slip in a name is asked about, never taken for somebody
   await ask(page, 'search for elna cohen on the map');
   await line.getByRole('button', { name: 'Yes, Elena Cohen' }).click({ timeout: 15_000 });
-  await expect(line).toContainText("Here's Elena Cohen", { timeout: 15_000 });
+  await expect(line).toContainText(/(Here's|Found|There's) Elena Cohen/, { timeout: 15_000 });
 });

@@ -68,6 +68,7 @@ import { listen, type Reply, replyOf, sentWords } from './reply';
 import { fill, send, until } from './typeInto';
 import { lastSeen, reduced, useMotion } from './useMotion';
 import { useVoice } from './useVoice';
+import { type Says, says } from './voice';
 import './mascot.css';
 
 const NOBODY: Person[] = [];
@@ -350,7 +351,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         const name = placeName(go.action.label);
         return travel(
           go.action.to!,
-          `Here's ${name === 'Ask Orbit' ? 'the chat' : name === 'Map' ? 'your map' : name}.`,
+          says('page', { what: name === 'Ask Orbit' ? 'the chat' : name === 'Map' ? 'your map' : name }),
           // a part of Settings is pointed at by its own name: the page's title is only "Settings"
           go.action.to!.startsWith('/settings/') ? [{ words: name }] : [],
           id,
@@ -359,7 +360,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       if (go.kind === 'person')
         return travel(
           hrefOf(go)!,
-          `Here's ${go.person.firstName || go.person.displayName}.`,
+          says('person', { who: go.person.firstName || go.person.displayName }),
           [{ words: go.person.displayName }],
           id,
           { person: go.person },
@@ -393,8 +394,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           await wait(reduced() ? 0 : 320);
           if (turn.current !== id) return;
           el.click();
-          say('Open.');
-        } else say('Right here.');
+          say(says('opened'));
+        } else say(says('here'));
         setMood('happy');
         void settle(id, 5000);
         return;
@@ -452,7 +453,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       const el = find(looks[0]!);
       if (!el) return one && !go.page ? travelRef.current(one, id) : askRef.current(asked);
       if (!(await point(el, looks, id))) return;
-      say('Right here.', one ? { person: one } : {});
+      say(says('here'), one ? { person: one } : {});
       setMood('happy');
       return void settle(id, 5000);
     }
@@ -483,12 +484,12 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (el && !(await point(el, looks, id))) return;
     say(
       el && one
-        ? `Here's ${one.displayName}.`
+        ? says('person', { who: one.displayName })
         : many > 1
-          ? `${many} people match ${typed}. Pick one.`
+          ? says('many', { n: many, what: typed })
           : near
-            ? `Nobody called ${typed}. Did you mean ${near.displayName}?`
-            : `I searched for ${typed}.`,
+            ? says('near', { what: typed, who: near.displayName })
+            : says('searched', { what: typed }),
       el && one
         ? { person: one }
         : near
@@ -507,9 +508,15 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const seekRef = useRef(seek);
   seekRef.current = seek;
   const toPerson = (p: Person, id: number) =>
-    travel(`/people/${p.id}`, `Here's ${p.firstName || p.displayName}.`, [{ words: p.displayName }], id, {
-      person: p,
-    });
+    travel(
+      `/people/${p.id}`,
+      says('person', { who: p.firstName || p.displayName }),
+      [{ words: p.displayName }],
+      id,
+      {
+        person: p,
+      },
+    );
   const travelRef = useRef(toPerson);
   travelRef.current = toPerson;
 
@@ -538,7 +545,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         const to = draft ? await db.people.get(draft.personId) : undefined;
         if (turn.current !== id) return;
         if (to) nowAbout(to);
-        const wrote = to && draft ? `Here is a message to ${to.firstName || to.displayName}.` : r.title;
+        const wrote = to && draft ? says('draft', { who: to.firstName || to.displayName }) : r.title;
         setLog((was) => [...was.filter((l) => !l.busy), { id: ++lineId.current, text: wrote, acts: [] }]);
         spoke.current = Date.now();
         setLine(undefined);
@@ -596,7 +603,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
               .then((env) => {
                 if (turn.current !== next) return;
                 setMood(env.kind === 'error' ? 'stuck' : 'happy');
-                say(env.kind === 'error' ? env.summary : 'Put back.');
+                say(env.kind === 'error' ? env.summary : says('undone'));
                 void settle(next, 4000);
               });
           },
@@ -606,7 +613,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       else if (r.href && !r.undo)
         acts.push({
           label: 'Take me there',
-          run: () => void travel(r.href!, 'Here it is.', looksFor(r.href!, r.names), begin()),
+          run: () => void travel(r.href!, says('arrived'), looksFor(r.href!, r.names), begin()),
         });
       say(r.line, { acts });
       void settle(id, 6000 + r.line.length * 60);
@@ -651,7 +658,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         r = heard.reply();
       } catch {
         talk.current = undefined;
-        r = replyOf([], '', { kind: 'other', message: "That didn't go through." });
+        r = replyOf([], '', { kind: 'other', message: says('failed') });
       }
       if (turn.current !== id) return;
       if (talk.current) talk.current.at = Date.now();
@@ -694,11 +701,13 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (small) {
       begin();
       setMood('happy');
-      if (small === 'thanks') return void say('Any time.');
+      if (small === 'thanks') return void say(says('thanks'));
       return void say(
         small === 'hello'
-          ? `Hi${user?.firstName ? ` ${user.firstName}` : ''}. What can I do for you?`
-          : 'Ask me about anyone you know, tell me to write or send something, or have me take you somewhere.',
+          ? user?.firstName
+            ? says('hello', { name: user.firstName })
+            : says('helloNoName')
+          : says('can'),
         {
           list: true,
           acts: ideasFor(here.current.pathname).map((i) => ({ label: i, run: () => request(i) })),
@@ -723,7 +732,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       if (c.id.startsWith('conf_') || c.tool !== 'send_draft') await engine.cancel(c.id);
       const next = begin();
       setMood('idle');
-      say(c.draftId ? 'Not sent. It is in Drafts.' : 'Okay, I left it.');
+      say(says(c.draftId ? 'held' : 'dropped'));
       return settle(next, 2600);
     }
     const id = begin();
@@ -731,7 +740,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     setMood('think');
     const env = await engine
       .approve(c.id, edited, c.draftId && !c.id.startsWith('conf_') ? { draftId: c.draftId } : undefined)
-      .catch(() => ({ kind: 'error' as const, data: undefined, summary: "That didn't go through." }));
+      .catch(() => ({ kind: 'error' as const, data: undefined, summary: says('blocked') }));
     if (env.kind !== 'error' && RESTARTS.has(c.tool)) {
       window.location.assign(
         `${import.meta.env.BASE_URL}${('href' in env && env.href ? env.href : '/').replace(/^\//, '')}`,
@@ -751,7 +760,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const told = sentWords(sent, c.to?.firstName || c.to?.displayName || 'them');
     const person = c.to ? { person: c.to } : {};
     /** One press that changes where the message stands, and what to say when it did or could not. */
-    const press = (label: string, run: () => Promise<boolean>, did: string, not: string): Act => ({
+    const press = (label: string, run: () => Promise<boolean>, did: Says, not: Says): Act => ({
       label,
       run: () => {
         const again = begin();
@@ -760,7 +769,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           .then((ok) => {
             if (turn.current !== again) return;
             setMood(ok ? 'happy' : 'stuck');
-            say(ok ? did : not, person);
+            say(says(ok ? did : not), person);
             void settle(again, 5000);
           });
       },
@@ -770,29 +779,17 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       ...person,
       acts:
         told.state === 'waiting'
-          ? [
-              press(
-                'Undo',
-                () => undoQueued(user, sent.id),
-                'Not sent. It is back in Drafts.',
-                'Too late, it already went out.',
-              ),
-            ]
+          ? [press('Undo', () => undoQueued(user, sent.id), 'pulled', 'tooLate')]
           : told.state === 'by_hand'
             ? [
                 press(
                   'I sent it',
                   async () => (await confirmHandoff(user, sent.id)).ok,
-                  'Marked as sent.',
-                  'That one is not waiting to be marked.',
+                  'byHand',
+                  'notMarked',
                 ),
                 {
-                  ...press(
-                    'Not sent',
-                    () => revertHandoff(user, sent.id),
-                    'It is back in Drafts.',
-                    'That one is not waiting any more.',
-                  ),
+                  ...press('Not sent', () => revertHandoff(user, sent.id), 'backInDrafts', 'notMarked'),
                   quiet: true,
                 },
               ]
@@ -806,7 +803,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
 
   /** What is waiting, because they asked. */
   const tellWaiting = () => {
-    say(notices.length ? 'Here is what is waiting for you.' : 'Nothing is waiting for you.', {
+    say(says(notices.length > 1 ? 'waiting' : notices.length ? 'oneWaiting' : 'clear'), {
       waiting: notices.length > 0,
     });
   };
@@ -819,7 +816,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       if (n.prep) openPrep(n.prep);
       return;
     }
-    const line = n.kind === 'reply' || n.kind === 'question' ? 'Here is what they said.' : 'Here it is.';
+    const line = n.kind === 'reply' || n.kind === 'question' ? says('theySaid') : says('arrived');
     void travel(n.href!, line, looksFor(n.href!, n.person ? [n.person.displayName] : []), id, {
       ...(n.person ? { person: n.person } : {}),
     });
