@@ -246,7 +246,7 @@ function apiError(
  * the user's cap), with nothing else that changes what it reaches or costs.
  */
 export const WEB_SEARCH = { type: 'web_search_20260209', name: 'web_search', maxUses: 5 } as const;
-const WEB_SEARCH_KEYS = new Set(['type', 'name', 'max_uses', 'cache_control']);
+const WEB_SEARCH_KEYS = new Set(['type', 'name', 'max_uses', 'cache_control', 'allowed_callers']);
 
 /** Claude's BM25 tool search: finds the deferred client tools of the same request, costs nothing of its own. */
 export const TOOL_SEARCH = { type: 'tool_search_tool_bm25_20251119', name: 'tool_search_tool_bm25' } as const;
@@ -263,6 +263,11 @@ function rejectWebSearch(t: Record<string, unknown>): string | undefined {
   if (typeof t.max_uses !== 'number' || t.max_uses < 1 || t.max_uses > WEB_SEARCH.maxUses)
     return `Web search needs max_uses between 1 and ${WEB_SEARCH.maxUses}.`;
   for (const k of Object.keys(t)) if (!WEB_SEARCH_KEYS.has(k)) return `${k} is not available here.`;
+  // Left to itself this version of the tool searches from inside code execution, which needs a container on the
+  // next request, and containers are refused below. The one setting allowed is the one that turns that off.
+  const callers = t.allowed_callers;
+  if (callers !== undefined && !(Array.isArray(callers) && callers.length === 1 && callers[0] === 'direct'))
+    return 'Web search may only be called directly here.';
   return undefined;
 }
 
@@ -404,10 +409,25 @@ export async function subjectOf(
   return `ip:${visitor}`;
 }
 
-/** The price of an answer, at the chat model's rates when the model is not one Orbit knows (a fallback model). */
-export function answerCost(model: string | undefined, u: Usage): number {
+/** An answer's usage as the stream reports it: the cache writes kept for an hour are counted apart. */
+export type AnswerUsage = Usage & { cache_creation?: { ephemeral_1h_input_tokens?: number | null } | null };
+
+/**
+ * The price of an answer, at the chat model's rates when the model is not one Orbit knows (a fallback model). A
+ * cache write kept for an hour costs twice a plain input token, not the 1.25x of a five-minute one. The chat keeps
+ * its tools and instructions for an hour, so those tokens (most of every cold start) were booked a third too low
+ * until this counted them at their own rate.
+ */
+export function answerCost(model: string | undefined, u: AnswerUsage): number {
+  const known = model && PRICES[model] ? model : 'claude-opus-5-5';
+  const p = PRICES[known]!;
+  const hourWrites = Math.min(
+    u.cache_creation?.ephemeral_1h_input_tokens ?? 0,
+    u.cache_creation_input_tokens ?? 0,
+  );
   return (
-    costUsd(model && PRICES[model] ? model : 'claude-opus-5-5', u) +
+    costUsd(known, u) +
+    (hourWrites * (p.input * 2 - p.cacheWrite)) / 1_000_000 +
     (u.server_tool_use?.web_search_requests ?? 0) * WEB_SEARCH_USD
   );
 }
@@ -436,7 +456,7 @@ export function meter(
   const decoder = new TextDecoder();
   let pending = '';
   let model: string | undefined;
-  let started: Usage = { input_tokens: 0, output_tokens: 0 };
+  let started: AnswerUsage = { input_tokens: 0, output_tokens: 0 };
   let seen = false;
   const totals: MeterTotals = {
     model: undefined,
@@ -460,7 +480,7 @@ export function meter(
   // the charges go to the spend store while the answer keeps streaming: awaiting each one here held the next chunk
   // (the first words) back for a round trip to the database. They are all settled before the stream closes.
   const charges: Promise<void>[] = [];
-  const priced = (u: Usage) => {
+  const priced = (u: AnswerUsage) => {
     const usd = answerCost(model, u);
     tally(u, usd);
     charges.push(safely(usd));
@@ -485,8 +505,8 @@ export function meter(
   const onEvent = (data: string) => {
     let d: {
       type?: string;
-      message?: { model?: string; usage?: Partial<Usage> };
-      usage?: Partial<Usage>;
+      message?: { model?: string; usage?: Partial<AnswerUsage> };
+      usage?: Partial<AnswerUsage>;
     };
     try {
       d = JSON.parse(data);
@@ -501,6 +521,7 @@ export function meter(
         output_tokens: 0,
         cache_read_input_tokens: u.cache_read_input_tokens ?? 0,
         cache_creation_input_tokens: u.cache_creation_input_tokens ?? 0,
+        cache_creation: { ephemeral_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens ?? 0 },
       };
       priced(started);
     } else if (d.type === 'message_delta' && d.usage) {
@@ -514,6 +535,12 @@ export function meter(
         output_tokens: u.output_tokens ?? 0,
         cache_read_input_tokens: more(u.cache_read_input_tokens, started.cache_read_input_tokens),
         cache_creation_input_tokens: more(u.cache_creation_input_tokens, started.cache_creation_input_tokens),
+        cache_creation: {
+          ephemeral_1h_input_tokens: more(
+            u.cache_creation?.ephemeral_1h_input_tokens,
+            started.cache_creation?.ephemeral_1h_input_tokens,
+          ),
+        },
         server_tool_use: u.server_tool_use,
       });
     }
