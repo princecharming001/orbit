@@ -565,7 +565,7 @@ export function AppShell() {
       >
         Skip to content
       </button>
-      {hosts && <ShellHosts shortcut={searchShortcut()} />}
+      {hosts && <ShellHosts />}
       {watching && <ShellWatchers onStarted={onStarted} />}
       <aside
         className={cx(

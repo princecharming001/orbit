@@ -7,6 +7,8 @@
  * Only the download starts early. What is drawn, and for whom, is still decided in main.tsx from who is signed in.
  */
 
+// before anything reads this browser's storage: the walkthrough's frame has its own
+import './walkFrame';
 import { framedByAnotherSite } from './frameGuard';
 
 /** Whether someone was signed in here when Orbit last opened. Only a guess about what to download first. */

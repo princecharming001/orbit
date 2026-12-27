@@ -1,10 +1,11 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ChatEngineOverride } from './chat/engineOverride';
 import type { ChatEngine } from './chat/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MembershipRedirect } from './components/MembershipRedirect';
 import { StorageNotice } from './components/StorageNotice';
+import { startTour } from './components/tour/startTour';
 import { UsageWatch } from './components/UsageWatch';
 import { isBrowserOnly } from './engine/ownProfile';
 import { isAccountMode } from './integrations/orbitApi';
@@ -42,23 +43,38 @@ import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
 import { useAccount } from './state/useAccount';
 import { Spinner, ToastProvider } from './ui';
+import { inWalkFrame } from './walkFrame';
 
-/** The new walkthrough while it is being tried out: on this computer only, never in a build. */
-const WalkStart = import.meta.env.DEV ? lazy(() => import('./components/walk/WalkStart')) : undefined;
+const WalkStart = lazy(() => import('./components/walk/WalkStart'));
+/** The dev server that shows nothing but the walkthrough. */
+const ONLY_WALK = import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1';
 
 // on the server that only shows the walkthrough, the made-up student has Orbi too, to try once it is over
-if (import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1')
-  Object.assign(globalThis, { __ORBIT_DEMO_FEATURES__: ['mascot'] });
+if (ONLY_WALK) Object.assign(globalThis, { __ORBIT_DEMO_FEATURES__: ['mascot'] });
 
 /** On the server that only shows the walkthrough, every address starts it: nobody meets the landing or log in page. */
 function WalkOnly({ children }: { children: React.ReactNode }) {
   const { loading, userId } = useSession();
   const { pathname } = useLocation();
-  if (!import.meta.env.DEV || import.meta.env.VITE_ORBIT_WALK !== '1' || pathname === '/walkthrough')
-    return <>{children}</>;
+  if (!ONLY_WALK || pathname === '/walkthrough') return <>{children}</>;
   if (loading) return null;
   if (!userId || !sessionStorage.getItem('orbit:walk')) return <Navigate to="/walkthrough" replace />;
   return <>{children}</>;
+}
+
+/** The walkthrough's address: where it starts in its own frame, and for a student a way to ask for it. */
+function Walkthrough() {
+  const here = inWalkFrame || ONLY_WALK;
+  const { userId } = useSession();
+  useEffect(() => {
+    if (!here && userId) startTour();
+  }, [here, userId]);
+  if (!here) return <Navigate to="/" replace />;
+  return (
+    <Suspense fallback={null}>
+      <WalkStart />
+    </Suspense>
+  );
 }
 
 function Gate({ children }: { children: React.ReactNode }) {
@@ -153,16 +169,7 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                 <Routes>
                   {/* the landing page stays reachable for someone signed in (a bookmark, the demo's way back) */}
                   <Route path="/welcome" element={<Landing />} />
-                  {WalkStart && (
-                    <Route
-                      path="/walkthrough"
-                      element={
-                        <Suspense fallback={null}>
-                          <WalkStart />
-                        </Suspense>
-                      }
-                    />
-                  )}
+                  <Route path="/walkthrough" element={<Walkthrough />} />
                   {/* Log in: Google with Orbit accounts, the profiles saved in this browser without them */}
                   <Route path="/login" element={<LogInPage />} />
                   {/* the plain HTML pages next to the app, written without the slash at the end */}

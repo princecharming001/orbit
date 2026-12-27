@@ -19,9 +19,14 @@ import { loadApp, loadLanding, preloadPage } from './pages/lazyPages';
 import { watchForNewVersion } from './staleTab';
 import { readOpening } from './state/session';
 import './styles/index.css';
+import { inWalkFrame } from './walkFrame';
 
 /** Everything that happens before the first render, and only when Orbit is the page itself (not framed). */
 function startup(): void {
+  // End-to-end tests drive live changes (someone new, a stage change) through the same database the app reads.
+  if (navigator.webdriver) (window as unknown as { __orbitDb: typeof db }).__orbitDb = db;
+  // the walkthrough's frame: the page it lies over sees to all of this
+  if (inWalkFrame) return;
   // A crash nothing handled is reported to Orbit's server (name, message, top frames, the page's path, the build;
   // src/errorReport.ts), so it is seen by someone
   installErrorReporting();
@@ -46,9 +51,6 @@ function startup(): void {
 
   // How Orbit is used, counted only in a build with a PostHog key (lib/analytics.ts)
   afterOpen(startUsage);
-
-  // End-to-end tests drive live changes (someone new, a stage change) through the same database the app reads.
-  if (navigator.webdriver) (window as unknown as { __orbitDb: typeof db }).__orbitDb = db;
 }
 
 // The chat quality bench (plan 28, e2e/chat-live.spec.ts) runs the real model in the real UI: a browser under
@@ -88,6 +90,11 @@ async function chatEngine(): Promise<ChatEngine | undefined> {
  * is left to the page's own message.
  */
 function firstScreen(who: Promise<string | undefined>): Promise<unknown> {
+  if (inWalkFrame) {
+    // asked for while the made-up student is put together
+    loadApp().catch(() => undefined);
+    return Promise.resolve();
+  }
   const path = appPath();
   // with no connection only what this device kept can be had, and waiting for the rest would hold the splash for good
   if (navigator.onLine === false)

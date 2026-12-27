@@ -12,6 +12,7 @@
  * What the proxy last said is kept (`villageHealth`), so Settings can say "Village isn't set up" when the server has
  * no Village key instead of showing warm intros as on while every lookup quietly comes back empty.
  */
+import { inWalkFrame } from '../walkFrame';
 import {
   automationOverride,
   type ConnectorOutcome,
@@ -103,6 +104,7 @@ export function checkVillage(
 
 export function villageUrl(): string | undefined {
   if (override !== undefined) return override ?? undefined;
+  if (inWalkFrame) return undefined;
   const mode = automationOverride();
   if (mode === 'unconfigured') return UNCONFIGURED_PROXY;
   if (mode !== 'live') return undefined;

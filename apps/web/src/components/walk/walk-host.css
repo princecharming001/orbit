@@ -1,0 +1,45 @@
+/* the walkthrough's frame, over everything the page has */
+.walk-host {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  background: #fdfcfc;
+  animation: walk-host-in 0.25s ease;
+  transition: opacity 0.25s ease;
+}
+.walk-host iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.walk-host[data-is="quiet"],
+.walk-host[data-is="leaving"] {
+  opacity: 0;
+  pointer-events: none;
+}
+.walk-host button {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 36px;
+  padding: 0 18px;
+  border-radius: 18px;
+  font-size: 13.5px;
+  color: var(--color-ink-2);
+}
+.walk-host button:hover {
+  color: var(--color-ink);
+}
+@keyframes walk-host-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .walk-host {
+    animation: none;
+    transition: none;
+  }
+}

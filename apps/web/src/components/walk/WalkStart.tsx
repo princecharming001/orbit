@@ -1,4 +1,4 @@
-/** The walkthrough's own address, on this computer only: builds the made-up student's Orbit and starts from the top. */
+/** Where the walkthrough starts: builds the made-up student's Orbit and starts from the top. */
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSession } from '../../state/session';

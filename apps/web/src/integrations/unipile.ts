@@ -12,7 +12,9 @@
  * All request and response shapes are mapped here behind one adapter, so a real Unipile key and a live test only
  * ever need changes in this file. Connections come back in the same shape the CSV parser produces.
  */
+
 import { isLinkedInMemberName } from '@orbit/core';
+import { inWalkFrame } from '../walkFrame';
 import {
   automationOverride,
   type ConnectorFailureReason,
@@ -35,6 +37,7 @@ export const UNCONFIGURED_PROXY = 'unconfigured:';
 
 export function unipileUrl(): string | undefined {
   if (override !== undefined) return override ?? undefined;
+  if (inWalkFrame) return undefined;
   const mode = automationOverride();
   if (mode === 'unconfigured') return UNCONFIGURED_PROXY;
   if (mode !== 'live') return undefined;

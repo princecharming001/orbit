@@ -23,6 +23,7 @@ import {
 import { Link } from 'react-router-dom';
 import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
+import { inWalkFrame } from '../../walkFrame';
 import { type AttachKind, TYPED_KINDS, typedFile, typedSaid } from '../agent/attachFile';
 import { PLAIN_NOTE } from '../agent/mode';
 import { prewarmChat } from '../agent/prewarm';
@@ -531,8 +532,9 @@ export function Composer({
           onClick={() => setMenu((m) => (m === 'mode' ? undefined : 'mode'))}
           data-testid="composer-mode"
         >
-          {mode === 'llm' && <ModeIcon mode={chatMode} size={16} className="shrink-0" />}
-          {mode === 'llm' ? MODE_LABEL[chatMode].label : 'AI off'} <ChevronDown size={14} aria-hidden />
+          {(mode === 'llm' || inWalkFrame) && <ModeIcon mode={chatMode} size={16} className="shrink-0" />}
+          {mode === 'llm' || inWalkFrame ? MODE_LABEL[chatMode].label : 'AI off'}{' '}
+          <ChevronDown size={14} aria-hidden />
         </button>
         {menu === 'attach' && (
           <div

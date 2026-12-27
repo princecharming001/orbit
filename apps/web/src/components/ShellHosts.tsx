@@ -1,19 +1,20 @@
 /**
  * What the shell keeps ready over any page and the first page never needs: the queue that sends messages, and the
- * cards that open over a page (Prep, the warm-up plan, the morning brief, the week's review, the tour). AppShell
+ * cards that open over a page (Prep, the warm-up plan, the morning brief, the week's review, the walkthrough). AppShell
  * downloads this once the first page is up, or at once when the address asks for one of them (`?prep=`). They are
  * mounted one after another, each in an idle moment, so they never add up to one long freeze.
  */
 import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { idle } from '../lib/afterOpen';
+import { inWalkFrame } from '../walkFrame';
 import { RatePrompt } from './account/RatePrompt';
 import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { MorningBrief } from './MorningBrief';
 import { OutboxScheduler } from './OutboxScheduler';
 import { PrepHost } from './people/PrepHost';
-import { TourHost } from './tour/Tour';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WeekReviewLauncher } from './WeekReview';
+import { WalkHost } from './walk/WalkHost';
 
 /** Draws the first of its children, then one more at each idle moment. */
 export function OneByOne({ children, onDone }: { children: ReactNode[]; onDone?: () => void }) {
@@ -33,20 +34,14 @@ export function OneByOne({ children, onDone }: { children: ReactNode[]; onDone?:
   return <>{children.slice(0, shown)}</>;
 }
 
-/** the new walkthrough, tried out on this computer only (`/walkthrough` starts it) */
-const Walk = import.meta.env.DEV ? lazy(() => import('./walk/Walk')) : undefined;
-const walking = () => {
-  try {
-    return !!sessionStorage.getItem('orbit:walk');
-  } catch {
-    return false;
-  }
-};
+/** the walkthrough itself: only in its own frame, or on the dev server that shows nothing else */
+const Walk = lazy(() => import('./walk/Walk'));
+const walking = inWalkFrame || (import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1');
 
-export default function ShellHosts({ shortcut }: { shortcut: string }) {
-  // during the walkthrough nothing opens over the page by itself (the morning brief, the week's review, the old tour, the
+export default function ShellHosts() {
+  // during the walkthrough nothing opens over the page by itself (the morning brief, the week's review, the
   // rating ask): it would cover the step and leave nothing to press. Prep stays, a lesson opens it
-  if (Walk && walking())
+  if (walking)
     return (
       <>
         <Suspense fallback={null}>
@@ -57,11 +52,6 @@ export default function ShellHosts({ shortcut }: { shortcut: string }) {
     );
   return (
     <>
-      {Walk && walking() && (
-        <Suspense fallback={null}>
-          <Walk />
-        </Suspense>
-      )}
       <OneByOne>
         {[
           // a card asked for in the address first, then messages waiting out their undo window
@@ -70,7 +60,7 @@ export default function ShellHosts({ shortcut }: { shortcut: string }) {
           <WarmUpPlanSheet key="plan" />,
           <LinkedInProgressBanner key="linkedin" />,
           <MorningBrief key="morning" />,
-          <TourHost key="tour" shortcut={shortcut} />,
+          <WalkHost key="tour" />,
           <WeekReviewLauncher key="week" />,
           <RatePrompt key="rate" />,
         ]}
