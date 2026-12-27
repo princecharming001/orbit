@@ -576,11 +576,12 @@ export async function answerReply(
   await db.sql`
     update orbit.messages set answer = ${answer}, answered_at = ${now}::timestamptz
      where id = ${m.id}::uuid and user_id = ${userId}::uuid`;
-  // the drafts that were waiting on the answer step aside for the one written around it
+  // the drafts written without the answer step aside, unless the student made one their own, for the one written around it
   await db.sql`
     update orbit.drafts set status = 'cancelled', cancel_reason = 'answered'
      where user_id = ${userId}::uuid and status = 'draft' and ask->>'replyToMessageId' = ${m.id}
-       and (cardinality(needs) > 0 or body ~ '\\[ASK USER')`;
+       and (cardinality(needs) > 0 or body ~ '\\[ASK USER'
+            or (ask ? 'question' and body is not distinct from body_original))`;
   await settleCard(db, userId, needsYouKey(m.id), 'done', now);
   await db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)

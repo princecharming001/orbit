@@ -135,7 +135,8 @@ describe('a draft to someone the student already talks to', () => {
     expect(userText(claude.requests[0]!)).toMatch(
       /<open>\nMaya 2 days ago \(question\): "what are you building these days\?"/,
     );
-    expect(systemText(claude.requests[0]!)).toContain('[ASK USER:');
+    expect(systemText(claude.requests[0]!)).not.toContain('[ASK USER');
+    expect(systemText(claude.requests[0]!)).toContain('never make it up and never leave a gap');
     expect(claude.requests).toHaveLength(2);
     expect(userText(claude.requests[1]!)).toContain(
       'skipped: Maya is waiting on "what are you building these days?"',

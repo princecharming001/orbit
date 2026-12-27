@@ -3,6 +3,7 @@ import {
   asksIn,
   type ComposeContext,
   fleschKincaidGrade,
+  subjectLimits,
   syllables,
   validateComposed,
   wordRange,
@@ -317,5 +318,37 @@ describe('compose v2 template fallbacks', () => {
     expect(warm.body).toMatch(/I came across you through Lena/);
     expect(warm.via).toEqual({ introducerId: 'p2', pathScore: 0.4 });
     expect(warm.hooks).toEqual([{ text: 'your post on fraud models', sourceId: 'dossier:maya:1' }]);
+  });
+});
+
+describe('fields with a formal greeting and long names', () => {
+  const formal = (greeting: string) => GOOD_FIRST_TOUCH.replace('Hi Maya,', greeting);
+  const withLast = { ...ctx, recipientFullName: 'Maya Chen', inputs: `${ctx.inputs}\nMaya Chen` };
+
+  it('a title and the last name greet them as well as the first name does', () => {
+    for (const g of ['Dear Ms. Chen,', 'Dear Dr. Chen,', 'Dear Professor Chen,', 'Dear Judge Chen,']) {
+      const codes = validateComposed({ ...good, body: formal(g) }, withLast).issues.map((i) => i.code);
+      expect(codes, g).not.toContain('missing_name');
+      expect(codes, g).not.toContain('unknown_detail');
+    }
+    // a title before a name that is not theirs still fails
+    expect(
+      validateComposed({ ...good, body: formal('Dear Ms. Okoye,') }, withLast).issues.map((i) => i.code),
+    ).toContain('missing_name');
+  });
+
+  it('a name with a sign inside it ("M&A") in the subject is read as that name', () => {
+    const subject = 'Cornell and M&A law';
+    const codes = (inputs: string) =>
+      validateComposed({ ...good, subject }, { ...ctx, inputs }).issues.map((i) => i.code);
+    expect(codes(`${ctx.inputs}\nworks on private equity M&A deals`)).not.toContain('subject_case');
+    expect(codes(ctx.inputs)).toContain('subject_case');
+  });
+
+  it('a subject that names a role or a program in full may run longer', () => {
+    expect(subjectLimits()).toEqual([6, 45]);
+    expect(subjectLimits('ib_coffee_chat')).toEqual([6, 45]);
+    for (const n of ['recruiter', 'medicine', 'law', 'research_position'] as const)
+      expect(subjectLimits(n)).toEqual([8, 60]);
   });
 });

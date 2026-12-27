@@ -148,7 +148,7 @@ describe('who can go (plan 38 §B1)', () => {
 });
 
 describe('the words (plan 38 §B2)', () => {
-  it("the student's own message, filled in per person, and a gap left when a field is unknown", async () => {
+  it("the student's own message, filled in per person, whole when a field is unknown", async () => {
     const [p] = await emailed(1);
     const d = await freshDraft(p!);
     const r = await applyTemplate(
@@ -163,7 +163,7 @@ describe('the words (plan 38 §B2)', () => {
     expect(r.missing).toEqual(['company']);
     const after = await db.outbound.get(d.id);
     expect(after!.bodyFinal ?? after!.bodyDraft).toBe(
-      `Hi ${p!.firstName}, I would love to hear about {company}.`,
+      `Hi ${p!.firstName}, I would love to hear about your company.`,
     );
     expect(after!.subject).toBe(`Hello from ${user.school}`);
   });

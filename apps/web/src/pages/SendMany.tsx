@@ -53,7 +53,13 @@ import {
   templateMayWrite,
   undoDiscard,
 } from '../engine/batch';
-import { FIELD_LABELS, fieldsIn, TEMPLATE_FIELDS, type TemplateField } from '../engine/batchText';
+import {
+  FIELD_LABELS,
+  fieldsIn,
+  PLAIN_WORDS,
+  TEMPLATE_FIELDS,
+  type TemplateField,
+} from '../engine/batchText';
 import { discardDraft, setDraftText } from '../engine/drafts';
 import { saveFunnel } from '../engine/funnels';
 import { DRAFTS_AT_ONCE } from '../engine/instant';
@@ -978,8 +984,8 @@ function OwnPreview({
       </p>
       {short.length > 0 && (
         <p className="mt-2 text-[12.5px] text-warn">
-          Orbit cannot fill in everything for {short.map((r) => r.person.firstName).join(', ')}. Show each
-          message to write it in where the braces are.
+          Orbit does not know every detail for {short.map((r) => r.person.firstName).join(', ')}, so those
+          messages say it in general words.
         </p>
       )}
     </div>
@@ -1286,7 +1292,12 @@ function MessageRow({
             {row.missing?.length ? (
               <p className="text-[12.5px] text-warn">
                 Orbit has no {row.missing.map((m) => FIELD_LABELS[m].toLowerCase()).join(' or ')} for{' '}
-                {p.firstName}: write it in where the braces are.
+                {p.firstName}, so it wrote{' '}
+                {row.missing
+                  .filter((m) => PLAIN_WORDS[m])
+                  .map((m) => `"${PLAIN_WORDS[m]}"`)
+                  .join(' and ') || 'the message without it'}
+                .
               </p>
             ) : null}
           </div>
