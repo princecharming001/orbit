@@ -8,15 +8,18 @@ import { ConnectFrame, ConnectSignIn, ConnectTitle } from './Connect';
 const POLL_MS = 2_500;
 type Card = SendBox['cards'][number];
 
-const went = (r: SendBox['results'][number] | undefined) => r?.status === 'sent' || r?.status === 'scheduled';
+type Result = SendBox['results'][number];
+const went = (r: Result | undefined) => r?.status === 'sent' || r?.status === 'scheduled';
+/** said as done from the press on; a refusal takes the word's place */
+const refused = (r: Result) => !went(r) && r.status !== 'sending';
 
 /** Where one message stands: the words the card in the chat uses (apps/mcp/src/cards/ui/messages.ts). */
 function stand(box: SendBox, c: Card): string {
   const r = box.results.find((x) => x.draftId === c.draftId);
-  if (!r) return box.state === 'sending' ? 'Waiting' : c.channel === 'linkedin' ? 'LinkedIn' : 'Email';
+  if (r ? r.status === 'sending' : box.state === 'sending') return box.sendAt ? 'Scheduled' : 'Sent';
+  if (!r) return c.channel === 'linkedin' ? 'LinkedIn' : 'Email';
   if (r.status === 'sent') return 'Sent';
   if (r.status === 'scheduled') return r.message ?? 'Scheduled';
-  if (r.status === 'sending') return 'Sending';
   if (r.past) return 'Past today’s safe amount';
   if (r.status === 'changed') return 'Not sent. It changed since this opened.';
   return `Not sent. ${r.message ?? ''}`.trim();
@@ -135,13 +138,13 @@ export function ConnectSendPage() {
   }, [id, signedIn, take]);
   // each answer (or failure) while messages are going out asks for the next
   useEffect(() => {
-    if (box?.state !== 'sending') return;
+    if (box?.state !== 'sending' || busy) return;
     const t = setTimeout(
       () => void callApi('/connect/sends/get', { id }).then(take),
       failure ? POLL_MS * 2 : POLL_MS,
     );
     return () => clearTimeout(t);
-  }, [box, failure, id, take]);
+  }, [box, busy, failure, id, take]);
 
   if (failure?.reason === 'signed_out')
     return (
@@ -157,8 +160,12 @@ export function ConnectSendPage() {
     );
 
   const press = async (pastSafe: boolean) => {
+    // done the moment it is pressed; what Orbit answers takes its place, and a press that did not reach it is undone
     setBusy(true);
-    take(await callApi('/connect/sends/approve', { id, ...(pastSafe ? { pastSafe: true } : {}) }));
+    setFailure(undefined);
+    setBox({ ...box, state: 'sending', results: box.results.filter((r) => !r.past) });
+    const ok = take(await callApi('/connect/sends/approve', { id, ...(pastSafe ? { pastSafe: true } : {}) }));
+    if (!ok) setBox(box);
     setBusy(false);
   };
   const close = async () => {
@@ -177,7 +184,8 @@ export function ConnectSendPage() {
     );
 
   const n = box.cards.length;
-  const sent = box.results.filter(went).length;
+  const sent =
+    box.state === 'sending' ? n - box.results.filter(refused).length : box.results.filter(went).length;
   const past = box.results.filter((r) => r.past).length;
   const goes = box.sendAt
     ? new Date(box.sendAt).toLocaleString(undefined, {
@@ -189,16 +197,17 @@ export function ConnectSendPage() {
       })
     : undefined;
   const messages = `${n} ${n === 1 ? 'message' : 'messages'}`;
+  const count = `${sent === n ? messages : `${sent} of ${n}`} ${goes ? 'scheduled' : 'sent'}`;
   const title = {
     open: goes ? `Schedule ${messages}` : `Send ${messages}`,
-    sending: `Sending ${box.results.length} of ${n}`,
-    done: `${sent} of ${n} ${goes ? 'scheduled' : 'sent'}`,
+    sending: count,
+    done: count,
     cancelled: 'Closed. Nothing was sent.',
     expired: 'This has closed. Nothing was sent.',
   }[box.state];
   const note = {
     open: goes ? `Goes ${goes}` : undefined,
-    sending: 'You can leave this open or close it.',
+    sending: undefined,
     done: undefined,
     cancelled: undefined,
     expired: 'Your drafts are saved. Ask your assistant to open them again.',

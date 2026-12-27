@@ -45,6 +45,9 @@ describe('past the safe amount', () => {
       'engine/invitesRoom.ts',
       'engine/outreachSend.ts',
       'engine/send.ts',
+      // the press on the page an assistant links to: its own "Send 3 more anyway", after the student was told
+      'integrations/orbitApi.ts',
+      'pages/ConnectSend.tsx',
     ]);
     const send = readFileSync(join(SRC, 'engine/send.ts'), 'utf8');
     const from = send.indexOf('export async function sendDueQueued');

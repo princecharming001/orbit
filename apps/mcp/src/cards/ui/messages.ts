@@ -19,6 +19,7 @@ let all = false;
 let busy = '';
 let problem = '';
 let told = '';
+let pressing = false;
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const by = (d: SendCard) => (d.channel === 'linkedin' ? 'LinkedIn' : 'Email');
@@ -27,10 +28,11 @@ const went = (r: SendResult | undefined) => r?.status === 'sent' || r?.status ==
 
 function stand(d: SendCard): string {
   const r = resultOf(d.draftId);
-  if (!r) return box?.state === 'sending' ? 'Waiting' : by(d);
+  // done the moment it is pressed; a refusal takes the word's place
+  if (r ? r.status === 'sending' : box?.state === 'sending') return box?.sendAt ? 'Scheduled' : 'Sent';
+  if (!r) return by(d);
   if (r.status === 'sent') return 'Sent';
   if (r.status === 'scheduled') return r.message ?? 'Scheduled';
-  if (r.status === 'sending') return 'Sending';
   if (r.past) return 'Past today’s safe amount';
   if (r.status === 'changed') return 'Not sent. It changed since this opened.';
   return `Not sent. ${r.message ?? ''}`.trim();
@@ -109,6 +111,8 @@ async function look() {
   if (!code) return;
   try {
     const a = await callTool('approve_send', { code, look: true });
+    // asked before the press, so it no longer says where the box stands
+    if (pressing) return;
     if (!a.isError) {
       problem = '';
       take(a._meta?.['orbit/card'] as Record<string, unknown> | undefined);
@@ -124,8 +128,19 @@ async function look() {
 }
 
 const review = (ids: string[]) => run('Opening', () => callTool('review_and_send', { draft_ids: ids }));
-const press = (past: boolean) =>
-  run('Sending', () => callTool('approve_send', { code, ...(past ? { past_safe: true } : {}) }));
+const press = (past: boolean) => {
+  const before = box;
+  if (busy || pressing || !before) return;
+  pressing = true;
+  box = { ...before, state: 'sending', results: before.results.filter((r) => !r.past) };
+  void run('', () => callTool('approve_send', { code, ...(past ? { past_safe: true } : {}) })).then(() => {
+    pressing = false;
+    // it did not reach Orbit: the box is as it was before the press
+    if (!problem) return;
+    box = before;
+    draw();
+  });
+};
 
 function save(d: SendCard) {
   const body = (document.getElementById('body') as HTMLTextAreaElement).value;
@@ -264,6 +279,10 @@ function many() {
 function foot(): (HTMLElement | false | '' | null | undefined)[] {
   const open = drafts.find((d) => d.draftId === openId);
   const line = (text: string) => h('p', { className: 'quiet', aria: { live: 'polite' } }, text);
+  const count = (n: number, b: SendBox) =>
+    line(
+      `${n === drafts.length ? plural(n, 'message') : `${n} of ${drafts.length}`} ${b.sendAt ? 'scheduled' : 'sent'}.`,
+    );
   const bar = (...b: (HTMLElement | false | undefined)[]) => {
     const on = b.filter((x): x is HTMLElement => !!x);
     return on.length ? h('div', { className: 'bar' }, ...on) : false;
@@ -299,20 +318,22 @@ function foot(): (HTMLElement | false | '' | null | undefined)[] {
       b.sendAt && line(`Goes ${when(b.sendAt)}`),
       bad,
       bar(
-        button(label, true, () => void press(false)),
+        button(label, true, () => press(false)),
         problem ? there : edit,
       ),
     ];
   }
-  if (b.state === 'sending')
-    return [line(`Sending ${b.results.length} of ${drafts.length}. You can leave this open or close it.`)];
+  if (b.state === 'sending') {
+    const no = b.results.filter((r) => !went(r) && r.status !== 'sending').length;
+    return [drafts.length > 1 && count(drafts.length - no, b), bad];
+  }
   if (b.state === 'done') {
     const past = b.results.filter((r) => r.past).length;
     const sent = b.results.filter(went).length;
     return [
-      drafts.length > 1 && line(`${sent} of ${drafts.length} ${b.sendAt ? 'scheduled' : 'sent'}.`),
+      drafts.length > 1 && count(sent, b),
       bad,
-      past > 0 && !!code && bar(button(`Send ${past} more anyway`, true, () => void press(true))),
+      past > 0 && !!code && bar(button(`Send ${past} more anyway`, true, () => press(true))),
     ];
   }
   // closed without sending

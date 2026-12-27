@@ -165,10 +165,11 @@ test('a group: counts, results, and the separate press past the safe amount', as
   });
   await expect(card.getByText('8 by email, 4 on LinkedIn')).toBeVisible();
   await card.getByRole('button', { name: 'Send 12' }).click();
-  await expect(card.getByText('Sending 1 of 12.')).toBeVisible();
+  // done from the press on; what was refused is said after, in its place
+  await expect(card.getByText('12 messages sent.')).toBeVisible();
   await expect(card.getByText('10 of 12 sent.')).toBeVisible();
   await card.getByRole('button', { name: 'Send 2 more anyway' }).click();
-  await expect(card.getByText('12 of 12 sent.')).toBeVisible();
+  await expect(card.getByText('12 messages sent.')).toBeVisible();
   expect(calls.filter(([, a]) => a.past_safe)).toHaveLength(1);
 });
 
@@ -185,6 +186,16 @@ test('a box opened again later shows what already happened', async ({ page }) =>
   );
   await expect(card.getByText('Sent', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Send' })).toHaveCount(0);
+});
+
+test('a press that did not reach Orbit is undone, and says so', async ({ page }) => {
+  const { card } = await show(page, MESSAGES_HTML, box([draft(1)]), (_n, a) =>
+    a.look ? box([draft(1)], { code: undefined }) : 'Sending from here is paused for the moment.',
+  );
+  await card.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(card.getByText('Sending from here is paused for the moment.')).toBeVisible();
+  await expect(card.getByText('Sent', { exact: true })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'Send', exact: true })).toBeVisible();
 });
 
 test('a box that cannot be checked says so, and never that nothing was sent', async ({ page }) => {

@@ -159,15 +159,34 @@ test('approving: read, change one, send all, then the ones held at the safe amou
   await first.getByRole('button', { name: 'Save' }).click();
   await expect(first.getByText('Hi, new words')).toBeVisible();
   await page.getByTestId('connect-send').click();
+  // done from the press on; what was refused is said after, in its place
+  await expect(page.getByRole('heading', { name: '3 messages sent' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '1 of 3 sent' })).toBeVisible();
   await expect(page.getByText('Not sent. Orbit has no email address for them yet.')).toBeVisible();
   await expect(page.getByTestId('connect-send')).toHaveCount(0);
   await page.getByRole('button', { name: 'Send 1 more anyway' }).click();
-  await expect(page.getByRole('heading', { name: '3 of 3 sent' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '3 messages sent' })).toBeVisible();
   expect(asked.filter((a) => a.route.endsWith('/approve')).map((a) => a.body)).toEqual([
     { id: BOX },
     { id: BOX, pastSafe: true },
   ]);
+});
+
+test('a press that did not reach Orbit is undone, and says so', async ({ page }) => {
+  await connectApi(page, (route) =>
+    route.endsWith('/approve')
+      ? {
+          status: 503,
+          body: { error: { code: 'switched_off', message: 'Sending from here is paused for the moment.' } },
+        }
+      : { body: box() },
+  );
+  await page.goto(`connect/send/${BOX}`);
+  await signIn(page);
+  await page.getByTestId('connect-send').click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Send 3 messages' })).toBeVisible();
+  await expect(page.getByTestId('connect-send')).toBeEnabled();
 });
 
 test('Settings lists what is connected, and Disconnect ends it', async ({ page }) => {
