@@ -432,7 +432,9 @@ export async function snapshot(t: TestDb, s: Seeded, o: SnapshotOptions = {}): P
 
   const draftFor = async (personId: string, kind: 'bump' | 'first_touch') => {
     const p = await prepareCompose(svc, { userId: u, personId, kind, channel: 'gmail' });
-    return { system: p.system, user: p.user };
+    // the fence around what they wrote is a new random one for every draft
+    const unfenced = (text: string) => text.replace(/untrusted_[0-9a-f]{16}/g, 'untrusted');
+    return { system: unfenced(`${p.system}\n${p.systemTail}`), user: unfenced(p.user) };
   };
   const draft = normalize(
     {

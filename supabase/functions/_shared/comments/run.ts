@@ -16,6 +16,8 @@ import {
   spamKeys,
   textKey,
 } from '@orbit/core/comments/index';
+import type { z } from 'zod/v4';
+import type { ClaudeResult } from '../claude.ts';
 import { buildUserContext, loadUserRow, styleCardOf, userFirstName, voiceText } from '../compose/context.ts';
 import type { Db } from '../db.ts';
 import type { SearchedPost } from '../providers/unipileWarmup';
@@ -23,7 +25,13 @@ import type { Services } from '../services.ts';
 import { actionOn } from '../switches.ts';
 import { commentsClient, countCall, nextAutoSlot } from './post.ts';
 import { accountProblem, loadSettings, ownLinkedin } from './store.ts';
-import { type CommentWords, writeComment } from './write.ts';
+import {
+  type CommentAsked,
+  type CommentWords,
+  commentRequest,
+  type commentSchema,
+  writeComment,
+} from './write.ts';
 
 export interface LookSummary {
   searched: number;
@@ -211,7 +219,9 @@ export async function runLook(
     if (rows[0]) out.kept++;
   }
 
-  out.drafted = await draftSome(s, userId, user, settings.mode === 'auto');
+  // a first look, and one the student pressed for, is watched: written now
+  const later = !o.manual && !!settings.lastSourcedAt;
+  out.drafted = await draftSome(s, userId, user, settings.mode === 'auto', { later });
   await expireOld(db, userId, now);
   return record();
 }
@@ -329,95 +339,174 @@ type UserRowT = Awaited<ReturnType<typeof loadUserRow>>;
 
 /** How many comments are written at the same time. */
 const DRAFT_AT_ONCE = 3;
+const BATCH_HANDLER = 'comments.write';
 
-/** Writes a comment for the best few posts that have none; in auto mode, gives each ready draft its time. */
+type PostToWrite = {
+  id: string;
+  author_name: string;
+  author_headline: string | null;
+  author_id: string | null;
+  body: string;
+  signals: { ask?: string };
+  kind: 'hiring' | 'insider' | null;
+  author_company: string | null;
+};
+
+/** Everything the writer is told about the student, read once for a run of posts. */
+async function writerFor(s: Services, userId: string, user: UserRowT) {
+  const { db } = s;
+  const [student, posted] = await Promise.all([
+    buildUserContext(db, user),
+    db.sql<{ final: string | null }>`
+      select final from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted' and final is not null
+       order by posted_at_ts desc limit 8`,
+  ]);
+  const voice = voiceText(styleCardOf(user));
+  return {
+    recent: posted.map((r) => r.final!),
+    asked: async (p: PostToWrite, recent: string[]): Promise<CommentAsked> => ({
+      userId,
+      studentFirstName: userFirstName(user),
+      student,
+      voice,
+      authorName: p.author_name,
+      authorHeadline: p.author_headline,
+      postText: p.body,
+      ask: (p.signals.ask as CommentAsked['ask']) ?? 'none',
+      recent,
+      kind: p.kind ?? 'hiring',
+      company: p.author_company,
+      known: await knowsAuthor(db, userId, p.author_id),
+    }),
+  };
+}
+
+/** Whether the author of a post has written to the student before: a note to them is not a stranger's. */
+export async function knowsAuthor(db: Db, userId: string, authorId: string | null): Promise<boolean> {
+  if (!authorId) return false;
+  const [r] = await db.sql<{ wrote: boolean }>`
+    select exists (
+      select 1 from orbit.people p join orbit.messages m on m.from_person_id = p.id and m.user_id = p.user_id
+       where p.user_id = ${userId}::uuid and p.linkedin_member_id = ${authorId} and p.deleted_at is null
+         and m.direction = 'in') as wrote`;
+  return !!r?.wrote;
+}
+
+/** What came of writing for one post, on its row; true when it has a draft. In auto mode the draft gets its time. */
+async function keepWords(
+  s: Services,
+  userId: string,
+  id: string,
+  w: CommentWords,
+  auto: boolean,
+): Promise<boolean> {
+  const { db } = s;
+  if (w.comment) {
+    let due: Date | null = null;
+    if (auto) {
+      const [last] = await db.sql<{ at: Date | string | null }>`
+        select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
+         where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
+      due = nextAutoSlot(s.now(), last?.at ? new Date(last.at) : null, s.random);
+    }
+    const kept = await db.sql`
+      update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
+             dm_draft = ${w.dm ?? null}
+       where id = ${id}::uuid and status = 'new' returning 1`;
+    return kept.length > 0;
+  }
+  if (w.note === 'no_fit')
+    await db.sql`
+      update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
+       where id = ${id}::uuid and status = 'new'`;
+  // no writer, or its draft was not usable: the post waits as ready with no draft, so the student can write their own
+  else
+    await db.sql`
+      update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? 'not_usable'}
+       where id = ${id}::uuid and status = 'new'`;
+  return false;
+}
+
+/**
+ * Writes a comment for the best few posts that have none; in auto mode, gives each ready draft its time. `later`:
+ * nobody is waiting (a look Orbit started), so the writing goes through Message Batches at half price and the drafts
+ * arrive within the hour (batchJobs.ts); where batching is off they are written now.
+ */
 export async function draftSome(
   s: Services,
   userId: string,
   user: UserRowT,
   auto: boolean,
-  limit: number = COMMENT_CAPS.draftsPerLook,
-  /** the ids that got a usable draft, in order */
-  done?: string[],
+  o: {
+    limit?: number;
+    /** the ids that got a usable draft, in order */
+    done?: string[];
+    later?: boolean;
+  } = {},
 ): Promise<number> {
   const { db } = s;
-  const now = s.now();
-  const todo = await db.sql<{
-    id: string;
-    author_name: string;
-    author_headline: string | null;
-    body: string;
-    signals: { ask?: string };
-    kind: 'hiring' | 'insider' | null;
-    author_company: string | null;
-  }>`
-    select id, author_name, author_headline, body, signals, kind, author_company from orbit.comment_posts
+  const todo = await db.sql<PostToWrite>`
+    select id, author_name, author_headline, author_id, body, signals, kind, author_company from orbit.comment_posts
      where user_id = ${userId}::uuid and status = 'new'
-       and (posted_at is null or posted_at > ${new Date(now.getTime() - COMMENT_CAPS.maxPostAgeDays * DAY)}::timestamptz)
-     order by score desc, created_at desc limit ${limit}`;
+       and (posted_at is null or posted_at > ${new Date(s.now().getTime() - COMMENT_CAPS.maxPostAgeDays * DAY)}::timestamptz)
+     order by score desc, created_at desc limit ${o.limit ?? COMMENT_CAPS.draftsPerLook}`;
   if (!todo.length) return 0;
-  const student = await buildUserContext(db, user);
-  const voice = voiceText(styleCardOf(user));
-  const recent = (
-    await db.sql<{ final: string | null }>`
-      select final from orbit.comment_posts where user_id = ${userId}::uuid and status = 'posted' and final is not null
-       order by posted_at_ts desc limit 8`
-  ).map((r) => r.final!);
+  const writer = await writerFor(s, userId, user);
+  const { recent } = writer;
+  let now = todo;
+  if (o.later && s.claude.structuredBatch && s.claude.batching) {
+    now = [];
+    for (const p of todo) {
+      const q = await s.claude.structuredBatch(
+        // a batch runs when it runs, so what it wrote to the cache would be paid for and seldom read
+        { ...commentRequest(await writer.asked(p, recent)), cache: false },
+        { handler: BATCH_HANDLER, payload: { postId: p.id }, dedupeKey: `comment:${p.id}` },
+      );
+      if (!q.queued && q.reason !== 'duplicate') now.push(p);
+    }
+  }
   let drafted = 0;
-  const [last] = await db.sql<{ at: Date | string | null }>`
-    select max(coalesce(due_at, posted_at_ts)) as at from orbit.comment_posts
-     where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
-  let lastAt = last?.at ? new Date(last.at) : null;
   // a few at a time: each is one call to the writer, so a look's drafts take one round trip per batch, not per post.
   // Each batch sees the comments written before it, so openers still differ.
-  for (let i = 0; i < todo.length; i += DRAFT_AT_ONCE) {
-    const batch = todo.slice(i, i + DRAFT_AT_ONCE);
+  for (let i = 0; i < now.length; i += DRAFT_AT_ONCE) {
+    const some = now.slice(i, i + DRAFT_AT_ONCE);
     const seen = [...recent];
     const words = await Promise.all(
-      batch.map((p) =>
-        writeComment(s.claude, {
-          userId,
-          studentFirstName: userFirstName(user),
-          student,
-          voice,
-          authorName: p.author_name,
-          authorHeadline: p.author_headline,
-          postText: p.body,
-          ask: (p.signals.ask as 'dm' | 'refer' | 'apply' | 'comment' | 'none') ?? 'none',
-          recent: seen,
-          kind: p.kind ?? 'hiring',
-          company: p.author_company,
-        }).catch((): CommentWords => ({ note: 'writer_failed' })),
+      some.map(async (p) =>
+        writeComment(s.claude, await writer.asked(p, seen)).catch(
+          (): CommentWords => ({ note: 'writer_failed' }),
+        ),
       ),
     );
-    for (const [j, p] of batch.entries()) {
+    for (const [j, p] of some.entries()) {
       const w = words[j]!;
-      if (w.comment) {
-        let due: Date | null = null;
-        if (auto) {
-          due = nextAutoSlot(now, lastAt, s.random);
-          lastAt = due;
-        }
-        await db.sql`
-          update orbit.comment_posts set status = 'ready', draft = ${w.comment}, draft_note = null, due_at = ${due}::timestamptz,
-                 dm_draft = ${w.dm ?? null}
-           where id = ${p.id}::uuid and status = 'new'`;
-        recent.unshift(w.comment);
-        drafted++;
-        done?.push(p.id);
-      } else if (w.note === 'no_fit') {
-        await db.sql`
-          update orbit.comment_posts set status = 'skipped', skip_reason = 'no_fit', draft_note = 'no_fit'
-           where id = ${p.id}::uuid and status = 'new'`;
-      } else {
-        // no writer, or its draft was not usable: the post waits as ready with no draft, so the student can write their own
-        await db.sql`
-          update orbit.comment_posts set status = 'ready', draft_note = ${w.note ?? 'not_usable'}
-           where id = ${p.id}::uuid and status = 'new'`;
-      }
+      if (!(await keepWords(s, userId, p.id, w, auto))) continue;
+      recent.unshift(w.comment!);
+      drafted++;
+      o.done?.push(p.id);
     }
   }
   return drafted;
+}
+
+/** A batch answered for one post: the same checks and the same row as a comment written on the spot. */
+export async function commentFromBatch(
+  s: Services,
+  userId: string,
+  postId: string,
+  answer: () => Promise<ClaudeResult<z.infer<typeof commentSchema>>>,
+): Promise<string> {
+  const [p] = await s.db.sql<PostToWrite>`
+    select id, author_name, author_headline, author_id, body, signals, kind, author_company from orbit.comment_posts
+     where id = ${postId}::uuid and user_id = ${userId}::uuid and status = 'new'`;
+  // written meanwhile (the student opened the page), dismissed or aged out
+  if (!p) return 'not_wanted';
+  const [user, settings] = await Promise.all([loadUserRow(s.db, userId), loadSettings(s.db, userId)]);
+  const writer = await writerFor(s, userId, user);
+  const w = await writeComment(s.claude, await writer.asked(p, writer.recent), answer);
+  return (await keepWords(s, userId, postId, w, settings.mode === 'auto'))
+    ? 'drafted'
+    : (w.note ?? 'skipped');
 }
 
 /** Posts nobody acted on in a week, and new ones that aged out, leave the list. */

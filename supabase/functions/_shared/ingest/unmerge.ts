@@ -22,6 +22,7 @@ export const MOVED_COLUMNS: readonly (readonly [table: string, column: string])[
   ['affiliations', 'person_id'],
   ['chats', 'person_id'],
   ['drafts', 'person_id'],
+  ['draft_edits', 'person_id'],
   ['facts', 'person_id'],
   ['recommendations', 'person_id'],
   ['memories', 'person_id'],

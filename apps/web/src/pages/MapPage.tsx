@@ -2289,8 +2289,9 @@ export function MapPage() {
 
 export async function draftIntro(userId: string, personId: string) {
   const user = await db.users.get(userId);
-  if (!user) return;
-  return draftMessage(user, personId, 'intro_request', 'gmail');
+  const person = await db.people.get(personId);
+  if (!user || !person) return;
+  return draftMessage(user, personId, 'intro_request', person.primaryEmail ? 'gmail' : 'linkedin');
 }
 
 type ShowCard = (id: string | undefined, place?: CardPlace) => void;

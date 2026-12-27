@@ -709,6 +709,7 @@ export async function mergePeople(
       'affiliations',
       'chats',
       'drafts',
+      'draft_edits',
       'facts',
       'recommendations',
       'memories',

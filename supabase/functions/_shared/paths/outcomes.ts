@@ -78,6 +78,25 @@ export async function introOutcomes(db: Db, userId: string): Promise<IntroOutcom
   }));
 }
 
+/**
+ * Where an ask for an introduction goes: where the student and the one asked already talk; with nothing between them,
+ * by email when there is an address.
+ */
+export async function askChannel(
+  db: Db,
+  userId: string,
+  asked: { id: string; primary_email: string | null; linkedin_member_id: string | null },
+): Promise<'gmail' | 'linkedin'> {
+  const [last] = await db.sql<{ provider: 'gmail' | 'linkedin' }>`
+    select m.provider from orbit.messages m join orbit.threads t on t.id = m.thread_id
+     where m.user_id = ${userId}::uuid and m.provider in ('gmail', 'linkedin') and not m.is_automated
+       and coalesce(t.participant_count, 2) <= 3
+       and (m.from_person_id = ${asked.id}::uuid or m.to_person_ids @> array[${asked.id}]::uuid[])
+     order by m.sent_at desc limit 1`;
+  if (last?.provider === 'linkedin' && asked.linkedin_member_id) return 'linkedin';
+  return asked.primary_email || !asked.linkedin_member_id ? 'gmail' : 'linkedin';
+}
+
 export interface IntroVia {
   introducerId: string;
   pathScore: number;

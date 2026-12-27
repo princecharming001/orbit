@@ -319,7 +319,8 @@ test.describe('the find table in a chat card, with a long list', () => {
     const panel = page.getByTestId('draft-panel');
     await expect(panel).toBeVisible({ timeout: 30_000 });
     await expect(panel.getByTestId('draft-panel-person')).toHaveText('Rhea');
-    await expect(panel).toContainText('Hi Rhea');
+    // an account's draft is written on the server once it is open (test/fakeOrbitApi.ts says these words)
+    await expect(panel).toContainText('Written from your conversation.');
     expect(page.url()).toBe(chatUrl);
     expect(api.calls.filter((c) => c.route === '/source/add').at(-1)?.body).toMatchObject({
       recommendationIds: ['rec_0'],

@@ -19,9 +19,9 @@ import {
   tidyDm,
 } from '@orbit/core/comments/index';
 import { z } from 'zod/v4';
-import { type Claude, makeFence } from '../claude.ts';
+import { type Claude, type ClaudeResult, makeFence } from '../claude.ts';
 
-export const COMMENT_PROMPT_VERSION = 'comment-write-v4';
+export const COMMENT_PROMPT_VERSION = 'comment-write-v5';
 /** what the writer is asked for: under the hard limit, so a small edit still fits a connection note */
 const DM_TARGET_CHARS = 260;
 const POST_CHARS = 1800;
@@ -29,7 +29,7 @@ const STUDENT_CHARS = 2200;
 /** how many of the student's last comments the writer sees, so openers do not repeat */
 export const RECENT_SEEN = 8;
 
-const schema = z.object({
+export const commentSchema = z.object({
   /** true when no line the student gave fits this post */
   skip: z.boolean(),
   comment: z.string(),
@@ -74,10 +74,10 @@ export const REDRAFT_ASKS: Record<CommentRedraftStyle, string> = {
 };
 
 /**
- * The writer's instructions in two parts. `stable` is the same for every post of one student and one kind, so it is
- * read from the cache from the second post of a run on; `tail` is what belongs to this one post (what the post asks
- * of readers, the company its author works at, the fence rule with its random tag) and is sent after the cache
- * breakpoint. Nothing that changes from post to post may go in `stable`.
+ * The writer's instructions in two parts. `stable` is the same for every post of every student of one kind, so one
+ * student's call reads what another's wrote to the cache; `tail` is what belongs to this one post (the student's name,
+ * what the post asks of readers, the company its author works at, the fence rule with its random tag) and is sent
+ * after the cache breakpoint. Nothing that changes from post to post or student to student may go in `stable`.
  *
  * `insider`: the post is by someone at a company the student wants, about their own work (a launch, their team, an
  * event, what they learned), and nobody is hiring in it. The comment engages with the work and never asks for a job.
@@ -98,22 +98,29 @@ export function commentSystem(
     none: 'The post asks for nothing in particular.',
   };
   const stable = [
-    `You write one public comment that ${first} will leave on a LinkedIn post where someone announces an internship or an early-career role. ${first} reads it and may edit it before it is posted under their own name.`,
+    `You write one public comment that the student will leave on a LinkedIn post where someone announces an internship or an early-career role. the student reads it and may edit it before it is posted under their own name.`,
     'The comment:',
     ...SOUND,
     `- names something specific the post says (the team, the problem, the role) so it would make no sense under any other post;`,
-    `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on this post; never invents a project, grade, company, number or year;`,
+    `- uses at most one fact about the student, taken only from <student>, and only when it truly bears on this post; never invents a project, grade, company, number or year;`,
     '- a question, when there is one, is about the work and the poster would enjoy answering it, never one the post already answers;',
-    `- it is often the first thing the poster sees from ${first}, so it should sound like a sharp, friendly student, never a cover letter;`,
+    `- it is often the first thing the poster sees from the student, so it should sound like a sharp, friendly student, never a cover letter;`,
     '- no flattery and no stock phrases: never "great post", "love this", "excited", "passionate", "dream company", "perfect fit", "thanks for sharing", "I would love the opportunity", "this is a great opportunity", and never a bare "interested" as its point;',
-    `- never says ${first} applied, was referred, or already messaged anyone;`,
+    `- never says the student applied, was referred, or already messaged anyone;`,
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
     '- matches <voice> for contractions; the opener and the shape must differ from <recent>.',
     `If nothing in <student> bears on this post and no honest specific comment is possible, set skip to true and leave the comment empty.`,
-    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says ${first} applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    `Also write dm: a private LinkedIn message from the student to the author, which the student may send instead of the comment or after it. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the role or team the post is about, at most one fact about the student from <student> when it truly fits, and one plain ask (a short chat, or how to be considered). The same rules as the comment: no flattery, no stock phrases, nothing invented, never says the student applied, was referred or already wrote, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
   ].join('\n');
-  return { stable, tail: [askLine[ask], rule].join('\n') };
+  return { stable, tail: [named(first), askLine[ask], rule].join('\n') };
 }
+
+/** The author is not a stranger, so the private message is not a stranger's. */
+const KNOWN_DM =
+  'The student and the author already know each other and have written to each other before. The dm says so by its tone: it does not introduce the student or say how they found the post, and it asks for nothing a friend would not ask that lightly.';
+
+/** The one line about whose comment it is, after the cached part. */
+const named = (first: string) => `The student's first name is ${first}.`;
 
 function insiderSystem(
   first: string,
@@ -122,20 +129,21 @@ function insiderSystem(
   company?: string,
 ): { stable: string; tail: string } {
   const stable = [
-    `You write one public comment that ${first} will leave on a LinkedIn post by someone who works at a company ${first} hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. ${first} reads it and may edit it before it is posted under their own name.`,
+    `You write one public comment that the student will leave on a LinkedIn post by someone who works at a company the student hopes to work at one day. The post is about their own work: something their team shipped, how they work, an event, a new role, or what they learned. Nobody in it is hiring. the student reads it and may edit it before it is posted under their own name.`,
     'The comment:',
     ...SOUND,
     '- engages with the substance: picks one specific thing the post says (a decision, a tradeoff, a detail of the launch) and reacts to it with a real thought, or asks one short question the author would enjoy answering, never one the post already answers;',
     '- would make no sense under any other post;',
-    `- uses at most one fact about ${first}, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
-    `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says ${first} wants to work there: the comment is about their work, and that is what makes it remembered;`,
+    `- uses at most one fact about the student, taken only from <student>, and only when it truly bears on what the post is about; never invents a project, grade, company, number or year;`,
+    `- never asks for a job, an internship, a referral or a chat, never mentions applying, and never says the student wants to work there: the comment is about their work, and that is what makes it remembered;`,
     '- no flattery and no stock phrases: never "great post", "love this", "congrats" as its point, "excited", "passionate", "dream company", "thanks for sharing", "so inspiring", "huge", and never a bare "interesting";',
     '- plain words, sentence case, no hashtags, no emoji, no links, no @ mentions, no em dashes, no exclamation marks;',
     '- matches <voice> for contractions; the opener and the shape must differ from <recent>.',
     'If the post gives nothing specific to respond to (only a reshare, a logo, a word of thanks), set skip to true and leave the comment empty.',
-    `Also write dm: a private LinkedIn message from ${first} to the author, which ${first} may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about ${first} from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
+    `Also write dm: a private LinkedIn message from the student to the author, which the student may send later. It may arrive as the note on a connection request, so at most ${DM_TARGET_CHARS} characters (never over ${COMMENT_DM_MAX_CHARS}), two or three short sentences: greet them by first name, name the specific thing from their post, at most one fact about the student from <student> when it truly fits, and one plain ask (a short chat about their team's work). The same rules: no flattery, no stock phrases, nothing invented, no links, no emoji, no em dashes, no exclamation marks. Leave dm empty when skip is true.`,
   ].join('\n');
   const tail = [
+    named(first),
     company ? `The author works at ${company}.` : '',
     ask === 'comment' ? 'The post asks readers to comment: answer its question with substance.' : '',
     rule,
@@ -145,29 +153,30 @@ function insiderSystem(
   return { stable, tail };
 }
 
-export async function writeComment(
-  claude: Pick<Claude, 'configured' | 'structured'>,
-  o: {
-    userId: string;
-    studentFirstName: string;
-    /** who the student is, in a few lines */
-    student: string;
-    voice: string;
-    authorName: string;
-    authorHeadline?: string | null;
-    postText: string;
-    ask: CommentAsk;
-    /** the student's last comments, newest first */
-    recent: string[];
-    /** hiring (the default) or insider: someone at a target company writing about their work */
-    kind?: 'hiring' | 'insider';
-    /** the target company an insider works at */
-    company?: string | null;
-    /** a one-tap rewrite of `current` (the comment as it stands now) */
-    redraft?: { style: CommentRedraftStyle; current: string };
-  },
-): Promise<CommentWords> {
-  if (!claude.configured) return { note: 'no_writer' };
+export interface CommentAsked {
+  userId: string;
+  studentFirstName: string;
+  /** who the student is, in a few lines */
+  student: string;
+  voice: string;
+  authorName: string;
+  authorHeadline?: string | null;
+  postText: string;
+  ask: CommentAsk;
+  /** the student's last comments, newest first */
+  recent: string[];
+  /** hiring (the default) or insider: someone at a target company writing about their work */
+  kind?: 'hiring' | 'insider';
+  /** the target company an insider works at */
+  company?: string | null;
+  /** the student and the author have written to each other before */
+  known?: boolean;
+  /** a one-tap rewrite of `current` (the comment as it stands now) */
+  redraft?: { style: CommentRedraftStyle; current: string };
+}
+
+/** The writer's call for one post. */
+export function commentRequest(o: CommentAsked) {
   const fence = makeFence();
   const system = commentSystem(
     o.studentFirstName,
@@ -176,27 +185,43 @@ export async function writeComment(
     o.kind ?? 'hiring',
     o.company ?? undefined,
   );
-  // what is only for this call (a one-tap rewrite's ask, a second try's note) follows the per-post lines
-  const tail = [system.tail, o.redraft ? REDRAFT_ASKS[o.redraft.style] : ''].filter(Boolean).join('\n');
-  const user = [
-    `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
-    `<voice>\n${o.voice}\n</voice>`,
-    `<recent>\n${o.recent.slice(0, RECENT_SEEN).join('\n') || '(none yet)'}\n</recent>`,
-    fence.wrap('author', [o.authorName, o.authorHeadline ?? ''].filter(Boolean).join(', ')),
-    fence.wrap('post', o.postText.replace(/\s+\n/g, '\n').slice(0, POST_CHARS)),
-    // the comment as the student has it now: their own words, so not fenced like the post
-    ...(o.redraft ? [`<current>\n${o.redraft.current.slice(0, 1200) || '(empty)'}\n</current>`] : []),
-  ].join('\n');
+  return {
+    task: 'comment_write' as const,
+    system: system.stable,
+    // what is only for this call (a one-tap rewrite's ask, a second try's note) follows the per-post lines
+    systemTail: [system.tail, o.known ? KNOWN_DM : '', o.redraft ? REDRAFT_ASKS[o.redraft.style] : '']
+      .filter(Boolean)
+      .join('\n'),
+    user: [
+      `<student>\n${o.student.slice(0, STUDENT_CHARS)}\n</student>`,
+      `<voice>\n${o.voice}\n</voice>`,
+      `<recent>\n${o.recent.slice(0, RECENT_SEEN).join('\n') || '(none yet)'}\n</recent>`,
+      fence.wrap('author', [o.authorName, o.authorHeadline ?? ''].filter(Boolean).join(', ')),
+      fence.wrap('post', o.postText.replace(/\s+\n/g, '\n').slice(0, POST_CHARS)),
+      // the comment as the student has it now: their own words, so not fenced like the post
+      ...(o.redraft ? [`<current>\n${o.redraft.current.slice(0, 1200) || '(empty)'}\n</current>`] : []),
+    ].join('\n'),
+    schema: commentSchema,
+    userId: o.userId,
+  };
+}
+
+type Written = ClaudeResult<z.infer<typeof commentSchema>>;
+
+/** The writer's answer for a post. `first`: an answer that came through a batch, instead of asking now. */
+export async function writeComment(
+  claude: Pick<Claude, 'configured' | 'structured'>,
+  o: CommentAsked,
+  first?: () => Promise<Written>,
+): Promise<CommentWords> {
+  if (!claude.configured) return { note: 'no_writer' };
+  const request = commentRequest(o);
   const ask = (extra?: string) =>
     claude.structured({
-      task: 'comment_write',
-      system: system.stable,
-      systemTail: extra ? `${tail}\n${extra}` : tail,
-      user,
-      schema,
-      userId: o.userId,
+      ...request,
+      systemTail: extra ? `${request.systemTail}\n${extra}` : request.systemTail,
     });
-  let r = await ask();
+  let r: Written = await (first ?? ask)();
   // a draft that reads as machine-written (too long, or one of the giveaway phrases) goes back once, saying why
   if (r.ok && !r.data.skip) {
     const tells = aiTells(r.data.comment);

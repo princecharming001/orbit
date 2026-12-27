@@ -18,9 +18,6 @@
  *   7. introductions in networking threads become introduced_by ties (and move an intro request to intro_made);
  *   8. classify.message for new inbound human mail in networking threads (last 180 days), and one score.person job
  *      for everyone on the touched threads;
- *   9. the student's own new sent mail of 25 words or more is embedded for the drafts' exemplars (plan 29 §B2.4a),
- *      through the embedding adapter the memories use; without one, or on any failure, it is simply left for
- *      voice.embed_sent and the ingest goes on.
  * Nothing here logs content, names or addresses.
  */
 import { heuristicTriage, isAutoReplyBody } from '@orbit/core/email/triage';
@@ -41,8 +38,6 @@ import type { Db } from '../db.ts';
 import { type GmailApi, type GmailMessage, headerMap } from '../gmail.ts';
 import { GoogleApiError } from '../googleApi.ts';
 import type { Queue } from '../queue.ts';
-import type { Embed } from '../services.ts';
-import { embedMessages, exemplarText } from '../voice/voice.ts';
 import { keepChatTimesQuietly } from './chatTimes.ts';
 import { FILL_JOB, FILL_THREADS_MAX, mailText } from './fillBodies.ts';
 import { type Incoming, resolvePeople } from './people.ts';
@@ -190,8 +185,6 @@ export interface GmailIngestDeps {
    * listed, but none gets an answer drafted. They came before Orbit, so a new account starts with no drafts.
    */
   history?: boolean;
-  /** gte-small, for the student's sent mail (plan 29 §B2.4a); without it nothing is embedded */
-  embed?: Embed;
 }
 
 export interface GmailIngestStats {
@@ -346,7 +339,6 @@ export async function ingestGmail(
   // networking threads stored without a full read: their text is read later (sync.gmail.fill_bodies)
   const unread: string[] = [];
   const classify: { id: string; externalId: string }[] = [];
-  const sent: { id: string; body: string | null }[] = [];
   const keep: {
     tid: string;
     ms: ParsedMail[];
@@ -476,12 +468,11 @@ export async function ingestGmail(
   await recountThreads(db, [...threadIds.values()], self);
 
   const counted = new Set<string>();
-  for (const { m, networking, body } of mails) {
+  for (const { m, networking } of mails) {
     const id = storedAs.get(m.id);
     if (!id || counted.has(id)) continue;
     counted.add(id);
     stats.stored++;
-    if (m.outbound && !m.automated && exemplarText(body)) sent.push({ id, body });
     if (
       networking &&
       !m.outbound &&
@@ -519,8 +510,6 @@ export async function ingestGmail(
   }
   await keepChatTimesQuietly(db, userId, { threadIds: changed });
 
-  // the student's own words, for the exemplars: best effort, never in the way of the ingest
-  if (sent.length) await embedMessages(db, d.embed, sent).catch(() => 0);
   await Promise.all(
     classify.map((c) =>
       d.queue.enqueue({

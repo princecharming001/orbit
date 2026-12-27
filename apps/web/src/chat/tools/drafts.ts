@@ -56,9 +56,11 @@ import {
   snapshotPerson,
   undoQueued,
 } from '../../engine/send';
+import { writeOnServer } from '../../engine/serverWords';
 import { newestCardsBrief, waitingFrom } from '../../engine/waiting';
 import { orbitRunsWarmUp } from '../../engine/warmupAuto';
 import { startWarmUpOneClick } from '../../engine/warmupOneClick';
+import { learnFromChange } from '../../engine/writingTo';
 import { isServerUser } from '../../integrations/orbitApi';
 import { z } from '../../zod';
 import type { ToolContext } from '../types';
@@ -352,6 +354,7 @@ export async function draftOut(ctx: ToolContext, d: OutboundMessage) {
     needsInput: d.needsInput,
     holdUntil: fmtDay(d.holdUntil, ctx),
     generatedBy: d.generatedBy,
+    ...(d.plan?.reason ? { why: d.plan.reason } : {}),
   };
 }
 
@@ -652,10 +655,11 @@ export const updateDraftBody = defineTool({
   name: 'update_draft_body',
   kind: 'write',
   description:
-    'Call this when the student asks to change a draft\'s wording or subject ("shorten it", "change the second sentence", "make the subject Quick question about Evercore"). Pass the full new body and/or the subject. A connection note: 200 characters at most. Only a draft that has not been sent can change.',
+    'Call this when the student asks to change a draft\'s wording or subject. Pass `changes` ("shorten it", "mention the fair") and Orbit rewrites it in their voice; pass `body` only for words they gave. A connection note: 200 characters at most. Unsent drafts only.',
   input: z.object({
     draftId: z.string().describe('The draft id.'),
-    body: z.string().optional().describe('The whole message text as it should now read.'),
+    changes: z.string().optional().describe('What to change, in their words.'),
+    body: z.string().optional().describe('The whole new text.'),
     subject: z.string().optional().describe('The subject line (new emails only).'),
   }),
   capabilities: ['draft_edit_text', 'draft_close_keep'],
@@ -671,8 +675,22 @@ export const updateDraftBody = defineTool({
     }
     if (draft.status !== 'draft')
       throw new Error('This message is no longer a draft, so its text cannot change.');
-    if (input.body === undefined && input.subject === undefined)
-      throw new Error('Give the new body or subject.');
+    if (input.body === undefined && input.subject === undefined && !input.changes?.trim())
+      throw new Error('Give the change, the new body or the subject.');
+    if (input.changes?.trim() && input.body === undefined) {
+      const change = input.changes.trim();
+      const before = draft.bodyFinal ?? draft.bodyDraft;
+      if (!writeOnServer(ctx.user, draft, { again: true, changes: [change] }))
+        throw new Error('Pass the whole new body: Orbit cannot rewrite this one by itself.');
+      draft = await settledDraft(draft);
+      if ((draft.bodyFinal ?? draft.bodyDraft) === before)
+        throw new Error('Orbit could not rewrite this message just now. The text is unchanged.');
+      await learnFromChange(ctx.user, draft.personId, change);
+      if (input.subject === undefined) {
+        const out = { ...(await draftOut(ctx, draft)), issues: [] };
+        return ok('draft', out, out, 'Rewrote it.', `/inbox?draft=${draft.id}`);
+      }
+    }
     if (input.body !== undefined && !input.body.trim()) throw new Error('The message cannot be empty.');
     // a connection note the assistant wrote is at most 200 characters, always; the student's own words stay theirs
     const words =

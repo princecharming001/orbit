@@ -27,7 +27,7 @@ import { upsertTie } from '../../_shared/ingest/ties.ts';
 import { closeToTarget } from '../../_shared/paths/closeTo.ts';
 import { findPaths } from '../../_shared/paths/find.ts';
 import { deleteTies } from '../../_shared/paths/hopJob.ts';
-import { openIntroRequest } from '../../_shared/paths/outcomes.ts';
+import { askChannel, openIntroRequest } from '../../_shared/paths/outcomes.ts';
 import { offeredOf, sourcesFor } from '../../_shared/sources/states.ts';
 import type { Ctx, Route } from '../api.ts';
 import { body, optUuid, UUID, uuid } from './body.ts';
@@ -67,7 +67,7 @@ async function ask(ctx: Ctx): Promise<Response> {
   const introducer = await loadPerson(ctx.db, userId, introducerId);
   const target = await loadPerson(ctx.db, userId, targetId);
   if (target.do_not_contact) throw new HttpError(409, 'do_not_contact', 'they asked not to be contacted');
-  const channel = introducer.primary_email || !introducer.linkedin_member_id ? 'gmail' : 'linkedin';
+  const channel = await askChannel(ctx.db, userId, introducer);
   const via = await openIntroRequest(ctx.db, userId, {
     introducerId,
     targetId,

@@ -7,6 +7,8 @@
  *                                                       events (compose/stream.ts has the protocol), `done` last.
  *                                                       For a mass outreach batch (plan 47 §0.2) also {outreach?,
  *                                                       register?, brief?, note?, example?, changes?, asMessage?}
+ *   POST /drafts/words {personId, kind, channel, …}    → {draft: the words}; nothing stored: a draft the browser keeps,
+ *                                                       written when it is opened (DraftWordsRequest)
  *   POST /drafts/approve {draftId, sendAt?, pickedTime?, confirm?, body?, subject?, attachments?, write?, paced?,
  *                         clickedAt?, pastSafe?, background?}
  *                                                    → {draft}; no sendAt = the next send window; LinkedIn needs
@@ -36,7 +38,12 @@
 import type { DraftComposeRequest, DraftWrite } from '@orbit/core/server/api';
 import { GOAL_KINDS, type GoalKind, type MessageKind } from '@orbit/core/types';
 import { behindOf, started } from '../../_shared/behind.ts';
-import { type ComposeRequest, composeDraft, type OnWords } from '../../_shared/compose/compose.ts';
+import {
+  type ComposeRequest,
+  composeDraft,
+  composeWords,
+  type OnWords,
+} from '../../_shared/compose/compose.ts';
 import { type DraftRow, loadDraft, toServerDraft } from '../../_shared/compose/drafts.ts';
 import { streamDraft } from '../../_shared/compose/stream.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
@@ -149,6 +156,58 @@ async function compose(ctx: Ctx): Promise<Response> {
   return json(200, { draft: toServerDraft(await write()) });
 }
 
+/** What only the browser holds of a conversation: at most a dozen lines, each cut; a line that is not one is dropped. */
+function conversationField(v: unknown): ComposeRequest['conversation'] {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .slice(-12)
+    .filter(
+      (m): m is { id?: unknown; at: string; out?: unknown; channel?: unknown; text: string } =>
+        !!m && typeof m === 'object' && typeof m.text === 'string' && !Number.isNaN(Date.parse(m.at)),
+    )
+    .map((m, i) => ({
+      id: typeof m.id === 'string' ? m.id.slice(0, 80) : `sent-${i}`,
+      at: new Date(m.at).toISOString(),
+      out: m.out === true,
+      channel: typeof m.channel === 'string' ? m.channel.slice(0, 20) : 'other',
+      text: m.text.slice(0, 1000),
+    }));
+  return out.length ? out : undefined;
+}
+
+async function words(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const kind = b.kind as MessageKind;
+  if (!KINDS.includes(kind) || kind === 'forwardable_blurb') throw badRequest('kind is not a message kind');
+  if (b.channel !== 'gmail' && b.channel !== 'linkedin') throw badRequest('channel is gmail or linkedin');
+  const facts = optWords(b.facts, 'facts', 2500, true);
+  const forwardNote = optWords(b.forwardNote, 'forwardNote', 2000, true);
+  const current = optWords(b.current, 'current', 3000, true);
+  const { changes } = groupFields({ changes: b.changes });
+  const req: ComposeRequest = {
+    userId: ctx.userId!,
+    personId: uuid(b, 'personId'),
+    kind,
+    channel: b.channel,
+    goalId: optUuid(b, 'goalId') ?? null,
+    replyToMessageId: optUuid(b, 'replyToMessageId'),
+    targetPersonId: optUuid(b, 'targetPersonId'),
+    conversation: conversationField(b.conversation),
+    ...(facts ? { facts } : {}),
+    ...(kind === 'intro_request' && forwardNote ? { forwardNote, notePair: true } : {}),
+    ...(current && changes ? { current } : {}),
+    ...(changes ? { changes } : {}),
+    ...(b.orbitStarted === true ? { orbitStarted: true } : {}),
+    ...(Array.isArray(b.leaveOut)
+      ? { leaveOut: b.leaveOut.filter((x): x is string => typeof x === 'string').slice(0, 20) }
+      : {}),
+  };
+  const s = ctx.services();
+  if (b.stream === true)
+    return streamDraft((onWords) => composeWords(s, req, { onWords }), behindOf(ctx.waitUntil));
+  return json(200, { draft: await composeWords(s, req) });
+}
+
 /**
  * An Instagram or X draft (plan 43 §4, §5 "Sending"): written as a short chat message, the way a LinkedIn one is, then
  * put on that channel, in the chat the student has with them when there is one. On Instagram, when they do not follow
@@ -187,6 +246,7 @@ async function composeSocial(
       personId,
       kind,
       channel: 'linkedin',
+      goesOn: channel,
       goalId: optUuid(b, 'goalId') ?? null,
       replyToMessageId: optUuid(b, 'replyToMessageId'),
       ...groupFields(b),
@@ -292,6 +352,7 @@ async function discard(ctx: Ctx): Promise<Response> {
 
 export const draftRoutes: Record<string, Route> = {
   '/drafts/compose': { method: 'POST', auth: true, run: compose },
+  '/drafts/words': { method: 'POST', auth: true, run: words },
   '/drafts/approve': { method: 'POST', auth: true, run: approve },
   '/drafts/cancel': { method: 'POST', auth: true, run: cancel },
   '/drafts/discard': { method: 'POST', auth: true, run: discard },

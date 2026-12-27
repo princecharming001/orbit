@@ -294,6 +294,38 @@ describe('what stops it', () => {
     expect(s2.messages()).toHaveLength(0);
   });
 
+  it('the student wrote by hand after the accept: it waits for their tap, and the note itself does not count', async () => {
+    const s = await requested();
+    const at = new Date();
+    const [r] = await s.accept(at);
+    expect(r!.sendAt).toBeDefined();
+    // LinkedIn shows the note in the chat with the time of the accept
+    await addThread(
+      t,
+      s.userId,
+      s.personId,
+      [{ direction: 'out', at: new Date(at.getTime() + SEC).toISOString(), body: 'The note' }],
+      { provider: 'linkedin' },
+    );
+    await addThread(
+      t,
+      s.userId,
+      s.personId,
+      [
+        {
+          direction: 'out',
+          at: new Date(at.getTime() + 3 * MIN).toISOString(),
+          body: 'hey! thanks for the add',
+        },
+      ],
+      { provider: 'linkedin' },
+    );
+    const held = await sendDraft(s.services(new Date(at.getTime() + 6 * MIN)), s.draftId);
+    expect(held).toEqual({ status: 'held', reason: 'wrote' });
+    expect(await draft(s.draftId)).toMatchObject({ status: 'draft', error: DRAFT_ACCEPTED });
+    expect(s.messages()).toHaveLength(0);
+  });
+
   it('words edited after the press: not scheduled, and refused at send time', async () => {
     const s = await requested();
     await t.db.sql`update orbit.drafts set body = ${`${FOLLOW} Cheers.`} where id = ${s.draftId}::uuid`;

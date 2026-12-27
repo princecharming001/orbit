@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { forgetConnectSwitches } from '../../../supabase/functions/_shared/connect/switches.ts';
 import {
   addPerson,
   addThread,
@@ -274,6 +275,106 @@ describe('writing a message', () => {
       ],
     });
     expect((await drafts())[0]).toMatchObject({ body: 'hey priya', subject: 'Hi there' });
+  });
+
+  it('writes to someone they know from what the two of them said, and answers what waits first', async () => {
+    const id = await priya();
+    await addThread(t, me, id, [
+      { direction: 'out', at: iso(9 * DAY), body: 'hey priya, how was the launch?' },
+      { direction: 'in', at: iso(2 * DAY), body: 'Went well! Which team are you applying to at Stripe?' },
+    ]);
+    const ctx = await a.call('get_writing_context', { messages: [{ person: id, kind: 'check_in' }] });
+    expect(ctx.text).toContain('how was the launch?');
+    expect(ctx.text).toContain('Which team are you applying to at Stripe?');
+    expect(ctx.text).toContain("Answers Priya's question");
+    expect(ctx.text).toContain('have dealt with each other before');
+    expect(ctx.text).not.toContain('Nothing specific is known');
+    // a check-in to someone waiting on an answer is that answer, as the app writes it
+    const body = 'hey priya, glad it went well. applying to the payments team this week';
+    const s = await a.call('save_drafts', { drafts: [{ person: id, kind: 'check_in', body }] });
+    expect(s.text).toContain('Saved 1 of 1');
+    const again = await a.call('save_drafts', { drafts: [{ person: id, kind: 'check_in', body }] });
+    expect(again.isError).toBe(false);
+    const rows = await t.db.sql<{ kind: string; asked_kind: string | null; plan: { do: string } }>`
+      select kind, asked_kind, plan from orbit.drafts where user_id = ${me}::uuid`;
+    expect(rows).toEqual([
+      expect.objectContaining({
+        kind: 'reply',
+        asked_kind: 'nurture',
+        plan: expect.objectContaining({ do: 'answer_first' }),
+      }),
+    ]);
+    expect(r.refused).toEqual([]);
+  });
+
+  it('saves a message that does not fit the two of them, and says once what to change', async () => {
+    const id = await priya();
+    await addThread(t, me, id, [
+      { direction: 'out', at: iso(9 * DAY), body: 'hey priya, how was the launch?' },
+      { direction: 'in', at: iso(8 * DAY), body: 'Went well, thank you!' },
+    ]);
+    const stranger =
+      "Hey Priya, my name is Sam and I'm a junior at Stanford. How did you pick what to build first at Stripe?";
+    const s = await a.call('save_drafts', { drafts: [{ person: id, kind: 'check_in', body: stranger }] });
+    expect(s.text).toContain('Saved 1 of 1');
+    expect(s.text).toContain('already knows them');
+    const [d] = await drafts();
+    const next = await a.call('save_drafts', {
+      drafts: [{ person: id, kind: 'check_in', body: `${stranger} Thanks`, replaces: d!.id }],
+    });
+    expect(next.text).toContain('Saved 1 of 1');
+    expect(next.text).not.toContain('already knows them');
+  });
+
+  it('has the student asked, never saves a blank to fill in', async () => {
+    const id = await priya();
+    const s = await a.call('save_drafts', {
+      drafts: [{ person: id, body: 'Hey Priya, [ASK USER: which team]', students_words: true }],
+    });
+    expect(s.isError).toBe(true);
+    expect(s.text).toContain('ask the student');
+    expect(await drafts()).toHaveLength(0);
+  });
+
+  it('says the rules a group shares once, with what differs beside the name', async () => {
+    const known = await priya();
+    await addThread(t, me, known, [
+      { direction: 'out', at: iso(9 * DAY), body: 'hey priya, how was the launch?' },
+      { direction: 'in', at: iso(8 * DAY), body: 'Went well, thank you!' },
+    ]);
+    const others: string[] = [];
+    for (const name of ['Ada Byron', 'Lin Chen', 'Omar Diaz'])
+      others.push(
+        await addPerson(t, me, { name, title: 'Engineer', org: 'Stripe', email: `${name[0]}@s.com` }),
+      );
+    const ctx = await a.call('get_writing_context', {
+      messages: [known, ...others].map((person) => ({ person })),
+      say: 'I am looking for a summer internship and want to ask how they got in',
+    });
+    expect(ctx.text.split('You write one message that a college student').length - 1).toBe(1);
+    expect(ctx.text).toContain('Also, for Priya Shah:');
+    expect(ctx.text).toContain('Also, for Ada Byron, Lin Chen, Omar Diaz:');
+    expect(ctx.text.length).toBeLessThan(25_000);
+  });
+
+  it('keeps what was said out while reading messages from here is switched off', async () => {
+    const id = await priya();
+    await addThread(t, me, id, [
+      { direction: 'out', at: iso(9 * DAY), body: 'hey priya, how was the launch?' },
+      { direction: 'in', at: iso(8 * DAY), body: 'Went well, thank you!' },
+    ]);
+    await t.db.sql`insert into orbit_private.connect_switches (name, enabled) values ('reading_email', false)
+                     on conflict (name) do update set enabled = false`;
+    forgetConnectSwitches(t.db);
+    try {
+      const ctx = await a.call('get_writing_context', { messages: [{ person: id, kind: 'check_in' }] });
+      expect(ctx.isError).toBe(false);
+      expect(ctx.text).not.toContain('Went well');
+      expect(ctx.text).not.toContain('how was the launch');
+    } finally {
+      await t.db.sql`delete from orbit_private.connect_switches where name = 'reading_email'`;
+      forgetConnectSwitches(t.db);
+    }
   });
 
   it("never touches another student's people or drafts", async () => {

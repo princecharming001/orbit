@@ -50,6 +50,7 @@ const TABLES = [
   'affiliations',
   'chats',
   'drafts',
+  'draft_edits',
   'facts',
   'recommendations',
   'memories',
@@ -108,6 +109,9 @@ async function seed(firstName: string) {
   ]);
   await t.db.sql`
     update orbit.messages set cc_person_ids = ${[mail, li]}::uuid[] where id = ${th.messageIds[1]!}::uuid`;
+  await t.db.sql`
+    insert into orbit.draft_edits (user_id, person_id, kind, before, after, distance)
+    values (${userId}::uuid, ${mail}::uuid, 'bump', 'a b', 'a', 1)`;
   await t.db.sql`
     insert into orbit.calendar_events (user_id, external_id, title, start_at, attendee_person_ids, attendee_count)
     values (${userId}::uuid, ${`ev-${firstName}`}, 'Coffee', now() - interval '2 days', ${[mail, dan]}::uuid[], 2)`;

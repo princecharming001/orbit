@@ -15,7 +15,7 @@ import {
   type CommentRedraftStyle,
 } from '@orbit/core';
 import { Check, Clock, ExternalLink, Play, RotateCcw, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
   ASK_WORDS,
   agoShort,
@@ -26,6 +26,7 @@ import {
   errorWords,
   firstName,
   isSent,
+  knowsAuthor,
   postPreview,
   REDRAFT_LABELS,
   softProblem,
@@ -363,6 +364,19 @@ export function FeedCard({
   const [text, setText] = useState(card.draft ?? '');
   const [dmOpen, setDmOpen] = useState(false);
   const [dmText, setDmText] = useState(card.dmDraft || dmFallback(card));
+  // the plain message, for someone the student already talks to: only while they have not typed over it
+  useEffect(() => {
+    if (!dmOpen || card.dmDraft) return;
+    let gone = false;
+    void knowsAuthor(card)
+      .then((known) => {
+        if (known && !gone) setDmText((t) => (t === dmFallback(card) ? dmFallback(card, true) : t));
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [dmOpen, card]);
   const [rewriting, setRewriting] = useState<CommentRedraftStyle>();
   const boxId = useId();
   const dmId = useId();

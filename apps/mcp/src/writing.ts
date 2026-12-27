@@ -5,7 +5,11 @@
 import type { MessageKind } from '@orbit/core';
 import type { PathsFindResponse } from '@orbit/core/server/api';
 import type { ComposeRequest } from '../../../supabase/functions/_shared/compose/compose.ts';
-import { introHopFeatures, introKnows } from '../../../supabase/functions/_shared/paths/outcomes.ts';
+import {
+  askChannel,
+  introHopFeatures,
+  introKnows,
+} from '../../../supabase/functions/_shared/paths/outcomes.ts';
 import { HttpError } from './db.ts';
 import { findPerson, nameOf } from './network/find.ts';
 import type { Call } from './tool.ts';
@@ -126,6 +130,12 @@ export async function readyToWrite(
         'bad_request',
         'An intro_request needs introduce_to: who the student wants to meet.',
       );
+    if (!d.channel)
+      req.channel = channel = await askChannel(c.db, c.userId, {
+        id: p.id,
+        primary_email: p.primaryEmail ?? null,
+        linkedin_member_id: p.linkedinMemberId ?? null,
+      });
     const { person: target } = await findPerson(c, d.introduce_to, w);
     if (target.id === p.id)
       throw new HttpError(400, 'bad_request', 'person is who is asked; introduce_to is who they introduce.');

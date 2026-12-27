@@ -7,7 +7,10 @@ import {
   prepareCompose,
 } from '../../../../supabase/functions/_shared/compose/compose.ts';
 import { loadDraft } from '../../../../supabase/functions/_shared/compose/drafts.ts';
-import type { ComposeOutput } from '../../../../supabase/functions/_shared/compose/prompts.ts';
+import {
+  askUserMarkers,
+  type ComposeOutput,
+} from '../../../../supabase/functions/_shared/compose/prompts.ts';
 import { sendCards } from '../../../../supabase/functions/_shared/connect/sends.ts';
 import { type IntroVia, openIntroRequest } from '../../../../supabase/functions/_shared/paths/outcomes.ts';
 import { discardDraft } from '../../../../supabase/functions/_shared/sending/send.ts';
@@ -28,7 +31,7 @@ interface Draft extends Wanted {
 }
 
 type Saved =
-  | { ok: true; ids: string[]; name: string; body?: string }
+  | { ok: true; ids: string[]; name: string; body?: string; better?: string[]; note?: string }
   | { ok: false; name: string; fix: string[] };
 
 export const saveDrafts = tool<{ drafts: Draft[]; say?: string; group?: boolean }>({
@@ -113,6 +116,9 @@ export const saveDrafts = tool<{ drafts: Draft[]; say?: string; group?: boolean 
         joined(
           `- ${x.name}: draft id ${x.ids.join(', and the note to forward ')}`,
           x.body !== undefined && `  Orbit adjusted it to: ${JSON.stringify(x.body)}`,
+          x.better?.length &&
+            `  It does not fit the two of them yet. Rewrite it once and save it with replaces, unless the student wants it as it is:\n${x.better.map((f) => `  - ${f}`).join('\n')}`,
+          x.note && `  Tell the student: ${x.note}.`,
         ),
       ),
       ...out.flatMap((x) =>
@@ -145,6 +151,8 @@ async function saveOne(
   const p = await prepareCompose(s, { ...req, ...(intro ? { notePair: true } : {}) });
   const run = answer(p, body, d);
   const fix = d.students_words ? [] : issuesOf(p, run);
+  if (askUserMarkers(`${body}\n${d.forward_note ?? ''}`).length)
+    fix.push('ask the student for what [ASK USER: ...] stands for, and put their answer in the message');
   let blurb: { p: PreparedCompose; run: ModelRun } | undefined;
   if (intro) {
     const note = clean(d.forward_note).trim();
@@ -162,7 +170,7 @@ async function saveOne(
   if (words && !old) {
     const [same] = await c.db.sql<{ id: string }>`
       select id from orbit.drafts
-       where user_id = ${c.userId}::uuid and person_id = ${req.personId}::uuid and kind = ${req.kind}
+       where user_id = ${c.userId}::uuid and person_id = ${req.personId}::uuid and kind = ${p.req.kind}
          and channel = ${req.channel} and status = 'draft'
          and coalesce(left(body, -length(E'\\n\\n' || (ask->>'footer'))), body)
              in (${words.body}, ${d.students_words ? body : words.body})
@@ -170,8 +178,11 @@ async function saveOne(
        order by created_at desc limit 1`;
     if (same) return { ok: true, ids: [same.id], name };
   }
+  // what does not fit where the two of them stand is worth one rewrite, never a reason to keep it from being saved
+  const better = d.students_words || old ? [] : p.fit(run.output!);
   let ids: string[];
   let kept: string;
+  let note: string | undefined;
   if (intro && blurb && route) {
     // asked for already and not sent: this is the same request in other words, not a second one
     const [open] = await c.db.sql<{ via: IntroVia }>`
@@ -197,6 +208,7 @@ async function saveOne(
     const pair = await introPair(a2, b2, { request: run, blurb: blurb.run });
     ids = [pair.request.draft.id, ...(pair.blurb ? [pair.blurb.draft.id] : [])];
     kept = pair.request.draft.body;
+    note = pair.request.note;
     if (open) {
       const before = await c.db.sql<{ id: string }>`
         select id from orbit.drafts
@@ -205,7 +217,9 @@ async function saveOne(
       for (const x of before) await discardDraft(c.db, c.userId, x.id);
     }
   } else {
-    const { draft } = await p.finish(run);
+    const made = await p.finish(run);
+    const { draft } = made;
+    note = made.note;
     ids = [draft.id];
     kept = draft.body;
     // their own words stay as they typed them; a connection note still has to fit
@@ -219,7 +233,13 @@ async function saveOne(
     }
   }
   if (old) await discardDraft(c.db, c.userId, old.id);
-  return { ok: true, ids, name, ...(kept !== body ? { body: kept } : {}) };
+  return {
+    ok: true,
+    ids,
+    name,
+    ...(kept !== body ? { body: kept } : {}),
+    ...(better.length ? { better } : note ? { note } : {}),
+  };
 }
 
 /** The assistant's words in the shape a composed message has. What it asks is read from the message itself. */

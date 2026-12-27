@@ -1,11 +1,10 @@
 /**
- * The voice on the server (plan 29 §B2.4, §B7): the style card through /settings/profile, the student's sent mail
- * embedded as it is ingested and on demand, so the drafts' exemplars are real; every edit kept as a typed row,
+ * The voice on the server (plan 29 §B2.4, §B7): the style card through /settings/profile; every edit kept as a typed row,
  * whether it came with the approval, through /sync/push on the draft, or as the browser's own record.
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { exemplars, loadUserRow, styleCardOf } from '../../functions/_shared/compose/context.ts';
+import { loadUserRow, styleCardOf } from '../../functions/_shared/compose/context.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import { distillVoice, relearnCard } from '../../functions/_shared/voice/voice.ts';
 import { defaultHandlers } from '../../functions/orbit-worker/worker.ts';
@@ -14,14 +13,12 @@ import {
   agentConfig,
   anthropic,
   api,
-  fakeEmbed,
   fakeNet,
   signedInUser,
   userText,
 } from '../helpers/agents.ts';
-import { FakeGoogle, virtualTime } from '../helpers/fakeApis.ts';
-import { clearQueues, connectedUser, drain, fakeTokens } from '../helpers/ingest.ts';
-import { fixtureMailbox, NOW } from '../helpers/mailFixtures.ts';
+import { clearQueues, drain } from '../helpers/ingest.ts';
+import { NOW } from '../helpers/mailFixtures.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
 let t: TestDb;
@@ -70,72 +67,6 @@ describe('the style card through /settings/profile', () => {
     const [after] = await t.db.sql<{ settings: Record<string, unknown> }>`
       select settings from orbit.users where id = ${userId}::uuid`;
     expect(after!.settings.style_card).toBeUndefined();
-  });
-});
-
-describe('sent mail into embeddings', () => {
-  it('embeds the student’s own sent mail as Gmail is ingested, and exemplars() finds it', async () => {
-    const u = await connectedUser(t.db, { email: 'maya@example.com' });
-    const time = virtualTime(NOW);
-    const google = new FakeGoogle(time, 'maya@example.com');
-    google.add(...fixtureMailbox());
-    const handlers = defaultHandlers({
-      google: fakeTokens(),
-      fetch: google.fetch,
-      clock: time.clock,
-      sleep: time.sleep,
-      random: () => 0,
-      embed: fakeEmbed,
-    });
-    await t.db.sql`select orbit.enqueue('orbit_sync', ${{
-      kind: 'sync.gmail.backfill',
-      userId: u,
-      payload: { phase: 'recent' },
-      dedupeKey: `gmail-backfill:${u}:recent`,
-    }}::jsonb, 0)`;
-    await drain(t, handlers, time.now);
-    const rows = await t.db.sql<{ direction: string; n: number }>`
-      select direction, count(*)::int as n from orbit.messages
-       where user_id = ${u}::uuid and embedding is not null group by direction`;
-    expect(rows.find((r) => r.direction === 'out')?.n ?? 0).toBeGreaterThan(0);
-    expect(rows.find((r) => r.direction === 'in')).toBeUndefined();
-    const [someone] = await t.db.sql<{ id: string }>`
-      select id from orbit.people where user_id = ${u}::uuid and not is_self and display_name <> 'Priya Patel' limit 1`;
-    const ex = await exemplars(
-      { db: t.db, embed: fakeEmbed },
-      u,
-      someone!.id,
-      'coffee chat product design call',
-    );
-    expect(ex.length).toBeGreaterThan(0);
-    expect(ex[0]).toMatch(/\[name\]|design/);
-  });
-
-  it('voice.embed_sent embeds the newest sent mail that has none, and a missing model changes nothing', async () => {
-    const u = await connectedUser(t.db);
-    const [th] = await t.db.sql<{ id: string }>`
-      insert into orbit.threads (user_id, provider, external_id, subject) values (${u}::uuid, 'gmail', 'T-1', 's')
-      returning id`;
-    const body =
-      'Hi Leo,\n\nI am a junior at State and I read your post about the payments team with real interest. Would you have twenty minutes next week to tell me how you got there and what you look for?\n\nThanks,\nMaya';
-    for (let i = 0; i < 3; i++)
-      await t.db.sql`
-        insert into orbit.messages (user_id, thread_id, provider, external_id, direction, sent_at, body_text)
-        values (${u}::uuid, ${th!.id}::uuid, 'gmail', ${`x-${i}`}, 'out', now() - ${`${i} days`}::interval, ${body})`;
-    const none = defaultHandlers({ env: {}, embed: async () => null });
-    await t.db
-      .sql`select orbit.enqueue('orbit_enrich', ${{ kind: 'voice.embed_sent', userId: u, payload: {} }}::jsonb, 0)`;
-    await drain(t, none, () => new Date(NOW));
-    const before = await t.db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.messages where user_id = ${u}::uuid and embedding is not null`;
-    expect(before[0]!.n).toBe(0);
-    const handlers = defaultHandlers(agentConfig(fakeNet()));
-    await t.db
-      .sql`select orbit.enqueue('orbit_enrich', ${{ kind: 'voice.embed_sent', userId: u, payload: {} }}::jsonb, 0)`;
-    await drain(t, handlers, () => new Date(NOW));
-    const after = await t.db.sql<{ n: number }>`
-      select count(*)::int as n from orbit.messages where user_id = ${u}::uuid and embedding is not null`;
-    expect(after[0]!.n).toBe(3);
   });
 });
 
@@ -285,6 +216,125 @@ const settingsOf = async (userId: string) =>
     }>`select settings from orbit.users where id = ${userId}::uuid`
   )[0]!.settings;
 
+describe('who an edit was to', () => {
+  it('is kept with the edit, from the draft on the server and from the browser, and only for the student’s own people', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const other = await signedInUser(t);
+    const theirs = await addPerson(t, other.userId, { name: 'Lee Ko' });
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    const d = await aDraft(userId, p);
+    await t.db.sql`
+      update orbit.drafts set plan = '{"stage":"active","move":"reply","basis":"person"}'::jsonb where id = ${d.id}::uuid`;
+    const row = (personId: string) => ({
+      kind: 'bump',
+      before: 'Just bumping this.',
+      after: 'Bumping this.',
+      distance: 1,
+      personId,
+      channel: 'linkedin',
+      stage: 'dormant',
+      move: 'restart',
+      basis: 'channel',
+    });
+    const mine = crypto.randomUUID();
+    const notMine = crypto.randomUUID();
+    const r = await call<{ results: { ok: boolean }[] }>('/sync/push', token, {
+      changes: [
+        { table: 'drafts', op: 'upsert', id: d.id, row: { body: SAM_SENT } },
+        { table: 'draft_edits', op: 'upsert', id: mine, row: row(p) },
+        { table: 'draft_edits', op: 'upsert', id: notMine, row: row(theirs) },
+      ],
+    });
+    expect(r.body.results.map((x) => x.ok)).toEqual([true, true, true]);
+    const rows = await t.db.sql<Record<string, unknown>>`
+      select id, draft_id, person_id, channel, stage, move, basis from orbit.draft_edits where user_id = ${userId}::uuid`;
+    expect(rows.find((x) => x.draft_id === d.id)).toMatchObject({
+      person_id: p,
+      channel: 'gmail',
+      stage: 'active',
+      move: 'reply',
+      basis: 'person',
+    });
+    expect(rows.find((x) => x.id === mine)).toMatchObject({
+      person_id: p,
+      channel: 'linkedin',
+      stage: 'dormant',
+    });
+    expect(rows.find((x) => x.id === notMine)).toMatchObject({ person_id: null });
+  });
+
+  it('a lesson holds only where its edits were', async () => {
+    const { userId } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    const ids = await someEdits(userId, 3);
+    await t.db.sql`
+      update orbit.draft_edits set person_id = ${p}::uuid, channel = 'linkedin', stage = 'active'
+       where id = any(${ids.slice(0, 2)}::uuid[])`;
+    const net = fakeNet();
+    const claude = anthropic(() => ({
+      notes: [
+        { text: 'You skip the greeting', avoid: '', evidence: ids.slice(0, 2), scope: 'person' },
+        { text: 'You ask for less time', avoid: '', evidence: ids, scope: 'person' },
+      ],
+    }));
+    net.use(claude.answer);
+    const s = makeServices(agentConfig(net), { db: t.db, now: () => new Date(NOW) });
+    const r = await distillVoice(s, userId);
+    expect(r.added.map((n) => n.scope)).toEqual([{ personId: p, name: 'Ana' }, undefined]);
+    // who it was to is a number to the model, never a name or an id
+    expect(userText(claude.requests[0]!)).toContain('to="person 1"');
+    expect(userText(claude.requests[0]!)).not.toContain('Ana');
+    expect(styleCardOf(await loadUserRow(t.db, userId)).notes).not.toContain('greeting');
+  });
+
+  it('why a draft was thrown away is kept with it, said with the press or after', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    const push = (id: string, row: Record<string, unknown>) =>
+      call<{ results: { ok: boolean }[] }>('/sync/push', token, {
+        changes: [{ table: 'drafts', op: 'upsert', id, row }],
+      });
+    const why = async (id: string) =>
+      (
+        await t.db.sql<{ discard_reason: string | null }>`
+        select discard_reason from orbit.drafts where id = ${id}::uuid`
+      )[0]!.discard_reason;
+    const d = await aDraft(userId, p);
+    expect((await push(d.id, { status: 'discarded' })).body.results[0]!.ok).toBe(true);
+    expect(await why(d.id)).toBeNull();
+    expect((await push(d.id, { status: 'discarded', discardReason: 'too_long' })).body.results[0]!.ok).toBe(
+      true,
+    );
+    expect(await why(d.id)).toBe('too_long');
+    expect((await push(d.id, { status: 'discarded', discardReason: 'rude' })).body.results[0]!.ok).toBe(
+      false,
+    );
+  });
+});
+
+describe('how the student writes to one person', () => {
+  it('is set, read back with the notes and undone; another student’s person is not found', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    type Notes = { notes: { text: string; tone?: string; length?: string; scope?: { name?: string } }[] };
+    const set = await call<Notes>('/voice/tone', token, { personId: p, tone: 'casual' });
+    expect(set.status).toBe(200);
+    expect(set.body.notes).toMatchObject([{ tone: 'casual', scope: { personId: p, name: 'Ana' } }]);
+    await call('/voice/tone', token, { personId: p, length: 'shorter' });
+    expect((await call<Notes>('/voice', token)).body.notes).toMatchObject([
+      { tone: 'casual', length: 'shorter' },
+    ]);
+    expect((await call<Notes>('/voice/tone', token, { personId: p, tone: null })).body.notes).toEqual([]);
+    expect((await call('/voice/tone', token, { personId: p })).status).toBe(400);
+    expect((await call('/voice/tone', token, { personId: p, tone: 'rude' })).status).toBe(400);
+    const other = await signedInUser(t);
+    expect((await call('/voice/tone', other.token, { personId: p, tone: 'casual' })).status).toBe(404);
+  });
+});
+
 describe('notes learned from the edits', () => {
   it('voice.distill keeps at most eight, each backed by real edits, and never learns a forgotten one again', async () => {
     const { userId } = await signedInUser(t, {
@@ -311,14 +361,16 @@ describe('notes learned from the edits', () => {
           text: 'You cut "thanks either way" every time.',
           avoid: 'Thanks either way',
           evidence: [ids[0], ids[1]],
+          scope: 'everyone',
         },
         ...Array.from({ length: 11 }, (_, i) => ({
           text: `You keep rule ${i} in mind`,
           avoid: '',
           evidence: [ids[i % 5], ids[(i + 1) % 5]],
+          scope: 'everyone',
         })),
         // evidence Claude made up: dropped
-        { text: 'You always mention the weather', avoid: '', evidence: ['not-an-edit'] },
+        { text: 'You always mention the weather', avoid: '', evidence: ['not-an-edit'], scope: 'everyone' },
       ],
     }));
     net.use(claude.answer);
@@ -467,7 +519,7 @@ describe('the /voice routes', () => {
     const kinds = await t.db.sql<{ kind: string }>`
       select message->>'kind' as kind from pgmq.q_orbit_enrich where message->>'userId' = ${userId}
       union all select message->>'kind' from pgmq.q_orbit_cadence where message->>'userId' = ${userId}`;
-    expect(kinds.map((k) => k.kind).sort()).toEqual(['voice.card', 'voice.distill', 'voice.embed_sent']);
+    expect(kinds.map((k) => k.kind).sort()).toEqual(['voice.card', 'voice.distill']);
   });
 });
 
@@ -578,8 +630,9 @@ describe('the voice is learned on its own, from a sample', () => {
     expect((after.style_card as { sources: unknown }).sources).toEqual({ email: 6 });
     // the model is asked to write in their greeting and sign-off, not the preset's
     const voice = userText(claude.requests[0]!);
-    expect(voice).toContain('greetings: Hey {first},');
-    expect(voice).toContain('sign-offs: Cheers, Sam');
+    expect(voice).toMatch(/greeting: [a-z ]+\("hey \{first\}"\)/i);
+    expect(voice).toMatch(/sign-off: [a-z ]+\("cheers/i);
+    expect(voice).not.toContain('greetings: Hi {first},');
   });
 
   it('with nothing to learn from yet, drafting looks once and not again for an hour', async () => {

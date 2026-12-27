@@ -12,6 +12,7 @@ import {
   decideVoiceNote,
   STYLE_SOURCE_WORDS,
   type StyleCard,
+  scopeWords,
   type User,
   type VoiceNote,
 } from '@orbit/core';
@@ -24,6 +25,7 @@ import { db } from '../../db/schema';
 import { instant } from '../../engine/instant';
 import { addStyleSample, learnStyle, removeStyleSample } from '../../engine/style';
 import { decideNote, readVoice, relearnVoice, type VoiceView } from '../../engine/voice';
+import { writingOn } from '../../engine/writingTo';
 import { useLastAnswer } from '../../lib/useLastAnswer';
 import { useSession } from '../../state/session';
 import { Button, relDate, Spinner, Textarea, useToast } from '../../ui';
@@ -69,6 +71,13 @@ export function learnedFrom(card: Pick<StyleCard, 'sources' | 'builtFromCount'>)
 /** "60 sent emails and 12 LinkedIn messages" as the start of a sentence (a count stays as it is). */
 const sentence = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+const NOTES_SHOWN = 8;
+/** Where a note came from: the student's own press or ask, or the edits behind it. */
+function noteFrom(n: VoiceNote): string {
+  if (n.tone || n.length) return n.scope?.personId ? 'You asked for this' : 'From what you ask for';
+  return `${n.keptAt ? 'Kept' : 'Learned'} from ${n.evidence.length} ${n.evidence.length === 1 ? 'edit' : 'edits'}`;
+}
+
 export function VoiceSection() {
   const { user } = useSession();
   if (!user) return null;
@@ -80,6 +89,11 @@ function Voice({ user }: { user: User }) {
   // the voice as this page last showed it (the student's own), there at once and read again behind
   const [view, setView] = useLastAnswer<VoiceView>(`voice:${user.id}`);
   const [busy, setBusy] = useState<string>();
+  const [all, setAll] = useState(false);
+  const on = useLiveQuery(
+    () => writingOn({ id: user.id, firstName: user.firstName }),
+    [user.id, user.firstName],
+  );
   const profile = useLiveQuery(() => db.styles.get(user.id), [user.id]);
   const load = useCallback(async () => setView(await readVoice(user)), [user]);
   // read again whenever the style changes (a tone, a length, a pasted message), so the summary keeps up
@@ -162,6 +176,12 @@ function Voice({ user }: { user: User }) {
         {summary.map((line) => (
           <p key={line}>{line}</p>
         ))}
+        {!starting &&
+          on?.map((c) => (
+            <p key={c.channel} data-testid={`voice-on-${c.channel}`}>
+              {c.channel === 'gmail' ? 'By email' : 'On LinkedIn'}: {c.words}.
+            </p>
+          ))}
         {sounds && (
           <p className="text-ink-3" data-testid="voice-score">
             {sounds}
@@ -193,16 +213,15 @@ function Voice({ user }: { user: User }) {
           </p>
         ) : (
           <div className="mt-1 divide-y divide-line-2">
-            {view.notes.map((n) => (
+            {(all ? view.notes : view.notes.slice(0, NOTES_SHOWN)).map((n) => (
               <div key={n.id} className="flex flex-wrap items-center gap-3 py-2.5" data-testid="voice-note">
                 <div className="min-w-0 flex-1">
                   <div className="text-[13.5px] text-ink">{n.text}</div>
                   <div className="mt-0.5 text-[12px] text-ink-3">
-                    {n.keptAt ? 'Kept' : 'Learned'} · from {n.evidence.length}{' '}
-                    {n.evidence.length === 1 ? 'edit' : 'edits'}
+                    {[scopeWords(n.scope), noteFrom(n)].filter(Boolean).join(' · ')}
                   </div>
                 </div>
-                {!n.keptAt && (
+                {!n.keptAt && !n.tone && !n.length && (
                   <Button
                     size="sm"
                     variant="subtle"
@@ -223,6 +242,16 @@ function Voice({ user }: { user: User }) {
                 </Button>
               </div>
             ))}
+            {view.notes.length > NOTES_SHOWN && !all && (
+              <button
+                type="button"
+                className="py-2.5 text-[13px] text-ink-2 underline underline-offset-2 hover:text-ink"
+                onClick={() => setAll(true)}
+                data-testid="voice-notes-all"
+              >
+                Show all {view.notes.length}
+              </button>
+            )}
           </div>
         )}
       </div>

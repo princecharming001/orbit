@@ -1206,7 +1206,12 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
       const d = (await db.outbound.get(entry.id)) as OutboundMessage | undefined;
       if (!d) return undefined;
       if (d.status === 'cancelled')
-        return { table: 'drafts', op: 'upsert', id: sid, row: { status: 'discarded' } };
+        return {
+          table: 'drafts',
+          op: 'upsert',
+          id: sid,
+          row: { status: 'discarded', ...(d.discardReason ? { discardReason: d.discardReason } : {}) },
+        };
       if (d.status !== 'draft') return undefined;
       return {
         table: 'drafts',
@@ -1235,6 +1240,9 @@ async function buildChange(entry: OutboxRow, pairs: [string, string][]): Promise
           after: e.after.slice(0, 20_000),
           distance: e.distance,
           createdAt: e.createdAt,
+          ...(e.personId && serverIdOf(e.personId) ? { personId: serverIdOf(e.personId) } : {}),
+          ...(e.channel ? { channel: e.channel } : {}),
+          ...(e.stage ? { stage: e.stage, move: e.move ?? null, basis: e.basis ?? null } : {}),
         },
       };
     }
