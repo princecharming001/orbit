@@ -369,6 +369,8 @@ export interface PushResult {
   id: string | null;
   ok: boolean;
   row?: Record<string, unknown>;
+  /** fields left out of the write (a person the server does not have yet, say); the rest was saved */
+  dropped?: string[];
   error?: { code: string; message: string };
 }
 

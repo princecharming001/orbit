@@ -541,6 +541,7 @@ describe('conversations', () => {
       updatedAt: expect.stringContaining('2026-12-01'),
     });
     const { rows } = await s.device()('chat_messages');
+    rows.sort((a, b) => Number(a.seq) - Number(b.seq));
     expect(rows.map((r) => r.content)).toEqual([[{ type: 'text', text: 'who?' }], 'plain words']);
     const actions = (await s.device()('chat_actions')).rows;
     expect(actions.map((a) => [a.id, a.status]).sort()).toEqual([

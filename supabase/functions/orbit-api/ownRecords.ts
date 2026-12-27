@@ -526,6 +526,12 @@ export async function pushOwn(
     if (twin && twin.id !== c.id) {
       cur = twin;
       how.twin = true;
+      // a card goes up before its brief, and names it: by the id this one would have had
+      if (c.table === 'briefs')
+        await db.query(
+          'update orbit.suggestions set brief_id = $1::uuid where user_id = $2::uuid and brief_id = $3::uuid',
+          [twin.id, userId, c.id],
+        );
     }
   }
 

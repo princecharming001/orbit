@@ -40,6 +40,7 @@ import { composeDraft, discardDraft, nextMessageKind, setDraftText } from './dra
 import { linkedInSendWay } from './linkedinLive';
 import { blockForStatus } from './linkedinSendWords';
 import { approveAndSend, googleSendActive, revertHandoff, roomToday } from './send';
+import { isUuid } from './syncIds';
 import { personZone } from './timezone';
 
 export type { BatchRow };
@@ -958,6 +959,8 @@ export async function cleanStaleBatches(userId: string, now = new Date()): Promi
     if (Date.parse(b.createdAt) > now.getTime() - (b.outreach ? OUTREACH_DAYS : 1) * DAY) continue;
     if (b.sentAt || b.scheduledAt || b.pacedAt || b.pacedIds?.length) continue;
     const rows = (await db.outbound.bulkGet(b.draftIds)).filter((o): o is OutboundMessage => !!o);
+    // made on another device, where its drafts are: only there can it be said that nothing in it was approved
+    if (isUuid(b.id) && rows.length < b.draftIds.length) continue;
     if (rows.some((o) => o.status !== 'draft' && o.status !== 'cancelled')) continue;
     if (b.outreach && rows.some(outreachFrozen)) continue;
     await discardBatch(b.id);

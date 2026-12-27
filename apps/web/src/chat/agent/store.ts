@@ -202,7 +202,7 @@ export class ChatStore {
     // the API takes a system row only after a user row (or an assistant turn that ended in a server tool result):
     // an Orbit nudge stored right after an assistant row (one build did that) replays as Orbit's own user message,
     // which the prompt reads the same way, so an old conversation never refuses every later turn
-    return rows.map((r, i) =>
+    return answeredTools(rows).map((r, i, rows) =>
       r.meta === 'effort' && r.outputConfig
         ? effortMessage(r.outputConfig.effort)
         : {
@@ -300,6 +300,39 @@ export function sinceCompaction<R extends Pick<ChatMessage, 'content'>>(rows: R[
 }
 
 /** The `tool_use` blocks of an assistant message's content, in order. */
+const NOT_FINISHED = JSON.stringify({ kind: 'error', summary: 'Not finished: this was cut off.' });
+
+/**
+ * Every tool call followed by its result, as the API demands. A conversation carried on from another device can hold a
+ * call whose result was never stored (it was still running there): it gets one that says so, or every later message
+ * would be refused. A conversation whose calls are all answered comes back as it is.
+ */
+function answeredTools(rows: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = [];
+  rows.forEach((r, i) => {
+    out.push(r);
+    if (r.role !== 'assistant') return;
+    const next = rows[i + 1];
+    const has = new Set((next?.role === 'user' ? toolResultsOf(next.content) : []).map((x) => x.tool_use_id));
+    const open = toolUsesOf(r.content).filter((u) => !has.has(u.id));
+    // some answered and some not does not happen (they are stored together); all of them are answered here
+    if (!open.length || has.size) return;
+    out.push({
+      ...r,
+      id: `${r.id}:results`,
+      role: 'user',
+      meta: undefined,
+      content: open.map((u) => ({
+        type: 'tool_result',
+        tool_use_id: u.id,
+        content: NOT_FINISHED,
+        is_error: true,
+      })),
+    });
+  });
+  return out;
+}
+
 export function toolUsesOf(content: unknown): Anthropic.Beta.BetaToolUseBlockParam[] {
   if (!Array.isArray(content)) return [];
   return content.filter((b): b is Anthropic.Beta.BetaToolUseBlockParam => b?.type === 'tool_use');

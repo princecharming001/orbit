@@ -315,6 +315,20 @@ export interface OutboxRow {
    * a stuck change once, on its own, before it is left for the student, so a fix that shipped saves it unasked.
    */
   autoRetryBuild?: string;
+  // the rest is noted only for the student's own records (engine/ownRows.ts)
+  /** whose change it is: it waits here while someone else is signed in, and goes when they are back */
+  userId?: string;
+  /** the row was made here, or put back by Undo: the server makes it again when it had been removed */
+  made?: boolean;
+  /** the row was here before these records went to the server, sent once; for a reminder, which of identical ones it is */
+  first?: number;
+  /** the fields that changed; the whole row goes when this is not set */
+  fields?: string[];
+  /** a card's status here before the student changed it, which is what the server is believed to hold */
+  from?: string;
+  /** the same two since the last time this change was sent, for one edited again while it was out */
+  recent?: string[];
+  recentFrom?: string;
 }
 
 /**
