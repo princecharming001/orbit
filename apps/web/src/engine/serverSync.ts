@@ -499,7 +499,8 @@ function dexieTable(name: string): Table<Record<string, unknown>, string> {
 /**
  * Write rows that came from the server (a pull, or a route's answer) into Dexie, unchanged but for local ids and
  * defaults, without queueing them to go back up. Tie scores also land on the person, whose strength is score / 100.
- * `pending` holds outbox keys (`${table}:${id}`) whose rows are left as they are: a local edit not yet pushed.
+ * `pending` holds outbox keys (`${table}:${id}`) whose rows are left as they are: a local edit not yet pushed. With it,
+ * edits made since it was read are looked for once more in the write itself.
  */
 export async function writeFromServer(
   table: string,
@@ -516,10 +517,9 @@ export async function writeFromServer(
   const t = dexieTable(dexie);
   let ready = (rows as Record<string, unknown>[]).map((r) => withDefaults(table, localize(r, map), userId));
   // a closeness rating is queued under its person's id, everything else under its own
-  if (pending?.size)
-    ready = ready.filter(
-      (r) => !pending.has(`${table}:${String(table === 'tie_labels' ? r.personId : r.id)}`),
-    );
+  const keyOf = (r: Record<string, unknown>) =>
+    `${table}:${String(table === 'tie_labels' ? r.personId : r.id)}`;
+  if (pending?.size) ready = ready.filter((r) => !pending.has(keyOf(r)));
   // a sourced candidate the server keeps for Find people is not a recommendation from the network yet
   if (table === 'recommendations')
     ready = ready.filter((r) => typeof r.personId === 'string' && typeof r.score === 'number');
@@ -530,9 +530,15 @@ export async function writeFromServer(
     ready = ready.filter((r) => !isRetiredTieKind(r.type ?? r.kind));
   }
   const held = table === 'drafts' && ready.length ? await heldAsPressed(userId) : undefined;
-  const tables = [t, ...(table === 'tie_scores' ? [db.people] : [])];
+  const tables = [t, ...(table === 'tie_scores' ? [db.people] : []), ...(pending ? [db.outbox] : [])];
   await db.transaction('rw', tables, async (tx) => {
     serverTx.add(tx);
+    // an edit made since `pending` was read, while the tables before this one were being written: someone taken off
+    // the pipeline just then came back with the server's older row, and went up again as still on it
+    if (pending && ready.length) {
+      const since = await db.outbox.bulkGet(ready.map(keyOf));
+      ready = ready.filter((r, i) => !since[i] && !isQueued(keyOf(r)));
+    }
     // a company's LinkedIn logo and id are kept in this browser only (the server has no columns for them): a newer
     // row of the company from the server keeps them, or every pull would blank the logos the queue just fetched
     if (table === 'organizations' && ready.length) {

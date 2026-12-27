@@ -1110,8 +1110,7 @@ export function MapPage() {
     choose({ kind: g.kind, id: g.id, label: g.label, score: 100 });
   };
   /** Take a company off the targets, with an Undo that puts it back as it was. */
-  // words carried over from another page's search box (Discover's "Find an intro on the Map"): searched at once,
-  // so the student does not type them again
+  // words a link brings along (/map?reach=1&q=Stripe): searched at once, so the student does not type them again
   const carried = params.get('q');
   useEffect(() => {
     // the profile too: a description ("math majors at berkeley") is searched with it, and was dropped without it
