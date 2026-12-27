@@ -152,7 +152,8 @@ describe('a note that only mentions someone', () => {
     await click(q('timeline-note-delete'));
     await until(() => !q('timeline-note'), 'the row to go');
     expect(await db.notes.get(note.id)).toBeUndefined();
-    expect(q('toasts')!.textContent).toContain('Note deleted.');
+    // the row goes as soon as the note is gone; the words follow a moment later
+    await until(() => q('toasts')?.textContent?.includes('Note deleted.') ?? false, 'the words that say so');
     await click(toastButton('Undo'));
     await until(() => !!q('timeline-note'), 'the row to come back');
     expect((await db.notes.get(note.id))!.rawText).toContain('career fair');

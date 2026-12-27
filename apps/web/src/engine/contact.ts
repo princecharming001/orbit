@@ -20,6 +20,8 @@ import {
 } from '@orbit/core';
 import { db } from '../db/schema';
 
+export { inTouchAt } from '@orbit/core/scoring/lastTouch';
+
 /** One person's state, from their row and their pipeline cards. */
 export function contactOf(
   p: Person,
@@ -66,14 +68,6 @@ export function contactFromScore(
       ...(typeof row.contactVia === 'string' ? { via: row.contactVia as ContactFact['via'] } : {}),
     },
   };
-}
-
-/**
- * When the student was last in touch, for the choice between a first message and a follow-up. Someone they said they
- * have talked to counts, dated by the day they said so: a first message to them would read as if they never had.
- */
-export function inTouchAt(p: Person, lastTouch: string | undefined): string | undefined {
-  return lastTouch ?? (p.contactMark?.verdict === 'talked' ? p.contactMark.at : undefined);
 }
 
 /** Who the People filters "Talked to" and "Haven't talked to" hold, read from each person's state. */

@@ -9490,7 +9490,8 @@ var MOVED_LISTS = [
   ["messages", "cc_person_ids"],
   ["threads", "participant_person_ids"],
   ["calendar_events", "attendee_person_ids"],
-  ["notes", "person_ids"]
+  ["notes", "person_ids"],
+  ["send_batches", "person_ids"]
 ];
 var TAKEN_FIELDS = [
   "primary_email",
@@ -9967,6 +9968,11 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
         where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p
     );
+    await tx.query(
+      `update orbit.send_batches set person_ids = ${dedupeArray("person_ids")}
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
+      p
+    );
     for (const table of [
       "affiliations",
       "chats",
@@ -9975,7 +9981,9 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       "facts",
       "recommendations",
       "memories",
-      "action_dismissals"
+      "action_dismissals",
+      "action_items",
+      "suggestions"
     ])
       moved(
         `${table}.person_id`,

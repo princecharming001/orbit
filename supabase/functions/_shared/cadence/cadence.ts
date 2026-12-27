@@ -102,7 +102,8 @@ export async function loadCadence(
     // people whose reply asked the student something that is still unanswered (plan 29 §B2.3): no bump meanwhile
     db.sql<{ person_id: string }>`
       select distinct person_id from orbit.suggestions
-       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null`,
+       where user_id = ${userId}::uuid and kind = 'needs_you' and status in ('pending', 'snoozed') and person_id is not null
+         and deleted_at is null`,
   ]);
   const tz = validZone(u?.timezone) ?? 'America/New_York';
   const settings = u?.settings ?? {};

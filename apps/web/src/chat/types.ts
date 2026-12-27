@@ -272,6 +272,8 @@ export interface ChatAction {
   expiresAt?: string;
   /** a card button the student tapped (plan 37 §4): the card's tool_use id and the button; `noted` once the model was told */
   origin?: { toolUseId: string; label: string; noted?: boolean };
+  /** it came from another of the student's devices: shown here, never approved or run here (engine/ownRows.ts) */
+  away?: true;
   createdAt: string;
   updatedAt: string;
 }

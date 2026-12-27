@@ -20,6 +20,11 @@ const SURFACES: Record<string, { n: number; how: How; by?: RegExp; why: string }
     by: /planDraft\(|loadBrief\(/,
     why: 'the one writer: drafts, replies, cadence and Send to many go through it',
   },
+  'supabase/functions/_shared/connect/sends.ts': {
+    n: 1,
+    how: 'theirs',
+    why: 'the words the student changed on the card inside their assistant',
+  },
   'supabase/functions/_shared/replies/replies.ts': {
     n: 1,
     how: 'planned',

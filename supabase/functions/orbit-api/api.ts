@@ -57,6 +57,7 @@ import { callRoutes } from './routes/calls.ts';
 import { chatFeedbackRoutes } from './routes/chatFeedback.ts';
 import { commentsRoutes } from './routes/comments.ts';
 import { communityRoutes } from './routes/community.ts';
+import { connectRoutes } from './routes/connect.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
@@ -109,6 +110,8 @@ export interface ApiEnv {
   connectorsSigningKey?: string;
   /** ORBIT_OWNER_ID: the one account that may read /admin/costs (plan 34 E3) */
   ownerId?: string;
+  /** ORBIT_CONNECT_URL: where the connector for other assistants runs; https://mcp.tryorbit.today when unset */
+  connectUrl?: string;
   /** the project's address and its public key, for the browser's live channel (sync.ts); unset leaves it to the poll */
   liveUrl?: string;
   liveKey?: string;
@@ -219,7 +222,8 @@ export interface Route {
   run: Handler;
 }
 
-const ROUTES: Record<string, Route> = {
+/** Every fixed route. The connector (apps/mcp) runs some of these for a student whose sign-in it has checked. */
+export const ROUTES: Record<string, Route> = {
   '/auth/google/start': { method: 'GET', auth: false, google: true, run: googleStart },
   '/auth/google/callback': { method: 'GET', auth: false, google: true, run: googleCallback },
   '/auth/session': { method: 'POST', auth: false, run: session },
@@ -276,6 +280,8 @@ const ROUTES: Record<string, Route> = {
   ...commentsRoutes,
   ...membershipRoutes,
   ...warmupRoutes,
+  // Orbit inside other assistants: the connect page, the connected apps, the page that approves a send
+  ...connectRoutes,
 };
 
 /**
@@ -318,6 +324,15 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/friends/end',
   '/friends/block',
   '/friends/unblock',
+  // the student's own assistant does the work there, so nothing on these costs Orbit anything
+  '/connect/request',
+  '/connect/decide',
+  '/connect/apps',
+  '/connect/apps/disconnect',
+  '/connect/sends/get',
+  '/connect/sends/edit',
+  '/connect/sends/approve',
+  '/connect/sends/cancel',
 ]);
 
 /**

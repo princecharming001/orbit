@@ -27,6 +27,8 @@ export const MOVED_COLUMNS: readonly (readonly [table: string, column: string])[
   ['recommendations', 'person_id'],
   ['memories', 'person_id'],
   ['action_dismissals', 'person_id'],
+  ['action_items', 'person_id'],
+  ['suggestions', 'person_id'],
   ['dossiers', 'person_id'],
   ['intro_requests', 'target_person_id'],
   ['intro_requests', 'introducer_person_id'],
@@ -39,6 +41,7 @@ export const MOVED_LISTS: readonly (readonly [table: string, column: string])[] 
   ['threads', 'participant_person_ids'],
   ['calendar_events', 'attendee_person_ids'],
   ['notes', 'person_ids'],
+  ['send_batches', 'person_ids'],
 ];
 
 /** What the person kept takes from the other when it has none of its own. */

@@ -11,7 +11,10 @@
     "./search": "./src/search/index.ts",
     "./search-places": "./src/search/places.data.ts",
     "./roles": "./src/roles/index.ts",
-    "./profile": "./src/profile/index.ts"
+    "./profile": "./src/profile/index.ts",
+    "./suggestions/fitRank": "./src/suggestions/fitRank.ts",
+    "./suggestions/firstStep": "./src/suggestions/firstStep.ts",
+    "./scoring/lastTouch": "./src/scoring/lastTouch.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

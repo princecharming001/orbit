@@ -7,7 +7,7 @@ import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
 import { adoptAccountUser } from '../engine/accountMode';
 import { installOutboxHooks } from '../engine/serverSync';
-import { completeSignIn, isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
+import { completeSignIn, isAccountMode, startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
 import { Spinner } from '../ui';
 import { onboardingPath } from './onboardingPath';
@@ -42,7 +42,10 @@ export function AuthDone() {
       installOutboxHooks();
       const user = await adoptAccountUser(r.user);
       await setUserId(user.id);
-      nav(user.onboardingCompletedAt ? '/' : onboardingPath(user.onboardingStep), { replace: true });
+      // signed in from a page that asked for it (an app being connected): back there first
+      nav(takeReturnPage() ?? (user.onboardingCompletedAt ? '/' : onboardingPath(user.onboardingStep)), {
+        replace: true,
+      });
     })();
   }, [nav, setUserId]);
 

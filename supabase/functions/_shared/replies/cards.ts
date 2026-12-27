@@ -31,10 +31,16 @@ export interface CardInput {
   notify?: { kind: string; title: string; body?: string; link?: string };
 }
 
-/** Upsert one card by its dedupe key; a card answered before stays answered. Returns the row id. */
+/**
+ * Upsert one card by its dedupe key; a card answered before stays answered. Returns the row id. The student's browser
+ * may have raised the same card first (orbit-api/ownRecords.ts): it becomes the server's own from here, and one still
+ * waiting is noticed as a new one is.
+ */
 export async function raiseCard(db: Db, userId: string, c: CardInput): Promise<string> {
   const expires = new Date(c.now.getTime() + CARD_TTL_DAYS * 86_400_000);
   const [row] = await db.sql<{ id: string; inserted: boolean }>`
+    with had as (select origin, status from orbit.suggestions
+                  where user_id = ${userId}::uuid and dedupe_key = ${c.dedupeKey})
     insert into orbit.suggestions (user_id, kind, person_id, chat_id, draft_id, message_id, priority_score, reason_text,
                                    signals, payload, status, dedupe_key, expires_at, created_at, updated_at)
     values (${userId}::uuid, ${c.kind}, ${c.personId ?? null}::uuid, ${c.chatId ?? null}::uuid, ${c.draftId ?? null}::uuid,
@@ -43,8 +49,9 @@ export async function raiseCard(db: Db, userId: string, c: CardInput): Promise<s
             ${c.now}::timestamptz)
     on conflict (user_id, dedupe_key) do update
       set reason_text = excluded.reason_text, signals = excluded.signals, payload = excluded.payload,
-          expires_at = excluded.expires_at, updated_at = excluded.updated_at
-    returning id, (xmax = 0) as inserted`;
+          expires_at = excluded.expires_at, updated_at = excluded.updated_at, origin = 'server', deleted_at = null
+    returning id, (xmax = 0 or exists (select 1 from had where origin = 'browser' and status in ('pending', 'snoozed')))
+                  as inserted`;
   if (row?.inserted && c.notify)
     await db.sql`
       insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
@@ -63,7 +70,8 @@ export async function settleCard(
 ): Promise<void> {
   await db.sql`
     update orbit.suggestions set status = ${status}, decided_at = ${now}::timestamptz, updated_at = ${now}::timestamptz
-     where user_id = ${userId}::uuid and dedupe_key = ${dedupeKey} and status in ('pending', 'snoozed')`;
+     where user_id = ${userId}::uuid and dedupe_key = ${dedupeKey} and status in ('pending', 'snoozed')
+       and deleted_at is null`;
 }
 
 /** When the student last had the app open: the newest session use, else never. */
