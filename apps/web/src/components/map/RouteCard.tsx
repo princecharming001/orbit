@@ -201,7 +201,15 @@ export function RouteCard({
                         {targetLine}
                       </span>
                     )}
-                    <span className="block text-[12px] leading-[16px] text-ink-3">
+                    {/* how the student knows them and the proof, on one line: the whole of it on hover, or wrapped on a phone, which has none */}
+                    <span
+                      className={cx('block text-[12px] leading-[16px] text-ink-3', k === 0 && 'md:truncate')}
+                      title={
+                        k === 0 && reasons && !friendly && h.text && !BARE_LINKEDIN.test(h.text)
+                          ? h.text
+                          : undefined
+                      }
+                    >
                       {k === 0 ? (
                         <>
                           {first && (
@@ -217,6 +225,12 @@ export function RouteCard({
                               {first ? ' · ' : ''}Warm-intro service: {village.way.toLowerCase()}
                             </span>
                           )}
+                          {reasons && !friendly && h.text && !BARE_LINKEDIN.test(h.text) && (
+                            <>
+                              {' · '}
+                              <span data-testid="reach-hop-text">{h.text}</span>
+                            </>
+                          )}
                         </>
                       ) : (
                         <HopReason hop={h} named={named} />
@@ -228,14 +242,6 @@ export function RouteCard({
                         </span>
                       )}
                     </span>
-                    {k === 0 && reasons && !friendly && h.text && !BARE_LINKEDIN.test(h.text) && (
-                      <span
-                        className="block text-[12px] leading-[16px] text-ink-3"
-                        data-testid="reach-hop-text"
-                      >
-                        {h.text}
-                      </span>
-                    )}
                   </TimelineRow>
                 );
               })}

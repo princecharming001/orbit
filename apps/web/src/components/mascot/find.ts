@@ -259,3 +259,31 @@ function touchedAt(b: Box, counts: (el: Element) => boolean): boolean {
     }
   return false;
 }
+
+const FIELD = 'input:not([type="hidden"],[type="checkbox"],[type="radio"],[type="file"]):not(:disabled)';
+
+/**
+ * The search of the page that is up, or the button that opens it: the field that calls itself one, by what a screen
+ * reader is told. One in a window over the page is that window's, and is left out.
+ */
+export function searchField(
+  root: ParentNode = document.querySelector('main') ?? document,
+): HTMLInputElement | HTMLButtonElement | undefined {
+  const outside = (el: Element) => !el.closest(`${OWN},[role="dialog"],nav`);
+  const says = (el: Element) => namesOf(el).some((n) => !n.weak && /\b(?:search|find)\b/i.test(n.name));
+  let best: HTMLInputElement | undefined;
+  let top = 0;
+  for (const el of root.querySelectorAll<HTMLInputElement>(FIELD)) {
+    if (!outside(el)) continue;
+    const score =
+      (el.type === 'search' ? 3 : 0) + (el.closest('[role="search"]') ? 3 : 0) + (says(el) ? 2 : 0);
+    if (score > top && visible(el)) {
+      top = score;
+      best = el;
+    }
+  }
+  if (best) return best;
+  for (const b of root.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]'))
+    if (outside(b) && says(b) && visible(b)) return b;
+  return undefined;
+}

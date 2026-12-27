@@ -7,12 +7,13 @@
  */
 import { type RefObject, useCallback, useEffect, useMemo, useRef } from 'react';
 import { controlsAt, find, type Look, measure, OWN, takenAt, visible } from './find';
-import { type Body, bodyAt, css, type Flight, plan, spotOf, still } from './flight';
+import { type Body, bodyAt, carry, css, type Flight, plan, spotOf, still } from './flight';
 import {
   around,
   type Box,
   bestStand,
   type Corner,
+  clamp,
   cornerOf,
   far,
   freeSpot,
@@ -96,6 +97,8 @@ export function useMotion(
     ring: undefined as SVGRectElement | undefined,
     words: undefined as { to: Spot; play?: Animation } | undefined,
     middle: false,
+    /** when it was last carried; undefined while it moves by itself */
+    carried: undefined as number | undefined,
     /** when the last frame was drawn */
     drawn: 0,
     frame: 0,
@@ -253,6 +256,7 @@ export function useMotion(
     };
     /** Heads for wherever it should be now; resolves when it is there. */
     const fly = (): Promise<void> => {
+      m.carried = undefined;
       there();
       const to = dest();
       m.body ??= still(to, scaleNow());
@@ -307,7 +311,7 @@ export function useMotion(
       m.frame = 0;
       m.drawn = performance.now();
       const bot = parts.bot.current;
-      if (!bot) return;
+      if (!bot || m.carried !== undefined) return;
       const again = () => {
         m.frame = requestAnimationFrame((t) => loop.current(t));
       };
@@ -445,6 +449,29 @@ export function useMotion(
         m.size = scale;
         await fly();
       },
+      /**
+       * Puts it at a place this very frame, for something that moves on a clock of its own and takes it along. It
+       * leans and stretches with the way it is taken. `eyes`: what it looks at once it rests.
+       */
+      carry(at: Spot, scale: number, eyes?: Spot) {
+        const t = performance.now();
+        const first = m.carried === undefined;
+        if (first) {
+          stopFlight();
+          dropRing();
+          m.target = undefined;
+        }
+        const dt = clamp((t - (m.carried ?? t - 16)) / 1000, 0.004, 0.05);
+        m.carried = t;
+        const b = m.body && !first && !reduced() ? carry(m.body, at, scale, dt) : still(at, scale);
+        draw(b);
+        const v = Math.hypot(b.x[1], b.y[1]);
+        if (v > 80) look({ x: b.x[1] / v, y: b.y[1] / v }, Math.min(1, v / 500));
+        else if (eyes) {
+          const d = far(at, eyes) || 1;
+          look({ x: (eyes.x - at.x) / d, y: (eyes.y - at.y) / d }, 0.8);
+        } else look({ x: 0, y: 0 }, 0);
+      },
       async home() {
         dropRing();
         m.target = undefined;
@@ -470,6 +497,7 @@ export function useMotion(
       look,
       pointing: () => m.target?.el,
       hold(at: Spot | undefined) {
+        m.carried = undefined;
         stopFlight();
         m.held = at;
         if (at) draw(still(at, m.body?.scale[0] ?? scaleNow()));

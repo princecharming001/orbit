@@ -4,14 +4,16 @@ import { DEMO_USER_ID } from '../engine/demoUser';
 import { onboardingPath } from '../pages/onboardingPath';
 import { useSession } from '../state/session';
 import { Button, Modal } from '../ui';
+import { useWalking } from './walk/walking';
 
 /** Says the data on screen is a made-up student's, and offers the way to set Orbit up for real. */
 export function DemoBanner() {
   const { user, setUserId } = useSession();
   const nav = useNavigate();
+  const walking = useWalking();
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (user?.id !== DEMO_USER_ID) return null;
+  if (user?.id !== DEMO_USER_ID || walking) return null;
   const start = async () => {
     setBusy(true);
     try {

@@ -167,7 +167,7 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
   if (env.kind === 'error') return { kind: 'stuck', line: short(env.summary).line, retry: false };
   if (env.kind === 'choices') {
     const options = readChoices(env.data);
-    if (options.length) return { kind: 'pick', line: short(text || env.summary).line, options };
+    if (options.length) return { kind: 'pick', line: short(text).line || 'Which one?', options };
   }
   if (env.kind === 'clarify') {
     const c = readClarify(env.data) as ClarifyData | undefined;

@@ -150,28 +150,13 @@ describe('the home: gentle for an empty account, the full set once there are peo
     expect($('[data-testid="chips"]')?.children).toHaveLength(1);
   });
 
-  it('says how many messages are waiting when there is something real to say', async () => {
+  it('keeps the page to the greeting: no count of what is waiting, no small print at the bottom', async () => {
     await db.people.bulkPut([0, 1, 2].map((i) => fixturePerson(i, { userId })));
     await addCards(3);
     await mount();
-    expect($('[data-testid="home-status"]')?.textContent).toBe(
-      'Three messages are waiting for you in Drafts.',
-    );
-  });
-
-  // V-3: today's cards are built a moment after the home opens; the line follows the Drafts badge, which is live
-  it('follows the badge when the cards are built after the home opened', async () => {
-    await db.people.bulkPut([0, 1, 2, 3, 4].map((i) => fixturePerson(i, { userId })));
-    await addCards(3);
-    await mount();
-    expect($('[data-testid="home-status"]')?.textContent).toBe(
-      'Three messages are waiting for you in Drafts.',
-    );
-    await addCards(2, 3);
-    await settle();
-    expect($('[data-testid="home-status"]')?.textContent).toBe(
-      'Five messages are waiting for you in Drafts.',
-    );
+    expect($('[data-testid="home-status"]')).toBeNull();
+    expect($('[data-testid="disclaimer"]')).toBeNull();
+    expect($('[data-testid="chat-home"]')?.textContent).not.toMatch(/waiting for you|can make mistakes/);
   });
 
   it('switches from the starter chips to the full set after a turn ends', async () => {
@@ -361,27 +346,14 @@ describe('home helpers', () => {
     expect(chipRows([])).toEqual([]);
   });
 
-  it('homeStatusLine only speaks when there is something to say', () => {
-    const all = { linkedin: true, gmail: true, demo: false };
-    expect(homeStatusLine({ ready: false, empty: true, waiting: 0, ...all })).toBeUndefined();
-    expect(homeStatusLine({ ready: true, empty: false, waiting: 0, ...all })).toBeUndefined();
-    expect(homeStatusLine({ ready: true, empty: false, waiting: 1, ...all })).toBe(
-      'One message is waiting for you in Drafts.',
-    );
-    expect(homeStatusLine({ ready: true, empty: false, waiting: 12, ...all })).toBe(
-      '12 messages are waiting for you in Drafts.',
-    );
-    expect(homeStatusLine({ ready: true, empty: true, waiting: 0, ...all })).toBeUndefined();
-  });
-
-  it('homeStatusLine leaves what is not connected to the connect strip', () => {
-    const s = { ready: true, empty: false, waiting: 0, demo: false };
-    expect(homeStatusLine({ ...s, linkedin: false, gmail: false })).toBeUndefined();
-    expect(homeStatusLine({ ...s, linkedin: false, gmail: true })).toBeUndefined();
-    expect(homeStatusLine({ ...s, linkedin: true, gmail: false })).toBeUndefined();
-    // someone waiting is still said
-    // (the line counts messages now, the number the Drafts badge shows: PL-5)
-    expect(homeStatusLine({ ...s, waiting: 2, linkedin: false, gmail: false })).toMatch(/^Two messages/);
+  it('homeStatusLine only names a first message, and only while it is the one thing waiting', () => {
+    const s = { ready: true, empty: false, linkedin: false, gmail: false, demo: false };
+    const first = 'Start with Chloe Muller, University Recruiter at Google.';
+    expect(homeStatusLine({ ...s, waiting: 1, first })).toBe(first);
+    expect(homeStatusLine({ ...s, waiting: 2, first })).toBeUndefined();
+    expect(homeStatusLine({ ...s, waiting: 1 })).toBeUndefined();
+    expect(homeStatusLine({ ...s, ready: false, waiting: 1, first })).toBeUndefined();
+    expect(homeStatusLine({ ...s, empty: true, waiting: 1, first })).toBeUndefined();
   });
 
   it('readHomeStatus knows what is connected, the way the Setup line counts it', async () => {

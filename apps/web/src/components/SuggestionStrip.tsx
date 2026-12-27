@@ -11,7 +11,7 @@
  */
 import type { Person } from '@orbit/core';
 import { Check, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
 import { Link } from 'react-router-dom';
 import type { StripBullet } from '../engine/careerFeed';
@@ -92,8 +92,26 @@ export function SuggestionStrip({
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   });
+  // Whether the student has moved the strip themselves. Until they do it stays on its first tile: tiles that land in
+  // front of the end tile would otherwise carry the strip along with it (the browser keeps the tile it snapped to in
+  // place), so it opened on its last tile, and being at the end then asked for more people still.
+  const moved = useRef(false);
+  const touched = () => {
+    moved.current = true;
+  };
+  // Only when tiles land: a scroll made for the student in between (Orbi showing a tile further on) is kept.
+  const landed = items.length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the number of tiles changes
+  useLayoutEffect(() => {
+    const el = track.current;
+    // its first tile snaps to the track's 2px inner edge, which is the start
+    if (!el || moved.current || el.scrollLeft <= 2) return;
+    el.scrollLeft = 0;
+    measure();
+  }, [landed, !more || !!more.note]);
   const page = (dir: 1 | -1) => {
     const el = track.current;
+    touched();
     if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' });
   };
   // the end of the strip comes into view, sideways on a wide screen and down the page on a phone; again after each
@@ -131,6 +149,10 @@ export function SuggestionStrip({
       <div
         ref={track}
         onScroll={measure}
+        onWheel={touched}
+        onTouchStart={touched}
+        onPointerDown={touched}
+        onKeyDown={touched}
         className="-m-0.5 flex flex-col gap-2 p-0.5 md:snap-x md:snap-mandatory md:flex-row md:overflow-x-auto md:[scrollbar-width:none] md:[&::-webkit-scrollbar]:hidden"
       >
         {items.map((it) => (

@@ -369,21 +369,80 @@
   font-style: normal;
   color: var(--color-accent);
 }
-.mascot-try {
-  margin: 6px 12px 2px;
-  padding-top: 6px;
-  border-top: 1px solid rgb(10 10 10 / 0.07);
+/* what the two of them said */
+.mascot-talk {
+  padding: 16px;
 }
-.mascot-try button {
+.mascot-talk:has([role="listbox"]) {
+  padding: 8px;
+}
+.mascot-hello h2 {
+  margin: 2px 4px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.mascot-hello button {
   display: block;
-  width: 100%;
-  min-height: 32px;
+  min-height: 36px;
+  margin-top: 8px;
+  padding: 7px 14px;
+  border-radius: 18px;
+  background: rgb(10 10 10 / 0.045);
   font-size: 13.5px;
   text-align: left;
   color: var(--color-ink-2);
 }
-.mascot-try button:hover {
+.mascot-hello button:hover {
+  background: rgb(10 10 10 / 0.08);
   color: var(--color-ink);
+}
+.mascot-talk [role="log"]:not([hidden]) {
+  display: grid;
+  gap: 14px;
+}
+.mascot-mine {
+  justify-self: end;
+  max-width: 84%;
+  padding: 8px 14px;
+  border-radius: 18px;
+  background: rgb(10 10 10 / 0.06);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mascot-said {
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.mascot-said[data-busy] > p {
+  color: var(--color-ink-3);
+}
+.mascot-said .acts {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 4px 0 0 -12px;
+}
+.mascot-said :is(.mascot-row, .choices) {
+  margin-top: 6px;
+}
+.mascot-said .mascot-row {
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding-inline: 8px;
+}
+.mascot-said .choices .mascot-row {
+  min-height: 36px;
+  margin-top: 2px;
+}
+.mascot-said .choices b {
+  font-weight: 500;
+}
+.mascot-act[aria-pressed="true"] {
+  background: var(--color-accent);
+  color: #fff;
 }
 .mascot-bar {
   display: flex;
@@ -628,9 +687,12 @@
 @media (pointer: coarse) {
   .mascot-act,
   .mascot-go,
-  .mascot-try button {
+  .mascot-hello button {
     min-height: 44px;
     border-radius: 22px;
+  }
+  .mascot-said .choices .mascot-row {
+    min-height: 44px;
   }
   /* under 16px a phone zooms the page when a field takes the cursor */
   .mascot-bar input,
