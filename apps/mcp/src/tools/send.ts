@@ -10,7 +10,7 @@ import {
   sendCards,
 } from '../../../../supabase/functions/_shared/connect/sends.ts';
 import { recordDraftEdit } from '../../../../supabase/functions/_shared/voice/voice.ts';
-import { HttpError } from '../db.ts';
+import { HttpError, isUuid } from '../db.ts';
 import { clean, joined, line } from '../text.ts';
 import { type Call, tool } from '../tool.ts';
 import { readTime, timeZoneOf } from '../when.ts';
@@ -76,10 +76,15 @@ export const reviewAndSend = tool<{ draft_ids: string[]; send_at?: string }>({
   hints: { readOnly: false, idempotent: false },
   card: 'send',
   async run(c, a) {
+    // someone who cannot be written to is said now, not found out after the press
+    const no = await blocked(c, a.draft_ids);
+    const said = [...no.values()].map((x) => `- ${x}`);
+    const ids = a.draft_ids.filter((id) => !no.has(id));
+    if (!ids.length) throw new HttpError(409, 'not_sendable', joined('This cannot be sent:', ...said));
     const v = await openSend(c.db, {
       userId: c.userId,
       appId: c.caller.appId,
-      draftIds: a.draft_ids,
+      draftIds: ids,
       ...(a.send_at ? { sendAt: readTime(a.send_at, await timeZoneOf(c)) } : {}),
       member: await c.member(),
       now: c.now(),
@@ -99,11 +104,42 @@ export const reviewAndSend = tool<{ draft_ids: string[]; send_at?: string }>({
           ? `They press Send in the box. If no box shows, or its button does nothing, give them this link: ${pageOf(c, v.id)}`
           : `Give them this link to review and press Send: ${pageOf(c, v.id)}`,
         'It is open for 15 minutes.',
+        said.length > 0 && joined('Left out, because they cannot be sent:', ...said),
       ),
       card: box(c, v, drafts, inChat ? v.code : undefined),
     };
   },
 });
+
+/** The drafts among these that the send itself would refuse, by id, and why (sending/send.ts keeps the same rules). */
+async function blocked(c: Call, ids: string[]): Promise<Map<string, string>> {
+  const rows = await c.db.sql<{
+    id: string;
+    name: string;
+    dnc: boolean;
+    no_email: boolean;
+    no_linkedin: boolean;
+  }>`
+    select d.id, p.display_name as name, p.do_not_contact as dnc,
+           d.channel = 'gmail' and p.primary_email is null as no_email,
+           d.channel = 'linkedin' and not exists (
+             select 1 from orbit.integration_accounts i
+              where i.user_id = d.user_id and i.provider = 'linkedin' and i.status = 'active') as no_linkedin
+      from orbit.drafts d join orbit.people p on p.id = d.person_id
+     where d.user_id = ${c.userId}::uuid and d.id = any(${ids.filter(isUuid)}::uuid[])`;
+  return new Map(
+    rows.flatMap((r) => {
+      const why = r.dnc
+        ? 'they asked not to be contacted'
+        : r.no_email
+          ? 'Orbit has no email address for them. Ask the student for it and add it with update_person'
+          : r.no_linkedin
+            ? `LinkedIn is not connected. The student can connect it at ${c.deps.appUrl}/settings`
+            : '';
+      return why ? [[r.id, `${line(r.name, 80)}: ${why}.`] as const] : [];
+    }),
+  );
+}
 
 // ---- called by the box alone ----------------------------------------------------------------------------------------
 
@@ -193,6 +229,7 @@ export const editDraft = tool<{ draft_id: string; body: string; subject?: string
       const edit = { draftId: a.draft_id, body: clean(a.body), subject: a.subject ?? null };
       return after(c, await editSend(c.db, c.userId, { code: a.code }, edit, c.now()));
     }
+    if (!clean(a.body).trim()) throw new HttpError(400, 'empty', 'The message is empty.');
     const [d] = await c.db.begin(async (tx) => {
       const rows = await tx.sql<Parameters<typeof recordDraftEdit>[1]>`
         update orbit.drafts set body = ${clean(a.body).trim()},

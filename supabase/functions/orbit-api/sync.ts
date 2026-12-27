@@ -30,7 +30,7 @@ import { NO_SOURCES, type SourcesInUse, sourcesFor } from '../_shared/sources/st
 import { pushDraftEdit, recordDraftEdit } from '../_shared/voice/voice.ts';
 import type { Ctx } from './api.ts';
 import { ChangeError, type ColType, dateS, obj, tsS, uuidS } from './change.ts';
-import { isOwnTable, ownTableJoins, pushOwn } from './ownRecords.ts';
+import { isOwnTable, type OwnKnown, ownTableJoins, pushOwn, readOwn } from './ownRecords.ts';
 import { PULL_BY_NAME, PULL_TABLES, type PullTable, shapeRow } from './tables.ts';
 
 // ---- status -------------------------------------------------------------------------------------------------------
@@ -302,6 +302,8 @@ export const PULL_DEFAULT_LIMIT = 500;
 /** Where a table's first pull starts: before any row Orbit can hold. */
 export const PULL_FROM = '1970-01-01T00:00:00.000Z';
 export const PULL_MAX_LIMIT = 2000;
+/** About how much text one table's page may hold, for tables with long rows (PullTable.bytes). */
+const PAGE_BYTES = 4_000_000;
 
 export async function syncPull(ctx: Ctx): Promise<Response> {
   return json(200, await pullPage(ctx, await readJson(ctx.req, { optional: true })));
@@ -395,17 +397,30 @@ export async function pull(
         // table never pulled starts from a real date ('-infinity' is not one; every pull failed on it once).
         const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', limitOf(t)];
         const off = sourceFilter(t, src, params);
-        return db.query<{ row: Row; _ts: string; _k: string; _del: boolean }>(
-          `select ${row} as row,
+        // a page of long rows ends early (PAGE_BYTES), always with one row in it at least
+        const [head, foot] = t.bytes
+          ? [
+              `select row, _ts, _k, _del, _n from (
+                 select p.*, count(*) over () as _n,
+                        sum(_size) over (order by _ts, _at rows between unbounded preceding and 1 preceding) as _before
+                   from (`,
+              `) p) q where coalesce(_before, 0) < ${PAGE_BYTES} order by _ts, _at`,
+            ]
+          : ['', ''];
+        const size = t.bytes
+          ? `, ${t.bytes} as _size, row_number() over (order by t.${t.cursor}, ${key}) as _at`
+          : '';
+        return db.query<{ row: Row; _ts: string; _k: string; _del: boolean; _n?: number | string }>(
+          `${head} select ${row} as row,
                   to_char(t.${t.cursor} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as _ts,
-                  ${key} as _k, ${del} as _del
+                  ${key} as _k, ${del} as _del ${size}
              from orbit.${t.table} t
             where t.user_id = $1::uuid
               and (t.${t.cursor}, ${key}) > (($2::text)::timestamptz, $3::text)
               ${t.filter ? `and ${t.filter}` : ''}
               ${off}
             order by t.${t.cursor}, ${key}
-            limit $4`,
+            limit $4 ${foot}`,
           params,
         );
       }),
@@ -424,16 +439,19 @@ export async function pull(
   asked.forEach((t, i) => {
     const rows = pages[i]!;
     const old = rows.filter((r) => r._ts <= settledTo);
-    if (rows.length === limitOf(t) && old.length) hasMore = true;
+    const full = rows.length === limitOf(t) || Number(rows[0]?._n ?? 0) > rows.length;
+    if (full && old.length) hasMore = true;
     // read to its end, unless its last change is newer than what this pull may return yet (upTo)
     const mark = marks?.of(t);
-    if (mark && rows.length < limitOf(t) && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
+    if (mark && !full && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
     else {
       delete settled[t.table];
       if (mark) again = true;
     }
     const live = rows.filter((r) => !r._del).map((r) => shapeRow(t, r.row));
-    const gone = rows.filter((r) => r._del).map((r) => r._k);
+    // one removed and made again under the same name is there
+    const here = new Set(rows.filter((r) => !r._del).map((r) => r._k));
+    const gone = rows.filter((r) => r._del && !here.has(r._k)).map((r) => r._k);
     if (live.length) changes[t.table] = live;
     if (gone.length) deleted[t.table] = gone;
     const last = old.at(-1);
@@ -796,26 +814,32 @@ export async function syncPush(ctx: Ctx): Promise<Response> {
 }
 
 /**
- * Every change of a push, in order. A push of several goes as one transaction: what each change must look up first (is
+ * Every change of a push, in order. They go in short transactions, `TOGETHER` at a time, so the rows of a long push are
+ * not hidden from a pull for longer than it looks back (pullLagMs): what each change must look up first (is
  * the row there, are the people it names theirs) is read for all of them at once, changes to different rows of one
  * table share the wire, and the audit rows go in together. If any of them is refused, nothing of it is kept and they
  * are applied one by one, each on its own, so a bad change still fails alone.
  */
 export async function applyChanges(db: Db, userId: string, raws: unknown[]) {
-  if (raws.length > 1) {
-    const all = await applyTogether(db, userId, raws).catch(() => undefined);
-    if (all) return all;
-  }
   const results: Awaited<ReturnType<typeof applyChange>>[] = [];
-  for (const raw of raws) results.push(await applyChange(db, userId, raw));
+  for (let i = 0; i < raws.length; i += TOGETHER) {
+    const some = raws.slice(i, i + TOGETHER);
+    const all = some.length > 1 ? await applyTogether(db, userId, some).catch(() => undefined) : undefined;
+    if (all) results.push(...all);
+    else for (const raw of some) results.push(await applyChange(db, userId, raw));
+  }
   return results;
 }
+const TOGETHER = 100;
 
 /** What a push already knows, so a change need not ask again. Rows it writes are added as they go in. */
 interface Known {
   /** table → row key → whose it is */
   rows: Map<string, Map<string, string>>;
   audits: { action: string; table: string; id: string; fields: string[] }[];
+  /** the same for the student's own records, read when the first of them comes up */
+  own?: Promise<OwnKnown>;
+  changes: Change[];
 }
 const known = new WeakMap<Db, Known>();
 
@@ -838,7 +862,7 @@ async function readKnown(db: Db, userId: string, changes: Change[]): Promise<Kno
       for (const id of Array.isArray(v) ? v : [v]) ask(field.owned, id);
     }
   }
-  const out: Known = { rows: new Map([...want.keys()].map((t) => [t, new Map()])), audits: [] };
+  const out: Known = { rows: new Map([...want.keys()].map((t) => [t, new Map()])), audits: [], changes };
   const tables = [...want].filter(([, ids]) => ids.size);
   if (!tables.length) return out;
   const rows = await db.query<{ t: string; k: string; u: string }>(
@@ -938,7 +962,9 @@ export async function applyChange(db: Db, userId: string, raw: unknown) {
 async function applyIn(tx: Db, userId: string, c: Change, dropped: string[]) {
   // reminders, target companies, batches, cards, briefs and conversations: joined, not only written (ownRecords.ts)
   if (isOwnTable(c.table)) {
-    const done = await pushOwn(tx, userId, c, dropped);
+    const all = known.get(tx);
+    const own = all ? (all.own ??= readOwn(tx, userId, all.changes)) : readOwn(tx, userId, [c]);
+    const done = await pushOwn(tx, userId, c, dropped, await own);
     if (done.audit) await audit(tx, userId, done.audit.action, c.table, done.audit.id, done.audit.fields);
     return shape(c.table, done.row);
   }

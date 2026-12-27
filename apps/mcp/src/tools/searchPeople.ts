@@ -2,6 +2,7 @@ import { CONTACT_FILTERS, contactLine } from '@orbit/core';
 import {
   COMPANY_KINDS,
   lintSpec,
+  type PersonDoc,
   type QuerySpec,
   type Row,
   relaxSteps,
@@ -124,7 +125,16 @@ export function specOf(a: Args): QuerySpec {
   } as QuerySpec;
 }
 
+/** The words of each network, indexed once for as long as nothing in it changes. */
+const indexes = new WeakMap<PersonDoc[], MiniSearch>();
+
 function lexical(w: World, terms: string[]): Map<string, number> {
+  let ms = indexes.get(w.docs);
+  if (!ms) indexes.set(w.docs, (ms = indexOf(w.docs)));
+  return new Map(ms.search(terms.join(' ')).map((r) => [String(r.id), r.score]));
+}
+
+function indexOf(docs: PersonDoc[]): MiniSearch {
   const ms = new MiniSearch<{ id: string; headline: string; title: string; org: string; rest: string }>({
     fields: ['headline', 'title', 'org', 'rest'],
     searchOptions: {
@@ -135,7 +145,7 @@ function lexical(w: World, terms: string[]): Map<string, number> {
     },
   });
   ms.addAll(
-    w.docs.map(({ id, text: t }) => ({
+    docs.map(({ id, text: t }) => ({
       id,
       headline: t.headline,
       title: t.title,
@@ -143,7 +153,7 @@ function lexical(w: World, terms: string[]): Map<string, number> {
       rest: `${t.summary} ${t.topics} ${t.tags} ${t.notes}`,
     })),
   );
-  return new Map(ms.search(terms.join(' ')).map((r) => [String(r.id), r.score]));
+  return ms;
 }
 
 const PAGE = 20;
@@ -263,14 +273,14 @@ export const searchPeople = tool<Args>({
         'bad_request',
         'Give at least one filter: a name, title, company, school, place, topic or closeness.',
       );
-    if (spec.relationship?.touched?.length) await joinTouches(c.db, c.userId, w);
+    const ctx = spec.relationship?.touched?.length ? await joinTouches(c.db, c.userId, w) : w.ctx;
     const onlyIds = name ? new Set(byName(w, name).map((p) => p.id)) : undefined;
     const lex = spec.keywords?.terms.length ? lexical(w, spec.keywords.terms) : undefined;
-    let result = runSpec(spec, w.docs, w.ctx, { lexical: lex, onlyIds });
+    let result = runSpec(spec, w.docs, ctx, { lexical: lex, onlyIds });
     let relaxed: string | undefined;
     if (shouldRelax(result) && !result.contactOut?.length)
       for (const step of relaxSteps(spec)) {
-        const r = runSpec(step.spec, w.docs, w.ctx, { lexical: lex, onlyIds });
+        const r = runSpec(step.spec, w.docs, ctx, { lexical: lex, onlyIds });
         if (r.counts.strong + r.counts.likely > 0) {
           result = r;
           relaxed = step.label;

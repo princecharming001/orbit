@@ -39,6 +39,7 @@ export const setReminder = tool<{
     const who = a.person ? (await findPerson(c, a.person)).person : undefined;
     const text = line(a.text, 500);
     let id = a.reminder_id;
+    let kept = false;
     let was: { text: string; due_at: Date | null } | undefined;
     if (id) {
       if (isUuid(id))
@@ -53,7 +54,14 @@ export const setReminder = tool<{
          where user_id = ${c.userId}::uuid and status = 'open' and deleted_at is null and lower(text) = lower(${text})
            and person_id is not distinct from ${who?.id ?? null}::uuid
            and (${due ?? null}::timestamptz is null or due_at is null or due_at = ${due ?? null}::timestamptz) limit 1`;
+      if (!same && a.done)
+        throw new HttpError(
+          404,
+          'not_found',
+          'There is no open reminder with those words. Pass its reminder_id.',
+        );
       id = same?.id ?? crypto.randomUUID();
+      kept = !!same;
     }
     await c.save([
       {
@@ -64,7 +72,7 @@ export const setReminder = tool<{
           ...(due ? { dueAt: due.toISOString() } : {}),
           ...(who ? { personId: who.id } : {}),
           ...(a.done !== undefined ? { status: a.done ? 'done' : 'open' } : {}),
-          ...(was ? {} : { createdAt: now.toISOString() }),
+          ...(was || kept ? {} : { createdAt: now.toISOString() }),
         },
       },
     ]);

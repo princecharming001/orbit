@@ -71,6 +71,7 @@ import {
   isNews,
   isOwn,
   mergeNoted,
+  NOT_NEW,
   type Noted,
   noteOf,
   OWN_TARGETS,
@@ -1564,13 +1565,11 @@ async function answered(
       // edited again meanwhile: only what changed since goes next (without `recent`, the row as it is, whole)
       if (now.op === 'upsert' && now.recent && !again)
         await db.outbox.update(entry.key, {
-          made: undefined,
-          first: undefined,
+          ...NOT_NEW,
           fields: now.recent,
           from: now.recentFrom,
         });
-    } else if (again)
-      await db.outbox.update(entry.key, { attempts: entry.attempts + 1, made: undefined, first: undefined });
+    } else if (again) await db.outbox.update(entry.key, { attempts: entry.attempts + 1, ...NOT_NEW });
     else await db.outbox.delete(entry.key);
   });
 }
@@ -1643,9 +1642,20 @@ async function pushOnce(opts: {
     changes.push({ entry, change, was: own?.was });
   }
   // what is changed from here on, while the request is out, is told apart from what is in it
-  const marked = changes.filter(({ entry }) => entry.recent || entry.recentFrom).map((c) => c.entry.key);
+  const isNew = (e: OutboxRow) => isOwn(e.table) && e.op === 'upsert' && !!(e.made || e.first);
+  const marked = changes
+    .map((c) => c.entry)
+    .filter((e) => (isNew(e) ? !e.tried : e.recent || e.recentFrom))
+    .map((e) => e.key);
   if (marked.length)
-    await db.outbox.where('key').anyOf(marked).modify({ recent: undefined, recentFrom: undefined });
+    await db.outbox
+      .where('key')
+      .anyOf(marked)
+      .modify((e) => {
+        delete e.recent;
+        delete e.recentFrom;
+        if (isNew(e)) e.tried = true;
+      });
   if (unsendable.length) await db.outbox.bulkDelete(unsendable);
   if (!changes.length) return { ok: true, sent: 0, failed: 0, dropped: unsendable.length, waits };
   changes.sort((a, b) => PUSH_ORDER.indexOf(a.change.table) - PUSH_ORDER.indexOf(b.change.table));

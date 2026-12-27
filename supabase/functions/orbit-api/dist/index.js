@@ -2745,8 +2745,8 @@ async function resendReason(res) {
   const message = typeof json2?.message === "string" ? json2.message : "";
   if (!message) return "";
   const name = typeof json2?.name === "string" && json2.name ? `${json2.name}: ` : "";
-  const said = `${name}${message}`.replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g, "<address>").replace(/\s+/g, " ");
-  return `: ${said.slice(0, 200)}`;
+  const said2 = `${name}${message}`.replace(/[^\s@<>()"',;:]+@[^\s@<>()"',;:]+/g, "<address>").replace(/\s+/g, " ");
+  return `: ${said2.slice(0, 200)}`;
 }
 function makeMailer(env2, doFetch) {
   const key2 = env2.resendKey;
@@ -7280,11 +7280,11 @@ async function providerCleanup(deps2, userId) {
     const opts = { fetch: deps2.fetch, apiKey: deps2.unipileKey, baseUrl: deps2.unipileBase };
     const id = instagram.external_account_id;
     try {
-      const one2 = await getUnipileAccount(opts, id);
-      if (!one2.ok) out.instagram = "failed";
-      else if (!one2.value)
+      const one = await getUnipileAccount(opts, id);
+      if (!one.ok) out.instagram = "failed";
+      else if (!one.value)
         out.instagram = "done";
-      else if ((one2.value.type ?? "").toUpperCase() === "INSTAGRAM" && (one2.value.name ?? "").toLowerCase() === userId.toLowerCase())
+      else if ((one.value.type ?? "").toUpperCase() === "INSTAGRAM" && (one.value.name ?? "").toLowerCase() === userId.toLowerCase())
         out.instagram = (await deleteUnipileAccount(opts, id)).ok ? "done" : "failed";
       else out.instagram = "failed";
     } catch {
@@ -13481,12 +13481,12 @@ var PUSHING = [
 var DECISIVE = ["Offers a discount", "Has an unsubscribe line", "Promises leads or clients"];
 var READ = 4e3;
 function marketerVerdict(messages) {
-  const said = messages.filter((m) => m.text?.trim() || m.unsubscribe);
-  if (!said.length) return { marketer: false, reasons: [] };
+  const said2 = messages.filter((m) => m.text?.trim() || m.unsubscribe);
+  if (!said2.length) return { marketer: false, reasons: [] };
   const reasons = [];
-  if (said.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
+  if (said2.some((m) => m.unsubscribe)) reasons.push("Sent by a mailing tool");
   let pushing = false;
-  for (const m of said) {
+  for (const m of said2) {
     const text7 = (m.text ?? "").slice(0, READ);
     for (const [re, why] of SELLING) if (re.test(text7) && !reasons.includes(why)) reasons.push(why);
     if (PUSHING.some((re) => re.test(text7))) pushing = true;
@@ -13494,7 +13494,7 @@ function marketerVerdict(messages) {
   const selling = reasons.filter((r) => r !== "Sent by a mailing tool").length;
   const marketer = reasons.includes("Sent by a mailing tool") || // nobody writes these to someone they know
   DECISIVE.some((r) => reasons.includes(r)) || selling >= 2 || selling === 1 && pushing || // said it once, then kept writing into silence
-  selling === 1 && said.length >= 2;
+  selling === 1 && said2.length >= 2;
   if (marketer && pushing && selling === 1) reasons.push("Pushes for a call");
   return { marketer, reasons: marketer ? reasons.slice(0, 3) : [] };
 }
@@ -14224,9 +14224,9 @@ var AGREES = /^(?:oh |ok(?:ay)?,? |hey,? )?(?:yes|yeah|yep|yup|ya|sure|absolutel
 var DONE = /\b(?:attached|here(?:'|’)?s|here (?:it|you|u) (?:is|are|go)|just (?:sent|paid|did|shared)|sent (?:it|you|u|over)|paid|done|https?:)/i;
 var RECEIVED = /\b(?:received|got (?:it|the|your|them)|just got|came through|(?:thanks|thank you|thx|ty) for (?:sending|sharing|the|it|this|paying))\b/i;
 function agreedTo(answer3, asked) {
-  const said = writtenWords(answer3);
-  const first = sentencesOf5(said)[0];
-  if (!first || !AGREES.test(first) || DONE.test(said)) return void 0;
+  const said2 = writtenWords(answer3);
+  const first = sentencesOf5(said2)[0];
+  if (!first || !AGREES.test(first) || DONE.test(said2)) return void 0;
   for (const text7 of [...asked].reverse()) {
     const it = leavesOpen(text7).find((x) => x.kind === "request");
     if (it) return clip(`${first.replace(/[.!,]+$/, "").slice(0, 60)}, to "${it.text}"`);
@@ -14308,8 +14308,8 @@ function notEnglish(texts) {
   return (text7.match(COMMON)?.length ?? 0) / n < 0.1;
 }
 function conversationOf(rows) {
-  const said = rows.map((m) => ({ m, text: writtenWords(m.text) || (m.text ?? "").trim() })).filter((x) => x.text);
-  const newest = said.slice(-CONVERSATION_MESSAGES).reverse();
+  const said2 = rows.map((m) => ({ m, text: writtenWords(m.text) || (m.text ?? "").trim() })).filter((x) => x.text);
+  const newest = said2.slice(-CONVERSATION_MESSAGES).reverse();
   const out = [];
   let left = CONVERSATION_TOTAL;
   const lastIn = newest.find((x) => !x.m.out)?.m.id;
@@ -14329,9 +14329,9 @@ function buildBrief(i) {
   const lastIn = theirs.at(-1);
   const lastOut = mine.at(-1);
   const last = rows.at(-1);
-  const past = (i.calls ?? []).filter((c) => Date.parse(c.at) <= i.now.getTime()).map((c) => c.at).sort();
+  const past2 = (i.calls ?? []).filter((c) => Date.parse(c.at) <= i.now.getTime()).map((c) => c.at).sort();
   const next = (i.calls ?? []).filter((c) => Date.parse(c.at) > i.now.getTime()).map((c) => c.at).sort();
-  const met = i.mark === "not" ? false : past.length > 0 || i.mark === "talked";
+  const met = i.mark === "not" ? false : past2.length > 0 || i.mark === "talked";
   const lastTone = toneOf(lastIn, i.now);
   let stage;
   if (i.doNotContact || lastTone === "negative") stage = "closed";
@@ -14367,7 +14367,7 @@ function buildBrief(i) {
       mine.map((m) => writtenWords(m.text)),
       i.student
     ),
-    ...next[0] ? { call: { at: next[0], upcoming: true } } : past.length ? { call: { at: past.at(-1), upcoming: false } } : {},
+    ...next[0] ? { call: { at: next[0], upcoming: true } } : past2.length ? { call: { at: past2.at(-1), upcoming: false } } : {},
     otherLanguage: notEnglish(texts)
   };
 }
@@ -14763,14 +14763,14 @@ function voiceCheck(draft2, ctx) {
         detail: `Its sentences run about ${Math.round(avg)} words; yours run about ${Math.round(card.avgSentenceWords)}.`
       });
   }
-  const said = `${draft2.subject ?? ""}
+  const said2 = `${draft2.subject ?? ""}
 ${body3}`;
   for (const a of card.avoid)
-    if (has(said, a)) problems.push({ code: "avoid", detail: `It says '${a.trim()}', which you never say.` });
+    if (has(said2, a)) problems.push({ code: "avoid", detail: `It says '${a.trim()}', which you never say.` });
   const seen = new Set(card.avoid.map((a) => a.trim().toLowerCase()));
   for (const n of activeVoiceNotes(ctx.notes).filter((x) => !isScoped(x))) {
     const a = avoidOf(n);
-    if (a && !seen.has(a.toLowerCase()) && has(said, a)) {
+    if (a && !seen.has(a.toLowerCase()) && has(said2, a)) {
       seen.add(a.toLowerCase());
       problems.push({ code: "note", detail: `It says '${a}'; ${lowerFirst(n.text.replace(/[.]$/, ""))}.` });
       continue;
@@ -14836,10 +14836,10 @@ function moveOf(before, at2) {
 }
 var STUDENT = /\b(student|undergrad(?:uate)?|freshman|sophomore|junior at|senior at|incoming|intern\b|class of 20\d\d|b\.?s\.? candidate|(?:bs|ba|ms|mba|phd) candidate|(?:cs|eecs|econ|math|stats|data science|business|engineering) (?:@|at) (?:uc|u |univ|[a-z]+ (?:university|college)))/i;
 function standingOf(p2) {
-  const said = `${p2.title ?? ""} ${p2.headline ?? ""}`.trim();
-  if (!said) return "unknown";
+  const said2 = `${p2.title ?? ""} ${p2.headline ?? ""}`.trim();
+  if (!said2) return "unknown";
   const seniority = seniorityOf(p2.title ?? p2.headline ?? void 0);
-  if (STUDENT.test(said) && seniority !== "exec") return "student";
+  if (STUDENT.test(said2) && seniority !== "exec") return "student";
   return seniority;
 }
 var GREETING3 = /^(hi|hey|hello|dear|good (?:morning|afternoon|evening)|hiya|yo|heyy+|hii+|sup|what'?s up|wassup)\b/i;
@@ -15041,14 +15041,14 @@ function withWay(r, way) {
   return out;
 }
 function wayText(way, first) {
-  const said = [
+  const said2 = [
     way.tone === "casual" && "casual, the way they text a friend",
     way.tone === "neutral" && "plain: friendly, neither casual nor formal",
     way.tone === "formal" && "formal: full sentences, a greeting and a sign-off",
     way.length === "shorter" && "shorter than usual",
     way.length === "longer" && "a little longer than usual"
   ].filter(Boolean);
-  return said.length ? `the user asked for this with ${first}, before any habit here: ${said.join("; ")}` : "";
+  return said2.length ? `the user asked for this with ${first}, before any habit here: ${said2.join("; ")}` : "";
 }
 function pickExamples(sent, r, o = {}) {
   const max = o.max ?? 5;
@@ -15095,8 +15095,8 @@ var stem = (w) => w.replace(/(?:ing|ed|es|s|ly)$/, "");
 var words5 = (s) => s.trim() ? s.trim().split(/\s+/).length : 0;
 function dealsWith(body3, item) {
   if (/\[ASK USER:/.test(body3)) return true;
-  const said = new Set(contentWords(body3).map(stem));
-  if (contentWords(item.text).some((w) => said.has(stem(w)))) return true;
+  const said2 = new Set(contentWords(body3).map(stem));
+  if (contentWords(item.text).some((w) => said2.has(stem(w)))) return true;
   const figures = item.text.match(/\$?\d[\d,.]*\d|\$\d/g) ?? [];
   if (figures.some((f3) => f3.length < 8 && body3.includes(f3))) return true;
   switch (item.kind) {
@@ -15196,8 +15196,8 @@ var word5 = (t) => {
   return w.slice(0, Math.max(0, w.length - 4)).map((_, i) => w.slice(i, i + 5).join(" "));
 };
 function quotesThem(note2, theirs) {
-  const said = new Set(theirs.flatMap(word5));
-  return word5(note2).find((run) => said.has(run));
+  const said2 = new Set(theirs.flatMap(word5));
+  return word5(note2).find((run) => said2.has(run));
 }
 
 // packages/core/src/relationship/plan.ts
@@ -16225,8 +16225,8 @@ var LINE_LABELS = {
   neverDo: "Never (their own rule, always follow it)"
 };
 function clip2(s, max) {
-  const one2 = s.replace(/\s+/g, " ").trim();
-  return one2.length > max ? `${one2.slice(0, max - 1).trimEnd()}…` : one2;
+  const one = s.replace(/\s+/g, " ").trim();
+  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
 }
 function ownWordsLines(g, max = 240, order = LINE_ORDER) {
   const w = ownWordsOf(g);
@@ -16774,17 +16774,17 @@ async function streamDraft(write2, behind) {
     first = ok;
   });
   let turn = 1;
-  const said = { subject: "", body: "" };
+  const said2 = { subject: "", body: "" };
   const onWords = (soFar, t) => {
-    if (t !== turn || ["subject", "body"].some((f3) => !soFar[f3].startsWith(said[f3]))) {
-      if (said.subject || said.body) send2({ type: "reset" });
+    if (t !== turn || ["subject", "body"].some((f3) => !soFar[f3].startsWith(said2[f3]))) {
+      if (said2.subject || said2.body) send2({ type: "reset" });
       turn = t;
-      said.subject = said.body = "";
+      said2.subject = said2.body = "";
     }
     for (const field of ["subject", "body"]) {
-      const text7 = soFar[field].slice(said[field].length);
+      const text7 = soFar[field].slice(said2[field].length);
       if (!text7) continue;
-      said[field] = soFar[field];
+      said2[field] = soFar[field];
       send2({ type: "delta", field, text: text7 });
       first();
     }
@@ -23477,9 +23477,9 @@ async function draftFiles(db2, userId, attachments) {
 // supabase/functions/_shared/sending/mime.ts
 var ascii = (s) => /^[\x20-\x7e]*$/.test(s);
 function headerValue(s) {
-  const one2 = s.replace(/[\r\n]+/g, " ").trim();
-  if (ascii(one2)) return one2;
-  return `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(one2)))}?=`;
+  const one = s.replace(/[\r\n]+/g, " ").trim();
+  if (ascii(one)) return one;
+  return `=?UTF-8?B?${btoa(String.fromCharCode(...new TextEncoder().encode(one)))}?=`;
 }
 function address(email2, name) {
   const e = email2.replace(/[\r\n<>]/g, "").trim();
@@ -23787,14 +23787,14 @@ async function linkedinSend(s, p2) {
 var FIRST_DEGREE = /^(first_degree|distance_1|1)$/i;
 function inviteRefusal(status4, body3, opts = {}) {
   const o = body3 && typeof body3 === "object" ? body3 : {};
-  const said = [o.type, o.title, o.detail, o.message].filter((x) => typeof x === "string").join(" ").toLowerCase();
-  if (/already[_ ]invited|already (sent|pending)|invitation (is )?(already|pending)/.test(said))
+  const said2 = [o.type, o.title, o.detail, o.message].filter((x) => typeof x === "string").join(" ").toLowerCase();
+  if (/already[_ ]invited|already (sent|pending)|invitation (is )?(already|pending)/.test(said2))
     return "linkedin_already_invited";
-  if (/already[_ ]connected|is_relationship|already a (connection|relation)/.test(said))
+  if (/already[_ ]connected|is_relationship|already a (connection|relation)/.test(said2))
     return "linkedin_already_connected";
-  if (status4 === 429 || /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(said))
+  if (status4 === 429 || /cannot_resend|limit[_ ](exceeded|reached)|too[_ ]many|quota/.test(said2))
     return opts.note && status4 !== 429 ? "linkedin_note_limit" : "linkedin_invite_limit";
-  if (status4 === 404 || /not_found|not found|invalid_recipient/.test(said)) return "no_linkedin_member";
+  if (status4 === 404 || /not_found|not found|invalid_recipient/.test(said2)) return "no_linkedin_member";
   return `unipile_${status4}`;
 }
 async function linkedinInvite(s, p2) {
@@ -24113,8 +24113,8 @@ ${d.body}`;
   }
   return { sendAt, paced, picked, heldForAccept };
 }
-function clickTime(said, now) {
-  const t = typeof said === "string" ? Date.parse(said) : Number.NaN;
+function clickTime(said2, now) {
+  const t = typeof said2 === "string" ? Date.parse(said2) : Number.NaN;
   return Number.isFinite(t) && t <= now.getTime() + 5e3 && now.getTime() - t <= PACED_CLICK_SKEW_MS ? new Date(Math.min(t, now.getTime())) : now;
 }
 async function approveAfterAccept(s, userId, d) {
@@ -24292,7 +24292,7 @@ async function sendDraft(s, draftId) {
     returning *`;
   if (!d) return { status: "skipped", reason: "not_claimed" };
   const userId = d.user_id;
-  const settle2 = async (status4, fields, log) => {
+  const settle3 = async (status4, fields, log) => {
     await db2.sql`
       with settled as (
         update orbit.drafts set status = ${status4},
@@ -24307,7 +24307,7 @@ async function sendDraft(s, draftId) {
   };
   const pausedByOrbit = async (reason2) => {
     const at2 = new Date(now.getTime() + SWITCH_RECHECK_SEC * 1e3);
-    await settle2("approved", { error: reason2, send_at: at2 });
+    await settle3("approved", { error: reason2, send_at: at2 });
     await s.queue.enqueue(
       {
         kind: "send.draft",
@@ -24321,7 +24321,7 @@ async function sendDraft(s, draftId) {
     return { status: "held", reason: reason2 };
   };
   const pacedLater = async (at2, reason2) => {
-    await settle2("approved", { send_at: at2 });
+    await settle3("approved", { send_at: at2 });
     await s.queue.enqueue(
       { kind: "send.draft", userId, payload: { draftId: d.id }, dedupeKey: `send:${d.id}:paced:${iso2(at2)}` },
       { delaySec: Math.max(1, Math.ceil((at2.getTime() - now.getTime()) / 1e3)) }
@@ -24330,12 +24330,12 @@ async function sendDraft(s, draftId) {
     return { status: "held", reason: reason2 };
   };
   if (d.channel === "imessage") {
-    await settle2("draft", { error: "imessage_handoff" }, ["draft.hold", { reason: "imessage_handoff" }]);
+    await settle3("draft", { error: "imessage_handoff" }, ["draft.hold", { reason: "imessage_handoff" }]);
     return { status: "held", reason: "imessage_handoff" };
   }
   if (!await actionOn(db2, "sends")) {
     if (!isTap(d.channel)) return pausedByOrbit(SENDS_PAUSED);
-    await settle2("draft", { error: SENDS_PAUSED_TAP }, ["draft.hold", { reason: SENDS_PAUSED_TAP }]);
+    await settle3("draft", { error: SENDS_PAUSED_TAP }, ["draft.hold", { reason: SENDS_PAUSED_TAP }]);
     return { status: "held", reason: SENDS_PAUSED_TAP };
   }
   const channel = d.channel;
@@ -24346,7 +24346,7 @@ async function sendDraft(s, draftId) {
       ...source2 === "x" && s.env.x?.offered ? ["x"] : []
     ];
     if (!await sourceIsOn(db2, userId, source2, env2)) {
-      await settle2("draft", { error: draftNote(source2, "off") }, [
+      await settle3("draft", { error: draftNote(source2, "off") }, [
         "draft.hold",
         { reason: "source_off", source: source2 }
       ]);
@@ -24356,7 +24356,7 @@ async function sendDraft(s, draftId) {
   if (askUserMarkers(`${d.subject ?? ""}
 ${d.body}`).length || placeholderIn(`${d.subject ?? ""}
 ${d.body}`)) {
-    await settle2("draft", { error: "needs_input" });
+    await settle3("draft", { error: "needs_input" });
     return { status: "held", reason: "needs_input" };
   }
   const meta2 = d.ask ?? {};
@@ -24373,7 +24373,7 @@ ${d.body}`)) {
   if (followsAccept) {
     const earliest = afterAcceptEarliest(meta2.accepted_at);
     if (earliest.getTime() > now.getTime() + 1e3) {
-      await settle2("approved", { send_at: earliest });
+      await settle3("approved", { send_at: earliest });
       await s.queue.enqueue(
         {
           kind: "send.draft",
@@ -24402,7 +24402,7 @@ ${d.body}`)) {
     goalKindOf(db2, d.goal_id)
   ]);
   if (!person3) {
-    await settle2("failed", { error: "no_person" });
+    await settle3("failed", { error: "no_person" });
     return { status: "failed", error: "no_person" };
   }
   const createdAt2 = iso2(d.created_at);
@@ -24420,7 +24420,7 @@ ${d.body}`)) {
     live = await gmailThreadHasNewerInbound(s, userId, d.thread_external_id, new Date(createdAt2));
   if (replied.cancel || live) {
     if (followsAccept) return readyAgain("replied");
-    await settle2("cancelled", { cancel_reason: "replied" }, ["draft.cancel", { reason: "replied" }]);
+    await settle3("cancelled", { cancel_reason: "replied" }, ["draft.cancel", { reason: "replied" }]);
     return { status: "cancelled", reason: "replied" };
   }
   const unconfirmed = approvals.some((a) => a.action === "draft.send_unconfirmed");
@@ -24428,11 +24428,11 @@ ${d.body}`)) {
   const userApproved = approvals.some((a) => a.action === "draft.approve" && a.details?.hash === hash);
   const agentApproved = approvals.some((a) => a.action === "draft.auto_approve" && a.details?.hash === hash);
   if (!u2) {
-    await settle2("failed", { error: "no_user" });
+    await settle3("failed", { error: "no_user" });
     return { status: "failed", error: "no_user" };
   }
   if (agentApproved && !userApproved) {
-    await settle2("draft", { error: "not_approved" }, [
+    await settle3("draft", { error: "not_approved" }, [
       "draft.hold",
       { reason: "not_approved", was: "agent_approval" }
     ]);
@@ -24447,16 +24447,16 @@ ${d.body}`)) {
     );
     if (!fresh2 && !paced && !afterAccepted) {
       const reason2 = `${d.channel}_needs_fresh_approval`;
-      await settle2("draft", { error: reason2 }, ["draft.hold", { reason: reason2 }]);
+      await settle3("draft", { error: reason2 }, ["draft.hold", { reason: reason2 }]);
       return { status: "held", reason: reason2 };
     }
   }
   if (!userApproved) {
-    await settle2("draft", { error: "not_approved" });
+    await settle3("draft", { error: "not_approved" });
     return { status: "held", reason: "not_approved" };
   }
   if (!PACING_ENABLED && orbitTimed(approvals, hash)) {
-    await settle2("draft", { error: NOT_SENT_LATER }, ["draft.hold", { reason: NOT_SENT_LATER }]);
+    await settle3("draft", { error: NOT_SENT_LATER }, ["draft.hold", { reason: NOT_SENT_LATER }]);
     return { status: "held", reason: NOT_SENT_LATER };
   }
   const violations = checkSend(
@@ -24479,17 +24479,17 @@ ${d.body}`)) {
   );
   const forbidden2 = violations.find((v) => v.kind === "forbidden");
   if (forbidden2) {
-    await settle2("cancelled", { cancel_reason: forbidden2.rule }, ["draft.blocked", { rule: forbidden2.rule }]);
+    await settle3("cancelled", { cancel_reason: forbidden2.rule }, ["draft.blocked", { rule: forbidden2.rule }]);
     return { status: "cancelled", reason: forbidden2.rule };
   }
   if (violations.length) {
-    await settle2("draft", { error: `needs_approval:${violations.map((v) => v.rule).join(",")}` });
+    await settle3("draft", { error: `needs_approval:${violations.map((v) => v.rule).join(",")}` });
     return { status: "held", reason: violations[0].rule };
   }
   const sales = isSalesFirstTouch(d, goalKind);
   const postal = u2.settings?.postal_address;
   if (sales && (!(typeof postal === "string" && postal.trim()) || !meta2.footer)) {
-    await settle2("draft", { error: "needs_postal_address" });
+    await settle3("draft", { error: "needs_postal_address" });
     return { status: "held", reason: "needs_postal_address" };
   }
   if (afterAccepted) {
@@ -24498,7 +24498,7 @@ ${d.body}`)) {
     if (await studentWroteSince(db2, userId, d.person_id, new Date(meta2.accepted_at)))
       return readyAgain("wrote");
     if (stop2) {
-      await settle2("cancelled", { cancel_reason: stop2 }, [
+      await settle3("cancelled", { cancel_reason: stop2 }, [
         "draft.cancel",
         { reason: stop2, after_accept: true }
       ]);
@@ -24508,25 +24508,25 @@ ${d.body}`)) {
   if (paced) {
     const stop2 = await pacedStop(db2, userId, d);
     if (stop2) {
-      await settle2("cancelled", { cancel_reason: stop2 }, ["draft.cancel", { reason: stop2, paced: true }]);
+      await settle3("cancelled", { cancel_reason: stop2 }, ["draft.cancel", { reason: stop2, paced: true }]);
       return { status: "cancelled", reason: stop2 };
     }
   }
   const zone = validZone(u2.timezone) ?? "America/New_York";
-  const past = pastSafeOf(approvals, hash, now);
-  const over = past === "fresh";
+  const past2 = pastSafeOf(approvals, hash, now);
+  const over = past2 === "fresh";
   const reached = await capReached(db2, userId, d, now, u2, sales, over);
-  const cap2 = reached && past === "expired" ? PAST_SAFE_EXPIRED : reached;
+  const cap2 = reached && past2 === "expired" ? PAST_SAFE_EXPIRED : reached;
   if (cap2 && paced) return pacedLater(nextPaceMorning(now, zone, s.random), cap2);
   if (cap2 && !PACING_ENABLED) {
-    await settle2("draft", { error: cap2 }, ["draft.hold", { reason: cap2 }]);
+    await settle3("draft", { error: cap2 }, ["draft.hold", { reason: cap2 }]);
     return { status: "held", reason: cap2 };
   }
   if (cap2) {
     const next = new Date(
       nextSendWindow(new Date(now.getTime() + 864e5), u2.timezone, d.channel, s.random).notBefore
     );
-    await settle2(isTap(d.channel) ? "draft" : "approved", { error: cap2, send_at: next }, [
+    await settle3(isTap(d.channel) ? "draft" : "approved", { error: cap2, send_at: next }, [
       "draft.hold",
       { reason: cap2, until: iso2(next) }
     ]);
@@ -24538,14 +24538,14 @@ ${d.body}`)) {
   }
   const shown3 = approvals.find((a) => a.action === "draft.approve" && a.details?.hash === hash)?.details?.envelope;
   if (shown3 && shown3 !== await envelopeHash(d, person3)) {
-    await settle2("draft", { error: "receiver_changed" }, ["draft.hold", { reason: "receiver_changed" }]);
+    await settle3("draft", { error: "receiver_changed" }, ["draft.hold", { reason: "receiver_changed" }]);
     return { status: "held", reason: "receiver_changed" };
   }
   let out;
   let guessedAddress = false;
   if (d.channel === "gmail") {
     if (!person3.primary_email) {
-      await settle2("failed", { error: "no_email" });
+      await settle3("failed", { error: "no_email" });
       return { status: "failed", error: "no_email" };
     }
     const address2 = await checkBuiltAddress(s, userId, {
@@ -24555,7 +24555,7 @@ ${d.body}`)) {
       checkedAt: person3.email_checked_at
     });
     if (address2 === "invalid") {
-      await settle2("draft", { error: "email_invalid" }, ["draft.hold", { reason: "email_invalid" }]);
+      await settle3("draft", { error: "email_invalid" }, ["draft.hold", { reason: "email_invalid" }]);
       return { status: "held", reason: "email_invalid" };
     }
     guessedAddress = address2 === "unconfirmed";
@@ -24569,13 +24569,13 @@ ${d.body}`)) {
     if (copy === void 0) {
       const first = approvals.filter((a) => a.action === "draft.send_unconfirmed").reduce((t, a) => Math.min(t, new Date(a.created_at).getTime()), now.getTime());
       if (now.getTime() - first >= UNCONFIRMED_WAIT_MS) {
-        await settle2("failed", { error: "gmail_unconfirmed" }, [
+        await settle3("failed", { error: "gmail_unconfirmed" }, [
           "draft.failed",
           { error: "gmail_unconfirmed" }
         ]);
         return { status: "failed", error: "gmail_unconfirmed" };
       }
-      await settle2("approved", { error: "send_unconfirmed" });
+      await settle3("approved", { error: "send_unconfirmed" });
       throw new SendRetry("send_unconfirmed");
     }
     const [threadsSubject, refs, thread2, files] = await Promise.all([
@@ -24587,7 +24587,7 @@ ${d.body}`)) {
     const subject = d.subject ?? threadsSubject ?? "";
     const cc = copyOf(d);
     if (!files) {
-      await settle2("failed", { error: "attachment_missing" }, [
+      await settle3("failed", { error: "attachment_missing" }, [
         "draft.failed",
         { error: "attachment_missing" }
       ]);
@@ -24617,14 +24617,14 @@ ${d.body}`)) {
   } else if (d.channel === "instagram") {
     const ig = await instagramSend(s, userId, d, now);
     if (!ig.ok && !ig.retry && ig.error === "instagram_busy") {
-      await settle2("draft", { error: ig.error }, ["draft.hold", { reason: ig.error }]);
+      await settle3("draft", { error: ig.error }, ["draft.hold", { reason: ig.error }]);
       return { status: "held", reason: ig.error };
     }
     out = ig;
   } else if (d.channel === "x") {
     const x = await xSend(s, userId, d, now);
     if (!x.ok && !x.retry && x.error !== "x_not_connected" && x.error !== "x_unconfigured") {
-      await settle2("draft", { error: x.error }, [
+      await settle3("draft", { error: x.error }, [
         "draft.hold",
         {
           reason: x.error,
@@ -24642,7 +24642,7 @@ ${d.body}`)) {
       linkedinReachOf(db2, userId, { id: d.person_id, ...person3 })
     ]);
     if (!acct?.external_account_id) {
-      await settle2("failed", { error: "linkedin_not_connected" });
+      await settle3("failed", { error: "linkedin_not_connected" });
       return { status: "failed", error: "linkedin_not_connected" };
     }
     const chatId2 = d.thread_external_id ?? reach.chatId ?? null;
@@ -24682,14 +24682,14 @@ ${d.body}`)) {
       await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, { error: out.error, at: iso2(now) });
     if (out.retry && out.ambiguous && isTap(d.channel)) {
       const error = `${d.channel}_unconfirmed`;
-      await settle2("failed", { error }, ["draft.failed", { error, cause: out.error }]);
+      await settle3("failed", { error }, ["draft.failed", { error, cause: out.error }]);
       return { status: "failed", error };
     }
     if (out.retry) {
-      await settle2("approved", { error: out.error });
+      await settle3("approved", { error: out.error });
       throw new SendRetry(out.error);
     }
-    await settle2("failed", { error: out.error }, ["draft.failed", { error: out.error }]);
+    await settle3("failed", { error: out.error }, ["draft.failed", { error: out.error }]);
     return { status: "failed", error: out.error };
   }
   const threadId = out.chatId ?? out.threadId ?? d.thread_external_id;
@@ -26274,10 +26274,11 @@ var TABLES = [
     map: ({ data, ...r }) => ({ ...data, ...r, briefDate: String(r.briefDate).slice(0, 10) })
   }),
   own("chat_conversations", { map: ({ activeAt, ...r }) => ({ ...r, updatedAt: activeAt ?? r.updatedAt }) }),
-  own("chat_messages", { page: 100 }),
+  own("chat_messages", { bytes: "coalesce(octet_length(t.content::text), 0)" }),
   own("chat_actions", {
     keySql: "t.action_id",
     page: 200,
+    bytes: "coalesce(octet_length(t.input::text), 0) + coalesce(octet_length(t.envelope::text), 0)",
     map: ({ actionId, ...r }) => ({
       ...r,
       id: actionId,
@@ -26529,7 +26530,7 @@ function friendInviteEmail(o) {
   return renderEmail(spec);
 }
 function bountyEmail(o) {
-  const { subject, said } = {
+  const { subject, said: said2 } = {
     claim: {
       subject: `${o.firstName} can help with your bounty`,
       said: `${o.firstName} offered to help with your bounty. Read it in Orbit.`
@@ -26545,15 +26546,15 @@ function bountyEmail(o) {
   }[o.what];
   return renderEmail({
     subject,
-    preheader: said,
+    preheader: said2,
     headline: subject,
-    paragraphs: [said],
+    paragraphs: [said2],
     cta: { label: "Open the chat", url: o.link },
     footer: [
       "You get this when someone writes to you about a bounty and Orbit has been closed for a few hours.",
       "You can turn these off in Settings."
     ],
-    text: `${said}
+    text: `${said2}
 
 ${o.link}`
   });
@@ -26591,8 +26592,8 @@ async function sideNames(db2, claimId) {
   return { asker: of("asker"), helper: of("helper") };
 }
 async function touchInbox(tx, claimId, m) {
-  const said = m.line?.(await sideNames(tx, claimId)) ?? {};
-  const words11 = (side) => said[side] ? oneLine(said[side], LINE_MAX) : null;
+  const said2 = m.line?.(await sideNames(tx, claimId)) ?? {};
+  const words11 = (side) => said2[side] ? oneLine(said2[side], LINE_MAX) : null;
   await tx.sql`
     insert into orbit.bounty_chats as i
       (user_id, claim_id, bounty_id, group_slug, role, other_user_id, other_name, other_avatar_url, ask, company,
@@ -27871,12 +27872,12 @@ async function noteIntroAsk(db2, ask3, target, now) {
     if (!c || await chatWhy(tx, c.id, now)) return;
     const from = c.asker_user_id === ask3.asker_user_id ? "asker" : "helper";
     const names = await sideNames(tx, c.id);
-    const said = `${names[from]} asked for an intro to ${target}`;
-    await addMessage(tx, c.id, { userId: null, kind: "system", body: said, askId: ask3.id, now });
+    const said2 = `${names[from]} asked for an intro to ${target}`;
+    await addMessage(tx, c.id, { userId: null, kind: "system", body: said2, askId: ask3.id, now });
     await touchInbox(tx, c.id, {
       now,
       bump: from === "asker" ? "helper" : "asker",
-      line: () => ({ asker: said, helper: said })
+      line: () => ({ asker: said2, helper: said2 })
     });
   });
 }
@@ -27906,8 +27907,8 @@ async function settleBountyForAsk(db2, ask3, now) {
     await tx.sql`
       update orbit.group_bounty_claims set status = 'helped', helped_at = ${now}::timestamptz
        where id = ${found.claim_id}::uuid`;
-    const said = `${helper} forwarded your note`;
-    await addMessage(tx, found.claim_id, { userId: null, kind: "system", body: said, askId: ask3.id, now });
+    const said2 = `${helper} forwarded your note`;
+    await addMessage(tx, found.claim_id, { userId: null, kind: "system", body: said2, askId: ask3.id, now });
     if (c.picked) {
       await tx.sql`
         update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz, closed_at = ${now}::timestamptz
@@ -27917,7 +27918,7 @@ async function settleBountyForAsk(db2, ask3, now) {
     await touchInbox(tx, found.claim_id, {
       now,
       bump: "asker",
-      line: () => ({ asker: said, helper: "You forwarded their note" })
+      line: () => ({ asker: said2, helper: "You forwarded their note" })
     });
     return true;
   });
@@ -29834,8 +29835,8 @@ function hopEvidence(fromId, tie, toName) {
     case "email_cothread":
       return `was on an email thread with ${toName}`;
     case "meeting_coattendee": {
-      const when2 = monthYear(ev.lastAt ?? tie.lastSeenAt);
-      return `met ${toName}${when2 ? ` (${when2})` : ""}`;
+      const when3 = monthYear(ev.lastAt ?? tie.lastSeenAt);
+      return `met ${toName}${when3 ? ` (${when3})` : ""}`;
     }
     case "introduced_by":
       return ev.introducerId === fromId ? `introduced you to ${toName}` : `was introduced to you by ${toName}`;
@@ -29872,7 +29873,7 @@ function hopEvidence(fromId, tie, toName) {
       return `knows ${toName}`;
   }
 }
-var times = (n, one2, many) => n === 1 ? one2 : many.replace("{n}", String(n));
+var times = (n, one, many) => n === 1 ? one : many.replace("{n}", String(n));
 function engagementPhrase(fromId, ev, toName) {
   const counts2 = ev.counts ?? {};
   const mine = counts2[fromId] ?? {};
@@ -31527,10 +31528,10 @@ function personReadingText(p2) {
   const lines = [`Name: ${p2.name}`];
   if (p2.headline) lines.push(`Headline: ${p2.headline}`);
   for (const e of p2.experience.slice(0, 8)) {
-    const when2 = e.current ? "now" : "before";
+    const when3 = e.current ? "now" : "before";
     const head = [e.title, e.company].filter(Boolean).join(" at ");
     if (!head && !e.description) continue;
-    lines.push(`Job (${when2}): ${head}`);
+    lines.push(`Job (${when3}): ${head}`);
     if (e.description) lines.push(`  ${e.description.slice(0, JOB_CHARS).replace(/\s+/g, " ")}`);
   }
   if (p2.about) lines.push(`About: ${p2.about.slice(0, ABOUT_CHARS).replace(/\s+/g, " ")}`);
@@ -32260,9 +32261,9 @@ async function writePeople(db2, userId, part2, res) {
   }
   let n = 0;
   for (let k = 0; k < part2.length; k++) {
-    const one2 = part2[k];
-    if (!one2) continue;
-    const { row, text: text7 } = one2;
+    const one = part2[k];
+    if (!one) continue;
+    const { row, text: text7 } = one;
     const reading = withPatterns(
       settlePersonReading(model?.get(k), text7),
       readByPattern(text7)
@@ -32349,10 +32350,10 @@ async function writeCompanies(db2, part2, res, now) {
     }
   let n = 0;
   for (let k = 0; k < part2.length; k++) {
-    const one2 = part2[k];
-    if (!one2) continue;
-    const c = one2.row;
-    const r = settleCompanyReading(raw.get(k), one2.text);
+    const one = part2[k];
+    if (!one) continue;
+    const c = one.row;
+    const r = settleCompanyReading(raw.get(k), one.text);
     await db2.sql`
       update orbit_private.company_pages set reading = ${JSON.stringify(r)}::jsonb, reading_at = now()
        where linkedin_id = ${c.linkedin_id}`;
@@ -34360,8 +34361,8 @@ var PLACE_SAID = [
   [/\bunited kingdom\b/, /\b(uk|britain|united kingdom)\b/],
   [/\bunited states\b/, /\b(us|usa|america|united states)\b/]
 ];
-function mentions(said, name) {
-  const s = norm(said);
+function mentions(said2, name) {
+  const s = norm(said2);
   const n = norm(name);
   if (!n) return true;
   if (s.includes(n)) return true;
@@ -34390,13 +34391,13 @@ function peopleQueries(ask3, filters, relax = {}) {
       );
     return out.slice(0, 3);
   }
-  const said = (ask3 ?? "").replace(/\s+/g, " ").trim();
-  const more3 = !!said && (!described || !covers(described, said));
+  const said2 = (ask3 ?? "").replace(/\s+/g, " ").trim();
+  const more3 = !!said2 && (!described || !covers(described, said2));
   if (!(more3 && telling(described) <= 1)) add4(described);
   if (more3) {
-    const place = !relax.place && f3.places?.length && !mentions(said, f3.places[0]) ? ` in ${f3.places[0]}` : "";
-    const school = f3.schools?.length && !mentions(said, f3.schools[0]) ? ` who studied at ${f3.schools[0]}` : "";
-    add4(`${said}${school}${place}`);
+    const place = !relax.place && f3.places?.length && !mentions(said2, f3.places[0]) ? ` in ${f3.places[0]}` : "";
+    const school = f3.schools?.length && !mentions(said2, f3.schools[0]) ? ` who studied at ${f3.schools[0]}` : "";
+    add4(`${said2}${school}${place}`);
   }
   return out.slice(0, 3);
 }
@@ -34408,8 +34409,8 @@ function linkedInKeywords(ask3, filters) {
   if (titles.length) return [titles.length > 1 ? `(${titles.join(" OR ")})` : titles[0], ...topic].join(" ");
   if (topic.length) return topic.join(" ");
   if (f3.currentOrgs?.length || f3.everOrgs?.length || f3.schools?.length) return void 0;
-  const said = (ask3 ?? "").replace(/\s+/g, " ").trim();
-  return said ? said.slice(0, 120) : void 0;
+  const said2 = (ask3 ?? "").replace(/\s+/g, " ").trim();
+  return said2 ? said2.slice(0, 120) : void 0;
 }
 var str3 = (v) => {
   if (typeof v !== "string") return void 0;
@@ -34526,8 +34527,8 @@ function leadJob(jobs, filters) {
 }
 function jobLine(j) {
   const what = j.title && j.org ? `${j.title} at ${j.org}` : j.title ?? j.org ?? "";
-  const when2 = j.current ? j.from ? ` (${j.from} to now)` : " (now)" : j.from || j.to ? ` (${j.from ?? "?"} to ${j.to ?? "?"})` : "";
-  return `${what}${when2}`;
+  const when3 = j.current ? j.from ? ` (${j.from} to now)` : " (now)" : j.from || j.to ? ` (${j.from ?? "?"} to ${j.to ?? "?"})` : "";
+  return `${what}${when3}`;
 }
 
 // supabase/functions/_shared/sourcing/prompts.ts
@@ -35938,8 +35939,8 @@ function profileSigns(f3, now = /* @__PURE__ */ new Date()) {
   if (blank2 && f3.jobs !== true) out.push("no_headline");
   if (f3.headline !== void 0 && f3.jobs !== true) {
     const words11 = blank2 ? 0 : f3.headline?.match(/\p{L}[\p{L}\p{M}'’.-]*/gu)?.length ?? 0;
-    const said = words11 >= SAYS_ENOUGH || [f3.title, f3.org].some((x) => !blankHeadline(x));
-    if (!said) out.push("no_role");
+    const said2 = words11 >= SAYS_ENOUGH || [f3.title, f3.org].some((x) => !blankHeadline(x));
+    if (!said2) out.push("no_role");
   }
   if (f3.about === false && f3.jobs === false && !f3.whole) out.push("nothing_read");
   else {
@@ -37380,8 +37381,8 @@ function createUnipileWarmup(opts) {
       for (const it of p2.data.items ?? p2.data.data ?? []) {
         const pid = it.social_id ?? (it.id !== null && it.id !== void 0 ? String(it.id) : "");
         if (!pid) continue;
-        const when2 = it.parsed_datetime ?? it.created_at ?? it.date;
-        const t = when2 ? Date.parse(when2) : Number.NaN;
+        const when3 = it.parsed_datetime ?? it.created_at ?? it.date;
+        const t = when3 ? Date.parse(when3) : Number.NaN;
         const a = it.author;
         const name = a?.name ?? a?.display_name ?? [a?.first_name, a?.last_name].filter(Boolean).join(" ") ?? void 0;
         const reacted = Array.isArray(it.reactions_counter) ? it.reactions_counter.reduce((n, x) => n + (num3(x.count) ?? 0), 0) : num3(it.reactions_counter);
@@ -38251,10 +38252,15 @@ async function loadWithReceiver(db2, userId, ids2) {
   return new Map(rows.map(({ receiver, ...d }) => [d.id, { d, to: receiver }]));
 }
 async function stopped(db2, now, a) {
+  const [app] = a.appId ? await db2.sql`
+        select client_id, disconnected_at is not null and not exists (
+                 select 1 from orbit.connected_apps b
+                  where b.user_id = a.user_id and b.client_id = a.client_id and b.disconnected_at is null) as gone
+          from orbit.connected_apps a where id = ${a.appId}::uuid` : [];
+  if (app?.gone)
+    return "Orbit was disconnected from this app, so this was not sent. The draft is kept in Orbit.";
   const off = await connectOff(db2, () => now().getTime());
   if (!off.size) return void 0;
-  const [app] = a.appId ? await db2.sql`
-        select client_id from orbit.connected_apps where id = ${a.appId}::uuid` : [];
   const who = { userId: a.userId, clientId: app?.client_id };
   if (switchedOff(off, { ...who, tool: "approve_send", needs: ["sending"] }))
     return "Sending from here is paused for the moment. Drafts are kept in Orbit.";
@@ -38294,15 +38300,16 @@ async function cancelSend(db2, userId, key2, now) {
      where id = ${r.id}::uuid and state = 'open' returning *`;
   return view(done3 ?? await find(db2, userId, { id: r.id }), now);
 }
+var sane = (s) => s.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "");
 async function editSend(db2, userId, key2, edit3, now) {
   const r = await find(db2, userId, key2);
   const closed = () => new HttpError(409, "send_closed", "This Send box is no longer open. Ask for a new one.");
   if (view(r, now).state !== "open" || !r.items.some((i) => i.draftId === edit3.draftId)) throw closed();
-  const body3 = edit3.body.replace(/\r\n?/g, "\n").trim();
+  const body3 = sane(edit3.body).replace(/\r\n?/g, "\n").trim();
   if (!body3) throw new HttpError(400, "empty", "The message is empty.");
   if (body3.length > 2e4) throw new HttpError(400, "too_long", "The message is too long.");
   const setSubject = edit3.subject !== void 0 && edit3.subject !== null;
-  const subject = (edit3.subject ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_SUBJECT);
+  const subject = sane(edit3.subject ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_SUBJECT);
   return db2.begin(async (tx) => {
     const [d] = await tx.sql`
       update orbit.drafts set body = ${body3},
@@ -38353,6 +38360,8 @@ async function pollSend(s, userId, key2, behind) {
   const r = await find(s.db, userId, key2);
   const now = s.now();
   const last = r.progress_at ? new Date(r.progress_at).getTime() : 0;
+  if (r.state === "done" && r.results?.some((x) => x.status === "sending"))
+    return view(await settle2(s.db, userId, r), now);
   if (r.state !== "sending" || now.getTime() - last < STALLED_MS) return view(r, now);
   const [claimed] = await s.db.sql`
     update orbit_private.connect_sends set progress_at = ${now}::timestamptz
@@ -38360,6 +38369,24 @@ async function pollSend(s, userId, key2, behind) {
        and progress_at <= ${new Date(now.getTime() - STALLED_MS)}::timestamptz returning *`;
   if (!claimed) return view(await find(s.db, userId, { id: r.id }), now);
   return carryOn(s, userId, claimed, behind);
+}
+async function settle2(db2, userId, r) {
+  const results = [];
+  for (const x of r.results ?? []) {
+    if (x.status !== "sending") results.push(x);
+    else {
+      const [d] = await db2.sql`
+        select status from orbit.drafts where id = ${x.draftId}::uuid and user_id = ${userId}::uuid`;
+      results.push(
+        d && d.status !== "sending" ? resultOf(toServerDraft(await loadDraft(db2, userId, x.draftId))) : x
+      );
+    }
+  }
+  if (results.every((x, i) => x === r.results[i])) return r;
+  await db2.sql`
+    update orbit_private.connect_sends set results = ${JSON.stringify(results)}::jsonb
+     where id = ${r.id}::uuid and state = 'done'`;
+  return { ...r, results };
 }
 async function carryOn(s, userId, r, behind) {
   if (r.items.length > 1 && behind) {
@@ -38406,7 +38433,15 @@ async function sendOne(s, userId, r, item) {
     const it = (await loadWithReceiver(s.db, userId, [draftId])).get(draftId);
     if (!it) throw new HttpError(404, "not_found", "This draft was deleted.");
     const { d, to } = it;
-    if (["sent", "sending", "approved", "scheduled"].includes(d.status)) return resultOf(toServerDraft(d));
+    if (["sent", "approved", "scheduled"].includes(d.status)) return resultOf(toServerDraft(d));
+    if (d.status === "sending") {
+      let now = d;
+      for (let i = 0; i < 15 && now.status === "sending"; i++) {
+        await s.sleep(1e3);
+        now = await loadDraft(s.db, userId, draftId);
+      }
+      return resultOf(toServerDraft(now));
+    }
     if (d.status === "failed" && r.approved_at && new Date(d.updated_at) > new Date(r.approved_at))
       return resultOf(toServerDraft(d));
     if (await hashOf2(d) !== item.hash || await envelopeHash(d, to) !== item.envelope)
@@ -39148,10 +39183,10 @@ function closeReason(fromId, tie, toName) {
       if (ev.apart) return `Also worked at ${org ?? "the same company"}, at another time`;
       const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
       const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
-      const when2 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
+      const when3 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
       const founding = foundingPhrase(ev, toName, org);
-      if (founding) return cap(`${founding}${when2}`);
-      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when2}`;
+      if (founding) return cap(`${founding}${when3}`);
+      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when3}`;
     }
     case "same_current_company": {
       const founding = foundingPhrase(ev, toName, org);
@@ -41051,10 +41086,10 @@ var goalInferSchema = z8.object({
 var squash = (s) => s.toLowerCase().replace(/[’‘]/g, "'").replace(/[^\p{L}\p{N}']+/gu, " ").trim();
 var clean5 = (xs, max = 25) => (xs ?? []).map((x) => x.trim().slice(0, 200)).filter(Boolean).slice(0, max);
 async function inferGoals(claude, userId, turns2, existing = []) {
-  const said = squash(
+  const said2 = squash(
     turns2.filter((t) => t.role === "user").map((t) => t.text).join("\n")
   );
-  if (!said) return [];
+  if (!said2) return [];
   const r = await claude.structured({
     task: "goal_infer",
     system: GOAL_INFER_SYSTEM,
@@ -41067,7 +41102,7 @@ async function inferGoals(claude, userId, turns2, existing = []) {
   });
   if (!r.ok) return [];
   const ids2 = new Set(existing.map((g) => g.id));
-  return r.data.goals.filter((g) => g.quote.trim() && said.includes(squash(g.quote))).filter((g) => g.title.trim()).map((g) => {
+  return r.data.goals.filter((g) => g.quote.trim() && said2.includes(squash(g.quote))).filter((g) => g.title.trim()).map((g) => {
     const criteria = {};
     if (g.criteria.sector?.trim()) criteria.sector = g.criteria.sector.trim().slice(0, 200);
     if (g.criteria.stage?.trim()) criteria.stage = g.criteria.stage.trim().slice(0, 200);
@@ -41635,12 +41670,12 @@ async function readEmail(deps2, userId, o, self) {
     const from = parseAddress(h.from ?? "");
     const labels2 = m.labelIds ?? [];
     const at2 = Number(m.internalDate);
-    const when2 = Number.isFinite(at2) && at2 > 0 ? new Date(at2) : new Date(h.date ?? "");
+    const when3 = Number.isFinite(at2) && at2 > 0 ? new Date(at2) : new Date(h.date ?? "");
     return {
       m,
       from,
       subject: h.subject ?? null,
-      at: Number.isNaN(when2.getTime()) ? deps2.now : when2,
+      at: Number.isNaN(when3.getTime()) ? deps2.now : when3,
       unread: labels2.includes("UNREAD"),
       sentByMe: labels2.includes("SENT") || !!from.email && self.emails.has(from.email),
       automated: !from.email || isAutomatedSender(from.email, h, labels2, from.name) || isAtsSender(from.email)
@@ -42031,9 +42066,9 @@ async function extractMemories(claude, userId, turns2, known2 = []) {
     userId
   });
   if (!r.ok) return [];
-  const said = squash2(userTurns.map((t) => t.text).join("\n"));
+  const said2 = squash2(userTurns.map((t) => t.text).join("\n"));
   const knownSet = new Set(known2.map(squash2));
-  return r.data.memories.filter((m) => m.quote.trim() && said.includes(squash2(m.quote))).filter((m) => !sensitiveCategory(`${m.text} ${m.quote}`)).filter((m) => !knownSet.has(squash2(m.text))).map((m) => ({
+  return r.data.memories.filter((m) => m.quote.trim() && said2.includes(squash2(m.quote))).filter((m) => !sensitiveCategory(`${m.text} ${m.quote}`)).filter((m) => !knownSet.has(squash2(m.text))).map((m) => ({
     kind: m.kind,
     text: m.text.trim().slice(0, MEMORY_MAX_CHARS),
     personName: m.person_name,
@@ -42260,10 +42295,10 @@ async function fill2(ctx) {
   const filled = { filled: 0, read: 0, messageIds: [] };
   try {
     for (const [accountId, group] of byAccount) {
-      const one2 = await fillThreadBodies(ctx.db, gmailApi(client, userId, accountId), userId, group);
-      filled.filled += one2.filled;
-      filled.read += one2.read;
-      filled.messageIds.push(...one2.messageIds);
+      const one = await fillThreadBodies(ctx.db, gmailApi(client, userId, accountId), userId, group);
+      filled.filled += one.filled;
+      filled.read += one.read;
+      filled.messageIds.push(...one.messageIds);
     }
   } catch (e) {
     if (e instanceof NeedsReauth)
@@ -42356,8 +42391,8 @@ function withoutName(fact, name) {
 }
 async function splitPeople(claude, userId, req) {
   const { use, people } = req;
-  const said = new Set(wordsOf2(req.words));
-  const named3 = (p2) => wordsOf2(p2.name).some((w) => w.length > 1 && said.has(w));
+  const said2 = new Set(wordsOf2(req.words));
+  const named3 = (p2) => wordsOf2(p2.name).some((w) => w.length > 1 && said2.has(w));
   const known2 = people.map((p2) => {
     const bare3 = (fact) => named3(p2) ? fact : withoutName(fact, p2.name);
     const all = { ...p2, headline: bare3(p2.headline), more: bare3(p2.more) };
@@ -42417,7 +42452,7 @@ ${fence.wrap(
     }
     if (groups.length === (use === "group" ? 1 : SPLIT_MAX_GROUPS)) continue;
     const say = g.say.replace(/\s+/g, " ").trim();
-    const theirs = !!say && wordsOf2(say).every((w) => said.has(w));
+    const theirs = !!say && wordsOf2(say).every((w) => said2.has(w));
     const group = {
       name,
       ...theirs ? { say: say.slice(0, SPLIT_SAY_MAX).trim() } : {},
@@ -56054,14 +56089,14 @@ function leverListing(p2, companyName) {
   if (!id || !title) return void 0;
   const c = obj3(p2.categories) ?? {};
   const all = arr(c.allLocations).map((x) => str6(x)).filter((x) => !!x);
-  const one2 = str6(c.location);
+  const one = str6(c.location);
   return {
     source: "lever",
     externalId: id.toLowerCase(),
     companyName,
     title,
     team: str6(c.team) ?? str6(c.department),
-    locations: all.length ? all : one2 ? [one2] : [],
+    locations: all.length ? all : one ? [one] : [],
     remote: REMOTE2[String(p2.workplaceType ?? "").toLowerCase()],
     pay: leverPay(p2),
     url: str6(p2.hostedUrl) ?? "",
@@ -56129,7 +56164,7 @@ function recruiteeListing(o, token2) {
     const x = obj3(l);
     return x ? [str6(x.city), str6(x.state), str6(x.country)].filter(Boolean).join(", ") : "";
   }).filter((x) => !!x);
-  const one2 = str6(o.location);
+  const one = str6(o.location);
   const salary = obj3(o.salary);
   const pay = salary && (num4(salary.min) || num4(salary.max)) ? {
     min: num4(salary.min),
@@ -56146,7 +56181,7 @@ ${typeof o.requirements === "string" ? o.requirements : ""}`;
     companyName: str6(o.company_name) ?? token2,
     title,
     team: str6(o.department),
-    locations: [...new Set(places2.length ? places2 : one2 ? [one2] : [])],
+    locations: [...new Set(places2.length ? places2 : one ? [one] : [])],
     remote: o.remote === true ? "remote" : o.hybrid === true ? "hybrid" : o.on_site === true ? "on_site" : void 0,
     level: recruiteeLevel(str6(o.experience_code)),
     pay,
@@ -57039,8 +57074,8 @@ async function probeBoards(net, c, o = {}) {
         const row = { id: "", service, token: token2, company_name: o.guess ? null : c.name };
         const read3 = await readBoardListings(net, row).catch(() => void 0);
         if (!read3?.ok || !read3.listings.length) return void 0;
-        const said = read3.companyName ?? read3.listings[0]?.companyName;
-        if (o.guess && (!said || companyKey(said) !== c.key)) return void 0;
+        const said2 = read3.companyName ?? read3.listings[0]?.companyName;
+        if (o.guess && (!said2 || companyKey(said2) !== c.key)) return void 0;
         return { service, token: token2, read: read3 };
       })
     );
@@ -60844,15 +60879,15 @@ async function keepOld(ctx) {
   let released = false;
   if (fresh2 && ctx.env.unipileKey && ctx.env.unipileBase) {
     const opts = { fetch: ctx.fetch, apiKey: ctx.env.unipileKey, baseUrl: ctx.env.unipileBase };
-    const one2 = await getUnipileAccount(opts, fresh2);
-    if (!one2.ok)
+    const one = await getUnipileAccount(opts, fresh2);
+    if (!one.ok)
       throw new HttpError(502, "upstream", "Instagram is unavailable right now. Try again in a minute.");
-    if (one2.value && one2.value.id === fresh2 && (one2.value.type ?? "").toUpperCase() === "INSTAGRAM" && (one2.value.name ?? "").toLowerCase() === userId.toLowerCase()) {
+    if (one.value && one.value.id === fresh2 && (one.value.type ?? "").toUpperCase() === "INSTAGRAM" && (one.value.name ?? "").toLowerCase() === userId.toLowerCase()) {
       const del = await deleteUnipileAccount(opts, fresh2);
       if (!del.ok)
         throw new HttpError(502, "upstream", "Instagram is unavailable right now. Try again in a minute.");
       released = true;
-    } else if (!one2.value) released = true;
+    } else if (!one.value) released = true;
   }
   const back2 = previous && row?.social_account_id;
   await ctx.db.sql`
@@ -60888,8 +60923,8 @@ async function disconnect2(ctx) {
   const id = row.external_account_id;
   if (id && ctx.env.unipileKey && ctx.env.unipileBase) {
     const opts = { fetch: ctx.fetch, apiKey: ctx.env.unipileKey, baseUrl: ctx.env.unipileBase };
-    const one2 = await getUnipileAccount(opts, id);
-    if (one2.ok && one2.value && (one2.value.type ?? "").toUpperCase() === "INSTAGRAM" && (one2.value.name ?? "").toLowerCase() === userId.toLowerCase())
+    const one = await getUnipileAccount(opts, id);
+    if (one.ok && one.value && (one.value.type ?? "").toUpperCase() === "INSTAGRAM" && (one.value.name ?? "").toLowerCase() === userId.toLowerCase())
       await deleteUnipileAccount(opts, id);
   }
   await ctx.db.sql`
@@ -61914,7 +61949,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
   return { ok: true, preview: previewOf(row, now, tz, s.random) };
 }
 function wordsOf4(input) {
-  const one2 = (v, max, what) => {
+  const one = (v, max, what) => {
     if (v === void 0) return void 0;
     if (v === null) return null;
     if (typeof v !== "string") throw badRequest(`${what} is text, or null for none`);
@@ -61923,8 +61958,8 @@ function wordsOf4(input) {
     return t || null;
   };
   return {
-    note: one2(input.note, WARMUP_NOTE_MAX, "the note"),
-    followUp: one2(input.followUp, WARMUP_FOLLOW_UP_MAX, "the follow-up")
+    note: one(input.note, WARMUP_NOTE_MAX, "the note"),
+    followUp: one(input.followUp, WARMUP_FOLLOW_UP_MAX, "the follow-up")
   };
 }
 async function startWarmup(s, userId, input) {
@@ -62210,7 +62245,7 @@ async function finishIfOver(s, userId, warmupId, now) {
      where user_id = ${userId}::uuid and person_id = ${personId}::uuid and via ->> 'warmupId' = ${warmupId} limit 1`;
   const name = p2 ? firstNameOf(p2) : "them";
   const ran = Number(n?.ran ?? 0);
-  const said = last?.kind === "connect" && last.status === "done" ? last.note === "already_requested" ? {
+  const said2 = last?.kind === "connect" && last.status === "done" ? last.note === "already_requested" ? {
     title: `Orbit finished the warm-up for ${name}`,
     body: "A connection request to them was already waiting."
   } : last.note === "request_unconfirmed" ? {
@@ -62231,7 +62266,7 @@ async function finishIfOver(s, userId, warmupId, now) {
   };
   await db2.sql`
     insert into orbit.notifications (user_id, kind, title, body, link)
-    values (${userId}::uuid, 'system', ${said.title}, ${said.body}, ${`/people/${personId}`})`;
+    values (${userId}::uuid, 'system', ${said2.title}, ${said2.body}, ${`/people/${personId}`})`;
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'system', 'warmup.done', 'warmups', ${warmupId}, ${{ stepsRan: ran }}::jsonb)`;
@@ -62907,7 +62942,11 @@ var ChangeError = class extends Error {
 };
 var uuidS = z14.string().refine(isUuid, "must be a uuid");
 var tsS = z14.string().refine((s) => !Number.isNaN(Date.parse(s)), "must be a date-time");
-var dateS = z14.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD");
+function isDay(s) {
+  const d = /^(19|20|21)\d\d-\d\d-\d\d$/.test(s) ? /* @__PURE__ */ new Date(`${s}T00:00:00Z`) : void 0;
+  return !!d && !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
+}
+var dateS = z14.string().refine(isDay, "must be a day, as YYYY-MM-DD");
 var obj4 = (maxBytes) => z14.record(z14.string(), z14.unknown()).refine((v) => JSON.stringify(v).length <= maxBytes, `must be under ${maxBytes} bytes`);
 
 // supabase/functions/orbit-api/ownRecords.ts
@@ -62930,7 +62969,14 @@ var f = (col, type, schema3, more3 = {}) => ({
   schema: schema3,
   ...more3
 });
-var createdAt = f("created_at", "timestamptz", tsS, { once: true });
+var when2 = z15.string().transform((s, ctx) => {
+  const t = isDay(s.slice(0, 10)) ? new Date(s) : void 0;
+  if (t && !Number.isNaN(t.getTime())) return t.toISOString();
+  ctx.addIssue({ code: "custom", message: "must be a date-time" });
+  return z15.NEVER;
+});
+var past = when2.transform((s) => Date.parse(s) > Date.now() ? (/* @__PURE__ */ new Date()).toISOString() : s);
+var createdAt = f("created_at", "timestamptz", past, { once: true });
 var person2 = f("person_id", "uuid", uuidS.nullable(), { ref: "people" });
 var chat2 = f("chat_id", "uuid", uuidS.nullable(), { ref: "chats" });
 var ids = z15.array(uuidS).max(5e3);
@@ -63017,7 +63063,7 @@ function cardOnto(cur, v, how) {
   }
   return out;
 }
-var one = async (db2, sql, params) => (await db2.query(`select to_jsonb(t) as row from orbit.${sql} limit 1`, params))[0]?.row;
+var said = (v) => typeof v === "string" && v ? v : void 0;
 var CHAT_DONE = /* @__PURE__ */ new Set(["done", "error", "cancelled"]);
 var OWN = {
   action_items: {
@@ -63026,17 +63072,18 @@ var OWN = {
       personId: person2,
       chatId: chat2,
       text: f("text", "text", text6(4e3)),
-      dueAt: f("due_at", "timestamptz", tsS.nullable()),
+      dueAt: f("due_at", "timestamptz", when2.nullable()),
       status: f("status", "text", z15.enum(["open", "done", "dismissed"])),
       sourceTable: f("source_table", "text", text6(60).nullable()),
       sourceId: f("source_id", "text", text6(200).nullable()),
       matchKey: f("match_key", "text", text6(200), { once: true }),
       createdAt
     },
-    twin: async (db2, userId, v) => typeof v.matchKey === "string" ? one(db2, "action_items t where user_id = $1::uuid and match_key = $2 and deleted_at is null", [
-      userId,
-      v.matchKey
-    ]) : void 0,
+    twin: {
+      of: (v) => said(v.matchKey),
+      row: (r) => said(r.match_key),
+      where: "match_key = any($2::text[])"
+    },
     onto: (cur, v, how) => {
       if (!how.twin) return v;
       return {
@@ -63052,23 +63099,17 @@ var OWN = {
       nameRaw: f("name_raw", "text", text6(300)),
       priority: f("priority", "int", z15.number().int().min(1).max(3)),
       status: f("status", "text", z15.enum(TARGET_STATUS)),
-      statusChangedAt: f("status_changed_at", "timestamptz", tsS.nullable()),
+      statusChangedAt: f("status_changed_at", "timestamptz", past.nullable()),
       deadline: f("deadline", "text", text6(100).nullable()),
       notes: f("notes", "text", text6(1e5).nullable()),
       role: f("role", "text", text6(300).nullable()),
       team: f("team", "text", text6(300).nullable()),
       postingUrl: f("posting_url", "text", text6(4e3).nullable()),
-      postingSeenAt: f("posting_seen_at", "timestamptz", tsS.nullable())
+      postingSeenAt: f("posting_seen_at", "timestamptz", past.nullable())
     },
-    twin: async (db2, userId, v) => {
-      if (typeof v.nameRaw !== "string") return void 0;
-      const key2 = targetKey(v.nameRaw);
-      const rows = await db2.query(
-        `select to_jsonb(t) as row from orbit.target_companies t
-          where user_id = $1::uuid and deleted_at is null order by created_at, id`,
-        [userId]
-      );
-      return rows.find((r) => targetKey(String(r.row.name_raw)) === key2)?.row;
+    twin: {
+      of: (v) => typeof v.nameRaw === "string" ? targetKey(v.nameRaw) : void 0,
+      row: (r) => targetKey(String(r.name_raw))
     },
     onto: (cur, v, how) => how.twin ? joinTarget(cur, v) : v
   },
@@ -63077,13 +63118,10 @@ var OWN = {
     fields: {
       targetCompanyId: f("target_company_id", "uuid", uuidS),
       planKey: f("plan_key", "text", text6(500)),
-      builtAt: f("built_at", "timestamptz", tsS),
+      builtAt: f("built_at", "timestamptz", past),
       data: f("data", "jsonb", obj4(1e6))
     },
-    twin: async (db2, userId, v) => typeof v.planKey === "string" ? one(db2, "target_plans t where user_id = $1::uuid and plan_key = $2 and deleted_at is null", [
-      userId,
-      v.planKey
-    ]) : void 0,
+    twin: { of: (v) => said(v.planKey), row: (r) => said(r.plan_key), where: "plan_key = any($2::text[])" },
     // the plan built last stands
     onto: (cur, v, how) => later(cur.built_at, v.builtAt) ? {} : dataOnto(cur, v, how)
   },
@@ -63106,7 +63144,7 @@ var OWN = {
       chatId: chat2,
       draftRef: f("draft_ref", "uuid", uuidS.nullable()),
       briefId: f("brief_id", "uuid", uuidS.nullable()),
-      priorityScore: f("priority_score", "real", z15.number()),
+      priorityScore: f("priority_score", "real", z15.number().min(-1e30).max(1e30)),
       reasonText: f("reason_text", "text", text6(4e3)),
       signals: f("signals", "jsonb", obj4(2e5)),
       payload: f("payload", "jsonb", obj4(5e5)),
@@ -63116,17 +63154,22 @@ var OWN = {
         z15.enum(["pending", "approved", "edited", "snoozed", "dismissed", "sent", "expired", "done"])
       ),
       dedupeKey: f("dedupe_key", "text", text6(500), { once: true }),
-      snoozedUntil: f("snoozed_until", "timestamptz", tsS.nullable()),
+      snoozedUntil: f("snoozed_until", "timestamptz", when2.nullable()),
       carriedOver: f("carried_over", "int", z15.number().int().min(0).max(1e5)),
-      expiresAt: f("expires_at", "timestamptz", tsS),
-      decidedAt: f("decided_at", "timestamptz", tsS.nullable()),
+      expiresAt: f("expires_at", "timestamptz", when2),
+      decidedAt: f("decided_at", "timestamptz", past.nullable()),
       expiredReason: f("expired_reason", "text", text6(500).nullable()),
       deferred: f("deferred", "boolean", z15.boolean().nullable()),
       createdAt,
       // set here, never by the browser: its words for this are not read (readFields)
       origin: f("origin", "text", z15.literal("browser"), { once: true })
     },
-    twin: async (db2, userId, v) => typeof v.dedupeKey === "string" ? one(db2, "suggestions t where user_id = $1::uuid and dedupe_key = $2", [userId, v.dedupeKey]) : void 0,
+    twin: {
+      of: (v) => said(v.dedupeKey),
+      row: (r) => said(r.dedupe_key),
+      where: "dedupe_key = any($2::text[])",
+      removed: true
+    },
     onto: cardOnto
   },
   briefs: {
@@ -63134,15 +63177,15 @@ var OWN = {
     fields: {
       kind: f("kind", "text", z15.enum(["welcome", "daily", "recap"]), { once: true }),
       briefDate: f("brief_date", "date", dateS, { once: true }),
-      generatedAt: f("generated_at", "timestamptz", tsS),
-      openedAt: f("opened_at", "timestamptz", tsS.nullable()),
+      generatedAt: f("generated_at", "timestamptz", past),
+      openedAt: f("opened_at", "timestamptz", past.nullable()),
       data: f("data", "jsonb", obj4(5e5))
     },
-    twin: async (db2, userId, v) => typeof v.kind === "string" && typeof v.briefDate === "string" ? one(
-      db2,
-      "briefs t where user_id = $1::uuid and kind = $2 and brief_date = $3::date and deleted_at is null",
-      [userId, v.kind, v.briefDate]
-    ) : void 0,
+    twin: {
+      of: (v) => said(v.kind) && said(v.briefDate) ? `${v.kind}|${v.briefDate}` : void 0,
+      row: (r) => `${r.kind}|${String(r.brief_date).slice(0, 10)}`,
+      where: `kind || '|' || to_char(brief_date, 'YYYY-MM-DD') = any($2::text[])`
+    },
     // the one built last stands, and a brief opened on any device was opened
     onto: (cur, v, how) => {
       const opened = cur.opened_at ?? v.openedAt;
@@ -63156,10 +63199,10 @@ var OWN = {
     fields: {
       title: f("title", "text", text6(500)),
       model: f("model", "text", text6(100).nullable()),
-      archivedAt: f("archived_at", "timestamptz", tsS.nullable()),
-      pinnedAt: f("pinned_at", "timestamptz", tsS.nullable()),
+      archivedAt: f("archived_at", "timestamptz", past.nullable()),
+      pinnedAt: f("pinned_at", "timestamptz", past.nullable()),
       resolved: f("resolved", "jsonb", anyJson(5e5).nullable()),
-      activeAt: f("active_at", "timestamptz", tsS),
+      activeAt: f("active_at", "timestamptz", past),
       createdAt
     },
     onto: (cur, v) => {
@@ -63201,38 +63244,140 @@ var OWN = {
       envelope: f("envelope", "jsonb", anyJson(2e6).nullable()),
       summary: f("summary", "text", text6(4e3).nullable()),
       blockedReason: f("blocked_reason", "text", text6(1e3).nullable()),
-      expiresAt: f("expires_at", "timestamptz", tsS.nullable()),
+      expiresAt: f("expires_at", "timestamptz", when2.nullable()),
       origin: f("origin", "jsonb", anyJson(2e5).nullable()),
       createdAt
     },
-    twin: async (db2, userId, v) => typeof v.actionId === "string" ? one(db2, "chat_actions t where user_id = $1::uuid and action_id = $2", [userId, v.actionId]) : void 0,
+    twin: {
+      of: (v) => said(v.actionId),
+      row: (r) => said(r.action_id),
+      where: "action_id = any($2::text[])",
+      removed: true
+    },
     // an action that ended stays ended
     onto: (cur, v) => CHAT_DONE.has(String(cur.status)) && !CHAT_DONE.has(String(v.status ?? cur.status)) ? {} : v
   }
 };
 var isOwnTable = (table) => Object.hasOwn(OWN, table);
 var ownTableJoins = (table) => !!OWN[table]?.joins;
-async function readFields(db2, userId, table, row, dropped) {
+var UNREAD = {
+  chat_messages: ["content", "usage", "output_config"],
+  chat_actions: ["input", "envelope"]
+};
+var REF_ID = { people: "coalesce(merged_into, id)", chats: "id" };
+var asRow = (table) => ["to_jsonb(t)", ...(UNREAD[table] ?? []).map((c) => `'${c}'`)].join(" - ");
+var nested = (m, k) => {
+  let at2 = m.get(k);
+  if (!at2) m.set(k, at2 = /* @__PURE__ */ new Map());
+  return at2;
+};
+function twinOf(table, row) {
+  const t = OWN[table];
+  if (!t.twin) return void 0;
+  const read3 = (name) => {
+    const r = t.fields[name]?.schema.safeParse(clean6(row[name]));
+    return r?.success ? r.data : void 0;
+  };
+  return t.twin.of(new Proxy({}, { get: (_, name) => read3(String(name)) }));
+}
+function remember(k, table, row) {
+  const twin = OWN[table].twin;
+  const id = String(row.id);
+  if (twin) {
+    const twins = nested(k.twins, table);
+    const before = nested(k.rows, table).get(id);
+    const was = before && twin.row(before);
+    if (was && twins.get(was)?.id === row.id) twins.delete(was);
+    const key2 = twin.row(row);
+    const at2 = row.deleted_at && !twin.removed ? nested(k.gone, table) : twins;
+    if (key2 && !at2.has(key2)) at2.set(key2, row);
+  }
+  nested(k.rows, table).set(id, row);
+}
+async function readOwn(db2, userId, changes) {
+  const k = { rows: /* @__PURE__ */ new Map(), twins: /* @__PURE__ */ new Map(), gone: /* @__PURE__ */ new Map(), refs: /* @__PURE__ */ new Map() };
+  const own3 = changes.filter((c) => isOwnTable(c.table));
+  const tables = [...new Set(own3.map((c) => c.table))].sort();
+  for (const table of tables)
+    if (OWN[table].twin)
+      await db2.sql`select pg_advisory_xact_lock(hashtextextended(${`${table}:${userId}`}::text, 0))`;
+  const ask3 = /* @__PURE__ */ new Map();
+  const want = (table, id) => {
+    if (!ask3.has(table)) ask3.set(table, /* @__PURE__ */ new Set());
+    if (typeof id === "string" && isUuid(id)) ask3.get(table).add(id.toLowerCase());
+  };
+  const refs = /* @__PURE__ */ new Map();
+  for (const c of own3) {
+    if (c.op !== "upsert") continue;
+    want(c.table, c.id);
+    if (OWN[c.table].fields.conversationId) want("chat_conversations", c.row?.conversationId);
+    for (const [name, field] of Object.entries(OWN[c.table].fields)) {
+      const id = field.ref && c.row?.[name];
+      if (typeof id !== "string" || !isUuid(id)) continue;
+      if (!refs.has(field.ref)) refs.set(field.ref, /* @__PURE__ */ new Set());
+      refs.get(field.ref).add(id.toLowerCase());
+    }
+  }
+  for (const [table, ids2] of ask3) {
+    if (!ids2.size) continue;
+    for (const { row } of await db2.query(
+      `select ${asRow(table)} as row from orbit.${table} t where id = any($1::uuid[])`,
+      [[...ids2]]
+    ))
+      remember(k, table, row);
+  }
+  for (const [table, ids2] of refs) await readRefs(db2, userId, k, table, [...ids2]);
+  for (const table of tables) {
+    const twin = OWN[table].twin;
+    if (!twin) continue;
+    const keys = /* @__PURE__ */ new Set();
+    for (const c of own3) {
+      if (c.table !== table || c.op !== "upsert") continue;
+      const held2 = k.rows.get(table)?.get(c.id.toLowerCase());
+      if (held2 && !held2.deleted_at) continue;
+      for (const key2 of [twinOf(table, c.row ?? {}), held2 && twin.row(held2)]) if (key2) keys.add(key2);
+    }
+    if (!keys.size) continue;
+    const rows = await db2.query(
+      `select ${asRow(table)} as row from orbit.${table} t
+        where user_id = $1::uuid
+          ${twin.where ? `and ${twin.where}` : "and $2::text[] is not null"}
+        order by created_at, id`,
+      [userId, [...keys]]
+    );
+    for (const { row } of rows) remember(k, table, row);
+  }
+  return k;
+}
+async function readRefs(db2, userId, k, table, ids2) {
+  const at2 = nested(k.refs, table);
+  for (const id of ids2) at2.set(id, void 0);
+  for (const r of await db2.query(
+    `select id::text as id, (${REF_ID[table]})::text as now from orbit.${table}
+      where id = any($1::uuid[]) and user_id = $2::uuid`,
+    [ids2, userId]
+  ))
+    at2.set(r.id, r.now);
+}
+async function readFields(db2, userId, table, row, dropped, k) {
   const t = OWN[table];
   const out = {};
   for (const [name, field] of Object.entries(t.fields)) {
     if (!(name in row) || table === "suggestions" && name === "origin") continue;
     const r = field.schema.safeParse(clean6(row[name]));
     if (!r.success) {
-      if (t.required.includes(name))
+      if (t.required.includes(name) || table === "chat_messages" && name === "content")
         throw new ChangeError("invalid", `${name}: ${r.error.issues[0]?.message ?? "invalid"}`);
       dropped.push(name);
       continue;
     }
     if (field.ref && r.data != null) {
-      const [mine] = await db2.query(
-        `select 1 from orbit.${field.ref} where id = $1::uuid and user_id = $2::uuid`,
-        [r.data, userId]
-      );
-      if (!mine) {
-        dropped.push(name);
-        continue;
-      }
+      const id = String(r.data).toLowerCase();
+      if (!k.refs.get(field.ref)?.get(id)) await readRefs(db2, userId, k, field.ref, [id]);
+      const now = k.refs.get(field.ref).get(id);
+      if (!now) dropped.push(name);
+      else out[name] = now;
+      continue;
     }
     out[name] = r.data;
   }
@@ -63247,65 +63392,83 @@ async function organizationOf(db2, userId, v) {
   );
   return o?.id ?? null;
 }
-async function update(db2, userId, table, cur, v, revive) {
+async function update(db2, userId, table, cur, v, revive, k) {
   const t = OWN[table];
   const names = Object.keys(v);
   const sets = names.map((n, i) => `${t.fields[n].col} = $${i + 3}::${t.fields[n].type}`);
   if (revive) sets.push("deleted_at = null");
   if (!sets.length) return cur;
   const [r] = await db2.query(
-    `update orbit.${table} t set ${sets.join(", ")} where id = $1::uuid and user_id = $2::uuid returning to_jsonb(t) as row`,
+    `update orbit.${table} t set ${sets.join(", ")} where id = $1::uuid and user_id = $2::uuid returning ${asRow(table)} as row`,
     [cur.id, userId, ...names.map((n) => v[n])]
   );
+  if (r) remember(k, table, r.row);
   return r?.row ?? cur;
 }
-async function pushOwn(db2, userId, c, dropped) {
+async function pushOwn(db2, userId, c, dropped, k) {
   const t = OWN[c.table];
-  if (t.twin)
-    await db2.sql`select pg_advisory_xact_lock(hashtextextended(${`${c.table}:${userId}`}::text, 0))`;
-  if (c.op === "delete") return removeOwn(db2, userId, c.table, c.id);
-  const row = c.row ?? {};
-  const v = await readFields(db2, userId, c.table, row, dropped);
+  const cid = c.id.toLowerCase();
+  if (c.op === "delete") {
+    const done3 = await removeOwn(db2, userId, c.table, cid);
+    const had = k.rows.get(c.table)?.get(cid);
+    if (had) remember(k, c.table, { ...had, deleted_at: (/* @__PURE__ */ new Date()).toISOString() });
+    return done3;
+  }
+  let row = c.row ?? {};
+  let cur = k.rows.get(c.table)?.get(cid);
+  if (cur && cur.user_id !== userId) throw new ChangeError("not_found", `${c.table} ${c.id} was not found`);
+  if (cur && row.again === true) {
+    const edited = row.edited && typeof row.edited === "object" ? row.edited : void 0;
+    if (cur.deleted_at) return {};
+    if (!edited) return { row: t.silent ? void 0 : cur };
+    row = { ...edited, made: false, patch: true };
+  }
+  const v = await readFields(db2, userId, c.table, row, dropped, k);
   const how = {
     made: row.made === true,
     patch: row.patch === true,
     from: typeof row.from === "string" ? row.from : void 0,
     twin: false
   };
-  const [held2] = await db2.query(
-    `select to_jsonb(t) as row from orbit.${c.table} t where id = $1::uuid`,
-    [c.id]
-  );
-  let cur = held2?.row;
-  if (cur && cur.user_id !== userId) throw new ChangeError("not_found", `${c.table} ${c.id} was not found`);
   if (cur?.deleted_at && !how.made) return {};
   if (!cur || cur.deleted_at) {
-    const twin = await t.twin?.(db2, userId, v);
-    if (twin && twin.id !== c.id) {
+    const key2 = t.twin && (t.twin.of(v) ?? (cur && t.twin.row(cur)));
+    const gone = key2 && !how.made ? k.gone.get(c.table)?.get(key2) : void 0;
+    const twin = (key2 ? k.twins.get(c.table)?.get(key2) : void 0) ?? gone;
+    if (twin?.deleted_at && !how.made) {
+      await db2.query(`update orbit.${c.table} set deleted_at = now() where id = $1::uuid`, [twin.id]);
+      return { row: t.silent ? void 0 : twin };
+    }
+    if (twin && twin.id !== cid) {
       cur = twin;
       how.twin = true;
       if (c.table === "briefs")
         await db2.query(
           "update orbit.suggestions set brief_id = $1::uuid where user_id = $2::uuid and brief_id = $3::uuid",
-          [twin.id, userId, c.id]
+          [twin.id, userId, cid]
         );
     }
   }
   if (c.table === "chat_messages" || c.table === "chat_actions") {
-    const of = v.conversationId ?? cur?.conversation_id;
-    const [conv] = await db2.query(
-      "select deleted_at is not null as gone from orbit.chat_conversations where id = $1::uuid and user_id = $2::uuid",
-      [of ?? null, userId]
-    );
-    if (!conv) throw new ChangeError("missing_ref", "a referenced chat_conversations row was not found");
-    if (conv.gone) return {};
+    const of = String(v.conversationId ?? cur?.conversation_id ?? "").toLowerCase();
+    let conv = k.rows.get("chat_conversations")?.get(of);
+    if (!conv && isUuid(of)) {
+      const [r2] = await db2.query(
+        "select to_jsonb(t) as row from orbit.chat_conversations t where id = $1::uuid",
+        [of]
+      );
+      if (r2) remember(k, "chat_conversations", conv = r2.row);
+    }
+    if (!conv || conv.user_id !== userId)
+      throw new ChangeError("missing_ref", "a referenced chat_conversations row was not found");
+    if (conv.deleted_at) return {};
   }
   if (c.table === "target_companies" && ("orgId" in v || !cur && v.nameRaw))
     v.orgId = await organizationOf(db2, userId, { nameRaw: cur?.name_raw, ...v }) ?? cur?.org_id ?? null;
   if (cur) {
     const given = Object.fromEntries(Object.entries(v).filter(([n]) => !t.fields[n].once));
     const next = t.onto ? t.onto(cur, given, how) : given;
-    const after = await update(db2, userId, c.table, cur, next, !!cur.deleted_at);
+    const after = await update(db2, userId, c.table, cur, next, !!cur.deleted_at, k);
     const fields = Object.keys(next);
     return {
       row: t.silent ? void 0 : after,
@@ -63325,10 +63488,11 @@ async function pushOwn(db2, userId, c, dropped) {
     `insert into orbit.${c.table} as t (${["id", "user_id", ...names.map((n) => t.fields[n].col)].join(", ")})
      values (${["$1::uuid", "$2::uuid", ...names.map((n, i) => `$${i + 3}::${t.fields[n].type}`)].join(", ")})
      ${c.table === "suggestions" ? "on conflict (user_id, dedupe_key) do nothing" : ""}
-     returning to_jsonb(t) as row`,
+     returning ${asRow(c.table)} as row`,
     [c.id, userId, ...names.map((n) => v[n])]
   );
   if (!r) throw new ChangeError("missing_ref", "a referenced suggestions row was not found");
+  remember(k, c.table, r.row);
   return {
     row: t.silent ? void 0 : r.row,
     audit: { action: "sync.insert", id: c.id, fields: names }
@@ -63515,6 +63679,7 @@ function decodeCursor(raw) {
 var PULL_DEFAULT_LIMIT = 500;
 var PULL_FROM = "1970-01-01T00:00:00.000Z";
 var PULL_MAX_LIMIT = 2e3;
+var PAGE_BYTES = 4e6;
 async function syncPull(ctx) {
   return json(200, await pullPage(ctx, await readJson(ctx.req, { optional: true })));
 }
@@ -63586,17 +63751,25 @@ async function pull(db2, userId, o) {
         const key2 = t.keySql ?? `t.${t.key}::text`;
         const params = [userId, pos?.t ?? PULL_FROM, pos?.k ?? "", limitOf(t)];
         const off = sourceFilter(t, src, params);
+        const [head, foot] = t.bytes ? [
+          `select row, _ts, _k, _del, _n from (
+                 select p.*, count(*) over () as _n,
+                        sum(_size) over (order by _ts, _at rows between unbounded preceding and 1 preceding) as _before
+                   from (`,
+          `) p) q where coalesce(_before, 0) < ${PAGE_BYTES} order by _ts, _at`
+        ] : ["", ""];
+        const size = t.bytes ? `, ${t.bytes} as _size, row_number() over (order by t.${t.cursor}, ${key2}) as _at` : "";
         return db2.query(
-          `select ${row} as row,
+          `${head} select ${row} as row,
                   to_char(t.${t.cursor} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as _ts,
-                  ${key2} as _k, ${del} as _del
+                  ${key2} as _k, ${del} as _del ${size}
              from orbit.${t.table} t
             where t.user_id = $1::uuid
               and (t.${t.cursor}, ${key2}) > (($2::text)::timestamptz, $3::text)
               ${t.filter ? `and ${t.filter}` : ""}
               ${off}
             order by t.${t.cursor}, ${key2}
-            limit $4`,
+            limit $4 ${foot}`,
           params
         );
       })
@@ -63613,15 +63786,17 @@ async function pull(db2, userId, o) {
   asked.forEach((t, i) => {
     const rows = pages[i];
     const old = rows.filter((r) => r._ts <= settledTo);
-    if (rows.length === limitOf(t) && old.length) hasMore = true;
+    const full = rows.length === limitOf(t) || Number(rows[0]?._n ?? 0) > rows.length;
+    if (full && old.length) hasMore = true;
     const mark = marks?.of(t);
-    if (mark && rows.length < limitOf(t) && marks.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
+    if (mark && !full && marks.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
     else {
       delete settled[t.table];
       if (mark) again = true;
     }
     const live = rows.filter((r) => !r._del).map((r) => shapeRow(t, r.row));
-    const gone = rows.filter((r) => r._del).map((r) => r._k);
+    const here = new Set(rows.filter((r) => !r._del).map((r) => r._k));
+    const gone = rows.filter((r) => r._del && !here.has(r._k)).map((r) => r._k);
     if (live.length) changes[t.table] = live;
     if (gone.length) deleted[t.table] = gone;
     const last = old.at(-1);
@@ -63923,14 +64098,16 @@ async function syncPush(ctx) {
   return json(200, { results: await applyChanges(ctx.db, ctx.userId, body3.changes) });
 }
 async function applyChanges(db2, userId, raws) {
-  if (raws.length > 1) {
-    const all = await applyTogether(db2, userId, raws).catch(() => void 0);
-    if (all) return all;
-  }
   const results = [];
-  for (const raw of raws) results.push(await applyChange(db2, userId, raw));
+  for (let i = 0; i < raws.length; i += TOGETHER) {
+    const some = raws.slice(i, i + TOGETHER);
+    const all = some.length > 1 ? await applyTogether(db2, userId, some).catch(() => void 0) : void 0;
+    if (all) results.push(...all);
+    else for (const raw of some) results.push(await applyChange(db2, userId, raw));
+  }
   return results;
 }
+var TOGETHER = 100;
 var known = /* @__PURE__ */ new WeakMap();
 async function readKnown(db2, userId, changes) {
   const want = /* @__PURE__ */ new Map();
@@ -63949,7 +64126,7 @@ async function readKnown(db2, userId, changes) {
       for (const id of Array.isArray(v) ? v : [v]) ask3(field.owned, id);
     }
   }
-  const out = { rows: new Map([...want.keys()].map((t) => [t, /* @__PURE__ */ new Map()])), audits: [] };
+  const out = { rows: new Map([...want.keys()].map((t) => [t, /* @__PURE__ */ new Map()])), audits: [], changes };
   const tables = [...want].filter(([, ids2]) => ids2.size);
   if (!tables.length) return out;
   const rows = await db2.query(
@@ -64028,7 +64205,9 @@ async function applyChange(db2, userId, raw) {
 }
 async function applyIn(tx, userId, c, dropped) {
   if (isOwnTable(c.table)) {
-    const done3 = await pushOwn(tx, userId, c, dropped);
+    const all = known.get(tx);
+    const own3 = all ? all.own ??= readOwn(tx, userId, all.changes) : readOwn(tx, userId, [c]);
+    const done3 = await pushOwn(tx, userId, c, dropped, await own3);
     if (done3.audit) await audit5(tx, userId, done3.audit.action, c.table, done3.audit.id, done3.audit.fields);
     return shape(c.table, done3.row);
   }
@@ -65082,7 +65261,8 @@ function makeApiHandler(deps2) {
         fetch: doFetch,
         now,
         requestId: rid,
-        pullLagMs: deps2.pullLagMs ?? 2e3,
+        // longer than one of a push's transactions takes (sync.ts TOGETHER)
+        pullLagMs: deps2.pullLagMs ?? 5e3,
         services: () => services ??= makeServices(agent, { db: db2, now, behind: behindOf(deps2.waitUntil) }),
         take: take3,
         offered: offered4,

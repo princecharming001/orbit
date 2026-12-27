@@ -19,17 +19,32 @@ const HIDDEN = new RegExp(
 const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
 
 export function clean(s: string | null | undefined): string {
-  return (s ?? '').replace(/\r\n?/g, '\n').replace(HIDDEN, '').replace(CONTROL, '');
+  return whole(s ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(HIDDEN, '')
+    .replace(CONTROL, '');
+}
+
+/** Half of an emoji cannot be stored, and ends the assistant's whole chat when it is sent on: it is taken out. */
+const whole = (s: string): string => s.replace(/\p{Surrogate}/gu, '');
+
+/** What an assistant sent, without characters the database refuses, however deep in the arguments they are. */
+export function storable<T>(v: T): T {
+  if (typeof v === 'string') return whole(v).replaceAll('\u0000', '') as T;
+  if (Array.isArray(v)) return v.map(storable) as T;
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, storable(x)])) as T;
+  return v;
 }
 
 /** One line of somebody's words (a name, a job title, a subject). */
 export function line(s: string | null | undefined, max = 200): string {
-  const one = clean(s).replace(/\s+/g, ' ').trim();
-  return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
+  return cut(clean(s).replace(/\s+/g, ' ').trim(), max);
 }
 
 export function cut(s: string, max: number): string {
-  return s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s;
+  // never through the middle of an emoji
+  return s.length > max ? `${whole(s.slice(0, max - 1)).trimEnd()}…` : s;
 }
 
 /** Words written by someone other than the student, marked as such. The mark cannot be closed from inside. */

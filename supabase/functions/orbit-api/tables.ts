@@ -97,6 +97,8 @@ export interface PullTable {
   map?: (row: Record<string, unknown>) => Record<string, unknown>;
   /** at most this many rows a page, for a table whose rows can be long */
   page?: number;
+  /** SQL (over alias t) for how long a row is: a page ends early when they add up */
+  bytes?: string;
 }
 
 /**
@@ -386,10 +388,11 @@ const TABLES: PullTable[] = [
     map: ({ data, ...r }) => ({ ...(data as object), ...r, briefDate: String(r.briefDate).slice(0, 10) }),
   }),
   own('chat_conversations', { map: ({ activeAt, ...r }) => ({ ...r, updatedAt: activeAt ?? r.updatedAt }) }),
-  own('chat_messages', { page: 100 }),
+  own('chat_messages', { bytes: 'coalesce(octet_length(t.content::text), 0)' }),
   own('chat_actions', {
     keySql: 't.action_id',
     page: 200,
+    bytes: 'coalesce(octet_length(t.input::text), 0) + coalesce(octet_length(t.envelope::text), 0)',
     map: ({ actionId, ...r }) => ({
       ...r,
       id: actionId,

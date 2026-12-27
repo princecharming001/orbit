@@ -2,6 +2,7 @@ import { GOAL_KINDS, type GoalKind, normalizeCompany } from '@orbit/core';
 import { HttpError } from '../db.ts';
 import { joined, line } from '../text.ts';
 import { type Call, tool } from '../tool.ts';
+import { readTime } from '../when.ts';
 
 interface Goal {
   id: string;
@@ -126,6 +127,9 @@ export const updateGoals = tool<{ goal?: GoalArgs; target_companies?: TargetArgs
   async run(c, a) {
     if (!a.goal && !a.target_companies?.length)
       throw new HttpError(400, 'bad_request', 'Give a goal or target_companies.');
+    // checked before anything is saved, so nothing is left half done
+    if (a.target_companies?.some((t) => !line(t.company)))
+      throw new HttpError(400, 'bad_request', 'Give the name of each company.');
     if (a.goal) await saveGoal(c, a.goal);
     if (a.target_companies?.length) await saveTargets(c, a.target_companies);
     return { text: `Saved. Now:\n${await goalsText(c)}` };
@@ -141,6 +145,7 @@ async function saveGoal(c: Call, g: GoalArgs): Promise<void> {
     await c.route('/goals/archive', { id: old.id });
     return;
   }
+  if (g.due) readTime(g.due, 'UTC');
   const title = line(g.title, 200) || old?.title;
   if (!title) throw new HttpError(400, 'bad_request', 'A new goal needs a title.');
   // the same goal added twice is one goal

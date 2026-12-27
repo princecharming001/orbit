@@ -553,7 +553,8 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         fetch: doFetch,
         now,
         requestId: rid,
-        pullLagMs: deps.pullLagMs ?? 2000,
+        // longer than one of a push's transactions takes (sync.ts TOGETHER)
+        pullLagMs: deps.pullLagMs ?? 5000,
         services: () => (services ??= makeServices(agent, { db, now, behind: behindOf(deps.waitUntil) })),
         take,
         offered,

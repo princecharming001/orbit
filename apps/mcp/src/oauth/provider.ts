@@ -49,6 +49,8 @@ export function makeProvider(deps: Deps): Provider {
     },
     scopes: ['openid', 'offline_access'],
     clientAuthMethods: ['none'],
+    // an app that does not say how it signs in would be taken for one with a secret, and refused
+    clientDefaults: { token_endpoint_auth_method: 'none' },
     pkce: { required: () => true },
     responseTypes: ['code'],
     findAccount: (_ctx: unknown, id: string) => ({ accountId: id, claims: () => ({ sub: id }) }),

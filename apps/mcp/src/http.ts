@@ -31,15 +31,16 @@ function json(res: ServerResponse, status: number, body: unknown, headers: Recor
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
-  if (Number(req.headers['content-length'] ?? 0) > MAX_BODY) return undefined;
+  if (Number(req.headers['content-length'] ?? 0) > 8 * MAX_BODY) return undefined;
   const parts: Buffer[] = [];
   let size = 0;
+  // what is over the limit is read and dropped, up to a point: hung up on, the sender would never see why
   for await (const p of req) {
     size += (p as Buffer).length;
-    if (size > MAX_BODY) return undefined;
-    parts.push(p as Buffer);
+    if (size > 8 * MAX_BODY) return undefined;
+    if (size <= MAX_BODY) parts.push(p as Buffer);
   }
-  return Buffer.concat(parts);
+  return size > MAX_BODY ? undefined : Buffer.concat(parts);
 }
 
 function headersOf(req: IncomingMessage): Headers {
@@ -69,15 +70,17 @@ export function makeHttp(deps: Deps): Server {
         },
       );
     }
-    const body = req.method === 'GET' || req.method === 'DELETE' ? undefined : await readBody(req);
-    if (req.method === 'POST' && !body) return json(res, 413, { error: 'too_large' });
+    // each request stands alone, so there is nothing to listen to or to end
+    if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' }, { allow: 'POST' });
+    const body = await readBody(req);
+    if (!body) return json(res, 413, { error: 'too_large' }, { connection: 'close' });
     const stop = new AbortController();
     res.on('close', () => stop.abort());
     const out = await mcp.fetch(
       new Request(resource, {
         method: req.method,
         headers: headersOf(req),
-        body: body as BodyInit | undefined,
+        body: body as BodyInit,
         signal: stop.signal,
       }),
       {
@@ -101,7 +104,12 @@ export function makeHttp(deps: Deps): Server {
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<unknown> {
-    const url = new URL(req.url ?? '/', deps.url);
+    let url: URL;
+    try {
+      url = new URL(req.url ?? '/', deps.url);
+    } catch {
+      return json(res, 400, { error: 'bad_request' });
+    }
     const path = url.pathname.replace(/(.)\/+$/, '$1');
     if (req.method === 'OPTIONS') {
       res.writeHead(204, CORS);
@@ -151,6 +159,13 @@ export function makeHttp(deps: Deps): Server {
       url.searchParams.set('scope', `${SCOPE} offline_access`);
       req.url = url.pathname + url.search;
     }
+    // some apps look for the sign-in's description under the endpoint's own path
+    if (path === '/.well-known/oauth-authorization-server/mcp')
+      req.url = '/.well-known/oauth-authorization-server';
+    // the library writes its addresses from what the caller says this server is called: it is told instead
+    req.headers.host = new URL(deps.url).host;
+    delete req.headers['x-forwarded-host'];
+    if (deps.url.startsWith('https://')) req.headers['x-forwarded-proto'] = 'https';
     return signIn(req, res);
   }
 

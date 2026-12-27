@@ -25,7 +25,12 @@ export class ChangeError extends Error {
 
 export const uuidS = z.string().refine(isUuid, 'must be a uuid');
 export const tsS = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'must be a date-time');
-export const dateS = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
+/** A day that exists, written 2026-02-28, in a year someone could mean. */
+export function isDay(s: string): boolean {
+  const d = /^(19|20|21)\d\d-\d\d-\d\d$/.test(s) ? new Date(`${s}T00:00:00Z`) : undefined;
+  return !!d && !Number.isNaN(d.getTime()) && d.toISOString().startsWith(s);
+}
+export const dateS = z.string().refine(isDay, 'must be a day, as YYYY-MM-DD');
 export const obj = (maxBytes: number) =>
   z
     .record(z.string(), z.unknown())

@@ -154,7 +154,7 @@ const dexieTable = (table: string) => db.table(OWN[table]!.dexie) as Table<Row, 
 /** What the outbox notes beside "this row changed" (db OutboxRow). */
 export type Noted = Pick<
   OutboxRow,
-  'userId' | 'made' | 'first' | 'fields' | 'recent' | 'from' | 'recentFrom'
+  'userId' | 'made' | 'first' | 'fields' | 'recent' | 'from' | 'recentFrom' | 'tried'
 >;
 
 /** What a write to one of these rows queues; undefined when it is nothing to send. */
@@ -207,6 +207,7 @@ export function mergeNoted(
     fields: whole || (had?.op === 'delete' && !had.fields) ? undefined : union(had?.fields, now.fields),
     recent: union(had?.recent, now.fields),
     recentFrom: had?.recentFrom ?? now.from,
+    tried: had?.tried,
   };
 }
 
@@ -287,6 +288,9 @@ export function fitted(value: unknown, max = CONTENT_MAX): unknown {
 const inRest = (t: OwnTable, key: string) =>
   !!t.rest && key !== 'id' && key !== 'userId' && !Object.values(t.fields).includes(key);
 
+/** A queued row the server has answered for: from here on only edits to it. */
+export const NOT_NEW = { made: undefined, first: undefined, tried: undefined };
+
 /**
  * The change for one queued row, and the row it was made from (takeAnswer compares it with the row then); undefined
  * when there is nothing left to send.
@@ -336,6 +340,10 @@ export async function buildOwn(
     if (r.snoozedUntil !== undefined) sent.snoozedUntil = r.snoozedUntil;
   }
   for (const k of ['content', 'input', 'envelope']) if (sent[k] != null) sent[k] = fitted(sent[k]);
+  // it may have arrived the last time: then only what was changed here since is news
+  const again = !!entry.tried && !patch && !!(entry.made || entry.first);
+  const since = again && entry.recent?.length ? { ...entry, ...NOT_NEW, fields: entry.recent } : undefined;
+  const edited = since && (await buildOwn({ ...since, from: entry.recentFrom }, book))?.change.row;
   return {
     was: r,
     change: {
@@ -347,6 +355,7 @@ export async function buildOwn(
         ...(entry.made ? { made: true } : {}),
         ...(patch ? { patch: true } : {}),
         ...(entry.from ? { from: entry.from } : {}),
+        ...(again ? { again: true, ...(edited ? { edited } : {}) } : {}),
       },
     },
   };

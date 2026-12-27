@@ -9,14 +9,17 @@
  *   words over newer ones.
  * - A removal sets deleted_at, and putting the row back (`made`: the browser made it, or Undo did) clears it. A plain edit
  *   to a row removed elsewhere is dropped, quietly: the pull takes the row away there too.
+ * - A row whose first answer never reached the browser comes once more, marked `again`. If it did arrive the first time,
+ *   only what the student changed since (`edited`) is taken: what another device did with it meanwhile stands.
  *
  * Text longer than its limit is cut, and a reference to a person or chat the server does not have is left off, so no
  * change is refused for one bad field.
  */
 import { normalizeCompany } from '@orbit/core/text/normalize';
 import { z } from 'zod/v4';
+import { isUuid } from '../_shared/crypto.ts';
 import type { Db, Row } from '../_shared/db.ts';
-import { ChangeError, type ColType, dateS, obj, tsS, uuidS } from './change.ts';
+import { ChangeError, type ColType, dateS, isDay, obj, uuidS } from './change.ts';
 
 interface OwnField {
   col: string;
@@ -46,8 +49,17 @@ interface OwnTable {
   required: string[];
   /** changes to different rows may share the wire: nothing here looks for the same thing under another id */
   joins?: true;
-  /** the row that already stands for the same thing */
-  twin?: (db: Db, userId: string, v: Values) => Promise<Row | undefined>;
+  /** how the row that already stands for the same thing is found */
+  twin?: {
+    /** what a change is known by */
+    of: (v: Values) => string | undefined;
+    /** the same, of a stored row */
+    row: (r: Row) => string | undefined;
+    /** the stored rows known by the names in $2; all of them when it cannot be asked in SQL */
+    where?: string;
+    /** a removed row still stands for it */
+    removed?: true;
+  };
   /** what to write onto a row that is there; the values themselves when left out */
   onto?: (cur: Row, v: Values, how: How) => Values;
   /** no row in the answer: the browser has nothing to learn from it */
@@ -90,7 +102,17 @@ const f = (col: string, type: ColType, schema: z.ZodType, more: Partial<OwnField
   schema,
   ...more,
 });
-const createdAt = f('created_at', 'timestamptz', tsS, { once: true });
+/** A time as Postgres takes it. A day that does not exist, or words that are no date, are refused. */
+const when = z.string().transform((s, ctx) => {
+  const t = isDay(s.slice(0, 10)) ? new Date(s) : undefined;
+  if (t && !Number.isNaN(t.getTime())) return t.toISOString();
+  ctx.addIssue({ code: 'custom', message: 'must be a date-time' });
+  return z.NEVER;
+});
+/** A time something happened: never later than now, or a device whose clock runs ahead would win over every other. */
+const past = when.transform((s) => (Date.parse(s) > Date.now() ? new Date().toISOString() : s));
+
+const createdAt = f('created_at', 'timestamptz', past, { once: true });
 const person = f('person_id', 'uuid', uuidS.nullable(), { ref: 'people' });
 const chat = f('chat_id', 'uuid', uuidS.nullable(), { ref: 'chats' });
 const ids = z.array(uuidS).max(5000);
@@ -217,8 +239,7 @@ function cardOnto(cur: Row, v: Values, how: How): Values {
 
 // ---- the tables --------------------------------------------------------------------------------------------------------
 
-const one = async (db: Db, sql: string, params: unknown[]) =>
-  (await db.query<{ row: Row }>(`select to_jsonb(t) as row from orbit.${sql} limit 1`, params))[0]?.row;
+const said = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
 const CHAT_DONE = new Set(['done', 'error', 'cancelled']);
 
@@ -229,20 +250,18 @@ export const OWN: Record<string, OwnTable> = {
       personId: person,
       chatId: chat,
       text: f('text', 'text', text(4000)),
-      dueAt: f('due_at', 'timestamptz', tsS.nullable()),
+      dueAt: f('due_at', 'timestamptz', when.nullable()),
       status: f('status', 'text', z.enum(['open', 'done', 'dismissed'])),
       sourceTable: f('source_table', 'text', text(60).nullable()),
       sourceId: f('source_id', 'text', text(200).nullable()),
       matchKey: f('match_key', 'text', text(200), { once: true }),
       createdAt,
     },
-    twin: async (db, userId, v) =>
-      typeof v.matchKey === 'string'
-        ? one(db, 'action_items t where user_id = $1::uuid and match_key = $2 and deleted_at is null', [
-            userId,
-            v.matchKey,
-          ])
-        : undefined,
+    twin: {
+      of: (v) => said(v.matchKey),
+      row: (r) => said(r.match_key),
+      where: 'match_key = any($2::text[])',
+    },
     onto: (cur, v, how) => {
       if (!how.twin) return v;
       // ticked off on either device is ticked off
@@ -259,23 +278,17 @@ export const OWN: Record<string, OwnTable> = {
       nameRaw: f('name_raw', 'text', text(300)),
       priority: f('priority', 'int', z.number().int().min(1).max(3)),
       status: f('status', 'text', z.enum(TARGET_STATUS as [string, ...string[]])),
-      statusChangedAt: f('status_changed_at', 'timestamptz', tsS.nullable()),
+      statusChangedAt: f('status_changed_at', 'timestamptz', past.nullable()),
       deadline: f('deadline', 'text', text(100).nullable()),
       notes: f('notes', 'text', text(100_000).nullable()),
       role: f('role', 'text', text(300).nullable()),
       team: f('team', 'text', text(300).nullable()),
       postingUrl: f('posting_url', 'text', text(4000).nullable()),
-      postingSeenAt: f('posting_seen_at', 'timestamptz', tsS.nullable()),
+      postingSeenAt: f('posting_seen_at', 'timestamptz', past.nullable()),
     },
-    twin: async (db, userId, v) => {
-      if (typeof v.nameRaw !== 'string') return undefined;
-      const key = targetKey(v.nameRaw);
-      const rows = await db.query<{ row: Row }>(
-        `select to_jsonb(t) as row from orbit.target_companies t
-          where user_id = $1::uuid and deleted_at is null order by created_at, id`,
-        [userId],
-      );
-      return rows.find((r) => targetKey(String(r.row.name_raw)) === key)?.row;
+    twin: {
+      of: (v) => (typeof v.nameRaw === 'string' ? targetKey(v.nameRaw) : undefined),
+      row: (r) => targetKey(String(r.name_raw)),
     },
     onto: (cur, v, how) => (how.twin ? joinTarget(cur, v) : v),
   },
@@ -284,16 +297,10 @@ export const OWN: Record<string, OwnTable> = {
     fields: {
       targetCompanyId: f('target_company_id', 'uuid', uuidS),
       planKey: f('plan_key', 'text', text(500)),
-      builtAt: f('built_at', 'timestamptz', tsS),
+      builtAt: f('built_at', 'timestamptz', past),
       data: f('data', 'jsonb', obj(1_000_000)),
     },
-    twin: async (db, userId, v) =>
-      typeof v.planKey === 'string'
-        ? one(db, 'target_plans t where user_id = $1::uuid and plan_key = $2 and deleted_at is null', [
-            userId,
-            v.planKey,
-          ])
-        : undefined,
+    twin: { of: (v) => said(v.planKey), row: (r) => said(r.plan_key), where: 'plan_key = any($2::text[])' },
     // the plan built last stands
     onto: (cur, v, how) => (later(cur.built_at, v.builtAt) ? {} : dataOnto(cur, v, how)),
   },
@@ -316,7 +323,7 @@ export const OWN: Record<string, OwnTable> = {
       chatId: chat,
       draftRef: f('draft_ref', 'uuid', uuidS.nullable()),
       briefId: f('brief_id', 'uuid', uuidS.nullable()),
-      priorityScore: f('priority_score', 'real', z.number()),
+      priorityScore: f('priority_score', 'real', z.number().min(-1e30).max(1e30)),
       reasonText: f('reason_text', 'text', text(4000)),
       signals: f('signals', 'jsonb', obj(200_000)),
       payload: f('payload', 'jsonb', obj(500_000)),
@@ -326,20 +333,22 @@ export const OWN: Record<string, OwnTable> = {
         z.enum(['pending', 'approved', 'edited', 'snoozed', 'dismissed', 'sent', 'expired', 'done']),
       ),
       dedupeKey: f('dedupe_key', 'text', text(500), { once: true }),
-      snoozedUntil: f('snoozed_until', 'timestamptz', tsS.nullable()),
+      snoozedUntil: f('snoozed_until', 'timestamptz', when.nullable()),
       carriedOver: f('carried_over', 'int', z.number().int().min(0).max(100_000)),
-      expiresAt: f('expires_at', 'timestamptz', tsS),
-      decidedAt: f('decided_at', 'timestamptz', tsS.nullable()),
+      expiresAt: f('expires_at', 'timestamptz', when),
+      decidedAt: f('decided_at', 'timestamptz', past.nullable()),
       expiredReason: f('expired_reason', 'text', text(500).nullable()),
       deferred: f('deferred', 'boolean', z.boolean().nullable()),
       createdAt,
       // set here, never by the browser: its words for this are not read (readFields)
       origin: f('origin', 'text', z.literal('browser'), { once: true }),
     },
-    twin: async (db, userId, v) =>
-      typeof v.dedupeKey === 'string'
-        ? one(db, 'suggestions t where user_id = $1::uuid and dedupe_key = $2', [userId, v.dedupeKey])
-        : undefined,
+    twin: {
+      of: (v) => said(v.dedupeKey),
+      row: (r) => said(r.dedupe_key),
+      where: 'dedupe_key = any($2::text[])',
+      removed: true,
+    },
     onto: cardOnto,
   },
   briefs: {
@@ -347,18 +356,15 @@ export const OWN: Record<string, OwnTable> = {
     fields: {
       kind: f('kind', 'text', z.enum(['welcome', 'daily', 'recap']), { once: true }),
       briefDate: f('brief_date', 'date', dateS, { once: true }),
-      generatedAt: f('generated_at', 'timestamptz', tsS),
-      openedAt: f('opened_at', 'timestamptz', tsS.nullable()),
+      generatedAt: f('generated_at', 'timestamptz', past),
+      openedAt: f('opened_at', 'timestamptz', past.nullable()),
       data: f('data', 'jsonb', obj(500_000)),
     },
-    twin: async (db, userId, v) =>
-      typeof v.kind === 'string' && typeof v.briefDate === 'string'
-        ? one(
-            db,
-            'briefs t where user_id = $1::uuid and kind = $2 and brief_date = $3::date and deleted_at is null',
-            [userId, v.kind, v.briefDate],
-          )
-        : undefined,
+    twin: {
+      of: (v) => (said(v.kind) && said(v.briefDate) ? `${v.kind}|${v.briefDate}` : undefined),
+      row: (r) => `${r.kind}|${String(r.brief_date).slice(0, 10)}`,
+      where: `kind || '|' || to_char(brief_date, 'YYYY-MM-DD') = any($2::text[])`,
+    },
     // the one built last stands, and a brief opened on any device was opened
     onto: (cur, v, how) => {
       const opened = cur.opened_at ?? v.openedAt;
@@ -372,10 +378,10 @@ export const OWN: Record<string, OwnTable> = {
     fields: {
       title: f('title', 'text', text(500)),
       model: f('model', 'text', text(100).nullable()),
-      archivedAt: f('archived_at', 'timestamptz', tsS.nullable()),
-      pinnedAt: f('pinned_at', 'timestamptz', tsS.nullable()),
+      archivedAt: f('archived_at', 'timestamptz', past.nullable()),
+      pinnedAt: f('pinned_at', 'timestamptz', past.nullable()),
       resolved: f('resolved', 'jsonb', anyJson(500_000).nullable()),
-      activeAt: f('active_at', 'timestamptz', tsS),
+      activeAt: f('active_at', 'timestamptz', past),
       createdAt,
     },
     onto: (cur, v) => {
@@ -417,14 +423,16 @@ export const OWN: Record<string, OwnTable> = {
       envelope: f('envelope', 'jsonb', anyJson(2_000_000).nullable()),
       summary: f('summary', 'text', text(4000).nullable()),
       blockedReason: f('blocked_reason', 'text', text(1000).nullable()),
-      expiresAt: f('expires_at', 'timestamptz', tsS.nullable()),
+      expiresAt: f('expires_at', 'timestamptz', when.nullable()),
       origin: f('origin', 'jsonb', anyJson(200_000).nullable()),
       createdAt,
     },
-    twin: async (db, userId, v) =>
-      typeof v.actionId === 'string'
-        ? one(db, 'chat_actions t where user_id = $1::uuid and action_id = $2', [userId, v.actionId])
-        : undefined,
+    twin: {
+      of: (v) => said(v.actionId),
+      row: (r) => said(r.action_id),
+      where: 'action_id = any($2::text[])',
+      removed: true,
+    },
     // an action that ended stays ended
     onto: (cur, v) =>
       CHAT_DONE.has(String(cur.status)) && !CHAT_DONE.has(String(v.status ?? cur.status)) ? {} : v,
@@ -441,28 +449,161 @@ interface Done {
   audit?: { action: string; id: string; fields: string[] };
 }
 
+/** What a push looks up, read for all of its changes at once; the rows it writes take their place here. */
+export interface OwnKnown {
+  /** table → id → the stored row */
+  rows: Map<string, Map<string, Row>>;
+  /** table → what it is known by → the stored row */
+  twins: Map<string, Map<string, Row>>;
+  /** the same for rows the student removed, where a removed row does not stand for a new one */
+  gone: Map<string, Map<string, Row>>;
+  /** table → id → the id that stands for it now (a person merged into another is that person) */
+  refs: Map<string, Map<string, string | undefined>>;
+}
+type OwnChange = { table: string; op: 'upsert' | 'delete'; id: string; row?: Values };
+
+/** The long columns nothing here compares. */
+const UNREAD: Record<string, string[]> = {
+  chat_messages: ['content', 'usage', 'output_config'],
+  chat_actions: ['input', 'envelope'],
+};
+const REF_ID: Record<string, string> = { people: 'coalesce(merged_into, id)', chats: 'id' };
+const asRow = (table: string) => ['to_jsonb(t)', ...(UNREAD[table] ?? []).map((c) => `'${c}'`)].join(' - ');
+
+const nested = <V>(m: Map<string, Map<string, V>>, k: string) => {
+  let at = m.get(k);
+  if (!at) m.set(k, (at = new Map()));
+  return at;
+};
+
+/** The names a change may be known by, as they will be stored. */
+function twinOf(table: string, row: Values): string | undefined {
+  const t = OWN[table]!;
+  if (!t.twin) return undefined;
+  const read = (name: string) => {
+    const r = t.fields[name]?.schema.safeParse(clean(row[name]));
+    return r?.success ? r.data : undefined;
+  };
+  return t.twin.of(new Proxy({}, { get: (_, name) => read(String(name)) }));
+}
+
+/** A row as it is now, for the changes after it in the same push. */
+function remember(k: OwnKnown, table: string, row: Row) {
+  const twin = OWN[table]!.twin;
+  const id = String(row.id);
+  if (twin) {
+    const twins = nested(k.twins, table);
+    const before = nested(k.rows, table).get(id);
+    const was = before && twin.row(before);
+    if (was && twins.get(was)?.id === row.id) twins.delete(was);
+    const key = twin.row(row);
+    const at = row.deleted_at && !twin.removed ? nested(k.gone, table) : twins;
+    if (key && !at.has(key)) at.set(key, row);
+  }
+  nested(k.rows, table).set(id, row);
+}
+
+/**
+ * Everything these changes ask about, in a few statements. Two devices sending the same company at the same moment go
+ * one after the other from here on, so the second finds the first's.
+ */
+export async function readOwn(db: Db, userId: string, changes: OwnChange[]): Promise<OwnKnown> {
+  const k: OwnKnown = { rows: new Map(), twins: new Map(), gone: new Map(), refs: new Map() };
+  const own = changes.filter((c) => isOwnTable(c.table));
+  const tables = [...new Set(own.map((c) => c.table))].sort();
+  for (const table of tables)
+    if (OWN[table]!.twin)
+      await db.sql`select pg_advisory_xact_lock(hashtextextended(${`${table}:${userId}`}::text, 0))`;
+
+  const ask = new Map<string, Set<string>>();
+  const want = (table: string, id: unknown) => {
+    if (!ask.has(table)) ask.set(table, new Set());
+    if (typeof id === 'string' && isUuid(id)) ask.get(table)!.add(id.toLowerCase());
+  };
+  const refs = new Map<string, Set<string>>();
+  for (const c of own) {
+    if (c.op !== 'upsert') continue;
+    want(c.table, c.id);
+    if (OWN[c.table]!.fields.conversationId) want('chat_conversations', c.row?.conversationId);
+    for (const [name, field] of Object.entries(OWN[c.table]!.fields)) {
+      const id = field.ref && c.row?.[name];
+      if (typeof id !== 'string' || !isUuid(id)) continue;
+      if (!refs.has(field.ref!)) refs.set(field.ref!, new Set());
+      refs.get(field.ref!)!.add(id.toLowerCase());
+    }
+  }
+  for (const [table, ids] of ask) {
+    if (!ids.size) continue;
+    for (const { row } of await db.query<{ row: Row }>(
+      `select ${asRow(table)} as row from orbit.${table} t where id = any($1::uuid[])`,
+      [[...ids]],
+    ))
+      remember(k, table, row);
+  }
+  for (const [table, ids] of refs) await readRefs(db, userId, k, table, [...ids]);
+  for (const table of tables) {
+    const twin = OWN[table]!.twin;
+    if (!twin) continue;
+    const keys = new Set<string>();
+    for (const c of own) {
+      if (c.table !== table || c.op !== 'upsert') continue;
+      const held = k.rows.get(table)?.get(c.id.toLowerCase());
+      if (held && !held.deleted_at) continue;
+      for (const key of [twinOf(table, c.row ?? {}), held && twin.row(held)]) if (key) keys.add(key);
+    }
+    if (!keys.size) continue;
+    const rows = await db.query<{ row: Row }>(
+      `select ${asRow(table)} as row from orbit.${table} t
+        where user_id = $1::uuid
+          ${twin.where ? `and ${twin.where}` : 'and $2::text[] is not null'}
+        order by created_at, id`,
+      [userId, [...keys]],
+    );
+    for (const { row } of rows) remember(k, table, row);
+  }
+  return k;
+}
+
+async function readRefs(db: Db, userId: string, k: OwnKnown, table: string, ids: string[]) {
+  const at = nested(k.refs, table);
+  for (const id of ids) at.set(id, undefined);
+  for (const r of await db.query<{ id: string; now: string }>(
+    `select id::text as id, (${REF_ID[table]})::text as now from orbit.${table}
+      where id = any($1::uuid[]) and user_id = $2::uuid`,
+    [ids, userId],
+  ))
+    at.set(r.id, r.now);
+}
+
 /** The fields of a pushed row that hold: a bad one, or a reference to a row that is not the student's, is left out. */
-async function readFields(db: Db, userId: string, table: string, row: Values, dropped: string[]) {
+async function readFields(
+  db: Db,
+  userId: string,
+  table: string,
+  row: Values,
+  dropped: string[],
+  k: OwnKnown,
+) {
   const t = OWN[table]!;
   const out: Values = {};
   for (const [name, field] of Object.entries(t.fields)) {
     if (!(name in row) || (table === 'suggestions' && name === 'origin')) continue;
     const r = field.schema.safeParse(clean(row[name]));
     if (!r.success) {
-      if (t.required.includes(name))
+      // a message without its words is not worth keeping
+      if (t.required.includes(name) || (table === 'chat_messages' && name === 'content'))
         throw new ChangeError('invalid', `${name}: ${r.error.issues[0]?.message ?? 'invalid'}`);
       dropped.push(name);
       continue;
     }
     if (field.ref && r.data != null) {
-      const [mine] = await db.query(
-        `select 1 from orbit.${field.ref} where id = $1::uuid and user_id = $2::uuid`,
-        [r.data, userId],
-      );
-      if (!mine) {
-        dropped.push(name);
-        continue;
-      }
+      const id = String(r.data).toLowerCase();
+      // one made earlier in this same push was not there when the push was read
+      if (!k.refs.get(field.ref)?.get(id)) await readRefs(db, userId, k, field.ref, [id]);
+      const now = k.refs.get(field.ref)!.get(id);
+      if (!now) dropped.push(name);
+      else out[name] = now;
+      continue;
     }
     out[name] = r.data;
   }
@@ -480,69 +621,98 @@ async function organizationOf(db: Db, userId: string, v: Values): Promise<string
   return o?.id ?? null;
 }
 
-async function update(db: Db, userId: string, table: string, cur: Row, v: Values, revive: boolean) {
+async function update(
+  db: Db,
+  userId: string,
+  table: string,
+  cur: Row,
+  v: Values,
+  revive: boolean,
+  k: OwnKnown,
+) {
   const t = OWN[table]!;
   const names = Object.keys(v);
   const sets = names.map((n, i) => `${t.fields[n]!.col} = $${i + 3}::${t.fields[n]!.type}`);
   if (revive) sets.push('deleted_at = null');
   if (!sets.length) return cur;
   const [r] = await db.query<{ row: Row }>(
-    `update orbit.${table} t set ${sets.join(', ')} where id = $1::uuid and user_id = $2::uuid returning to_jsonb(t) as row`,
+    `update orbit.${table} t set ${sets.join(', ')} where id = $1::uuid and user_id = $2::uuid returning ${asRow(table)} as row`,
     [cur.id, userId, ...names.map((n) => v[n])],
   );
+  if (r) remember(k, table, r.row);
   return r?.row ?? cur;
 }
 
 export async function pushOwn(
   db: Db,
   userId: string,
-  c: { table: string; op: 'upsert' | 'delete'; id: string; row?: Values },
+  c: OwnChange,
   dropped: string[],
+  /** what was read for the whole push (readOwn) */
+  k: OwnKnown,
 ): Promise<Done> {
   const t = OWN[c.table]!;
-  // two devices sending the same company at the same moment: one after the other, so the second finds the first's
-  if (t.twin)
-    await db.sql`select pg_advisory_xact_lock(hashtextextended(${`${c.table}:${userId}`}::text, 0))`;
-  if (c.op === 'delete') return removeOwn(db, userId, c.table, c.id);
+  const cid = c.id.toLowerCase();
+  if (c.op === 'delete') {
+    const done = await removeOwn(db, userId, c.table, cid);
+    const had = k.rows.get(c.table)?.get(cid);
+    if (had) remember(k, c.table, { ...had, deleted_at: new Date().toISOString() });
+    return done;
+  }
 
-  const row = c.row ?? {};
-  const v = await readFields(db, userId, c.table, row, dropped);
+  let row = c.row ?? {};
+  let cur = k.rows.get(c.table)?.get(cid);
+  if (cur && cur.user_id !== userId) throw new ChangeError('not_found', `${c.table} ${c.id} was not found`);
+  if (cur && row.again === true) {
+    const edited = row.edited && typeof row.edited === 'object' ? (row.edited as Values) : undefined;
+    if (cur.deleted_at) return {};
+    if (!edited) return { row: t.silent ? undefined : cur };
+    row = { ...edited, made: false, patch: true };
+  }
+  const v = await readFields(db, userId, c.table, row, dropped, k);
   const how: How = {
     made: row.made === true,
     patch: row.patch === true,
     from: typeof row.from === 'string' ? row.from : undefined,
     twin: false,
   };
-  const [held] = await db.query<{ row: Row }>(
-    `select to_jsonb(t) as row from orbit.${c.table} t where id = $1::uuid`,
-    [c.id],
-  );
-  let cur = held?.row;
-  if (cur && cur.user_id !== userId) throw new ChangeError('not_found', `${c.table} ${c.id} was not found`);
   // removed on another device since: an edit does not bring it back, putting it back does
   if (cur?.deleted_at && !how.made) return {};
   if (!cur || cur.deleted_at) {
-    const twin = await t.twin?.(db, userId, v);
-    if (twin && twin.id !== c.id) {
+    const key = t.twin && (t.twin.of(v) ?? (cur && t.twin.row(cur)));
+    // what a browser held from before is not brought back when the student removed it on another device
+    const gone = key && !how.made ? k.gone.get(c.table)?.get(key) : undefined;
+    const twin = (key ? k.twins.get(c.table)?.get(key) : undefined) ?? gone;
+    if (twin?.deleted_at && !how.made) {
+      // it joins the removed one, which the next pull takes away there: marked now, for a browser already past it
+      await db.query(`update orbit.${c.table} set deleted_at = now() where id = $1::uuid`, [twin.id]);
+      return { row: t.silent ? undefined : twin };
+    }
+    if (twin && twin.id !== cid) {
       cur = twin;
       how.twin = true;
       // a card goes up before its brief, and names it: by the id this one would have had
       if (c.table === 'briefs')
         await db.query(
           'update orbit.suggestions set brief_id = $1::uuid where user_id = $2::uuid and brief_id = $3::uuid',
-          [twin.id, userId, c.id],
+          [twin.id, userId, cid],
         );
     }
   }
 
   if (c.table === 'chat_messages' || c.table === 'chat_actions') {
-    const of = v.conversationId ?? cur?.conversation_id;
-    const [conv] = await db.query<{ gone: boolean }>(
-      'select deleted_at is not null as gone from orbit.chat_conversations where id = $1::uuid and user_id = $2::uuid',
-      [of ?? null, userId],
-    );
-    if (!conv) throw new ChangeError('missing_ref', 'a referenced chat_conversations row was not found');
-    if (conv.gone) return {};
+    const of = String(v.conversationId ?? cur?.conversation_id ?? '').toLowerCase();
+    let conv = k.rows.get('chat_conversations')?.get(of);
+    if (!conv && isUuid(of)) {
+      const [r] = await db.query<{ row: Row }>(
+        'select to_jsonb(t) as row from orbit.chat_conversations t where id = $1::uuid',
+        [of],
+      );
+      if (r) remember(k, 'chat_conversations', (conv = r.row));
+    }
+    if (!conv || conv.user_id !== userId)
+      throw new ChangeError('missing_ref', 'a referenced chat_conversations row was not found');
+    if (conv.deleted_at) return {};
   }
   if (c.table === 'target_companies' && ('orgId' in v || (!cur && v.nameRaw)))
     v.orgId = (await organizationOf(db, userId, { nameRaw: cur?.name_raw, ...v })) ?? cur?.org_id ?? null;
@@ -551,7 +721,7 @@ export async function pushOwn(
     // what is taken once is not changed later (a card taken off and raised again keeps its key, too)
     const given = Object.fromEntries(Object.entries(v).filter(([n]) => !t.fields[n]!.once));
     const next = t.onto ? t.onto(cur, given, how) : given;
-    const after = await update(db, userId, c.table, cur, next, !!cur.deleted_at);
+    const after = await update(db, userId, c.table, cur, next, !!cur.deleted_at, k);
     const fields = Object.keys(next);
     return {
       row: t.silent ? undefined : after,
@@ -575,11 +745,12 @@ export async function pushOwn(
     `insert into orbit.${c.table} as t (${['id', 'user_id', ...names.map((n) => t.fields[n]!.col)].join(', ')})
      values (${['$1::uuid', '$2::uuid', ...names.map((n, i) => `$${i + 3}::${t.fields[n]!.type}`)].join(', ')})
      ${c.table === 'suggestions' ? 'on conflict (user_id, dedupe_key) do nothing' : ''}
-     returning to_jsonb(t) as row`,
+     returning ${asRow(c.table)} as row`,
     [c.id, userId, ...names.map((n) => v[n])],
   );
   // the reply funnel raised the same card between the look and the write: the change goes again, and joins it
   if (!r) throw new ChangeError('missing_ref', 'a referenced suggestions row was not found');
+  remember(k, c.table, r.row);
   return {
     row: t.silent ? undefined : r.row,
     audit: { action: 'sync.insert', id: c.id, fields: names },

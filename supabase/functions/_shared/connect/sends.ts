@@ -95,12 +95,17 @@ async function stopped(
   now: () => Date,
   a: { userId: string; appId?: string | null; linkedin: boolean },
 ): Promise<string | undefined> {
+  const [app] = a.appId
+    ? await db.sql<{ client_id: string; gone: boolean }>`
+        select client_id, disconnected_at is not null and not exists (
+                 select 1 from orbit.connected_apps b
+                  where b.user_id = a.user_id and b.client_id = a.client_id and b.disconnected_at is null) as gone
+          from orbit.connected_apps a where id = ${a.appId}::uuid`
+    : [];
+  if (app?.gone)
+    return 'Orbit was disconnected from this app, so this was not sent. The draft is kept in Orbit.';
   const off = await connectOff(db, () => now().getTime());
   if (!off.size) return undefined;
-  const [app] = a.appId
-    ? await db.sql<{ client_id: string }>`
-        select client_id from orbit.connected_apps where id = ${a.appId}::uuid`
-    : [];
   const who = { userId: a.userId, clientId: app?.client_id };
   if (switchedOff(off, { ...who, tool: 'approve_send', needs: ['sending'] }))
     return 'Sending from here is paused for the moment. Drafts are kept in Orbit.';
@@ -164,6 +169,8 @@ export async function openSend(
       );
     if (a.sendAt.getTime() < a.now.getTime() + 2 * 60_000)
       throw new HttpError(400, 'too_soon', 'Pick a later time, or send now.');
+    if (a.sendAt.getTime() > a.now.getTime() + 366 * 86_400_000)
+      throw new HttpError(400, 'too_late', 'Pick a time within a year.');
   }
   const code = randomToken();
   const items: SendItem[] = await Promise.all(
@@ -210,6 +217,9 @@ export async function cancelSend(db: Db, userId: string, key: SendKey, now: Date
   return view(done ?? (await find(db, userId, { id: r.id })), now);
 }
 
+/** Without the characters Postgres refuses: a NUL, or half of an emoji. */
+const sane = (s: string) => s.replaceAll('\u0000', '').replace(/\p{Surrogate}/gu, '');
+
 /** The student changed the words in the box: saved to the draft, and the box now stands for them (never for another address). */
 export async function editSend(
   db: Db,
@@ -222,11 +232,14 @@ export async function editSend(
   const closed = () =>
     new HttpError(409, 'send_closed', 'This Send box is no longer open. Ask for a new one.');
   if (view(r, now).state !== 'open' || !r.items.some((i) => i.draftId === edit.draftId)) throw closed();
-  const body = edit.body.replace(/\r\n?/g, '\n').trim();
+  const body = sane(edit.body).replace(/\r\n?/g, '\n').trim();
   if (!body) throw new HttpError(400, 'empty', 'The message is empty.');
   if (body.length > 20_000) throw new HttpError(400, 'too_long', 'The message is too long.');
   const setSubject = edit.subject !== undefined && edit.subject !== null;
-  const subject = (edit.subject ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_SUBJECT);
+  const subject = sane(edit.subject ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MAX_SUBJECT);
   return db.begin(async (tx) => {
     const [d] = await tx.sql<DraftRow>`
       update orbit.drafts set body = ${body},
@@ -303,6 +316,8 @@ export async function pollSend(
   const r = await find(s.db, userId, key);
   const now = s.now();
   const last = r.progress_at ? new Date(r.progress_at).getTime() : 0;
+  if (r.state === 'done' && r.results?.some((x) => x.status === 'sending'))
+    return view(await settle(s.db, userId, r), now);
   if (r.state !== 'sending' || now.getTime() - last < STALLED_MS) return view(r, now);
   const [claimed] = await s.db.sql<Row>`
     update orbit_private.connect_sends set progress_at = ${now}::timestamptz
@@ -310,6 +325,26 @@ export async function pollSend(
        and progress_at <= ${new Date(now.getTime() - STALLED_MS)}::timestamptz returning *`;
   if (!claimed) return view(await find(s.db, userId, { id: r.id }), now);
   return carryOn(s, userId, claimed, behind);
+}
+
+/** A finished box with a message that was still going out from another one: how that ended, once it has. */
+async function settle(db: Db, userId: string, r: Row): Promise<Row> {
+  const results: SendResult[] = [];
+  for (const x of r.results ?? []) {
+    if (x.status !== 'sending') results.push(x);
+    else {
+      const [d] = await db.sql<{ status: string }>`
+        select status from orbit.drafts where id = ${x.draftId}::uuid and user_id = ${userId}::uuid`;
+      results.push(
+        d && d.status !== 'sending' ? resultOf(toServerDraft(await loadDraft(db, userId, x.draftId))) : x,
+      );
+    }
+  }
+  if (results.every((x, i) => x === r.results![i])) return r;
+  await db.sql`
+    update orbit_private.connect_sends set results = ${JSON.stringify(results)}::jsonb
+     where id = ${r.id}::uuid and state = 'done'`;
+  return { ...r, results };
 }
 
 /** Every batch whose server stopped halfway, taken up again. The connector asks once a minute (apps/mcp/src/watch.ts). */
@@ -376,7 +411,16 @@ async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Pro
     const it = (await loadWithReceiver(s.db, userId, [draftId])).get(draftId);
     if (!it) throw new HttpError(404, 'not_found', 'This draft was deleted.');
     const { d, to } = it;
-    if (['sent', 'sending', 'approved', 'scheduled'].includes(d.status)) return resultOf(toServerDraft(d));
+    if (['sent', 'approved', 'scheduled'].includes(d.status)) return resultOf(toServerDraft(d));
+    // it is going out from another box or from the app: how that ends is what this one says too
+    if (d.status === 'sending') {
+      let now = d;
+      for (let i = 0; i < 15 && now.status === 'sending'; i++) {
+        await s.sleep(1_000);
+        now = await loadDraft(s.db, userId, draftId);
+      }
+      return resultOf(toServerDraft(now));
+    }
     // it failed on this same press, just before the server stopped: it may have gone, so it is not tried again
     if (d.status === 'failed' && r.approved_at && new Date(d.updated_at) > new Date(r.approved_at))
       return resultOf(toServerDraft(d));

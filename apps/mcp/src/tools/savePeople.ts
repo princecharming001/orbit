@@ -1,6 +1,7 @@
 import { createPerson } from '../../../../supabase/functions/_shared/paths/find.ts';
 import { ensureChat, knownPersonFor } from '../../../../supabase/functions/_shared/sourcing/run.ts';
 import { linkedinOk, type PersonCard, personCard } from '../cards/people.ts';
+import { HttpError } from '../db.ts';
 import { byName } from '../network/find.ts';
 import { clean, joined, line } from '../text.ts';
 import { tool } from '../tool.ts';
@@ -14,7 +15,7 @@ interface NewPerson {
   place?: string;
 }
 
-const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+export const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
 
 export const savePeople = tool<{ people: NewPerson[] }>({
   name: 'save_people',
@@ -69,8 +70,15 @@ export const savePeople = tool<{ people: NewPerson[] }>({
         linkedinUrl: linkedinOk(url) ? url : undefined,
         location: line(p.place, 200) || undefined,
       };
-      // only a name: it could be someone here already, and Orbit cannot tell which
-      if (!it.email && !it.linkedinUrl && !it.org) {
+      const known = await knownPersonFor(c.db, c.userId, {
+        key: '',
+        entity: 'person',
+        sources: [],
+        externalIds: {},
+        ...it,
+      });
+      // no job and no profile: it could be someone here already, and Orbit cannot tell which
+      if (!known && !it.linkedinUrl && !it.org) {
         const same = byName(await c.world(), name).filter(
           (x) => x.displayName.trim().toLowerCase() === name.toLowerCase(),
         );
@@ -79,13 +87,6 @@ export const savePeople = tool<{ people: NewPerson[] }>({
           continue;
         }
       }
-      const known = await knownPersonFor(c.db, c.userId, {
-        key: '',
-        entity: 'person',
-        sources: [],
-        externalIds: {},
-        ...it,
-      });
       const id = known ?? (await createPerson(c.db, c.userId, it, 'manual'));
       if (known) {
         // what was missing on them is filled in; nothing they already have is changed
@@ -113,6 +114,8 @@ export const savePeople = tool<{ people: NewPerson[] }>({
         await ensureChat(c.db, c.userId, id, null, c.now(), { source: 'manual', reason: 'add_person' });
       done.push({ id, name, added: !known, left });
     }
+    if (!done.length && !maybe.length)
+      throw new HttpError(400, 'bad_request', 'Give the name of each person.');
     c.changed();
     const w = await c.world();
     return {
@@ -124,7 +127,7 @@ export const savePeople = tool<{ people: NewPerson[] }>({
           ),
         ),
         maybe.length > 0 &&
-          `Already someone with that name:\n${maybe.map((m) => `- ${m}`).join('\n')}\nFor another person, add their company, email or LinkedIn link.`,
+          `Already someone with that name:\n${maybe.map((m) => `- ${m}`).join('\n')}\nIf it is them, update_person adds their email. For another person, give their company or LinkedIn link.`,
         done.length > 0 && 'To write to them, look them up, call save_research, then get_writing_context.',
       ),
       card: {

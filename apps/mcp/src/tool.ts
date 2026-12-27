@@ -10,6 +10,7 @@ import { applyChanges } from '../../../supabase/functions/orbit-api/sync.ts';
 import { type Db, HttpError, sha256Hex } from './db.ts';
 import type { Caller, Deps } from './deps.ts';
 import { loadWorld, type World } from './network/world.ts';
+import { storable } from './text.ts';
 
 /** Which card shows a result, where the assistant can show one. */
 export type CardName = 'people' | 'drafts' | 'send';
@@ -217,7 +218,7 @@ export async function runTool(deps: Deps, caller: Caller, t: Tool, args: unknown
         'rate_limited',
         'Too many requests in a short time. Wait a minute, then go on.',
       );
-    const r = await t.run(new Call(deps, caller, who), args as never);
+    const r = await t.run(new Call(deps, caller, who), storable(args) as never);
     out = { ok: true, ...r };
   } catch (e) {
     if (e instanceof HttpError) {

@@ -68,6 +68,9 @@ interface Mirror {
   profiles: Map<string, { at: string; read: DocProfile }>;
   profilesAt: string | null;
   docs: Map<string, { sig: string; doc: PersonDoc }>;
+  /** goes up when anything above changed, so what was built from it is built again only then */
+  rev: number;
+  built?: { rev: number; facts: FactsIndex; school: string | undefined; world: World };
   usedAt: number;
   size: number;
 }
@@ -166,7 +169,24 @@ function companyFacts(db: Db, now: number): Promise<FactsIndex> {
 // ---- one student ------------------------------------------------------------------------------------------------------
 
 const mirrors = new Map<string, Mirror>();
-const working = new Map<string, Promise<unknown>>();
+/** The read going on for a student, and the one that starts when it ends. */
+const working = new Map<string, { now: Promise<Mirror>; next?: Promise<Mirror> }>();
+
+/** Many calls at once share one read, as long as it began after each of them asked. */
+function read(db: Db, userId: string, now: Date): Promise<Mirror> {
+  const at = working.get(userId);
+  if (at) {
+    at.next ??= at.now.catch(() => undefined).then(() => read(db, userId, now));
+    return at.next;
+  }
+  const mine = {
+    now: refresh(db, userId, now).finally(() => {
+      working.delete(userId);
+    }),
+  };
+  working.set(userId, mine);
+  return mine.now;
+}
 
 function makeRoom(now: number) {
   for (const [id, m] of mirrors) if (now - m.usedAt > IDLE_MS) mirrors.delete(id);
@@ -200,6 +220,7 @@ async function refresh(db: Db, userId: string, now: Date): Promise<Mirror> {
       profiles: new Map(),
       profilesAt: null,
       docs: new Map(),
+      rev: 0,
       usedAt: now.getTime(),
       size: 0,
     };
@@ -217,10 +238,11 @@ async function refresh(db: Db, userId: string, now: Date): Promise<Mirror> {
       });
       for (const [table, changed] of Object.entries(out.changes)) {
         const kept = at.rows.get(table)!;
+        if (changed.length) at.rev++;
         for (const r of changed) kept.set(String(table === 'tie_scores' ? r.personId : r.id), r);
       }
       for (const [table, gone] of Object.entries(out.deleted))
-        for (const id of gone) at.rows.get(table)?.delete(id);
+        for (const id of gone) if (at.rows.get(table)?.delete(id)) at.rev++;
       at.cursor = out.cursor;
       if (!out.hasMore) return;
     }
@@ -236,15 +258,19 @@ async function refresh(db: Db, userId: string, now: Date): Promise<Mirror> {
       select person_id, kind, value, positive, at::text as at from orbit.facet_assertions
        where user_id = ${userId}::uuid and (${at.facetsAt}::timestamptz is null or at > ${at.facetsAt}::timestamptz)
        order by at`;
+    if (got.length) at.rev++;
     for (const f of got) {
       const list = (at.facets.get(f.person_id) ?? []).filter((x) => x.kind !== f.kind || x.value !== f.value);
       list.push({ kind: f.kind, value: f.value, positive: f.positive, at: f.at });
       at.facets.set(f.person_id, list);
       at.facetsAt = f.at;
     }
-    at.scans = await db.sql<{ kind: string; value: string; at: string }>`
+    const scans = await db.sql<{ kind: string; value: string; at: string }>`
       select kind, value, at::text as at from orbit.facet_scans
-       where user_id = ${userId}::uuid and complete and at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz`;
+       where user_id = ${userId}::uuid and complete and at > ${new Date(now.getTime() - 30 * DAY)}::timestamptz
+       order by kind, value, at`;
+    if (JSON.stringify(scans) !== JSON.stringify(at.scans)) at.rev++;
+    at.scans = scans;
   };
   const profiles = async () => {
     const got = await db.sql<{
@@ -259,6 +285,7 @@ async function refresh(db: Db, userId: string, now: Date): Promise<Mirror> {
        where user_id = ${userId}::uuid and status = 'ok'
          and (${at.profilesAt}::timestamptz is null or updated_at > ${at.profilesAt}::timestamptz)
        order by updated_at`;
+    if (got.length) at.rev++;
     for (const p of got) {
       const read = {
         ...(p.about ? { about: p.about } : {}),
@@ -278,23 +305,27 @@ async function refresh(db: Db, userId: string, now: Date): Promise<Mirror> {
   return at;
 }
 
-/** The student's network now. Two calls at once share one read. */
+/** The student's network now. */
 export async function loadWorld(db: Db, userId: string, now: Date): Promise<World> {
-  const before = working.get(userId);
-  const read = (async () => {
-    await before?.catch(() => undefined);
-    return refresh(db, userId, now);
-  })();
-  working.set(userId, read);
   const [m, facts, [user]] = await Promise.all([
-    read.finally(() => {
-      if (working.get(userId) === read) working.delete(userId);
-    }),
+    read(db, userId, now),
     companyFacts(db, now.getTime()),
     db.sql<{ school: string | null }>`select school from orbit.users where id = ${userId}::uuid`,
   ]);
-  const { places, schools } = warmIndexes();
+  const school = user?.school ?? undefined;
+  const had = m.built;
+  // nothing changed since the last call: what was built then still stands, at today's time
+  const world =
+    had && had.rev === m.rev && had.facts === facts && had.school === school
+      ? had.world
+      : build(m, facts, school);
+  m.built = { rev: m.rev, facts, school, world };
+  return { ...world, ctx: { ...world.ctx, now: now.getTime() } };
+}
 
+/** Everything a search reads, from the rows in memory. Shared by later calls, so nobody writes to it. */
+function build(m: Mirror, facts: FactsIndex, school: string | undefined): World {
+  const { places, schools } = warmIndexes();
   const orgs = m.rows.get('organizations')!;
   const orgName = (id: string | undefined) => (id ? text(orgs.get(id)?.name) : undefined);
   const scores = m.rows.get('tie_scores')!;
@@ -383,7 +414,6 @@ export async function loadWorld(db: Db, userId: string, now: Date): Promise<Worl
     return info;
   };
   const channel = (c: Channel) => ({ connected: seen.has(c), since: undefined });
-  const school = user?.school ?? undefined;
   return {
     people,
     docs,
@@ -401,7 +431,7 @@ export async function loadWorld(db: Db, userId: string, now: Date): Promise<Worl
         linkedin: channel('linkedin'),
       },
       mySchools: school ? [schools.lookup(school) ?? school] : [],
-      now: now.getTime(),
+      now: 0,
       // the assistant reading the answer is the judge: Orbit pays for none
       noJudge: true,
     },
@@ -409,7 +439,7 @@ export async function loadWorld(db: Db, userId: string, now: Date): Promise<Worl
 }
 
 /** Joins who wrote to whom, and when, for a search about one channel ("people I emailed this month"). */
-export async function joinTouches(db: Db, userId: string, w: World): Promise<void> {
+export async function joinTouches(db: Db, userId: string, w: World): Promise<SearchContext> {
   const rows = await db.sql<{
     person_id: string;
     channel: Channel;
@@ -436,13 +466,18 @@ export async function joinTouches(db: Db, userId: string, w: World): Promise<voi
          and coalesce(e.end_at, e.start_at) < now() and cardinality(e.attendee_person_ids) between 1 and 3
     ) x where person_id is not null
     group by 1, 2, 3`;
+  // beside what is kept, never in it: another search may be reading that at the same time
+  const channels = Object.fromEntries(
+    Object.entries(w.ctx.channels).map(([k, v]) => [k, { ...v }]),
+  ) as SearchContext['channels'];
+  const touches = new Map<string, RelInfo['touches']>();
   for (const r of rows) {
-    const info = w.ctx.rel(r.person_id);
-    const c = w.ctx.channels[r.channel];
+    const c = channels[r.channel];
     c.connected = true;
     if (!c.since || r.first < c.since) c.since = r.first;
-    if (!info) continue;
-    const t = (info.touches[r.channel] ??= { inCount: 0, outCount: 0 });
+    let mine = touches.get(r.person_id);
+    if (!mine) touches.set(r.person_id, (mine = {}));
+    const t = (mine[r.channel] ??= { inCount: 0, outCount: 0 });
     if (r.way === 'in') {
       t.inCount = r.n;
       t.lastIn = r.last;
@@ -451,4 +486,13 @@ export async function joinTouches(db: Db, userId: string, w: World): Promise<voi
       t.lastOut = r.last;
     }
   }
+  return {
+    ...w.ctx,
+    channels,
+    rel: (id) => {
+      const info = w.ctx.rel(id);
+      const mine = touches.get(id);
+      return info && mine ? { ...info, touches: mine } : info;
+    },
+  };
 }

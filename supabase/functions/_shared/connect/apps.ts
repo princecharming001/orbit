@@ -195,6 +195,12 @@ export async function connectApp(
     scopes: string[];
   },
 ): Promise<string> {
+  return db.begin((tx) => connectIn(tx, a));
+}
+
+async function connectIn(db: Db, a: Parameters<typeof connectApp>[1]): Promise<string> {
+  // the same app finishing its sign-in twice at once: the second takes the place of the first
+  await db.sql`select pg_advisory_xact_lock(hashtextextended(${`connect.app:${a.userId}:${a.clientId}`}::text, 0))`;
   const host = hostOf(a.redirectUri);
   const old = await db.sql<{ id: string }>`
     select id from orbit.connected_apps

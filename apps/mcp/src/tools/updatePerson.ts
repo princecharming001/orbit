@@ -1,10 +1,12 @@
 import { type ChatStage, canTransition } from '@orbit/core';
+import { keepRealEmail } from '../../../../supabase/functions/_shared/sourcing/ondemand.ts';
 import { ensureChat } from '../../../../supabase/functions/_shared/sourcing/run.ts';
 import { HttpError } from '../db.ts';
 import { findPerson, nameOf } from '../network/find.ts';
 import { clean, joined, line } from '../text.ts';
 import { tool } from '../tool.ts';
 import { readTime, timeZoneOf } from '../when.ts';
+import { EMAIL } from './savePeople.ts';
 
 /** The longest notes the app itself saves. */
 const MAX_NOTES = 20_000;
@@ -37,6 +39,7 @@ const KNOWN_AS = [
 
 interface Args {
   person: string;
+  email?: string;
   add_note?: string;
   meeting_notes?: { text: string; title?: string; date?: string };
   stage?: keyof typeof STAGES;
@@ -57,6 +60,12 @@ export const updatePerson = tool<Args>({
     type: 'object',
     properties: {
       person: { type: 'string', maxLength: 120, description: 'Name or id.' },
+      email: {
+        type: 'string',
+        maxLength: 320,
+        description:
+          'Their address, when Orbit has none. Only one the student gave or a page shows; never a guess.',
+      },
       add_note: { type: 'string', maxLength: 4000, description: 'Added below the notes already there.' },
       meeting_notes: {
         type: 'object',
@@ -104,22 +113,13 @@ export const updatePerson = tool<Args>({
       select display_name, coalesce(length(notes), 0) as notes from orbit.people where id = ${p.id}::uuid and user_id = ${c.userId}::uuid`;
     const person: Record<string, unknown> = {};
     const changes: { table: string; id: string; row: Record<string, unknown> }[] = [];
-    if (a.add_note?.trim()) {
-      const note = clean(a.add_note).trim();
-      // the same note saved twice is one note
-      if (Number(row!.notes) + note.length >= MAX_NOTES)
-        throw new HttpError(
-          400,
-          'too_long',
-          'Their notes are full. Shorten them on their page in Orbit first.',
-        );
-      // added in the database itself, so two notes at the same moment both stay
-      await c.db.sql`
-        update orbit.people set notes = concat_ws(E'\\n', nullif(btrim(notes), ''), ${note}::text)
-         where id = ${p.id}::uuid and user_id = ${c.userId}::uuid
-           and strpos(coalesce(notes, ''), ${note}::text) = 0`;
-      did.push('note added');
-    }
+    const note = clean(a.add_note).trim();
+    if (note && Number(row!.notes) + note.length >= MAX_NOTES)
+      throw new HttpError(
+        400,
+        'too_long',
+        'Their notes are full. Shorten them on their page in Orbit first.',
+      );
     if (a.known_as) {
       person.relationshipType = a.known_as;
       did.push(`known as ${a.known_as.replace(/_/g, ' ')}`);
@@ -147,16 +147,23 @@ export const updatePerson = tool<Args>({
       did.push(`closeness ${a.closeness} of 5`);
     }
     if (a.meeting_notes) {
+      const rawText = clean(a.meeting_notes.text).trim();
+      if (!rawText) throw new HttpError(400, 'bad_request', 'The call notes are empty.');
+      // the same notes sent again (an assistant that lost the answer) are the same notes
+      const [same] = await c.db.sql<{ id: string }>`
+        select id from orbit.notes
+         where user_id = ${c.userId}::uuid and person_ids @> array[${p.id}]::uuid[] and source = 'manual'
+           and raw_text = ${rawText} limit 1`;
       const when = a.meeting_notes.date ? readTime(a.meeting_notes.date, await timeZoneOf(c)) : now;
       changes.push({
         table: 'notes',
-        id: crypto.randomUUID(),
+        id: same?.id ?? crypto.randomUUID(),
         row: {
           personIds: [p.id],
           source: 'manual',
           title: line(a.meeting_notes.title, 300) || `Notes with ${nameOf(p)}`,
           occurredAt: when.toISOString(),
-          rawText: clean(a.meeting_notes.text).trim(),
+          rawText,
         },
       });
       did.push('call notes saved');
@@ -209,6 +216,43 @@ export const updatePerson = tool<Args>({
         );
       }
       did.push(`stage is ${a.stage.replace(/_/g, ' ')}`);
+    }
+    const email = clean(a.email).trim().toLowerCase();
+    if (email) {
+      if (!EMAIL.test(email))
+        throw new HttpError(400, 'bad_request', 'That email address does not look right.');
+      const [other] = await c.db.sql<{ id: string; name: string }>`
+        select id, display_name as name from orbit.people
+         where user_id = ${c.userId}::uuid and lower(primary_email) = ${email} and id <> ${p.id}::uuid
+           and deleted_at is null and merged_into is null limit 1`;
+      if (other)
+        throw new HttpError(409, 'taken', `That is the address of ${line(other.name, 80)} (id ${other.id}).`);
+      if (await keepRealEmail(c.db, c.userId, p.id, email)) {
+        await c.db.sql`
+          insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+          values (${c.userId}::uuid, ${p.id}::uuid, 'email', ${email}, ${email}, 'manual')
+          on conflict (user_id, kind, value_norm) do nothing`;
+        c.changed();
+        did.push('email saved');
+      } else {
+        const [has] = await c.db.sql<{ primary_email: string | null }>`
+          select primary_email from orbit.people where id = ${p.id}::uuid and user_id = ${c.userId}::uuid`;
+        did.push(
+          has?.primary_email?.toLowerCase() === email
+            ? 'that email was there already'
+            : `Orbit keeps the address it has, ${has?.primary_email}`,
+        );
+      }
+    }
+    // last, once everything else asked for is known to be possible
+    if (note) {
+      // added in the database itself, so two notes at the same moment both stay; the same one twice is one note
+      const added = await c.db.sql`
+        update orbit.people set notes = concat_ws(E'\\n', nullif(btrim(notes), ''), ${note}::text)
+         where id = ${p.id}::uuid and user_id = ${c.userId}::uuid
+           and strpos(E'\\n' || coalesce(notes, '') || E'\\n', E'\\n' || ${note}::text || E'\\n') = 0
+        returning id`;
+      did.unshift(added.length ? 'note added' : 'that note was there already');
     }
     if (!did.length) throw new HttpError(400, 'bad_request', 'Say what to change.');
     if (changes.length) await c.save(changes);

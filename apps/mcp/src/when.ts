@@ -24,12 +24,15 @@ export function readTime(s: string, tz: string): Date {
   const m = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/.exec(
     s.trim(),
   );
-  const at = m?.[4]
-    ? new Date(s.trim().replace(' ', 'T'))
-    : m
-      ? zonedInstant(m[1]!, Number(m[2] ?? 9), Number(m[3] ?? 0), tz)
-      : new Date(Number.NaN);
+  // a day that does not exist (February 30) would quietly become another one
+  const [y, mo, d] = (m?.[1] ?? '').split('-').map(Number) as [number, number, number];
+  const real = !!m && new Date(Date.UTC(y, mo - 1, d)).toISOString().startsWith(m[1]!);
+  const at = !real
+    ? new Date(Number.NaN)
+    : m[4]
+      ? new Date(s.trim().replace(' ', 'T'))
+      : zonedInstant(m[1]!, Number(m[2] ?? 9), Number(m[3] ?? 0), tz);
   if (Number.isNaN(at.getTime()) || Number(m?.[2] ?? 0) > 23 || Number(m?.[3] ?? 0) > 59)
-    throw new HttpError(400, 'bad_request', 'Give the time as 2027-01-15 or 2027-01-15 14:30.');
+    throw new HttpError(400, 'bad_request', 'Give a real day, as 2027-01-15 or 2027-01-15 14:30.');
   return at;
 }

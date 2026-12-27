@@ -342,6 +342,8 @@ export interface OutboxRow {
   /** the same two since the last time this change was sent, for one edited again while it was out */
   recent?: string[];
   recentFrom?: string;
+  /** a row made here went out and no answer came back: the server may hold it already (`recent` is since that time) */
+  tried?: boolean;
 }
 
 /**
