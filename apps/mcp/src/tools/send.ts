@@ -65,7 +65,7 @@ export const reviewAndSend = tool<{ draft_ids: string[]; send_at?: string }>({
         type: 'string',
         maxLength: 40,
         description:
-          'Only when the student names a time: 2027-01-15 09:00, in their time zone. Email only, needs a membership. Leave out to send when they press.',
+          'Only when the student names a time: 2027-01-15 09:00, in their time zone. Email only. Leave out to send when they press.',
       },
     },
     required: ['draft_ids'],
@@ -86,7 +86,7 @@ export const reviewAndSend = tool<{ draft_ids: string[]; send_at?: string }>({
       appId: c.caller.appId,
       draftIds: ids,
       ...(a.send_at ? { sendAt: readTime(a.send_at, await timeZoneOf(c)) } : {}),
-      member: await c.member(),
+      member: c.caller.member,
       now: c.now(),
     });
     const drafts = await sendCards(

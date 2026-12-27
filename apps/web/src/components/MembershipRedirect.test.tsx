@@ -50,6 +50,18 @@ describe('a paid feature refused for want of a membership', () => {
     expect(shown()).toBe('somewhere else');
   });
 
+  it('leaves the pages that connect an app, which come back after paying', () => {
+    at('/connect');
+    act(() => announceMembershipRequired());
+    expect(shown()).toBe('somewhere else');
+  });
+
+  it('takes no other address for one of those', () => {
+    at('/connections');
+    act(() => announceMembershipRequired());
+    expect(shown()).toBe('pay step');
+  });
+
   it('leaves setup to its own steps', () => {
     at('/onboarding/2');
     act(() => announceMembershipRequired());

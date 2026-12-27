@@ -1,8 +1,8 @@
 /**
  * Orbit inside other assistants (apps/mcp), the pages on Orbit's own site:
  *
- *   POST /connect/request {request}            who is asking to connect, and for what
- *   POST /connect/decide {request, allow}      the student's answer → {url}, back to the connector
+ *   POST /connect/request {request}            who is asking to connect, for what, and which account answers
+ *   POST /connect/decide {request, allow, account}   the student's answer → {url}, back to the connector
  *   POST /connect/apps                         the connected apps (Settings)
  *   POST /connect/apps/disconnect {id}         ends one app's access at once
  *   POST /connect/sends/get {id}               a Send box, for an app that cannot show one in its chat
@@ -10,7 +10,8 @@
  *   POST /connect/sends/approve {id, pastSafe?}
  *   POST /connect/sends/cancel {id}
  *
- * All of them need the student's Orbit session, so what an app or its assistant says is never enough.
+ * All of them need the student's Orbit session, so what an app or its assistant says is never enough. Connecting an app
+ * and sending from one need a membership; seeing, declining and ending do not. The connector asks again on every call.
  */
 import { behindOf } from '../../_shared/behind.ts';
 import { decideRequest, disconnectApp, listApps, viewRequest } from '../../_shared/connect/apps.ts';
@@ -28,6 +29,7 @@ import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
 import { body, uuid } from './body.ts';
+import { isMember } from './membership.ts';
 
 export const CONNECT_URL = 'https://mcp.tryorbit.today';
 
@@ -41,23 +43,38 @@ async function offered(ctx: Ctx): Promise<void> {
 async function request(ctx: Ctx): Promise<Response> {
   await offered(ctx);
   const b = await body(ctx);
-  const [r, [u]] = await Promise.all([
+  const [r, [u], member] = await Promise.all([
     viewRequest(ctx.db, b.request, ctx.now()),
     ctx.db.sql<{ email: string }>`select email from orbit.users where id = ${ctx.userId!}::uuid`,
+    isMember(ctx, ctx.userId!),
   ]);
-  return json(200, { ...r, email: u?.email ?? null });
+  return json(200, { ...r, account: ctx.userId!, email: u?.email ?? null, member });
 }
 
 async function decide(ctx: Ctx): Promise<Response> {
   await offered(ctx);
   const b = await body(ctx);
   if (typeof b.allow !== 'boolean') throw badRequest('allow is required');
+  if (b.allow) {
+    // another tab may have signed in to another account since the page was drawn: only the one it shows is connected
+    if (b.account !== ctx.userId)
+      throw new HttpError(
+        409,
+        'account_changed',
+        'You are signed in to a different Orbit account now. Check the account, then press Connect.',
+      );
+    if (!(await isMember(ctx, ctx.userId!)))
+      throw new HttpError(402, 'membership_required', 'Connecting an app needs an Orbit membership.');
+  }
   const { uid, ticket } = await decideRequest(ctx.db, ctx.userId!, b.request, b.allow, ctx.now());
   const base = (ctx.env.connectUrl || CONNECT_URL).replace(/\/+$/, '');
   return json(200, { url: `${base}/connect/i/${uid}/finish?ticket=${ticket}` });
 }
 
-const apps = async (ctx: Ctx) => json(200, { apps: await listApps(ctx.db, ctx.userId!) });
+async function apps(ctx: Ctx): Promise<Response> {
+  const [list, member] = await Promise.all([listApps(ctx.db, ctx.userId!), isMember(ctx, ctx.userId!)]);
+  return json(200, { apps: list, member });
+}
 
 async function disconnect(ctx: Ctx): Promise<Response> {
   const id = uuid(await body(ctx), 'id');

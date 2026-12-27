@@ -4,6 +4,9 @@ import { decideRequest, disconnectApp, listApps } from '../../../supabase/functi
 import { forgetConnectSwitches } from '../../../supabase/functions/_shared/connect/switches.ts';
 import { signedInUser } from '../../../supabase/tests/helpers/agents.ts';
 import { freshDb, type TestDb } from '../../../supabase/tests/helpers/pglite.ts';
+import { callerOf } from '../src/auth.ts';
+import { runTool } from '../src/tool.ts';
+import { TOOLS } from '../src/tools/index.ts';
 import { assistant, Browser, begin, connect, finish, type Running, start, token } from './helpers.ts';
 
 let t: TestDb;
@@ -143,6 +146,70 @@ describe('signing in', () => {
     const to = new URL(b.first.location ?? 'x:');
     expect(to.searchParams.get('error') ?? b.first.status).toBeTruthy();
     expect(b.uid).toBe('');
+  });
+});
+
+describe('membership', () => {
+  const leave = (userId: string) => t.db.sql`
+    update orbit.memberships set revoked_at = now(), revoked_reason = 'ended' where user_id = ${userId}::uuid`;
+  const join = (userId: string) => t.db.sql`
+    update orbit.memberships set revoked_at = null, revoked_reason = null where user_id = ${userId}::uuid`;
+
+  it('gives no access to someone who is not a member, whatever the page answered', async () => {
+    const { userId } = await signedInUser(t);
+    const b = await begin(r);
+    const { ticket } = await decideRequest(t.db, userId, b.uid, true, r.deps.now());
+    await leave(userId);
+    const end = await finish(r, b.browser, b.uid, ticket);
+    expect(end.url?.searchParams.get('error')).toBe('access_denied');
+    expect(end.url?.searchParams.get('error_description')).toContain('membership');
+    expect(end.url?.searchParams.get('code')).toBeNull();
+    expect(await listApps(t.db, userId)).toHaveLength(0);
+  });
+
+  it('stops every tool the moment a membership ends, and goes on by itself once it is back', async () => {
+    const { userId, email } = await signedInUser(t);
+    const k = await connect(r, userId);
+    const a = await assistant(r, k.access_token);
+    expect((await a.call('get_goals')).isError).toBe(false);
+    await leave(userId);
+    // refused before the tool looks at anything, so no arguments are needed to ask each one
+    for (const tool of TOOLS) {
+      const out = await runTool(r.deps, (await callerOf(r.deps, `Bearer ${k.access_token}`))!, tool, {});
+      expect(out.ok, tool.name).toBe(false);
+      expect(out.text, tool.name).toContain('needs an Orbit membership');
+      expect(out.text, tool.name).toContain(email);
+      expect(out.card, tool.name).toBeUndefined();
+    }
+    expect(await listApps(t.db, userId)).toHaveLength(1);
+    await join(userId);
+    expect((await a.call('get_goals')).isError).toBe(false);
+  });
+
+  it('counts the owner as a member, as the app does', async () => {
+    const { userId } = await signedInUser(t);
+    await leave(userId);
+    const owned = await start(t, undefined, { ownerId: userId.toUpperCase() });
+    try {
+      const k = await connect(owned, userId);
+      const a = await assistant(owned, k.access_token);
+      expect((await a.call('get_goals')).isError).toBe(false);
+    } finally {
+      await owned.stop();
+    }
+  });
+
+  it('tells the assistant which account it is connected to, and never another one', async () => {
+    const [one, two] = [await signedInUser(t), await signedInUser(t)];
+    const said = async (userId: string) => {
+      const a = await assistant(r, (await connect(r, userId)).access_token);
+      return a.client.getInstructions() ?? '';
+    };
+    const [first, second] = [await said(one.userId), await said(two.userId)];
+    expect(first).toContain(one.email);
+    expect(first).not.toContain(two.email);
+    expect(second).toContain(two.email);
+    expect(second.length).toBeLessThan(2000);
   });
 });
 

@@ -197,6 +197,16 @@ describe('Google sign-in (§12.1)', () => {
     expect(safeRedirect('javascript:alert(1)', APP)).toBeUndefined();
   });
 
+  it('start lets the student pick the account when a page that connects an app asks for it', async () => {
+    const { handler } = harness();
+    const prompt = async (more: string) => {
+      const r = await handler(req(`/auth/google/start?redirect=${encodeURIComponent(APP)}${more}`));
+      return new URL(r.headers.get('location')!).searchParams.get('prompt');
+    };
+    expect(await prompt('&choose=1')).toBe('consent select_account');
+    expect(await prompt('&choose=yes')).toBe('consent');
+  });
+
   it('start sends the browser to Google with PKCE and the phase-1 scopes, and refuses foreign redirects', async () => {
     const { handler } = harness();
     const r = await handler(req(`/auth/google/start?redirect=${encodeURIComponent(APP)}`));

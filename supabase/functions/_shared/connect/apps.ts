@@ -14,7 +14,8 @@ export type ConnectScope = 'read' | 'draft' | 'send';
 export const CONNECT_SCOPES: readonly ConnectScope[] = ['read', 'draft', 'send'];
 export type ConnectHost = 'claude' | 'chatgpt' | 'other';
 
-export const REQUEST_TTL_MS = 15 * 60_000;
+/** Long enough to become a member on the way. The connector's own sign-in waits as long. */
+export const REQUEST_TTL_MS = 30 * 60_000;
 export const TICKET_TTL_MS = 2 * 60_000;
 
 /**
