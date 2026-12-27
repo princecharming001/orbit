@@ -5423,6 +5423,10 @@ var COMPOSE_RULES = [
   `When rules pull different ways, the first of these wins: a "Never" line of the user's; what the user asked for in this message; what is in <open>; the conversation; <register>; the numbered rules; everything else.`
 ].join("\n");
 
+// supabase/functions/_shared/features.ts
+var retired = /* @__PURE__ */ new Set(["comments"]);
+var isRetired = (f) => retired.has(f);
+
 // packages/core/src/graph/connectors.ts
 var ADJACENT_MONTHS = 6;
 var DAY2 = 864e5;
@@ -10995,6 +10999,7 @@ function profileSlug(url) {
   return m ? decodeURIComponent(m[1]).toLowerCase() : void 0;
 }
 async function authorWrote(db2, userId, o) {
+  if (isRetired("comments")) return [];
   const ids = [...new Set(o.providerIds.filter(Boolean))];
   const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x) => !!x))];
   if (!ids.length && !slugs.length) return [];

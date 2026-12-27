@@ -33,7 +33,6 @@ export const searchLinkedin = tool<{ words?: string; company?: string; cursor?: 
   card: 'people',
   async run(c, a) {
     if (!a.words && !a.company) throw new HttpError(400, 'bad_request', 'Give words, a company, or both.');
-    await c.needMember('Searching LinkedIn');
     const r = await c.route<Found>('/linkedin/search', {
       q: a.words,
       company: a.company,

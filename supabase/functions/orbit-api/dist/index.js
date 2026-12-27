@@ -201,6 +201,8 @@ var asText = {
 // supabase/functions/_shared/features.ts
 var KNOWN_FEATURES = ["roles", "comments", "assistants"];
 var isFeature = (s) => KNOWN_FEATURES.includes(s);
+var retired = /* @__PURE__ */ new Set(["comments"]);
+var isRetired = (f3) => retired.has(f3);
 function featuresFromEnv(raw) {
   const out = [];
   for (const part2 of (raw ?? "").split(",")) {
@@ -221,12 +223,12 @@ function launchedFeatures(db2, clock = Date.now) {
 async function featuresOffered(db2, envList3 = [], clock) {
   const out = envList3.filter(isFeature);
   for (const f3 of await launchedFeatures(db2, clock)) if (!out.includes(f3)) out.push(f3);
-  return out;
+  return out.filter((f3) => !isRetired(f3));
 }
 async function featuresShownTo(db2, envList3 = [], owner2 = false) {
   const out = await featuresOffered(db2, envList3);
   if (!owner2) return out;
-  return [...out, ...KNOWN_FEATURES.filter((f3) => !out.includes(f3))];
+  return [...out, ...KNOWN_FEATURES.filter((f3) => !out.includes(f3) && !isRetired(f3))];
 }
 async function featureOffered(db2, feature, envList3 = []) {
   return (await featuresOffered(db2, envList3)).includes(feature);
@@ -25567,14 +25569,18 @@ async function featuresList(ctx) {
   forgetFeatures(ctx.db);
   const on = await featuresOffered(ctx.db, ctx.env.features ?? []);
   const out = {
-    features: KNOWN_FEATURES.map((feature) => ({ feature, offered: on.includes(feature) }))
+    // a retired feature has no switch: nothing would turn it on
+    features: KNOWN_FEATURES.filter((f3) => !isRetired(f3)).map((feature) => ({
+      feature,
+      offered: on.includes(feature)
+    }))
   };
   return json(200, out);
 }
 async function featuresPut(ctx, raw) {
   owner(ctx);
   const feature = raw.toLowerCase();
-  if (!isFeature(feature)) throw new HttpError(404, "not_found", "no such feature");
+  if (!isFeature(feature) || isRetired(feature)) throw new HttpError(404, "not_found", "no such feature");
   const b = await body(ctx);
   if (typeof b.offered !== "boolean") throw badRequest("offered is true or false");
   const [r] = await ctx.db.sql`
@@ -25892,7 +25898,8 @@ async function googleStart(ctx) {
     insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, created_at, expires_at)
     values (${state}, ${verifier}, ${target}, ${PHASE1_SCOPES}::text[], ${now}::timestamptz,
             ${new Date(now.getTime() + STATE_TTL_MS3)}::timestamptz)`;
-  return redirect(authUrl(ctx.google, { state, challenge, scopes: PHASE1_SCOPES }));
+  const selectAccount = ctx.url.searchParams.get("choose") === "1";
+  return redirect(authUrl(ctx.google, { state, challenge, scopes: PHASE1_SCOPES, selectAccount }));
 }
 async function googleCallback(ctx) {
   const q = ctx.url.searchParams;
@@ -38113,6 +38120,7 @@ async function scheduleReady(db2, userId, now, random, on) {
 
 // supabase/functions/orbit-api/routes/comments.ts
 async function offered(ctx) {
+  if (isRetired("comments")) throw new HttpError(404, "not_offered", "Comments is switched off.");
   if (isOwner2(ctx)) return;
   if (!await featureOffered(ctx.db, "comments", ctx.env.features ?? []))
     throw new HttpError(404, "not_offered", "Comments is not offered yet.");
@@ -38338,7 +38346,7 @@ var commentsRoutes = {
 
 // supabase/functions/_shared/connect/apps.ts
 var CONNECT_SCOPES = ["read", "draft", "send"];
-var REQUEST_TTL_MS = 15 * 6e4;
+var REQUEST_TTL_MS = 30 * 6e4;
 var TICKET_TTL_MS = 2 * 6e4;
 function hostOf2(redirectUri2) {
   let u2;
@@ -38849,6 +38857,107 @@ async function sendCards(db2, userId, draftIds) {
   });
 }
 
+// supabase/functions/orbit-api/routes/membership.ts
+var PAY_LINK = "https://buy.stripe.com/dRmbJ1dMbeve9RHg2gbII0b";
+var WAIVER_SECRET = "ORBIT_WAIVER_CODE_HASH";
+var WAIVER_VAULT = "orbit_waiver_code_hash";
+var WAIVER_TRIES_PER_HOUR = 5;
+var hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+async function waiverHash(salt2, code) {
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(salt2),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return hex(await crypto.subtle.sign("HMAC", key2, new TextEncoder().encode(code.trim().toUpperCase())));
+}
+function acceptedWaivers(secret2) {
+  return (secret2 ?? "").split(",").map((e) => e.trim().split(":")).filter((p2) => p2.length === 2 && !!p2[0] && /^[0-9a-f]{64}$/i.test(p2[1] ?? "")).map(([salt2, hash]) => ({ salt: salt2, hash: hash.toLowerCase() }));
+}
+function sameText(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+async function codeAccepted(ctx, code) {
+  const secret2 = await resolveSecret(
+    (name) => name === WAIVER_SECRET ? ctx.env.waiverCodeHash : void 0,
+    ctx.db,
+    WAIVER_SECRET,
+    WAIVER_VAULT
+  );
+  let ok = false;
+  for (const w of acceptedWaivers(secret2)) if (sameText(await waiverHash(w.salt, code), w.hash)) ok = true;
+  return ok;
+}
+function isMember2(ctx, userId) {
+  return isMember(ctx.db, userId, ctx.env.ownerId);
+}
+async function status(ctx) {
+  const userId = ctx.userId;
+  const member = await isMember2(ctx, userId);
+  const email2 = (await ctx.db.sql`select email from orbit.users where id = ${userId}::uuid`)[0]?.email;
+  const forStudent = (link2) => {
+    const url = new URL(link2);
+    url.searchParams.set("client_reference_id", userId);
+    if (email2) url.searchParams.set("prefilled_email", email2);
+    return url.toString();
+  };
+  const rows = await ctx.db.sql`
+    select p.id, p.months, p.cents, p.pay_url, p.manage_url, p.active,
+           exists (select 1 from orbit.memberships m
+                    where m.user_id = ${userId}::uuid and m.plan = p.id and m.revoked_at is null) as mine
+      from orbit.membership_plans p order by p.months desc`;
+  const plans = rows.filter((p2) => p2.active).map((p2) => ({ id: p2.id, months: p2.months, cents: p2.cents, payUrl: forStudent(p2.pay_url) }));
+  const mine = rows.find((p2) => p2.mine);
+  return json(200, {
+    member,
+    payUrl: plans[0]?.payUrl ?? forStudent(PAY_LINK),
+    ...plans.length ? { plans } : {},
+    ...mine ? { plan: { months: mine.months, cents: mine.cents, manageUrl: mine.manage_url ?? void 0 } } : {}
+  });
+}
+function triesBucket(ctx) {
+  const hour = ctx.now().toISOString().slice(0, 13);
+  const end2 = /* @__PURE__ */ new Date(`${hour}:00:00Z`);
+  end2.setUTCHours(end2.getUTCHours() + 1);
+  return {
+    key: `waiver:hour:${hour}:u:${ctx.who ?? ctx.userId}`,
+    limit: WAIVER_TRIES_PER_HOUR,
+    expires: end2.toISOString()
+  };
+}
+async function redeem(ctx) {
+  const userId = ctx.userId;
+  const b = await body(ctx);
+  const code = typeof b.code === "string" ? b.code : "";
+  const bad = new HttpError(400, "bad_code", "That code did not work.");
+  if (!code.trim() || code.length > 64) throw bad;
+  let verdict;
+  try {
+    verdict = await ctx.take([triesBucket(ctx)]);
+  } catch {
+    throw new HttpError(503, "unavailable", "unavailable right now");
+  }
+  if (!verdict.allowed)
+    throw new HttpError(429, "too_many_tries", "Too many tries at a code. Wait an hour, then try again.");
+  if (!await codeAccepted(ctx, code)) throw bad;
+  await ctx.db.sql`
+    insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
+    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null,
+        stripe_subscription = null, stripe_customer = null, stripe_payment_intent = null, plan = null
+      where orbit.memberships.revoked_at is not null`;
+  await queueFirstImport(ctx.db, userId).catch(() => false);
+  return json(200, { member: true });
+}
+var membershipRoutes = {
+  "/membership": { method: "POST", auth: true, run: status },
+  "/membership/code": { method: "POST", auth: true, run: redeem }
+};
+
 // supabase/functions/orbit-api/routes/connect.ts
 var CONNECT_URL = "https://mcp.tryorbit.today";
 async function offered2(ctx) {
@@ -38859,21 +38968,35 @@ async function offered2(ctx) {
 async function request(ctx) {
   await offered2(ctx);
   const b = await body(ctx);
-  const [r, [u2]] = await Promise.all([
+  const [r, [u2], member] = await Promise.all([
     viewRequest(ctx.db, b.request, ctx.now()),
-    ctx.db.sql`select email from orbit.users where id = ${ctx.userId}::uuid`
+    ctx.db.sql`select email from orbit.users where id = ${ctx.userId}::uuid`,
+    isMember2(ctx, ctx.userId)
   ]);
-  return json(200, { ...r, email: u2?.email ?? null });
+  return json(200, { ...r, account: ctx.userId, email: u2?.email ?? null, member });
 }
 async function decide(ctx) {
   await offered2(ctx);
   const b = await body(ctx);
   if (typeof b.allow !== "boolean") throw badRequest("allow is required");
+  if (b.allow) {
+    if (b.account !== ctx.userId)
+      throw new HttpError(
+        409,
+        "account_changed",
+        "You are signed in to a different Orbit account now. Check the account, then press Connect."
+      );
+    if (!await isMember2(ctx, ctx.userId))
+      throw new HttpError(402, "membership_required", "Connecting an app needs an Orbit membership.");
+  }
   const { uid, ticket } = await decideRequest(ctx.db, ctx.userId, b.request, b.allow, ctx.now());
   const base2 = (ctx.env.connectUrl || CONNECT_URL).replace(/\/+$/, "");
   return json(200, { url: `${base2}/connect/i/${uid}/finish?ticket=${ticket}` });
 }
-var apps = async (ctx) => json(200, { apps: await listApps(ctx.db, ctx.userId) });
+async function apps(ctx) {
+  const [list13, member] = await Promise.all([listApps(ctx.db, ctx.userId), isMember2(ctx, ctx.userId)]);
+  return json(200, { apps: list13, member });
+}
 async function disconnect(ctx) {
   const id = uuid(await body(ctx), "id");
   await disconnectApp(ctx.db, ctx.userId, id);
@@ -42166,107 +42289,6 @@ async function list7(ctx) {
 }
 var inboxRoutes = {
   "/inbox/list": { method: "POST", auth: true, run: list7 }
-};
-
-// supabase/functions/orbit-api/routes/membership.ts
-var PAY_LINK = "https://buy.stripe.com/dRmbJ1dMbeve9RHg2gbII0b";
-var WAIVER_SECRET = "ORBIT_WAIVER_CODE_HASH";
-var WAIVER_VAULT = "orbit_waiver_code_hash";
-var WAIVER_TRIES_PER_HOUR = 5;
-var hex = (b) => [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, "0")).join("");
-async function waiverHash(salt2, code) {
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(salt2),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  return hex(await crypto.subtle.sign("HMAC", key2, new TextEncoder().encode(code.trim().toUpperCase())));
-}
-function acceptedWaivers(secret2) {
-  return (secret2 ?? "").split(",").map((e) => e.trim().split(":")).filter((p2) => p2.length === 2 && !!p2[0] && /^[0-9a-f]{64}$/i.test(p2[1] ?? "")).map(([salt2, hash]) => ({ salt: salt2, hash: hash.toLowerCase() }));
-}
-function sameText(a, b) {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return diff === 0;
-}
-async function codeAccepted(ctx, code) {
-  const secret2 = await resolveSecret(
-    (name) => name === WAIVER_SECRET ? ctx.env.waiverCodeHash : void 0,
-    ctx.db,
-    WAIVER_SECRET,
-    WAIVER_VAULT
-  );
-  let ok = false;
-  for (const w of acceptedWaivers(secret2)) if (sameText(await waiverHash(w.salt, code), w.hash)) ok = true;
-  return ok;
-}
-function isMember2(ctx, userId) {
-  return isMember(ctx.db, userId, ctx.env.ownerId);
-}
-async function status(ctx) {
-  const userId = ctx.userId;
-  const member = await isMember2(ctx, userId);
-  const email2 = (await ctx.db.sql`select email from orbit.users where id = ${userId}::uuid`)[0]?.email;
-  const forStudent = (link2) => {
-    const url = new URL(link2);
-    url.searchParams.set("client_reference_id", userId);
-    if (email2) url.searchParams.set("prefilled_email", email2);
-    return url.toString();
-  };
-  const rows = await ctx.db.sql`
-    select p.id, p.months, p.cents, p.pay_url, p.manage_url, p.active,
-           exists (select 1 from orbit.memberships m
-                    where m.user_id = ${userId}::uuid and m.plan = p.id and m.revoked_at is null) as mine
-      from orbit.membership_plans p order by p.months desc`;
-  const plans = rows.filter((p2) => p2.active).map((p2) => ({ id: p2.id, months: p2.months, cents: p2.cents, payUrl: forStudent(p2.pay_url) }));
-  const mine = rows.find((p2) => p2.mine);
-  return json(200, {
-    member,
-    payUrl: plans[0]?.payUrl ?? forStudent(PAY_LINK),
-    ...plans.length ? { plans } : {},
-    ...mine ? { plan: { months: mine.months, cents: mine.cents, manageUrl: mine.manage_url ?? void 0 } } : {}
-  });
-}
-function triesBucket(ctx) {
-  const hour = ctx.now().toISOString().slice(0, 13);
-  const end2 = /* @__PURE__ */ new Date(`${hour}:00:00Z`);
-  end2.setUTCHours(end2.getUTCHours() + 1);
-  return {
-    key: `waiver:hour:${hour}:u:${ctx.who ?? ctx.userId}`,
-    limit: WAIVER_TRIES_PER_HOUR,
-    expires: end2.toISOString()
-  };
-}
-async function redeem(ctx) {
-  const userId = ctx.userId;
-  const b = await body(ctx);
-  const code = typeof b.code === "string" ? b.code : "";
-  const bad = new HttpError(400, "bad_code", "That code did not work.");
-  if (!code.trim() || code.length > 64) throw bad;
-  let verdict;
-  try {
-    verdict = await ctx.take([triesBucket(ctx)]);
-  } catch {
-    throw new HttpError(503, "unavailable", "unavailable right now");
-  }
-  if (!verdict.allowed)
-    throw new HttpError(429, "too_many_tries", "Too many tries at a code. Wait an hour, then try again.");
-  if (!await codeAccepted(ctx, code)) throw bad;
-  await ctx.db.sql`
-    insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
-    on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null,
-        stripe_subscription = null, stripe_customer = null, stripe_payment_intent = null, plan = null
-      where orbit.memberships.revoked_at is not null`;
-  await queueFirstImport(ctx.db, userId).catch(() => false);
-  return json(200, { member: true });
-}
-var membershipRoutes = {
-  "/membership": { method: "POST", auth: true, run: status },
-  "/membership/code": { method: "POST", auth: true, run: redeem }
 };
 
 // supabase/functions/_shared/memory/memory.ts
@@ -65437,14 +65459,13 @@ var FREE_ROUTES = /* @__PURE__ */ new Set([
   "/friends/end",
   "/friends/block",
   "/friends/unblock",
-  // the student's own assistant does the work there, so nothing on these costs Orbit anything
+  // seeing who asks to connect, saying no and ending it; saying yes checks the membership itself (routes/connect.ts)
   "/connect/request",
   "/connect/decide",
   "/connect/apps",
   "/connect/apps/disconnect",
   "/connect/sends/get",
   "/connect/sends/edit",
-  "/connect/sends/approve",
   "/connect/sends/cancel"
 ]);
 var OPEN_READS = [

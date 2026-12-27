@@ -62,7 +62,7 @@ import { saveOwnWords } from '../engine/ownWords';
 import { pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
-import { startGoogleSignIn } from '../integrations/orbitApi';
+import { startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
 import { track } from '../lib/analytics';
 import { useAccount } from '../state/account';
 import { useReadiness, watchReadiness } from '../state/readiness';
@@ -225,8 +225,19 @@ export function Onboarding() {
     body = () => <StepGoals onNext={() => go(after(STEP.goals))} beforeBack={beforeBack} />;
   else if (step === STEP.companies)
     body = () => <StepCompanies onNext={() => go(after(STEP.companies))} beforeBack={beforeBack} />;
-  // set up already (sent here by a paid feature the server refused): once a member, back to Orbit
-  else if (step === STEP.pay) body = () => <StepPay onNext={() => (done ? nav('/') : go(after(STEP.pay)))} />;
+  // sent here while connecting an app: once a member, back to that. Set up already (sent here by a paid feature the
+  // server refused): back to Orbit
+  else if (step === STEP.pay)
+    body = () => (
+      <StepPay
+        onNext={() => {
+          const back = takeReturnPage();
+          if (back) nav(back, { replace: true });
+          else if (done) nav('/');
+          else go(after(STEP.pay));
+        }}
+      />
+    );
   else if (step === STEP.linkedin)
     body = () => <StepLinkedIn signedIn={signedIn} onNext={() => go(after(STEP.linkedin))} />;
   else if (step === STEP.phone) body = () => <StepPhone onNext={() => go(after(STEP.phone))} />;

@@ -131,6 +131,9 @@ check). Alert when `orbit.worker_box_alive()` turns false: the Edge worker has t
 It uses the same database, checks and limits as the app, and it holds no key of an AI or search provider: a call to
 one is refused and logged as `spend_refused`, which should never appear.
 
+Connecting needs a membership, checked when the student presses Connect, when access is given and on every call. When a
+membership ends, the connection stays but every tool answers that it needs one; joining again is enough to go on.
+
 Students can connect only while "Orbit in Claude" is on (Settings, Stop buttons). Turning it off stops new
 connections; what is connected keeps working. To stop what is connected, use these (they hold within 15 seconds):
 

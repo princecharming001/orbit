@@ -50938,6 +50938,10 @@ async function expireOld(db, userId, now) {
             or (posted_at is not null and posted_at < ${new Date(now.getTime() - (COMMENT_CAPS.maxPostAgeDays + 3) * DAY23)}::timestamptz))`;
 }
 
+// supabase/functions/_shared/features.ts
+var retired = /* @__PURE__ */ new Set(["comments"]);
+var isRetired = (f) => retired.has(f);
+
 // supabase/functions/_shared/ingest/coldPitch.ts
 var SWEEP_PEOPLE = 3e3;
 var SWEEP_MESSAGES = 3e4;
@@ -51390,6 +51394,7 @@ var BATCH_CONTINUATIONS = {
   // autopilot's first messages are gone: a request still waiting from before writes nothing
   "compose.first_touch": async () => "not_wanted",
   "comments.write": async (s, row, answer) => {
+    if (isRetired("comments")) return "not_wanted";
     const p2 = row.payload;
     if (!row.user_id || !p2.postId) return "no_user";
     return commentFromBatch(s, row.user_id, p2.postId, () => answer(commentSchema));
@@ -51497,16 +51502,19 @@ async function runCommentsTick(db, queue, now) {
 function commentsHandlers(config = { env: {} }) {
   return {
     "comments.tick": async (_job, ctx) => {
+      if (isRetired("comments")) return;
       const r = await runCommentsTick(ctx.db, ctx.queue, ctx.now());
       console.log(JSON.stringify({ fn: "orbit-worker", step: "comments.tick", ...r }));
     },
     "comments.look": async (job, ctx) => {
+      if (isRetired("comments")) return;
       if (!job.userId) throw new Error("comments.look needs a user");
       const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
       const r = await runLook(s, job.userId, { manual: job.payload.manual === true });
       console.log(JSON.stringify({ fn: "orbit-worker", step: "comments.look", ...r }));
     },
     "comments.post": async (job, ctx) => {
+      if (isRetired("comments")) return;
       const id = job.payload.id;
       if (!job.userId) throw new Error("comments.post needs a user");
       if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
@@ -53574,6 +53582,9 @@ async function ingestEvents(d, events) {
 
 // supabase/functions/orbit-worker/handlers/calendar.ts
 var DAY24 = 864e5;
+var FIRST_READ_DAYS = 730;
+var REREAD_DAYS2 = 7;
+var AHEAD_DAYS = 90;
 var PAGES_MAX = 20;
 function calendarHandlers(deps) {
   const google = googleFor(deps);
@@ -53586,11 +53597,16 @@ function calendarHandlers(deps) {
       const api = calendarApi(google(ctx.db), userId, acct.id);
       await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
       const now = ctx.now();
-      const saved = acct.syncState.calendar?.syncToken;
+      const state = acct.syncState.calendar;
+      const saved = state?.syncToken;
+      const lastRead = Date.parse(String(state?.readAt ?? state?.fullSyncAt ?? ""));
+      const from = new Date(
+        Number.isNaN(lastRead) ? now.getTime() - FIRST_READ_DAYS * DAY24 : Math.min(lastRead, now.getTime()) - REREAD_DAYS2 * DAY24
+      );
       let syncToken = typeof saved === "string" && !job.payload.resync ? saved : void 0;
       let pageToken;
       let nextSyncToken;
-      let full = !syncToken;
+      let whole = !syncToken;
       let events = 0;
       try {
         for (let i = 0; i < PAGES_MAX; i++) {
@@ -53598,8 +53614,8 @@ function calendarHandlers(deps) {
           try {
             page2 = await api.events(
               syncToken ? { syncToken, pageToken } : {
-                timeMin: new Date(now.getTime() - 730 * DAY24).toISOString(),
-                timeMax: new Date(now.getTime() + 90 * DAY24).toISOString(),
+                timeMin: from.toISOString(),
+                timeMax: new Date(now.getTime() + AHEAD_DAYS * DAY24).toISOString(),
                 pageToken
               }
             );
@@ -53607,7 +53623,7 @@ function calendarHandlers(deps) {
             if (e instanceof GoogleApiError && e.status === 410 && syncToken) {
               syncToken = void 0;
               pageToken = void 0;
-              full = true;
+              whole = true;
               continue;
             }
             throw e;
@@ -53640,8 +53656,8 @@ function calendarHandlers(deps) {
         "google",
         "calendar",
         {
-          ...nextSyncToken ? { syncToken: nextSyncToken } : {},
-          ...full ? { fullSyncAt: now.toISOString() } : {},
+          ...nextSyncToken ? { syncToken: nextSyncToken, readAt: now.toISOString() } : {},
+          ...nextSyncToken && whole ? { fullSyncAt: now.toISOString() } : {},
           lastEvents: events
         },
         { lastSyncedAt: now, lastError: null, accountId: acct.id }
@@ -54655,6 +54671,7 @@ function profileSlug(url) {
   return m ? decodeURIComponent(m[1]).toLowerCase() : void 0;
 }
 async function authorWrote(db, userId, o) {
+  if (isRetired("comments")) return [];
   const ids = [...new Set(o.providerIds.filter(Boolean))];
   const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x) => !!x))];
   if (!ids.length && !slugs.length) return [];

@@ -155,16 +155,11 @@ describe('orbit.enqueue_outcomes', () => {
 });
 
 describe('the schedules', () => {
-  it('are the ones there were: every 15 minutes and every hour, with no argument', async () => {
+  it('outcomes every hour, with no argument; Comments is switched off and has none (20270222_orbit_comments_off.sql)', async () => {
     const jobs = await t.db.sql<{ jobname: string; schedule: string; command: string }>`
       select jobname, schedule, command from cron.job where jobname in ('orbit-comments', 'orbit-outcomes')
        order by jobname`;
     expect(jobs).toEqual([
-      {
-        jobname: 'orbit-comments',
-        schedule: '*/15 * * * *',
-        command: 'select orbit.enqueue_comments_tick()',
-      },
       { jobname: 'orbit-outcomes', schedule: '37 * * * *', command: 'select orbit.enqueue_outcomes()' },
     ]);
   });

@@ -50,13 +50,15 @@ import {
   userFirstName,
   voiceText,
 } from '../../_shared/compose/context.ts';
-import { featureOffered } from '../../_shared/features.ts';
+import { featureOffered, isRetired } from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
 import { body, uuid } from './body.ts';
 
 async function offered(ctx: Ctx): Promise<void> {
+  // switched off for good (features.ts): nobody gets past here, so no route searches, writes, posts or queues a look
+  if (isRetired('comments')) throw new HttpError(404, 'not_offered', 'Comments is switched off.');
   if (isOwner(ctx)) return;
   if (!(await featureOffered(ctx.db, 'comments', ctx.env.features ?? [])))
     throw new HttpError(404, 'not_offered', 'Comments is not offered yet.');
