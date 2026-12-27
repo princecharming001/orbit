@@ -177,6 +177,9 @@ test('asked for from the account menu, put away with Escape, and played again af
   await expect(walk.getByTestId('walk-hello')).toBeVisible({ timeout: 60_000 });
   await walk.getByTestId('walk-start').click();
   await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '0.0');
+  // (the bar with the list steps aside on the first one, where it would cover the board)
+  await walk.getByTestId('walk').getByRole('button', { name: 'Next' }).click();
+  await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '0.1');
   await walk.getByTestId('walk-list-open').click();
   for (let round = 0; round < 2; round++) {
     await walk.getByTestId('walk-item-chat').click();
