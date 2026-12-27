@@ -99,7 +99,9 @@ export async function googleStart(ctx: Ctx): Promise<Response> {
     insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, created_at, expires_at)
     values (${state}, ${verifier}, ${target}, ${scopes}::text[], ${now}::timestamptz,
             ${new Date(now.getTime() + STATE_TTL_MS)}::timestamptz)`;
-  return redirect(authUrl(ctx.google!, { state, challenge, scopes }));
+  // connecting an app: the student picks which account, rather than the one this browser used last
+  const selectAccount = ctx.url.searchParams.get('choose') === '1';
+  return redirect(authUrl(ctx.google!, { state, challenge, scopes, selectAccount }));
 }
 
 export async function googleCallback(ctx: Ctx): Promise<Response> {

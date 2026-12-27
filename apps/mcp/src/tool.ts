@@ -1,7 +1,6 @@
 import type { ConnectScope } from '../../../supabase/functions/_shared/connect/apps.ts';
 import { noSpendQueue } from '../../../supabase/functions/_shared/connect/noSpend.ts';
 import { connectOff, switchedOff } from '../../../supabase/functions/_shared/connect/switches.ts';
-import { isMember } from '../../../supabase/functions/_shared/membership.ts';
 import { sqlQueue } from '../../../supabase/functions/_shared/queue.ts';
 import { userBuckets } from '../../../supabase/functions/_shared/ratelimit.ts';
 import { googleConfigOf, makeServices, type Services } from '../../../supabase/functions/_shared/services.ts';
@@ -76,7 +75,6 @@ export class Call {
   readonly db: Db;
   readonly userId: string;
   #services: Services | undefined;
-  #member: Promise<boolean> | undefined;
   #world: Promise<World> | undefined;
 
   constructor(
@@ -128,21 +126,6 @@ export class Call {
     return (await connectOff(this.db, () => this.now().getTime())).has(what);
   }
 
-  member(): Promise<boolean> {
-    this.#member ??= isMember(this.db, this.userId, this.deps.ownerId);
-    return this.#member;
-  }
-
-  /** LinkedIn work runs on a seat Orbit pays for each month, so it needs a membership, as in the app. */
-  async needMember(what: string): Promise<void> {
-    if (!(await this.member()))
-      throw new HttpError(
-        402,
-        'membership_required',
-        `${what} needs an Orbit membership. The student can join at ${this.deps.appUrl}. Everything else here works without one.`,
-      );
-  }
-
   /** Runs one of Orbit's own routes for this student and returns its answer. */
   async route<T>(path: AppRoute, body: Record<string, unknown> = {}): Promise<T> {
     const { deps } = this;
@@ -189,7 +172,7 @@ export interface Outcome {
   card?: Record<string, unknown>;
 }
 
-/** Runs one tool for one caller: the switches, the permission, the counter, the tool, then its line in the log. */
+/** Runs one tool for one caller: the switches, the membership, the permission, the counter, the tool, then the log. */
 export async function runTool(deps: Deps, caller: Caller, t: Tool, args: unknown): Promise<Outcome> {
   const started = performance.now();
   let error: string | undefined;
@@ -202,6 +185,13 @@ export async function runTool(deps: Deps, caller: Caller, t: Tool, args: unknown
       needs: t.needs,
     });
     if (off) throw new HttpError(503, 'switched_off', off);
+    // Orbit's routes are run here directly, past the app's own check, so this is the one place that holds for all
+    if (!caller.member)
+      throw new HttpError(
+        402,
+        'membership_required',
+        `Using Orbit here needs an Orbit membership, and the connected account, ${caller.email}, does not have one. The student can join at ${deps.appUrl}/onboarding/pay and then ask again; nothing has to be reconnected. If their membership is on another account, they can connect Orbit again and choose that one.`,
+      );
     if (!caller.scopes.includes(t.scope))
       throw new HttpError(
         403,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useFeature } from '../../engine/features';
 import { type ConnectedApp, callApi, isServerUser } from '../../integrations/orbitApi';
 import { useToast } from '../../ui';
+import { useBecomeMember } from '../useBecomeMember';
 import { TextAction } from './Connector';
 import { SettingsCard, SettingsRow } from './kit';
 
@@ -19,11 +20,15 @@ export function ConnectedApps({ userId }: { userId: string }) {
   const open = useFeature('assistants', userId);
   const toast = useToast();
   const [apps, setApps] = useState<ConnectedApp[]>();
+  const [member, setMember] = useState(true);
+  const becomeMember = useBecomeMember();
   const [ending, setEnding] = useState<string>();
   const load = useCallback(async () => {
     if (!isServerUser(userId)) return;
     const r = await callApi('/connect/apps', {});
-    if (r.ok) setApps(r.value.apps);
+    if (!r.ok) return;
+    setApps(r.value.apps);
+    setMember(r.value.member);
   }, [userId]);
   useEffect(() => {
     void load();
@@ -48,7 +53,11 @@ export function ConnectedApps({ userId }: { userId: string }) {
           key={a.id}
           label={a.name}
           description={
-            a.lastUsedAt ? `Last used ${day(a.lastUsedAt)}` : `Connected ${day(a.connectedAt)}, not used yet`
+            !member
+              ? 'Paused until you are a member again'
+              : a.lastUsedAt
+                ? `Last used ${day(a.lastUsedAt)}`
+                : `Connected ${day(a.connectedAt)}, not used yet`
           }
           control={
             <TextAction tone="bad" disabled={ending === a.id} onClick={() => void end(a)}>
@@ -61,14 +70,21 @@ export function ConnectedApps({ userId }: { userId: string }) {
         <SettingsRow
           label="Claude"
           description={
-            <a href={`${import.meta.env.BASE_URL}claude/`} target="_blank" rel="noreferrer">
-              How it works
-            </a>
+            <>
+              {!member && 'Part of the membership. '}
+              <a href={`${import.meta.env.BASE_URL}claude/`} target="_blank" rel="noreferrer">
+                How it works
+              </a>
+            </>
           }
           control={
-            <TextAction onClick={() => window.open(ADD_TO_CLAUDE, '_blank', 'noopener,noreferrer')}>
-              Connect
-            </TextAction>
+            !member ? (
+              <TextAction onClick={() => becomeMember('/settings/integrations')}>Become a member</TextAction>
+            ) : (
+              <TextAction onClick={() => window.open(ADD_TO_CLAUDE, '_blank', 'noopener,noreferrer')}>
+                Connect
+              </TextAction>
+            )
           }
         />
       )}

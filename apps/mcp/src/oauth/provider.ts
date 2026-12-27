@@ -14,8 +14,10 @@ import {
   connectApp,
   goodRedirect,
   openRequest,
+  REQUEST_TTL_MS,
   takeTicket,
 } from '../../../../supabase/functions/_shared/connect/apps.ts';
+import { isMember } from '../../../../supabase/functions/_shared/membership.ts';
 import type { Deps } from '../deps.ts';
 import { page } from '../page.ts';
 import { sqlAdapter } from './adapter.ts';
@@ -87,10 +89,10 @@ export function makeProvider(deps: Deps): Provider {
     ttl: {
       AccessToken: HOUR,
       AuthorizationCode: 60,
-      Interaction: 15 * 60,
+      Interaction: REQUEST_TTL_MS / 1000,
       RefreshToken: 90 * DAY,
       Grant: 3 * 365 * DAY,
-      Session: 15 * 60,
+      Session: REQUEST_TTL_MS / 1000,
       IdToken: HOUR,
     },
     renderError: (ctx: { type: string; body: string }, out: { error: string }) => {
@@ -168,6 +170,14 @@ export async function finishInteraction(
     await provider.interactionFinished(req, res, {
       error: 'access_denied',
       error_description: 'The student did not connect Orbit.',
+    });
+    return;
+  }
+  // asked when they pressed Connect too; this is what gives out the access
+  if (!(await isMember(deps.db, answer.userId, deps.ownerId))) {
+    await provider.interactionFinished(req, res, {
+      error: 'access_denied',
+      error_description: 'Connecting Orbit needs an Orbit membership.',
     });
     return;
   }

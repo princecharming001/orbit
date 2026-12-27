@@ -716,8 +716,8 @@ export interface ApiRoutes {
   '/warmups/told': [{ warmupId: string }, { ok: boolean }];
   // Orbit inside other assistants: the question a new one is asked with, the list in Settings, and a Send box
   '/connect/request': [{ request: string }, ConnectRequest];
-  '/connect/decide': [{ request: string; allow: boolean }, { url: string }];
-  '/connect/apps': [Record<string, never>, { apps: ConnectedApp[] }];
+  '/connect/decide': [{ request: string; allow: boolean; account?: string }, { url: string }];
+  '/connect/apps': [Record<string, never>, { apps: ConnectedApp[]; member: boolean }];
   '/connect/apps/disconnect': [{ id: string }, { ok: boolean }];
   '/connect/sends/get': [{ id: string }, SendBox];
   '/connect/sends/edit': [{ id: string; draftId: string; body: string; subject?: string | null }, SendBox];
@@ -732,7 +732,10 @@ export interface ConnectRequest {
   host: 'claude' | 'chatgpt' | 'other';
   returnsTo: string;
   scopes: ConnectScope[];
+  /** the account that would be connected, and whether it has the membership connecting needs */
+  account: string;
   email: string | null;
+  member: boolean;
 }
 export interface ConnectedApp {
   id: string;
@@ -1542,30 +1545,36 @@ async function callServer<R extends ClientRoute>(
 // ---- Google sign-in -------------------------------------------------------------------------------------------------
 
 /** Where "Continue with Google" goes: orbit-api starts Google's consent screen and comes back to /auth/done. */
-export function googleSignInUrl(appUrl = appBaseUrl()): string | undefined {
+export function googleSignInUrl(appUrl = appBaseUrl(), choose = false): string | undefined {
   const base = orbitApiBase();
   if (!base) return undefined;
-  return `${base}/auth/google/start?redirect=${encodeURIComponent(appUrl)}`;
+  return `${base}/auth/google/start?redirect=${encodeURIComponent(appUrl)}${choose ? '&choose=1' : ''}`;
 }
 
 const RETURN_PAGE = 'orbit.afterSignIn';
+/** An app's request to connect is open this long (_shared/connect/apps.ts); later the page would only say it expired. */
+const RETURN_PAGE_MS = 30 * 60_000;
 
-/** The page to come back to once signed in, for this tab only: an app asking to connect, or messages to approve. */
-function keepReturnPage(path: string | undefined): void {
+/**
+ * The page to come back to once signed in, or once a member, for this tab only: an app asking to connect, or messages to
+ * approve.
+ */
+export function keepReturnPage(path: string | undefined): void {
   try {
-    if (path) sessionStorage.setItem(RETURN_PAGE, path);
+    if (path) sessionStorage.setItem(RETURN_PAGE, `${Date.now()} ${path}`);
     else sessionStorage.removeItem(RETURN_PAGE);
   } catch {
     // storage is off: the sign-in ends on Orbit's first page, as before
   }
 }
 
-/** Takes that page, once. Only a page of Orbit's own connect pages counts, whatever is stored. */
+/** Takes that page, once. Only one of the pages that connect an app counts, whatever is stored. */
 export function takeReturnPage(): string | undefined {
   try {
-    const path = sessionStorage.getItem(RETURN_PAGE);
+    const [, at, path] = /^(\d+) (.*)$/.exec(sessionStorage.getItem(RETURN_PAGE) ?? '') ?? [];
     sessionStorage.removeItem(RETURN_PAGE);
-    return path && /^\/connect(?=[/?]|$)/.test(path) ? path : undefined;
+    if (!path || Date.now() - Number(at) > RETURN_PAGE_MS) return undefined;
+    return /^\/(connect(?=[/?]|$)|settings\/integrations$)/.test(path) ? path : undefined;
   } catch {
     return undefined;
   }
@@ -1573,7 +1582,8 @@ export function takeReturnPage(): string | undefined {
 
 /** Leave for Google. The page unloads; the sign-in finishes at /auth/done. */
 export function startGoogleSignIn(opts: { backTo?: string } = {}): void {
-  const url = googleSignInUrl();
+  // from a page that connects an app the student picks the account: the wrong one would be connected without a word
+  const url = googleSignInUrl(undefined, !!opts.backTo);
   keepReturnPage(opts.backTo);
   if (!url) return;
   track('sign_in_started');
