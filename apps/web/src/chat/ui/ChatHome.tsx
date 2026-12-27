@@ -23,6 +23,7 @@ import { chipRows, homeChips } from '../agent/chipList';
 import { useChatEngine } from '../engineContext';
 import { Composer } from './Composer';
 import { ConnectStrip, useConnectStripDismissed } from './ConnectStrip';
+import { HomeSnow } from './HomeSnow';
 import { homeStatusLine, useHomeStatus } from './homeStatus';
 import type { ThreadActions } from './Thread';
 import { threadActions, useThread, useThreadPart } from './threadStore';
@@ -224,12 +225,14 @@ export function ChatHome() {
   if (!inConversation)
     return (
       <div
-        className="relative h-full flex flex-col px-4 sm:px-6 bg-page transition-colors"
+        className="relative isolate h-full flex flex-col px-4 sm:px-6 bg-page transition-colors"
         style={thread.temporary ? TEMPORARY_PAGE : undefined}
         data-temporary={thread.temporary || undefined}
         data-testid="chat-home"
         onInput={warm}
       >
+        {/* once the page is up, so it never slows the opening */}
+        {idleParts && <HomeSnow />}
         <div className="absolute right-4 top-3 sm:right-6 sm:top-4 z-10">{temporaryPill()}</div>
         <div className="flex-[1.25] min-h-[56px]" />
         <div className="w-full max-w-[980px] mx-auto pt-12">
