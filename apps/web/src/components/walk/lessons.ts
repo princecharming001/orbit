@@ -201,7 +201,7 @@ export const LESSONS: Lesson[] = [
       {
         on: one('send-many-row'),
         title: 'Written for each person',
-        say: 'No two are the same. Press one to change it, or take someone off.',
+        say: 'Each one fits who it goes to. Press one to change it, or take someone off.',
       },
       {
         on: one('send-many-bar'),
