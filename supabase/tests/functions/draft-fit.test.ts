@@ -165,7 +165,7 @@ describe('a draft to someone the student already talks to', () => {
     expect(r.draft.body).toContain('theo at ramp');
   });
 
-  it('is written by the mid model; a reply, and a first message to a stranger, keep the writing model', async () => {
+  it('is written by the mid model, as a reply is; a first message to a stranger keeps the writing model', async () => {
     const { s, claude, userId } = await setup(() =>
       said('lets get food this week', { ask: { kind: 'none', text: '' } }),
     );
@@ -185,12 +185,12 @@ describe('a draft to someone the student already talks to', () => {
     const ada = await addPerson(t, userId, { name: 'Ada Moss', score: 60 });
     await thread(userId, ada, [...CASUAL, [1, 'in', 'what did you think of the talk?']]);
     await composeDraft(s, { userId, personId: ada, kind: 'reply', channel: 'linkedin' });
-    expect(claude.requests.at(-1)!.model).toBe('claude-opus-5-5');
-    // a check-in that has a question to answer is the reply, so it is the writing model's too
+    expect(claude.requests.at(-1)!.model).toBe('claude-sonnet-5-6');
+    // a check-in that has a question to answer is the reply, on the same model
     const ben = await addPerson(t, userId, { name: 'Ben Moss', score: 60 });
     await thread(userId, ben, [...CASUAL, [1, 'in', 'are you free thursday at 4?']]);
     await composeDraft(s, { userId, personId: ben, kind: 'nurture', channel: 'linkedin' });
-    expect(claude.requests.at(-1)!.model).toBe('claude-opus-5-5');
+    expect(claude.requests.at(-1)!.model).toBe('claude-sonnet-5-6');
 
     const cole = await addPerson(t, userId, { name: 'Cole Reed', org: 'Ramp' });
     const before = claude.requests.length;

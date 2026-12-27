@@ -3798,8 +3798,11 @@ var TASKS = {
   // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
   // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
   compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
-  reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
-  dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
+  // an answer to what they wrote: on nine reply cases the mid model answered as well as the writing model, invented
+  // nothing and left no blank (draft-matrix-scenarios.ts, the reply block)
+  reply: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
+  // the research profile is written from sources it must cite; the live brief already ran on the mid model
+  dossier: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
   memory_extract: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
   goal_infer: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
@@ -5448,8 +5451,8 @@ var supportSchema = z.object({
 // supabase/functions/_shared/research/dossier.ts
 var DOSSIER_REUSE_MS = 30 * 864e5;
 var EXA_CACHE_MS = 7 * 864e5;
-var SYNTH_OUT_USD = 2e3 * 2e-5;
-var synthEstimateUsd = (promptChars) => promptChars / 4 * 4e-6 + SYNTH_OUT_USD;
+var SYNTH_OUT_USD = 2e3 * 1e-5;
+var synthEstimateUsd = (promptChars) => promptChars / 4 * 2e-6 + SYNTH_OUT_USD;
 var pageText = (r) => [r.url, r.title, r.author, r.text, ...r.highlights ?? []].filter(Boolean).join(" \n ");
 function pickIdentity(card, people) {
   const named = people.filter(

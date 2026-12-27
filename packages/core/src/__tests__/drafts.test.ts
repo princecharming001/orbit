@@ -1482,6 +1482,16 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
     expect(alum.body).toMatch(/I also left a comment on your recent post\./);
     expect(unsupportedDetails(alum.body, contextText(base({ chat: { commentedOnPost: true } })))).toEqual([]);
   });
+  it('reads a figure the same with or without its comma, and never takes the sentence’s comma for the figure’s', () => {
+    const data =
+      'Tallybook: 41 paying trucks, $3,400 monthly revenue, up from $1,900. 2,300 students used the app.';
+    expect(unsupportedDetails('Monthly revenue is $3,400, up from $1,900 in October.', data)).toEqual([]);
+    expect(unsupportedDetails('say i built an app 2300 students used', data)).toEqual([]);
+    expect(unsupportedDetails('Revenue is $3400 a month.', data)).toEqual([]);
+    // a figure that is not there is still caught, and named without the comma after it
+    expect(unsupportedDetails('Monthly revenue is $4,300, up a lot.', data)).toEqual(['$4,300']);
+    expect(unsupportedDetails('12,300 students used it', data)).toEqual(['12,300']);
+  });
 
   it('a bump on LinkedIn or a new Gmail chat dates the first note, never "wrote on last week" (SND-10)', () => {
     for (const firstOutboundAt of ['2026-09-29T14:00:00Z', '2026-10-01T14:00:00Z', undefined]) {
