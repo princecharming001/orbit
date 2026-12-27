@@ -47,7 +47,6 @@ describe('the stops', () => {
       'map-stage',
       'map-try',
       'discover',
-      'discover-search',
       'settings',
       'process',
     ]);

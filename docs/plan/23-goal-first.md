@@ -92,11 +92,10 @@ every number he saw carried a "why".
 
 **What the student sees.**
 
-- **Where it starts.** Four doors, one builder:
+- **Where it starts.** Three doors, one builder:
   - The Map with no target: the primary action becomes a single field, "Paste a job link, or a company", with the
     secondary "Find a path to a person". The how-to lines stay below.
   - The chat: a message containing a job URL or "I'm applying to Stripe" opens the same plan as a card.
-  - Discover's search box accepts a link.
   - Onboarding: a new optional step **A job**, right after **You** and before **Goals**: "Going for something right
     now? Paste the link or the company. Orbit plans your way in once your network is connected." Skippable in one tap.
     Goals still follow; a job given here pre-fills the target company and the function chips. The plan itself opens
