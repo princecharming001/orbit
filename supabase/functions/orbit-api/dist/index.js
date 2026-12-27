@@ -593,8 +593,8 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
     (c) => c.provider === spend.provider && (!c.operation || c.operation === spend.operation)
   );
   const shared2 = caps.some((c) => c.scope === "global") ? spend.provider : null;
-  const iso7 = now.toISOString();
-  const beforeKey = `${userId}:${iso7.slice(0, 7)}`;
+  const iso8 = now.toISOString();
+  const beforeKey = `${userId}:${iso8.slice(0, 7)}`;
   const known2 = beforeMonth.get(beforeKey);
   const chat2 = `user:${userId}`;
   const [read3] = await db2.sql`
@@ -618,7 +618,7 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
        group by provider, operation),
     chat as (
       select subject, usd from public.orbit_proxy_spend
-       where subject in (${chat2}, ${`${chat2}:${iso7.slice(0, 10)}`}, ${`${chat2}:m:${iso7.slice(0, 7)}`}))
+       where subject in (${chat2}, ${`${chat2}:${iso8.slice(0, 10)}`}, ${`${chat2}:m:${iso8.slice(0, 7)}`}))
     select coalesce((select jsonb_agg(to_jsonb(m)) from mine m), '[]') as mine,
            coalesce((select jsonb_agg(to_jsonb(e)) from everyone e), '[]') as everyone,
            case when ${known2 === void 0}::boolean then
@@ -626,8 +626,8 @@ async function checkBudget(db2, userId, spend, now = /* @__PURE__ */ new Date())
                where user_id = ${userId}::uuid and created_at < ${month}::timestamptz
                  and provider <> ${OWN_LIMIT_PROVIDER})::text end as before,
            coalesce((select usd from chat where subject = ${chat2}), 0)::text as chat_total,
-           coalesce((select usd from chat where subject = ${`${chat2}:${iso7.slice(0, 10)}`}), 0)::text as chat_day,
-           coalesce((select usd from chat where subject = ${`${chat2}:m:${iso7.slice(0, 7)}`}), 0)::text as chat_month`;
+           coalesce((select usd from chat where subject = ${`${chat2}:${iso8.slice(0, 10)}`}), 0)::text as chat_day,
+           coalesce((select usd from chat where subject = ${`${chat2}:m:${iso8.slice(0, 7)}`}), 0)::text as chat_month`;
   const r = read3;
   const before = known2 ?? Number(r.before ?? 0);
   if (known2 === void 0) {
@@ -5578,9 +5578,9 @@ function engagementScore(items, ctx = {}) {
     const recency2 = months <= 12 ? W.recent : months <= 24 ? W.lastYear : W.old;
     if (Number.isFinite(t)) {
       dated++;
-      const iso7 = new Date(t).toISOString();
-      newestAt = maxIso(newestAt, iso7);
-      firstAt = minIso(firstAt, iso7);
+      const iso8 = new Date(t).toISOString();
+      newestAt = maxIso(newestAt, iso8);
+      firstAt = minIso(firstAt, iso8);
     }
     const c = counts2[it.actorId] ??= zeroCounts();
     if (it.kind === "reaction") {
@@ -6045,6 +6045,188 @@ async function isMember(db2, userId, ownerId2) {
 }
 var MEMBER_YES_MS = 5 * 6e4;
 
+// packages/core/src/sync/readiness.ts
+var fmt = (n) => n.toLocaleString("en-US");
+var BROKEN = /* @__PURE__ */ new Set(["needs_reauth", "error", "revoked"]);
+function readiness(i) {
+  const steps = [];
+  const people = i.counts?.people ?? 0;
+  const li = i.linkedin;
+  if (li && li.status !== "revoked" && li.status !== "parked") {
+    const broken = BROKEN.has(li.status);
+    const finished = !!li.syncedAt || li.stage === "done";
+    const stage = finished ? "done" : li.stage ?? "relations";
+    steps.push({
+      key: "linkedin_people",
+      label: "LinkedIn connections",
+      state: broken ? "problem" : stage === "relations" ? "working" : "done",
+      detail: broken ? "LinkedIn needs you to connect again" : people ? stage === "relations" ? `${fmt(people)} people so far` : `${fmt(people)} people` : void 0
+    });
+    steps.push({
+      key: "linkedin_messages",
+      label: "LinkedIn messages",
+      state: broken ? "problem" : finished ? "done" : stage === "chats" ? "working" : "waiting"
+    });
+  }
+  const g = i.google;
+  if (g && g.status !== "revoked") {
+    const broken = BROKEN.has(g.status);
+    const phase = g.phase ?? "recent";
+    const recentDone = phase === "deep" || phase === "complete";
+    const done3 = g.done ?? 0;
+    const counted3 = phase === "deep" && !!g.total && done3 < g.total;
+    const messages = i.counts?.messages ?? 0;
+    const stopped = !broken && !!g.stopped && phase !== "complete";
+    const stoppedRecent = stopped && !recentDone;
+    const stoppedOlder = stopped && phase === "deep";
+    steps.push({
+      key: "email_recent",
+      label: "Recent email",
+      state: broken || stoppedRecent ? "problem" : recentDone ? "done" : "working",
+      detail: broken ? "Google needs you to sign in again" : stoppedRecent ? "Reading your email stopped" : recentDone ? "The last 90 days" : messages ? `${fmt(messages)} messages so far` : "The last 90 days",
+      ...stoppedRecent ? { retry: "gmail" } : {}
+    });
+    steps.push({
+      key: "email_older",
+      label: "Older email",
+      state: broken || stoppedOlder ? "problem" : phase === "complete" ? "done" : phase === "deep" ? "working" : "waiting",
+      detail: stoppedOlder ? "Reading your older email stopped" : phase === "deep" ? counted3 ? `${fmt(done3)} of ${fmt(g.total)}` : done3 ? `${fmt(done3)} so far` : void 0 : void 0,
+      share: counted3 && !stoppedOlder ? done3 / g.total : void 0,
+      ...stoppedOlder ? { retry: "gmail" } : {}
+    });
+  }
+  if (steps.length) {
+    const sourcesDone = steps.every((s) => s.state === "done");
+    steps.push({
+      key: "network",
+      label: "Mapping your network",
+      // the jobs that score and match what came in run while it comes in. Once every source has finished, what is still
+      // queued is upkeep (new mail, a LinkedIn refresh, rescoring), which never ends: it is not setup, so it never
+      // brings back "still finishing" for a student whose Orbit was ready
+      state: sourcesDone ? "done" : i.pending > 0 && people > 0 ? "working" : "waiting",
+      detail: !sourcesDone && i.pending > 0 ? `${fmt(i.pending)} ${i.pending === 1 ? "task" : "tasks"} left` : sourcesDone && i.counts?.ties ? `${fmt(i.counts.ties)} ties` : void 0
+    });
+  }
+  const weight2 = (s) => s.state === "done" ? 1 : s.state === "working" ? Math.max(0.15, Math.min(0.9, s.share ?? 0.35)) : 0;
+  const progress = steps.length ? steps.reduce((a, s) => a + weight2(s), 0) / steps.length : 0;
+  const problem = steps.some((s) => s.state === "problem");
+  const all = steps.length > 0 && steps.every((s) => s.state === "done");
+  const peopleIn = !li || steps.find((s) => s.key === "linkedin_people")?.state === "done";
+  const recentIn = !g || steps.find((s) => s.key === "email_recent")?.state === "done";
+  const state = !steps.length ? "nothing" : problem ? "problem" : all ? "ready" : peopleIn && recentIn ? "usable" : "syncing";
+  const working = steps.find((s) => s.state === "working");
+  const headline = state === "nothing" ? "Nothing connected yet" : state === "ready" ? "Orbit is ready" : state === "problem" ? steps.find((s) => s.state === "problem")?.detail ?? "Something needs you" : state === "usable" ? "Ready to use, still finishing" : working?.key.startsWith("linkedin") ? "Reading your LinkedIn" : working?.key.startsWith("email") ? "Reading your email" : "Getting your network ready";
+  return { state, steps, progress: state === "ready" ? 1 : progress, headline };
+}
+
+// supabase/functions/_shared/notifyStatus.ts
+var IMPORT_QUEUES = [
+  "orbit_sync",
+  "orbit_import",
+  "orbit_classify",
+  "orbit_score",
+  "orbit_enrich"
+];
+var PHASE_RANK = { recent: 0, deep: 1, complete: 2 };
+function backfillStopped(gmail) {
+  const bf = gmail?.backfill;
+  return !!gmail?.backfillStopped && bf?.phase !== "complete";
+}
+function worstGoogle(rows) {
+  const live = rows.filter((r) => r.status !== "revoked");
+  const pool2 = live.length ? live : rows;
+  const broken = pool2.find((r) => r.status === "needs_reauth") ?? pool2.find((r) => r.status === "error");
+  if (broken) return broken;
+  const stopped = pool2.find((r) => backfillStopped(r.sync_state?.gmail));
+  if (stopped) return stopped;
+  const rank2 = (r) => {
+    const bf = r.sync_state?.gmail?.backfill;
+    const phase = typeof bf?.phase === "string" ? bf.phase : r.status === "active" ? "recent" : null;
+    return PHASE_RANK[phase ?? "recent"] ?? 0;
+  };
+  return pool2.reduce((w, r) => !w || rank2(r) < rank2(w) ? r : w, void 0);
+}
+async function readinessInput(db2, userId) {
+  const [accounts, counts2, pending] = await Promise.all([
+    db2.sql`
+      select provider, status, sync_state from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
+       order by is_primary desc, created_at, id`,
+    // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
+    db2.sql`
+      select
+        (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
+           and p.deleted_at is null and p.merged_into is null
+           and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int as people,
+        (select count(*) from orbit.messages where user_id = ${userId}::uuid
+           and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int as messages,
+        (select count(*) from orbit.ties where user_id = ${userId}::uuid
+           and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int as ties`,
+    // the import's own work (reading, classifying, scoring, matching), due now or within a couple of minutes: a send
+    // scheduled for tomorrow morning or a cadence check-in next week is not the import, and would keep it waiting
+    db2.query(
+      `select (${IMPORT_QUEUES.map(
+        (q) => `(select count(*) from pgmq.q_${q} where message->>'userId' = $1 and vt <= now() + interval '2 minutes')`
+      ).join(" + ")})::int as n`,
+      [userId]
+    )
+  ]);
+  const g = worstGoogle(accounts.filter((a) => a.provider === "google"));
+  const li = accounts.find((a) => a.provider === "linkedin");
+  const bf = g?.sync_state?.gmail?.backfill;
+  const ls = li?.sync_state?.linkedin;
+  const str7 = (v) => typeof v === "string" ? v : null;
+  return {
+    google: g ? {
+      status: g.status,
+      phase: str7(bf?.phase) ?? (g.status === "active" ? "recent" : null),
+      done: Number(bf?.done ?? 0),
+      total: bf?.total == null ? null : Number(bf.total),
+      stopped: backfillStopped(g.sync_state?.gmail)
+    } : void 0,
+    linkedin: li ? { status: li.status, stage: str7(ls?.stage), syncedAt: str7(ls?.syncedAt) } : void 0,
+    pending: pending[0]?.n ?? 0,
+    counts: counts2[0]
+  };
+}
+async function contactOf(db2, userId) {
+  const [row] = await db2.sql`
+    select phone_e164, phone_country, email_on, sms_on, ready_at, notified_at
+      from orbit.user_notify where user_id = ${userId}::uuid`;
+  return row;
+}
+var iso = (d) => d ? new Date(d).toISOString() : null;
+async function channels(secret2) {
+  const [resend, sid, token2, from] = await Promise.all([
+    secret2("RESEND_API_KEY"),
+    secret2("TWILIO_ACCOUNT_SID"),
+    secret2("TWILIO_AUTH_TOKEN"),
+    secret2("TWILIO_FROM")
+  ]);
+  return { email: !!resend, sms: !!(sid && token2 && from) };
+}
+async function notifyStatusOf(secret2, db2, userId) {
+  const [input, row, user, avail] = await Promise.all([
+    readinessInput(db2, userId),
+    contactOf(db2, userId),
+    db2.sql`select email from orbit.users where id = ${userId}::uuid`,
+    channels(secret2)
+  ]);
+  return {
+    readiness: readiness(input),
+    contact: {
+      email: user[0]?.email ?? null,
+      phone: row?.phone_e164 ?? null,
+      country: row?.phone_country ?? null,
+      emailOn: row?.email_on ?? true,
+      smsOn: row?.sms_on ?? false
+    },
+    notifiedAt: iso(row?.notified_at),
+    emailAvailable: avail.email,
+    smsAvailable: avail.sms
+  };
+}
+
 // supabase/functions/_shared/ratelimit.ts
 function sqlTake(db2) {
   return async (bs) => {
@@ -6070,9 +6252,9 @@ function memoryTake(clock = Date.now) {
   };
 }
 function windows(now) {
-  const iso7 = now.toISOString();
-  const day3 = iso7.slice(0, 10);
-  const minute = iso7.slice(0, 16);
+  const iso8 = now.toISOString();
+  const day3 = iso8.slice(0, 10);
+  const minute = iso8.slice(0, 16);
   const endOfDay = /* @__PURE__ */ new Date(`${day3}T00:00:00Z`);
   endOfDay.setUTCDate(endOfDay.getUTCDate() + 1);
   const endOfMinute = /* @__PURE__ */ new Date(`${minute}:00Z`);
@@ -6165,6 +6347,7 @@ async function refreshSession(db2, cfg, refreshToken) {
   const expires = new Date(now.getTime() + REFRESH_TTL_DAYS * 864e5);
   const graceFrom = new Date(now.getTime() - REFRESH_GRACE_DAYS * 864e5);
   const [row] = await db2.sql`
+    with kept as (
     update orbit.sessions s
        set prev_refresh_hash = case when s.refresh_hash = ${oldHash} then ${oldHash} else s.prev_refresh_hash end,
            rotated_at = case when s.refresh_hash = ${oldHash} then ${now}::timestamptz else s.rotated_at end,
@@ -6175,7 +6358,12 @@ async function refreshSession(db2, cfg, refreshToken) {
                 and s.rotated_at > ${graceFrom}::timestamptz))
        and s.revoked_at is null and s.expires_at > ${now}::timestamptz
        and u.id = s.user_id and u.deleted_at is null
-    returning s.id, s.user_id`;
+    returning s.id, s.user_id),
+    seen as (
+      update orbit.users u set last_seen_at = ${now}::timestamptz from kept
+       where u.id = kept.user_id
+         and (u.last_seen_at is null or u.last_seen_at < ${now}::timestamptz - interval '10 minutes'))
+    select id, user_id from kept`;
   if (!row) return null;
   const access = await signAccess(cfg, { userId: row.user_id, sessionId: row.id });
   return {
@@ -7885,7 +8073,7 @@ function resolveZone(token2) {
   return void 0;
 }
 var fmtCache = /* @__PURE__ */ new Map();
-function fmt(tz) {
+function fmt2(tz) {
   let f2 = fmtCache.get(tz);
   if (!f2) {
     f2 = dateFormat("en-US", {
@@ -7905,7 +8093,7 @@ function fmt(tz) {
 }
 var DOW_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function zonedParts(instant, tz) {
-  const parts = fmt(tz).formatToParts(instant);
+  const parts = fmt2(tz).formatToParts(instant);
   const get2 = (type) => parts.find((p2) => p2.type === type)?.value ?? "0";
   return {
     y: Number(get2("year")),
@@ -13326,7 +13514,7 @@ function applyTyping(body3, style, opts) {
 import { z as z5 } from "npm:zod@3.25.76/v4";
 
 // supabase/functions/_shared/rows.ts
-function iso(v) {
+function iso2(v) {
   if (v === null || v === void 0 || v === "") return null;
   const d = v instanceof Date ? v : new Date(String(v));
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
@@ -13765,7 +13953,7 @@ async function bookSlot(s, userId, req, appUrl, opts = {}) {
   await s.db.sql`
     with logged as (
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${userId}::uuid, ${opts.actor ?? "user"}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso(start2) }}::jsonb)),
+      values (${userId}::uuid, ${opts.actor ?? "user"}, 'calendar.book', 'drafts', ${d.id}, ${{ start: iso2(start2) }}::jsonb)),
     booked as (
       update orbit.drafts set outcome = 'booked' where id = ${d.id}::uuid and status = 'sent')
     insert into orbit.calendar_events (user_id, external_id, title, start_at, end_at, status, attendees,
@@ -14624,8 +14812,8 @@ var toItem = (r) => ({
   text: r.text,
   personId: r.person_id,
   importance: num(r.importance),
-  createdAt: iso(r.created_at),
-  lastSeenAt: iso(r.last_seen_at)
+  createdAt: iso2(r.created_at),
+  lastSeenAt: iso2(r.last_seen_at)
 });
 function embeddable(text6) {
   const letters = text6.match(/\p{L}/gu) ?? [];
@@ -15297,7 +15485,7 @@ async function loadResearch(db2, userId, personId) {
   };
 }
 function lastContactOf(p2) {
-  return iso(p2.contact_state ? p2.last_contact_at : p2.last_interaction_at);
+  return iso2(p2.contact_state ? p2.last_contact_at : p2.last_interaction_at);
 }
 function recipientText(p2) {
   return [
@@ -16234,7 +16422,7 @@ async function historyWith(db2, userId, personId, excludedProviders = NO_SOURCES
        and d.kind <> 'forwardable_blurb' and d.sent_at is not null
        and not exists (select 1 from orbit.messages m where m.user_id = d.user_id
                         and m.external_id = d.provider_message_id)`;
-  return rows.map((r) => ({ direction: r.direction, at: iso(r.at) }));
+  return rows.map((r) => ({ direction: r.direction, at: iso2(r.at) }));
 }
 async function loadReplyMessage(db2, userId, messageId) {
   if (!/^[0-9a-f-]{36}$/i.test(messageId)) throw new HttpError(400, "bad_request", "messageId is required");
@@ -16267,7 +16455,7 @@ async function threadContext(db2, userId, personId, kind, replyTo, channel) {
   const ordered = msgs.reverse();
   const chars = kind === "reply" ? REPLY_THREAD_CHARS : 1500;
   const lines = ordered.map(
-    (m) => `${iso(m.sent_at).slice(0, 16).replace("T", " ")} ${m.direction === "in" ? "them" : "user"}: ${stripQuotedReply(m.body_text ?? m.snippet ?? "").slice(0, chars)}`
+    (m) => `${iso2(m.sent_at).slice(0, 16).replace("T", " ")} ${m.direction === "in" ? "them" : "user"}: ${stripQuotedReply(m.body_text ?? m.snippet ?? "").slice(0, chars)}`
   );
   const lastIn = [...ordered].reverse().find((m) => m.direction === "in");
   return {
@@ -16460,8 +16648,8 @@ function toServerDraft(r) {
     subject: r.subject ?? null,
     body: r.body,
     status: r.status,
-    sendAt: iso(r.send_at),
-    sentAt: iso(r.sent_at),
+    sendAt: iso2(r.send_at),
+    sentAt: iso2(r.sent_at),
     error: r.error ?? null,
     ...r.status === "cancelled" && r.cancel_reason ? { cancelReason: r.cancel_reason } : {},
     validator: r.validator ?? null,
@@ -16483,8 +16671,8 @@ ${r.body}`),
     // a LinkedIn follow-up approved with its connection request, and when they accepted (core linkedin/afterAccept)
     ...r.ask?.after_accept?.hash ? { afterAccept: { hash: r.ask.after_accept.hash, approvedAt: r.ask.after_accept.approved_at } } : {},
     ...typeof r.ask?.accepted_at === "string" ? { acceptedAt: r.ask.accepted_at } : {},
-    createdAt: iso(r.created_at),
-    updatedAt: iso(r.updated_at)
+    createdAt: iso2(r.created_at),
+    updatedAt: iso2(r.updated_at)
   };
 }
 async function loadDraft(db2, userId, draftId) {
@@ -19863,9 +20051,9 @@ function sqlResearchDb(db2, now) {
         model: r.model ?? null,
         prompt_version: r.prompt_version ?? null,
         error: r.error ?? null,
-        created_at: iso(r.created_at),
-        updated_at: iso(r.updated_at),
-        expires_at: iso(r.expires_at)
+        created_at: iso2(r.created_at),
+        updated_at: iso2(r.updated_at),
+        expires_at: iso2(r.expires_at)
       };
     },
     async putDossier(row) {
@@ -19909,16 +20097,16 @@ async function internalHistory(db2, userId, personId) {
      order by start_at desc limit 10`;
   return {
     messages: msgs.reverse().map((m) => ({
-      at: iso(m.sent_at),
+      at: iso2(m.sent_at),
       direction: m.direction === "in" ? "inbound" : "outbound",
       subject: m.subject ?? void 0,
       body: stripQuotedReply(m.body_text ?? m.snippet ?? "").slice(0, 2e3)
     })),
-    notes: notes2.map((n) => ({ at: iso(n.occurred_at), text: n.raw_text.slice(0, 2e3) })),
+    notes: notes2.map((n) => ({ at: iso2(n.occurred_at), text: n.raw_text.slice(0, 2e3) })),
     facts: facts.map((f2) => ({ type: f2.type, text: f2.text })),
-    events: events.map((e) => ({ at: iso(e.start_at), title: e.title ?? "Meeting" })),
-    firstContact: iso(span?.first),
-    lastContact: iso(span?.last)
+    events: events.map((e) => ({ at: iso2(e.start_at), title: e.title ?? "Meeting" })),
+    firstContact: iso2(span?.first),
+    lastContact: iso2(span?.last)
   };
 }
 function claudeDep(claude, userId) {
@@ -22012,13 +22200,13 @@ async function tryApprove(s, userId, req, behind, again) {
   const { paced, picked, heldForAccept } = plan2;
   const level = 0;
   const hash = hashOf(d);
-  const clicked = paced ? { paced: true, clicked_at: iso(clickTime(req.clickedAt, now)) } : {};
+  const clicked = paced ? { paced: true, clicked_at: iso2(clickTime(req.clickedAt, now)) } : {};
   const logs = [
     {
       action: "draft.approve",
       details: {
         hash,
-        send_at: iso(sendAt),
+        send_at: iso2(sendAt),
         channel: d.channel,
         level,
         ...clicked,
@@ -22030,7 +22218,7 @@ async function tryApprove(s, userId, req, behind, again) {
     ...isTap(d.channel) ? [
       {
         action: "draft.confirm",
-        details: { hash, ...paced ? { ...clicked, send_at: iso(sendAt) } : {} }
+        details: { hash, ...paced ? { ...clicked, send_at: iso2(sendAt) } : {} }
       }
     ] : []
   ];
@@ -22039,7 +22227,7 @@ async function tryApprove(s, userId, req, behind, again) {
     kind: "send.draft",
     userId,
     payload: { draftId: d.id },
-    dedupeKey: due2 ? `send:${d.id}:behind:${iso(now)}` : `send:${d.id}:${iso(sendAt)}`
+    dedupeKey: due2 ? `send:${d.id}:behind:${iso2(now)}` : `send:${d.id}:${iso2(sendAt)}`
   };
   const delaySec = due2 ? BEHIND_JOB_SEC : Math.ceil((sendAt.getTime() - now.getTime()) / 1e3);
   const [done3] = await db2.sql`
@@ -22083,7 +22271,7 @@ async function sendNow(s, row, now) {
         kind: "send.draft",
         userId: row.user_id,
         payload: { draftId: row.id },
-        dedupeKey: `send:${row.id}:retry:${iso(now)}`
+        dedupeKey: `send:${row.id}:retry:${iso2(now)}`
       },
       { delaySec: 60 }
     );
@@ -22172,7 +22360,7 @@ async function approveAfterAccept(s, userId, d) {
 async function recordAfterAcceptApproval(db2, userId, d, now, via = {}) {
   const body3 = d.body.trim();
   const hash = hashOf({ channel: d.channel, subject: d.subject, body: body3 });
-  const mark = { after_accept: { hash, approved_at: iso(now) } };
+  const mark = { after_accept: { hash, approved_at: iso2(now) } };
   const [row] = await db2.sql`
     update orbit.drafts set status = 'draft', error = ${DRAFT_AFTER_ACCEPT}, body = ${body3}, send_at = null,
                             cancel_reason = null,
@@ -22348,7 +22536,7 @@ async function sendDraft(s, draftId) {
         kind: "send.draft",
         userId,
         payload: { draftId: d.id },
-        dedupeKey: `send:${d.id}:${reason2}:${iso(at2)}`
+        dedupeKey: `send:${d.id}:${reason2}:${iso2(at2)}`
       },
       { delaySec: SWITCH_RECHECK_SEC }
     );
@@ -22358,10 +22546,10 @@ async function sendDraft(s, draftId) {
   const pacedLater = async (at2, reason2) => {
     await settle2("approved", { send_at: at2 });
     await s.queue.enqueue(
-      { kind: "send.draft", userId, payload: { draftId: d.id }, dedupeKey: `send:${d.id}:paced:${iso(at2)}` },
+      { kind: "send.draft", userId, payload: { draftId: d.id }, dedupeKey: `send:${d.id}:paced:${iso2(at2)}` },
       { delaySec: Math.max(1, Math.ceil((at2.getTime() - now.getTime()) / 1e3)) }
     );
-    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, until: iso(at2), paced: true });
+    await audit2(db2, userId, "system", "draft.hold", d.id, { reason: reason2, until: iso2(at2), paced: true });
     return { status: "held", reason: reason2 };
   };
   if (d.channel === "imessage") {
@@ -22414,7 +22602,7 @@ ${d.body}`)) {
           kind: "send.draft",
           userId,
           payload: { draftId: d.id },
-          dedupeKey: `send:${d.id}:after_accept:${iso(earliest)}`
+          dedupeKey: `send:${d.id}:after_accept:${iso2(earliest)}`
         },
         { delaySec: Math.max(1, Math.ceil((earliest.getTime() - now.getTime()) / 1e3)) }
       );
@@ -22440,7 +22628,7 @@ ${d.body}`)) {
     await settle2("failed", { error: "no_person" });
     return { status: "failed", error: "no_person" };
   }
-  const createdAt = iso(d.created_at);
+  const createdAt = iso2(d.created_at);
   const replied = cancelIfReplied(
     { personId: d.person_id, createdAt },
     history2.map((h) => ({
@@ -22561,7 +22749,7 @@ ${d.body}`)) {
     );
     await settle2(isTap(d.channel) ? "draft" : "approved", { error: cap2, send_at: next }, [
       "draft.hold",
-      { reason: cap2, until: iso(next) }
+      { reason: cap2, until: iso2(next) }
     ]);
     return { status: "held", reason: cap2 };
   }
@@ -22690,7 +22878,7 @@ ${d.body}`)) {
     if (paced && !li.ok && PACED_ROLL_CODES.has(li.error))
       return pacedLater(nextPaceMorning(now, zone, s.random), li.error);
     if (li.ok && li.invited) {
-      await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso(now), note: true });
+      await audit2(db2, userId, "user", "linkedin.invite", d.id, { at: iso2(now), note: true });
       await markRequestSent(
         db2,
         userId,
@@ -22707,7 +22895,7 @@ ${d.body}`)) {
   }
   if (!out.ok) {
     if (out.ambiguous)
-      await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, { error: out.error, at: iso(now) });
+      await audit2(db2, userId, "system", "draft.send_unconfirmed", d.id, { error: out.error, at: iso2(now) });
     if (out.retry && out.ambiguous && isTap(d.channel)) {
       const error = `${d.channel}_unconfirmed`;
       await settle2("failed", { error }, ["draft.failed", { error, cause: out.error }]);
@@ -22837,7 +23025,7 @@ async function resumePausedSends(db2, queue, now) {
       kind: "send.draft",
       userId: r.user_id,
       payload: { draftId: r.id },
-      dedupeKey: `send:${r.id}:resume:${iso(now)}`
+      dedupeKey: `send:${r.id}:resume:${iso2(now)}`
     });
   return rows.length;
 }
@@ -24867,15 +25055,15 @@ async function memberOnly(ctx) {
   if (!row) throw new HttpError(403, "not_a_member", `Join ${def.name} to take part.`);
   return { def, b, me: me2 };
 }
-var iso3 = (d) => new Date(d).toISOString();
+var iso4 = (d) => new Date(d).toISOString();
 var threadView = (r, faces = [], author) => ({
   id: r.id,
   track: r.track,
   company: r.company,
   title: r.title,
   posts: r.posts,
-  lastPostAt: iso3(r.last_post_at),
-  createdAt: iso3(r.created_at),
+  lastPostAt: iso4(r.last_post_at),
+  createdAt: iso4(r.created_at),
   startedBy: r.started_by,
   score: r.score ?? 0,
   snippet: (r.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 180),
@@ -24995,9 +25183,9 @@ async function postViews(db2, me2, rows) {
       id: r.id,
       author: deleted ? { ...unknownMember(r.user_id), userId: "", name: "Deleted" } : people.get(r.user_id) ?? unknownMember(r.user_id),
       body: deleted || hidden && !mine ? "" : r.body,
-      createdAt: iso3(r.created_at),
+      createdAt: iso4(r.created_at),
       parentId: r.parent_id,
-      editedAt: r.edited_at ? iso3(r.edited_at) : null,
+      editedAt: r.edited_at ? iso4(r.edited_at) : null,
       up: r.up,
       down: r.down,
       score: r.up - r.down,
@@ -25262,8 +25450,8 @@ async function bountyViews(db2, me2, rows, now) {
       status: open ? picked ? "claimed" : "open" : r.status,
       author: member(r.user_id),
       mine,
-      createdAt: iso3(r.created_at),
-      expiresAt: iso3(r.expires_at),
+      createdAt: iso4(r.created_at),
+      expiresAt: iso4(r.expires_at),
       // who offered is for the one who asked; everyone else sees how many, and whether they did
       offers: mine ? standing.map((c) => ({ member: member(c.user_id), note: c.note, mine: false })) : [],
       offerCount: standing.length,
@@ -25277,9 +25465,9 @@ async function bountyViews(db2, me2, rows, now) {
           helper: member(c.user_id),
           status: c.status,
           note: c.note,
-          createdAt: iso3(c.created_at),
+          createdAt: iso4(c.created_at),
           ...c.last_text ? { lastText: c.last_text } : {},
-          ...c.last_at ? { lastAt: iso3(c.last_at) } : {},
+          ...c.last_at ? { lastAt: iso4(c.last_at) } : {},
           unread: c.unread ?? 0,
           isFriend: c.is_friend
         })),
@@ -26180,13 +26368,13 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
     chatId: d.chat_id ?? void 0,
     kind: d.kind,
     status: d.status,
-    sendAt: iso(d.send_at) ?? void 0,
-    createdAt: iso(d.created_at)
+    sendAt: iso2(d.send_at) ?? void 0,
+    createdAt: iso2(d.created_at)
   }));
   const messages = [];
   for (const m of msgRows) {
     const channel = m.provider === "linkedin" ? "linkedin" : "email";
-    const at2 = iso(m.sent_at);
+    const at2 = iso2(m.sent_at);
     if (m.direction === "in") {
       if (m.from_person_id) messages.push({ personId: m.from_person_id, direction: "in", at: at2, channel });
     } else
@@ -26196,7 +26384,7 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
     messages.push({
       personId: d.person_id,
       direction: "out",
-      at: iso(d.sent_at),
+      at: iso2(d.sent_at),
       channel: d.channel === "linkedin" ? "linkedin" : "email"
     });
   const goalPeople = goals.flatMap((g) => g.targets?.people ?? []).filter((p2) => UUID3.test(p2));
@@ -26227,19 +26415,19 @@ async function loadCadence(db2, userId, now, src = NO_SOURCES) {
         firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
         currentTitle: p2.title ?? void 0,
         currentOrganizationRaw: p2.org_raw ?? void 0,
-        hiddenAt: iso(p2.hidden_at) ?? void 0,
+        hiddenAt: iso2(p2.hidden_at) ?? void 0,
         doNotContact: p2.do_not_contact,
         // a cold pitch gets no bump, thank-you or check-in (core cadence `blocked`)
         coldPitch: p2.cold_pitch ?? void 0
       },
       score: p2.score ?? 0,
-      lastContactAt: iso(p2.last_interaction_at) ?? void 0,
+      lastContactAt: iso2(p2.last_interaction_at) ?? void 0,
       contact: p2.contact_state ?? void 0,
       nurtureReason: recent ?? p2.fact ?? void 0,
       timeZone: validZone(p2.timezone)
     });
   }
-  const nurtured = draftRows.filter((d) => d.kind === "nurture" || d.kind === "reengage").map((d) => iso(d.created_at));
+  const nurtured = draftRows.filter((d) => d.kind === "nurture" || d.kind === "reengage").map((d) => iso2(d.created_at));
   const maxBumps = num(settings5.max_bumps, 2);
   const quiet = typeof settings5.quiet_until === "string" ? settings5.quiet_until : void 0;
   return {
@@ -26360,7 +26548,7 @@ async function meetGet(tokens3, userId, url, f2) {
   }
   throw new Error("meet 401");
 }
-var iso4 = (t) => new Date(t).toISOString();
+var iso5 = (t) => new Date(t).toISOString();
 async function meetNotesFor(tokens3, userId, events, f2 = fetch) {
   const notes2 = [];
   const none = [];
@@ -26369,8 +26557,8 @@ async function meetNotesFor(tokens3, userId, events, f2 = fetch) {
     const start2 = Date.parse(ev.startAt);
     const end2 = Date.parse(ev.endAt);
     const window = [
-      `start_time>="${iso4(start2 - 2 * 36e5)}"`,
-      `start_time<="${iso4(Math.max(end2, start2) + 2 * 36e5)}"`
+      `start_time>="${iso5(start2 - 2 * 36e5)}"`,
+      `start_time<="${iso5(Math.max(end2, start2) + 2 * 36e5)}"`
     ];
     const filter = [...code ? [`space.meeting_code="${code}"`] : [], ...window].join(" AND ");
     const listed = await meetGet(
@@ -27792,9 +27980,9 @@ function pairIsOld(pair, now) {
   return !Number.isNaN(newest) && newest < cutoff;
 }
 var MONTHS2 = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-function monthYear(iso7) {
-  if (typeof iso7 !== "string") return void 0;
-  const d = new Date(iso7);
+function monthYear(iso8) {
+  if (typeof iso8 !== "string") return void 0;
+  const d = new Date(iso8);
   return Number.isNaN(d.getTime()) ? void 0 : `${MONTHS2[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
 }
 function foundingPhrase(ev, toName, org) {
@@ -29801,8 +29989,8 @@ function dateOf(v) {
   const s = v.trim();
   const us = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s);
   if (us) return `${us[3]}-${us[1].padStart(2, "0")}`;
-  const iso7 = /^(\d{4})-(\d{2})/.exec(s);
-  if (iso7) return `${iso7[1]}-${iso7[2]}`;
+  const iso8 = /^(\d{4})-(\d{2})/.exec(s);
+  if (iso8) return `${iso8[1]}-${iso8[2]}`;
   const y = /^(\d{4})$/.exec(s);
   return y ? `${y[1]}-01` : void 0;
 }
@@ -30807,7 +30995,7 @@ async function graphContext(db2, userId, now, src = NO_SOURCES) {
 }
 function graphPerson(r, c, now) {
   const mine = c.intros.filter((i) => i.introducer_person_id === r.id);
-  const declined = mine.filter((i) => i.status === "declined").map((i) => iso(i.outcome_at ?? i.asked_at)).sort().pop();
+  const declined = mine.filter((i) => i.status === "declined").map((i) => iso2(i.outcome_at ?? i.asked_at)).sort().pop();
   const org = r.org_name ?? r.org_raw ?? void 0;
   return {
     id: r.id,
@@ -30820,7 +31008,7 @@ function graphPerson(r, c, now) {
     introducedUserBefore: mine.some((i) => i.status === "intro_made" || i.status === "meeting"),
     owesReply: c.owes.has(r.id),
     // the last direct contact once it is worked out (plan 48): a CC or a LinkedIn connection is not one
-    lastContactAt: iso(r.last_contact_at ?? r.last_interaction_at) ?? void 0,
+    lastContactAt: iso2(r.last_contact_at ?? r.last_interaction_at) ?? void 0,
     hidden: !!r.hidden_at || r.do_not_contact || !!r.cold_pitch,
     declinedIntroAt: declined,
     title: r.title ?? void 0,
@@ -30865,8 +31053,8 @@ function tieOf(t, userId) {
     weight: num(t.weight),
     confidence: num(t.confidence),
     evidence: t.evidence ?? {},
-    firstSeenAt: iso(t.first_seen_at) ?? void 0,
-    lastSeenAt: iso(t.last_seen_at) ?? void 0
+    firstSeenAt: iso2(t.first_seen_at) ?? void 0,
+    lastSeenAt: iso2(t.last_seen_at) ?? void 0
   };
 }
 function addTies(g, rows) {
@@ -31155,7 +31343,7 @@ function applyFriendLayer(g, shares2) {
       weight: p2,
       confidence: 1,
       evidence: { source: "friend", closeness: x.share.closeness },
-      lastSeenAt: iso(x.share.updated_at) ?? void 0
+      lastSeenAt: iso2(x.share.updated_at) ?? void 0
     };
     g.pairs.set(key2, {
       aId: a,
@@ -34177,7 +34365,7 @@ async function runSourcing(s, userId, req, batchId) {
   };
   const slugOf3 = (c) => linkedInSlugOf(cleanLinkedInUrl(c.linkedinUrl)) ?? void 0;
   const uniq = (xs) => [...new Set(xs.filter((x) => !!x))];
-  const contactOf = /* @__PURE__ */ new Map();
+  const contactOf2 = /* @__PURE__ */ new Map();
   const knownBatch = async (todo) => {
     if (!todo.length) return;
     const slugs = uniq(todo.map((c) => slugOf3(c)?.toLowerCase()));
@@ -34218,7 +34406,7 @@ async function runSourcing(s, userId, req, batchId) {
       }
       const personId = hit.merged_into ?? hit.id;
       const contact = knownContact(hit);
-      if (contact) contactOf.set(personId, contact);
+      if (contact) contactOf2.set(personId, contact);
       known2.set(c.key, { personId, score: gr?.people.get(personId)?.score, ...contact ? { contact } : {} });
     }
   };
@@ -34388,7 +34576,7 @@ async function runSourcing(s, userId, req, batchId) {
               ${r.external_id}, ${r.rank}::real, ${r.fit}::real, ${r.reach}::real, ${r.responsiveness}::real,
               ${r.reasons}::text[], 'new', ${result2.batchId}::uuid)
       returning id`;
-    return toSourced(row.id, r, r.person_id ? contactOf.get(r.person_id) : void 0);
+    return toSourced(row.id, r, r.person_id ? contactOf2.get(r.person_id) : void 0);
   });
   return {
     batchId: result2.batchId,
@@ -34696,7 +34884,7 @@ async function loadSettings(db2, userId) {
     select mode, daily_cap, paused, focus, last_sourced_at, focus_set_at
       from orbit.comment_settings where user_id = ${userId}::uuid`;
   const s = settingsOf(r);
-  return { ...s, ...r.last_sourced_at ? { lastSourcedAt: iso(r.last_sourced_at) } : {} };
+  return { ...s, ...r.last_sourced_at ? { lastSourcedAt: iso2(r.last_sourced_at) } : {} };
 }
 async function saveSettings(db2, userId, patch) {
   await loadSettings(db2, userId);
@@ -34755,7 +34943,7 @@ function cardOf(r) {
     ...r.signals.event ? { event: true } : {},
     summary: r.summary ?? "",
     body: r.body,
-    ...r.posted_at ? { postedAt: iso(r.posted_at) } : {},
+    ...r.posted_at ? { postedAt: iso2(r.posted_at) } : {},
     ...r.reactions !== null ? { reactions: r.reactions } : {},
     ...r.comment_count !== null ? { comments: r.comment_count } : {},
     score: r.score,
@@ -34764,15 +34952,15 @@ function cardOf(r) {
     ...r.final ? { final: r.final } : {},
     ...r.skip_reason ? { skipReason: r.skip_reason } : {},
     ...r.error ? { error: r.error } : {},
-    ...r.due_at ? { dueAt: iso(r.due_at) } : {},
-    ...r.posted_at_ts ? { postedAtOrbit: iso(r.posted_at_ts) } : {},
+    ...r.due_at ? { dueAt: iso2(r.due_at) } : {},
+    ...r.posted_at_ts ? { postedAtOrbit: iso2(r.posted_at_ts) } : {},
     ...matchedOf(r.signals) ? { matched: matchedOf(r.signals) } : {},
     ...r.dm_draft ? { dmDraft: r.dm_draft } : {},
     ...r.dm_status ? {
       dm: {
         status: r.dm_status,
         ...r.dm_text ? { text: r.dm_text } : {},
-        ...r.dm_sent_at ? { at: iso(r.dm_sent_at) } : {},
+        ...r.dm_sent_at ? { at: iso2(r.dm_sent_at) } : {},
         ...r.dm_error ? { problem: r.dm_error } : {}
       }
     } : {}
@@ -34879,7 +35067,7 @@ async function listCards(db2, userId, view2, now, page3 = {}) {
     },
     ...run ? {
       lastLook: {
-        at: iso(run.created_at),
+        at: iso2(run.created_at),
         found: run.found,
         kept: run.kept,
         ...run.stopped ? { stopped: run.stopped } : {}
@@ -34980,7 +35168,7 @@ async function finishSent(db2, userId, row, personId, draftId, text6, now) {
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${userId}::uuid, 'user', 'comments.dm', 'comment_posts', ${row.id},
-            ${{ draft_id: draftId, chat_id: chatId, chars: text6.length, at: iso(now) }}::jsonb)`;
+            ${{ draft_id: draftId, chat_id: chatId, chars: text6.length, at: iso2(now) }}::jsonb)`;
   return chatId;
 }
 async function sendDm(s, userId, id, raw) {
@@ -36571,8 +36759,8 @@ async function closeToTarget(db2, userId, targetId, opts = {}) {
     weight: num(t.weight),
     confidence: num(t.confidence),
     evidence: t.evidence ?? {},
-    firstSeenAt: iso(t.first_seen_at) ?? void 0,
-    lastSeenAt: iso(t.last_seen_at) ?? void 0
+    firstSeenAt: iso2(t.first_seen_at) ?? void 0,
+    lastSeenAt: iso2(t.last_seen_at) ?? void 0
   }));
   const mutual = new Set(ties.filter((t) => t.kind === "linkedin_mutual").flatMap((t) => [t.aId, t.bId]));
   if (!off.has("linkedin_mutual"))
@@ -37048,7 +37236,7 @@ async function friendViews(db2, me2, rows, targets, known2) {
       knowsAt: targets.map((company) => ({ company, count: c.at.get(company.trim().toLowerCase()) ?? 0 })).filter((k) => k.count > 0),
       myMode: mine?.mode ?? "none",
       myCompanyDomains: mine?.company_domains ?? [],
-      since: iso(friend.row.accepted_at ?? friend.row.created_at),
+      since: iso2(friend.row.accepted_at ?? friend.row.created_at),
       ...links.get(friend.userId) ?? {},
       network: networkState(friend.mode, c.visible, importing)
     };
@@ -37094,7 +37282,7 @@ async function list4(ctx) {
       avatarUrl: other.avatar_url,
       ...links.get(otherId) ?? {},
       status: "pending",
-      createdAt: iso(f2.created_at)
+      createdAt: iso2(f2.created_at)
     });
   }
   const invites = [...await waiting];
@@ -37106,7 +37294,7 @@ async function list4(ctx) {
       email: i.to_email,
       name: null,
       status: i.status,
-      createdAt: iso(i.created_at),
+      createdAt: iso2(i.created_at),
       emailed: !!i.emailed_at
     });
   const out = { friends, pending };
@@ -37316,7 +37504,7 @@ async function invite(ctx) {
       email: email2,
       name,
       status: "pending",
-      createdAt: iso(row.created_at),
+      createdAt: iso2(row.created_at),
       ...email2 ? { emailed: status4 === "sent" } : {}
     }
   };
@@ -37743,10 +37931,10 @@ async function askViews(db2, rows) {
       askerPersonId: r.asker_person_id,
       note: r.note,
       status: r.status,
-      createdAt: iso(r.created_at),
-      answeredAt: iso(r.answered_at),
+      createdAt: iso2(r.created_at),
+      answeredAt: iso2(r.answered_at),
       forwardedDraftId: r.forwarded_message_id,
-      ...r.sent_channel && r.sent_at ? { sent: { channel: r.sent_channel, at: iso(r.sent_at) } } : {},
+      ...r.sent_channel && r.sent_at ? { sent: { channel: r.sent_channel, at: iso2(r.sent_at) } } : {},
       ...r.status === "forwarded" ? { forwardSent: !r.forwarded_message_id || went.has(r.forwarded_message_id) } : {}
     };
   });
@@ -38339,7 +38527,7 @@ async function link(ctx) {
   const out = {
     code,
     link: `${ctx.env.appUrl}/friends/join/${code}`,
-    expiresAt: iso(expires)
+    expiresAt: iso2(expires)
   };
   return json(200, out);
 }
@@ -39061,13 +39249,13 @@ async function readLinkedIn(deps2, userId, o) {
       photoUrl: r.photo_url,
       linkedinUrl: r.linkedin_url,
       snippet: (r.snippet ?? r.body_text ?? "").replace(/\s+/g, " ").trim().slice(0, 220),
-      receivedAt: iso(r.sent_at),
+      receivedAt: iso2(r.sent_at),
       count: num(r.n) || 1,
       replyToYou: r.wrote,
       href: r.person_id ? `/people/${r.person_id}` : "https://www.linkedin.com/messaging/"
     })
   );
-  return { items, status: "ok", syncedAt: iso(acct.last_synced_at) };
+  return { items, status: "ok", syncedAt: iso2(acct.last_synced_at) };
 }
 async function listInbox(deps2, userId, body3) {
   const o = inboxOptions(body3);
@@ -39999,7 +40187,7 @@ async function listReplies(db2, userId, now, src = NO_SOURCES) {
     channel: r.provider,
     replyClass: r.reply_class,
     confidence: num(r.reply_confidence),
-    receivedAt: iso(r.sent_at),
+    receivedAt: iso2(r.sent_at),
     snippet: (r.snippet ?? r.body_text ?? "").replace(/\s+/g, " ").trim().slice(0, 200),
     draftId: r.draft_id,
     question: questionOf(r.extraction, r.body_text ?? r.snippet ?? ""),
@@ -41029,7 +41217,7 @@ var EXA_CACHE_MS = 7 * 864e5;
 var DOSSIER_MODEL = "claude-opus-5-5";
 var SYNTH_OUT_USD = 2e3 * 2e-5;
 var synthEstimateUsd = (promptChars) => promptChars / 4 * 4e-6 + SYNTH_OUT_USD;
-var iso5 = (ms2) => new Date(ms2).toISOString();
+var iso6 = (ms2) => new Date(ms2).toISOString();
 async function buildDossier(deps2, input) {
   const now = deps2.clock();
   const prior = await deps2.db.getDossier(input.userId, input.personId);
@@ -41699,9 +41887,9 @@ async function save(run, r, now) {
     model: r.model ?? null,
     prompt_version: r.content ? PROMPT_VERSION2 : null,
     error: r.error ?? null,
-    created_at: iso5(now),
-    updated_at: iso5(now),
-    expires_at: iso5(now + DOSSIER_REUSE_MS)
+    created_at: iso6(now),
+    updated_at: iso6(now),
+    expires_at: iso6(now + DOSSIER_REUSE_MS)
   });
 }
 
@@ -52034,7 +52222,7 @@ function jobOf(r) {
     countries: r.countries ?? [],
     degrees: r.degrees ?? [],
     url: r.url,
-    firstSeenAt: iso(r.first_seen_at)
+    firstSeenAt: iso2(r.first_seen_at)
   };
   if (r.company_domain) job.companyDomain = r.company_domain;
   if (r.company_logo_url) job.companyLogoUrl = r.company_logo_url;
@@ -52047,8 +52235,8 @@ function jobOf(r) {
   if (r.pay) job.pay = r.pay;
   if (r.sponsorship) job.sponsorship = r.sponsorship;
   if (r.apply_url) job.applyUrl = r.apply_url;
-  if (r.posted_at) job.postedAt = iso(r.posted_at);
-  if (r.closed_at) job.closedAt = iso(r.closed_at);
+  if (r.posted_at) job.postedAt = iso2(r.posted_at);
+  if (r.closed_at) job.closedAt = iso2(r.closed_at);
   const deadline = deadlineDay(r.deadline);
   if (deadline) job.deadline = deadline;
   return job;
@@ -52157,8 +52345,8 @@ function rankJobs(rows, p2, warm, now) {
     ...r.remote ? { remote: r.remote } : {},
     // the board's key, or the same key the student's people are read with
     companyKey: warmKeys.has(normalizeCompany(r.company_name)) ? normalizeCompany(r.company_name) : r.company_key,
-    ...r.posted_at ? { postedAt: iso(r.posted_at) } : {},
-    firstSeenAt: iso(r.first_seen_at)
+    ...r.posted_at ? { postedAt: iso2(r.posted_at) } : {},
+    firstSeenAt: iso2(r.first_seen_at)
   }));
   return rankRoles(cands, {
     kinds: ticked(p2).map((k) => ({ title: k.title, ...k.family ? { family: k.family } : {} })),
@@ -52177,7 +52365,7 @@ function rankByEstimate(rows, p2, warm, now, idf) {
   return rows.map((row, i) => {
     const estimate = estimateFit(jobOf(row), row.features, p2, { idf });
     const f2 = free.get(row.id);
-    const at2 = Date.parse(iso(row.posted_at ?? row.first_seen_at) ?? "");
+    const at2 = Date.parse(iso2(row.posted_at ?? row.first_seen_at) ?? "");
     const days2 = Number.isFinite(at2) ? Math.max(0, (now.getTime() - at2) / 864e5) : Infinity;
     const rank2 = estimate.score + (f2 && warm.has(f2.companyKey) ? LIST_BONUS.warm : 0) + LIST_BONUS.recency * Math.max(0, 1 - days2 / RANK_WEIGHTS.recencyDays) + (f2?.rank ?? 0) / 100;
     return { id: row.id, rank: Math.round(rank2 * 1e3) / 1e3, estimate, row, i };
@@ -52254,7 +52442,7 @@ async function linkedinRoles(s, sources, userId, p2) {
     const [prev] = await s.db.sql`
       select read_at from orbit.role_source_reads
        where user_id = ${userId}::uuid and source = 'linkedin' and query_key = ${queryKey}`;
-    if (prev && iso(prev.read_at).slice(0, 10) === day3) continue;
+    if (prev && iso2(prev.read_at).slice(0, 10) === day3) continue;
     const claimed = await s.db.sql`
       insert into orbit.role_source_reads (user_id, source, query_key, results, read_at)
       values (${userId}::uuid, 'linkedin', ${queryKey}, 0, ${s.now()}::timestamptz)
@@ -52674,7 +52862,7 @@ async function intake(l, o) {
     meta: meta2
   };
 }
-var iso6 = (v) => v == null ? void 0 : new Date(v).toISOString();
+var iso7 = (v) => v == null ? void 0 : new Date(v).toISOString();
 function jobOf2(r) {
   return {
     id: r.id,
@@ -52698,9 +52886,9 @@ function jobOf2(r) {
     degrees: r.degrees ?? [],
     url: r.url,
     applyUrl: r.apply_url ?? void 0,
-    postedAt: iso6(r.posted_at),
-    firstSeenAt: iso6(r.first_seen_at),
-    closedAt: iso6(r.closed_at)
+    postedAt: iso7(r.posted_at),
+    firstSeenAt: iso7(r.first_seen_at),
+    closedAt: iso7(r.closed_at)
   };
 }
 var JOB_COLUMNS2 = `id, source, external_id, board_id, company_key, company_name, company_domain, company_logo_url,
@@ -52816,21 +53004,21 @@ async function keepListings(db2, listings, o = {}) {
       }) ?? [...g].sort((a, b) => {
         const ea = byExt.get(`${a.source}:${a.external_id}`);
         const eb = byExt.get(`${b.source}:${b.external_id}`);
-        return (iso6(ea?.first_seen_at) ?? "9").localeCompare(iso6(eb?.first_seen_at) ?? "9");
+        return (iso7(ea?.first_seen_at) ?? "9").localeCompare(iso7(eb?.first_seen_at) ?? "9");
       })[0];
       const ids = new Set(g.map((r) => r.external_id));
       const before = existing.filter(
         (e) => e.board_id === o.boardId && !ids.has(e.external_id) && keyOf3({ title_key: e.title_key, team: e.team, text_hash: e.text_hash }) === keyOf3(shown2)
       );
       for (const e of before) {
-        const first2 = iso6(e.first_seen_at);
+        const first2 = iso7(e.first_seen_at);
         if (first2 < shown2.first_seen_at) shown2.first_seen_at = first2;
-        const posted = iso6(e.posted_at);
+        const posted = iso7(e.posted_at);
         if (posted && (!shown2.posted_at || posted < shown2.posted_at)) shown2.posted_at = posted;
       }
       for (const r of g) {
         const e = byExt.get(`${r.source}:${r.external_id}`);
-        if (e && iso6(e.first_seen_at) < r.first_seen_at) r.first_seen_at = iso6(e.first_seen_at);
+        if (e && iso7(e.first_seen_at) < r.first_seen_at) r.first_seen_at = iso7(e.first_seen_at);
       }
       primaries.push(shown2);
       for (const r of g) if (r !== shown2) repeats.push([r, shown2]);
@@ -54921,7 +55109,7 @@ function matchOf(r, job, current, listing) {
     match.answers = r.answers;
     if (r.reason) match.reason = r.reason;
     if (r.gaps?.length) match.gaps = r.gaps;
-    if (r.read_at) match.readAt = iso(r.read_at);
+    if (r.read_at) match.readAt = iso2(r.read_at);
   } else if (current?.profile) {
     match.roughFit = roughFitOf(job, current.profile);
     match.fit = estimateFit(job, listing?.features ?? listing?.text, current.profile, {
@@ -56321,7 +56509,7 @@ function explainOf(personId, r, closeTo2) {
     explanation: r.explanation ?? [],
     contributions,
     modelVersion: r.model_version,
-    computedAt: iso(r.computed_at),
+    computedAt: iso2(r.computed_at),
     ...r.closeness ? { labelled: r.closeness } : {},
     ...closeTo2 ? { closeTo: closeTo2 } : {}
   };
@@ -58888,7 +59076,7 @@ async function askLinkedIn(o) {
   }
   await mark("sent", out.invitationId);
   await audit4(s, userId, "linkedin.invite", p2.id, {
-    at: iso(now),
+    at: iso2(now),
     via: keepId ? "note.kept" : "source.connect",
     note: false,
     chatId: person2.chatId,
@@ -59766,7 +59954,7 @@ async function list12(ctx) {
     const r = rows.find((x) => x.source === s);
     states[s] = {
       state: r?.state ?? "not_connected",
-      ...r?.off_since ? { offSince: iso(r.off_since) } : {},
+      ...r?.off_since ? { offSince: iso2(r.off_since) } : {},
       shareFollows: !!r?.share_follows
     };
   }
@@ -60156,10 +60344,25 @@ import { z as z14 } from "npm:zod@3.25.76/v4";
 async function syncStatus(ctx) {
   const s = await statusFor(ctx.db, ctx.userId, await sourcesFor(ctx.db, ctx.userId, ctx.offered));
   const { liveUrl, liveKey } = ctx.env;
+  const page3 = await pullBeside(ctx, s.marks.changed);
   return json(200, {
     ...s,
-    live: s.live && liveUrl && liveKey ? { url: liveUrl, key: liveKey, topic: `orbit:${s.live}` } : null
+    live: s.live && liveUrl && liveKey ? { url: liveUrl, key: liveKey, topic: `orbit:${s.live}` } : null,
+    ...page3 ? { pull: page3 } : {}
   });
+}
+async function pullBeside(ctx, changed) {
+  if (ctx.req.method !== "POST") return void 0;
+  const asked = (await readJson(ctx.req, { optional: true }).catch(() => ({}))).pull;
+  if (!asked || typeof asked !== "object" || typeof asked.cursor !== "string" || !asked.cursor)
+    return void 0;
+  if (!changed || asked.key === `m:${changed}`) return void 0;
+  try {
+    const page3 = await pullPage(ctx, asked);
+    return typeof asked.tag === "string" ? { ...page3, tag: asked.tag.slice(0, 40) } : page3;
+  } catch {
+    return void 0;
+  }
 }
 var MARK_ISO = 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"';
 async function statusFor(db2, userId, src = NO_SOURCES) {
@@ -60179,7 +60382,7 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
     db2.sql`
     select coalesce(onboarding->>'completed_at', '') <> '' as onboarded from orbit.users where id = ${userId}::uuid`
   ]);
-  const iso7 = (d) => d ? new Date(d).toISOString() : null;
+  const iso8 = (d) => d ? new Date(d).toISOString() : null;
   const integrations = accounts.map((a) => {
     const bf = a.sync_state?.gmail?.backfill;
     const li = a.sync_state?.linkedin;
@@ -60194,9 +60397,9 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
       email: a.email,
       scopes: a.scopes,
       linked: a.linked,
-      lastSyncedAt: iso7(a.last_synced_at),
+      lastSyncedAt: iso8(a.last_synced_at),
       lastError: a.last_error,
-      watchExpiresAt: iso7(a.watch_expires_at),
+      watchExpiresAt: iso8(a.watch_expires_at),
       backfill: bf ? {
         phase: bf.phase ?? null,
         done: Number(bf.done ?? 0),
@@ -60295,7 +60498,9 @@ var PULL_DEFAULT_LIMIT = 500;
 var PULL_FROM = "1970-01-01T00:00:00.000Z";
 var PULL_MAX_LIMIT = 2e3;
 async function syncPull(ctx) {
-  const body3 = await readJson(ctx.req, { optional: true });
+  return json(200, await pullPage(ctx, await readJson(ctx.req, { optional: true })));
+}
+async function pullPage(ctx, body3) {
   const cursor = decodeCursor(body3.cursor);
   const limit = Math.min(
     PULL_MAX_LIMIT,
@@ -60309,8 +60514,7 @@ async function syncPull(ctx) {
   }
   const upTo = new Date(ctx.now().getTime() - ctx.pullLagMs);
   const sources = await sourcesFor(ctx.db, ctx.userId, ctx.offered);
-  const out = await pull(ctx.db, ctx.userId, { cursor, tables, limit, upTo, sources });
-  return json(200, out);
+  return pull(ctx.db, ctx.userId, { cursor, tables, limit, upTo, sources });
 }
 function sourceFilter(t, src, params) {
   if (!t.sources) return "";
@@ -61557,6 +61761,8 @@ var ROUTES = {
   "/auth/refresh": { method: "POST", auth: false, run: refresh },
   "/auth/logout": { method: "POST", auth: true, run: logout },
   "/auth/me": { method: "GET", auth: true, run: me },
+  "/open": { method: "POST", auth: true, run: openOrbit },
+  "/notify/status": { method: "POST", auth: true, run: notifyStatus },
   "/sync/status": { method: "GET|POST", auth: true, run: syncStatus },
   "/sync/pull": { method: "POST", auth: true, run: syncPull },
   "/sync/push": { method: "POST", auth: true, run: syncPush },
@@ -61609,6 +61815,8 @@ var ROUTES = {
 var FREE_ROUTES = /* @__PURE__ */ new Set([
   "/auth/logout",
   "/auth/me",
+  // each read inside it keeps its own rule
+  "/open",
   "/sync/status",
   "/sync/pull",
   "/sync/push",
@@ -61638,6 +61846,49 @@ var FREE_ROUTES = /* @__PURE__ */ new Set([
   "/friends/block",
   "/friends/unblock"
 ]);
+var OPEN_READS = [
+  "/auth/me",
+  "/sync/status",
+  "/notify/status",
+  "/replies/list",
+  "/linkedin/status",
+  "/zoom/status",
+  "/meet/status"
+];
+async function openOrbit(ctx) {
+  const { asks: asks3 } = await readJson(ctx.req, { optional: true });
+  if (!asks3 || typeof asks3 !== "object" || Array.isArray(asks3)) throw badRequest("asks is required");
+  const wanted = OPEN_READS.filter((r) => Object.hasOwn(asks3, r));
+  const member = wanted.every(freeRoute) ? void 0 : isMember2(ctx, ctx.userId);
+  const answers = await Promise.all(
+    wanted.map(async (path) => {
+      const res = await (async () => {
+        if (!freeRoute(path) && !await member)
+          throw new HttpError(402, "membership_required", MEMBERSHIP_REQUIRED);
+        const post = ROUTES[path].method.includes("POST");
+        const body3 = post ? JSON.stringify(asks3[path] ?? {}) : void 0;
+        const headers2 = { "content-type": "application/json" };
+        const req = new Request(ctx.req.url, { method: post ? "POST" : "GET", headers: headers2, body: body3 });
+        return ROUTES[path].run({ ...ctx, req });
+      })().catch((e) => {
+        if (!(e instanceof HttpError))
+          console.error(
+            JSON.stringify({
+              fn: "orbit-api",
+              route: `/open${path}`,
+              error: e instanceof Error ? e.name : "error"
+            })
+          );
+        return errorResponse(e, {});
+      });
+      return [path, { status: res.status, body: await res.json().catch(() => ({})) }];
+    })
+  );
+  return json(200, { answers: Object.fromEntries(answers) });
+}
+async function notifyStatus(ctx) {
+  return json(200, await notifyStatusOf(ctx.secret, ctx.db, ctx.userId));
+}
 function freeRoute(path) {
   return FREE_ROUTES.has(path) || path.startsWith("/sources/");
 }
@@ -61771,6 +62022,7 @@ function makeApiHandler(deps2) {
         services: () => services ??= makeServices(agent, { db: db2, now, behind: behindOf(deps2.waitUntil) }),
         take: take3,
         offered: offered3,
+        secret: deps2.secret ?? (async () => void 0),
         ...deps2.roleSources ? { roleSources: deps2.roleSources } : {},
         ...deps2.waitUntil ? { waitUntil: deps2.waitUntil } : {}
       };
@@ -61917,6 +62169,7 @@ Deno.serve(
       ]);
       return { unipileKey: unipileKey2, unipileBase: unipileBase2 };
     },
+    secret: (name) => providerSecret(env, db, name),
     log: makeLogger(salt),
     salt,
     limits: {

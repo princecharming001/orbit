@@ -591,41 +591,6 @@ async function isMember(db2, userId, ownerId2) {
 }
 var MEMBER_YES_MS = 5 * 6e4;
 
-// supabase/functions/_shared/session.ts
-import { jwtVerify, SignJWT } from "npm:jose@6.2.12";
-var AUDIENCE = "orbit";
-function sessionKey(secret) {
-  const decoded = fromBase64(secret.trim());
-  if (decoded && decoded.length >= 32) return decoded;
-  return new TextEncoder().encode(secret);
-}
-async function verifyAccess(cfg, token) {
-  try {
-    const { payload } = await jwtVerify(token, sessionKey(cfg.secret), {
-      audience: AUDIENCE,
-      algorithms: ["HS256"],
-      currentDate: (cfg.now ?? (() => /* @__PURE__ */ new Date()))()
-    });
-    if (!isUuid(payload.sub) || !isUuid(payload.sid)) throw new Error("claims");
-    return { userId: payload.sub, sessionId: payload.sid };
-  } catch {
-    throw unauthorized("the access token is not valid");
-  }
-}
-async function verifyBearer(cfg, header) {
-  const m = /^Bearer\s+(\S+)$/i.exec(header ?? "");
-  if (!m) throw unauthorized("sign in first");
-  return verifyAccess(cfg, m[1]);
-}
-async function checkSession(db2, cfg, claims) {
-  const now = (cfg.now ?? (() => /* @__PURE__ */ new Date()))();
-  const rows = await db2.sql`
-    select 1 from orbit.sessions s join orbit.users u on u.id = s.user_id
-     where s.id = ${claims.sessionId}::uuid and s.user_id = ${claims.userId}::uuid
-       and s.revoked_at is null and s.expires_at > ${now}::timestamptz and u.deleted_at is null`;
-  if (!rows.length) throw unauthorized("the session has ended");
-}
-
 // packages/core/src/resume/schools.ts
 var SCHOOL_WORDS = /\b(university|universit[àáä]t|universidad|université|college|institute|school|academy|polytechnic|conservatory|seminary)\b/i;
 var KNOWN_SCHOOLS = new Set(
@@ -2963,13 +2928,7 @@ var NO_SOURCES = {
   hidden: hiddenOf(/* @__PURE__ */ new Set())
 };
 
-// supabase/functions/orbit-notify/notify.ts
-var WAIT_DAYS = 7;
-var LATE_HOURS = 12;
-var SWEEP_MAX = 200;
-var CHECK_MIN_MS = 2 * 6e4;
-var CHECK_MAX_MS = 60 * 6e4;
-var DAY2 = 864e5;
+// supabase/functions/_shared/notifyStatus.ts
 var IMPORT_QUEUES = [
   "orbit_sync",
   "orbit_import",
@@ -3046,21 +3005,21 @@ async function contactOf(db2, userId) {
   return row;
 }
 var iso = (d) => d ? new Date(d).toISOString() : null;
-async function channels(deps) {
+async function channels(secret) {
   const [resend, sid, token, from] = await Promise.all([
-    deps.secret("RESEND_API_KEY"),
-    deps.secret("TWILIO_ACCOUNT_SID"),
-    deps.secret("TWILIO_AUTH_TOKEN"),
-    deps.secret("TWILIO_FROM")
+    secret("RESEND_API_KEY"),
+    secret("TWILIO_ACCOUNT_SID"),
+    secret("TWILIO_AUTH_TOKEN"),
+    secret("TWILIO_FROM")
   ]);
   return { email: !!resend, sms: !!(sid && token && from) };
 }
-async function statusOf(deps, db2, userId) {
+async function notifyStatusOf(secret, db2, userId) {
   const [input, row, user, avail] = await Promise.all([
     readinessInput(db2, userId),
     contactOf(db2, userId),
     db2.sql`select email from orbit.users where id = ${userId}::uuid`,
-    channels(deps)
+    channels(secret)
   ]);
   return {
     readiness: readiness(input),
@@ -3076,6 +3035,49 @@ async function statusOf(deps, db2, userId) {
     smsAvailable: avail.sms
   };
 }
+
+// supabase/functions/_shared/session.ts
+import { jwtVerify, SignJWT } from "npm:jose@6.2.12";
+var AUDIENCE = "orbit";
+function sessionKey(secret) {
+  const decoded = fromBase64(secret.trim());
+  if (decoded && decoded.length >= 32) return decoded;
+  return new TextEncoder().encode(secret);
+}
+async function verifyAccess(cfg, token) {
+  try {
+    const { payload } = await jwtVerify(token, sessionKey(cfg.secret), {
+      audience: AUDIENCE,
+      algorithms: ["HS256"],
+      currentDate: (cfg.now ?? (() => /* @__PURE__ */ new Date()))()
+    });
+    if (!isUuid(payload.sub) || !isUuid(payload.sid)) throw new Error("claims");
+    return { userId: payload.sub, sessionId: payload.sid };
+  } catch {
+    throw unauthorized("the access token is not valid");
+  }
+}
+async function verifyBearer(cfg, header) {
+  const m = /^Bearer\s+(\S+)$/i.exec(header ?? "");
+  if (!m) throw unauthorized("sign in first");
+  return verifyAccess(cfg, m[1]);
+}
+async function checkSession(db2, cfg, claims) {
+  const now = (cfg.now ?? (() => /* @__PURE__ */ new Date()))();
+  const rows = await db2.sql`
+    select 1 from orbit.sessions s join orbit.users u on u.id = s.user_id
+     where s.id = ${claims.sessionId}::uuid and s.user_id = ${claims.userId}::uuid
+       and s.revoked_at is null and s.expires_at > ${now}::timestamptz and u.deleted_at is null`;
+  if (!rows.length) throw unauthorized("the session has ended");
+}
+
+// supabase/functions/orbit-notify/notify.ts
+var WAIT_DAYS = 7;
+var LATE_HOURS = 12;
+var SWEEP_MAX = 200;
+var CHECK_MIN_MS = 2 * 6e4;
+var CHECK_MAX_MS = 60 * 6e4;
+var DAY2 = 864e5;
 function checkPhone(phone, country) {
   if (phone === null || phone === "") return { ok: true, e164: null, country: null };
   if (typeof phone !== "string" || phone.length > 40)
@@ -3343,7 +3345,7 @@ function makeNotifyHandler(deps) {
       ]);
       if (!member) throw new HttpError(402, "membership_required", MEMBERSHIP_REQUIRED);
       if (path === "/notify/contact") await saveContact(db2, claims.userId, await readJson(req), now());
-      return json(200, await statusOf(deps, db2, claims.userId), h);
+      return json(200, await notifyStatusOf(deps.secret, db2, claims.userId), h);
     } catch (e) {
       return errorResponse(e, h);
     }

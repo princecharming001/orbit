@@ -6973,6 +6973,8 @@ async function wroteSince(db2, userId, personId, since) {
 
 // supabase/functions/_shared/google.ts
 import { createRemoteJWKSet, jwtVerify } from "npm:jose@6.2.12";
+var GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+var GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.com"];
 var G = "https://www.googleapis.com/auth/";
 var PHASE1_SCOPES = [
   "openid",
@@ -6985,6 +6987,22 @@ var PHASE1_SCOPES = [
   `${G}contacts.readonly`
 ];
 var CALENDAR_EVENTS_SCOPE = `${G}calendar.events`;
+var googleJwks;
+async function isPubSubPush(authorization, want) {
+  const token = /^Bearer (\S+)$/i.exec(authorization ?? "")?.[1];
+  if (!token) return false;
+  try {
+    const keys = want.jwks ?? (googleJwks ??= createRemoteJWKSet(new URL(GOOGLE_JWKS_URL)));
+    const { payload } = await jwtVerify(token, keys, {
+      issuer: GOOGLE_ISSUERS,
+      audience: want.audience,
+      currentDate: (want.now ?? (() => /* @__PURE__ */ new Date()))()
+    });
+    return payload.email === want.email && payload.email_verified === true;
+  } catch {
+    return false;
+  }
+}
 
 // packages/core/src/notes/callNotes.ts
 var CALL_MATCH_WINDOW_MS = 30 * 6e4;
@@ -10785,9 +10803,10 @@ function makeWebhookHandler(deps) {
       if (req.method !== "POST") throw new HttpError(405, "method_not_allowed", "POST only");
       const queue = () => deps.queue ?? sqlQueue(deps.db);
       if (path === "/gmail") {
-        if (!deps.pubsubToken || !deps.db) return unconfigured();
-        if (!await timingSafeEqual(url.searchParams.get("token"), deps.pubsubToken))
-          throw new HttpError(403, "forbidden", "bad token");
+        if (!deps.db || !(deps.pubsubToken || deps.pubsubSender)) return unconfigured();
+        const sender = req.headers.has("authorization") ? await deps.pubsubSender?.() : void 0;
+        const known = !!deps.pubsubToken && await timingSafeEqual(url.searchParams.get("token"), deps.pubsubToken) || !!sender && await isPubSubPush(req.headers.get("authorization"), sender);
+        if (!known) throw new HttpError(403, "forbidden", "bad token");
         userId = await gmailPush(deps.db, queue(), await body(req, 1e5));
         res = new Response(null, { status: 204 });
       } else if (path === "/unipile") {
@@ -11280,6 +11299,13 @@ var unipileSecret = await resolveSecret(
   "ORBIT_UNIPILE_WEBHOOK_SECRET",
   "orbit_unipile_webhook_secret"
 );
+var gmailPushAddress = env("SUPABASE_URL") && `${env("SUPABASE_URL")}/functions/v1/orbit-webhooks/gmail`;
+var pushSender;
+var readPushSender = async () => {
+  if (!pushSender || !pushSender.v && Date.now() - pushSender.at > 6e4)
+    pushSender = { at: Date.now(), v: await providerSecret(env, db, "GMAIL_PUBSUB_SENDER") };
+  return pushSender.v && gmailPushAddress ? { audience: gmailPushAddress, email: pushSender.v } : void 0;
+};
 var zoomSecret;
 var readZoomSecret = async () => {
   if (!zoomSecret || !zoomSecret.v && Date.now() - zoomSecret.at > 6e4)
@@ -11300,6 +11326,7 @@ Deno.serve(
   makeWebhookHandler({
     db,
     pubsubToken,
+    pubsubSender: readPushSender,
     unipileSecret,
     // plan 43 §3.1: the optional sources the owner offers, read once; unset is none and nothing changes
     offered: offeredSources(env("ORBIT_EXTRA_SOURCES")),
