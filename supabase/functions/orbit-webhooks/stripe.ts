@@ -256,7 +256,10 @@ export async function stripeEvent(db: Db, event: StripeEvent): Promise<Outcome> 
     ? await db.sql<{
         id: string;
       }>`select id from orbit.membership_plans where payment_link = ${s.payment_link}`
-    : [];
+    : s.metadata?.app === 'orbit' && s.metadata.plan
+      ? // a page orbit-api made (routes/membership.ts): it comes from no link, and carries Orbit's name and the plan
+        await db.sql<{ id: string }>`select id from orbit.membership_plans where id = ${s.metadata.plan}`
+      : [];
   if (!plan && s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: 'not_orbit' };
   const userId = s.client_reference_id && UUID.test(s.client_reference_id) ? s.client_reference_id : null;
   if (!userId) return { userId: null, result: 'no_user' };

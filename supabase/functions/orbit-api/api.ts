@@ -132,6 +132,8 @@ export interface ApiEnv {
    * Unset here, the Vault entry orbit_waiver_code_hash is read; with neither, no code is accepted.
    */
   waiverCodeHash?: string;
+  /** Stripe's key, used only to make the membership's checkout page (routes/membership.ts); unset, the app uses the plan's link */
+  stripeKey?: string;
 }
 
 export interface ApiLimits {
@@ -305,6 +307,7 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/account/export',
   '/account/delete',
   '/membership',
+  '/membership/checkout',
   '/membership/code',
   '/settings/profile',
   '/settings/pause',

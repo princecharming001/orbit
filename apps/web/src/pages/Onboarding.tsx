@@ -57,7 +57,12 @@ import {
   isEmptyLinkedInImport,
 } from '../engine/linkedin';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
-import { type MembershipState, membershipStatus, redeemMembershipCode } from '../engine/membership';
+import {
+  checkoutUrl,
+  type MembershipState,
+  membershipStatus,
+  redeemMembershipCode,
+} from '../engine/membership';
 import { bestPlan, planPrice } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
 import { saveOwnWords } from '../engine/ownWords';
@@ -1213,6 +1218,13 @@ function StepPay({ onNext }: { onNext: () => void }) {
   const [picked, setPicked] = useState<string>();
   const [waiting, setWaiting] = useState(back);
   const [codeOpen, setCodeOpen] = useState(false);
+  // on the way to Stripe's page. The browser's Back can bring this page back as it was: then it can be pressed again
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => {
+    const back = () => setLeaving(false);
+    window.addEventListener('pageshow', back);
+    return () => window.removeEventListener('pageshow', back);
+  }, []);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [codeError, setCodeError] = useState<string>();
@@ -1289,15 +1301,16 @@ function StepPay({ onNext }: { onNext: () => void }) {
       )}
       <ObPrimary
         className="pay-button md:mt-4"
-        disabled={!payUrl}
-        onClick={() => {
-          if (!payUrl) return;
+        disabled={!payUrl || leaving}
+        onClick={async () => {
+          if (!payUrl || leaving) return;
           track('checkout_started');
-          window.location.assign(payUrl);
+          setLeaving(true);
+          window.location.assign(plan ? await checkoutUrl(plan) : payUrl);
         }}
         data-testid="ob-pay-go"
       >
-        Unlock Orbit
+        {leaving ? <Spinner /> : 'Unlock Orbit'}
       </ObPrimary>
       <p className="mt-3 flex flex-wrap items-center justify-center gap-x-3 text-[12.5px] text-ink-3">
         {plan ? `${planPrice(plan)}, until you cancel` : 'Secure checkout with Stripe'}

@@ -11196,7 +11196,10 @@ async function stripeEvent(db2, event) {
   if (event.type !== "checkout.session.completed" && event.type !== "checkout.session.async_payment_succeeded")
     return { userId: null, result: "ignored" };
   const s = event.data?.object ?? {};
-  const [plan] = s.payment_link ? await db2.sql`select id from orbit.membership_plans where payment_link = ${s.payment_link}` : [];
+  const [plan] = s.payment_link ? await db2.sql`select id from orbit.membership_plans where payment_link = ${s.payment_link}` : s.metadata?.app === "orbit" && s.metadata.plan ? (
+    // a page orbit-api made (routes/membership.ts): it comes from no link, and carries Orbit's name and the plan
+    await db2.sql`select id from orbit.membership_plans where id = ${s.metadata.plan}`
+  ) : [];
   if (!plan && s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: "not_orbit" };
   const userId = s.client_reference_id && UUID.test(s.client_reference_id) ? s.client_reference_id : null;
   if (!userId) return { userId: null, result: "no_user" };

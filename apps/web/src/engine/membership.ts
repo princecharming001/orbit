@@ -25,6 +25,12 @@ export async function membershipStatus(): Promise<MembershipState> {
   return r.ok ? r.value : { member: false, error: r.message };
 }
 
+/** Stripe's page for a plan under Orbit's own logo, or the plan's plain link when the server cannot make one. */
+export async function checkoutUrl(plan: MembershipPlan): Promise<string> {
+  const r = await callApi('/membership/checkout', { plan: plan.id }).catch(() => undefined);
+  return r?.ok ? r.value.url : plan.payUrl;
+}
+
 /** A code that waives the fee. The server says yes or no; a no is said plainly. */
 export async function redeemMembershipCode(
   code: string,

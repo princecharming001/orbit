@@ -1,9 +1,12 @@
 /**
- * Membership: a plan paid on Stripe's page, or a code that waives it. Both POST.
+ * Membership: a plan paid on Stripe's page, or a code that waives it. All POST.
  *
  *   /membership        {} → {member, payUrl, plans?, plan?}: each payUrl carries the student's id, so Stripe's webhook
  *                      knows who paid. `plans` is what is offered (orbit.membership_plans), and `plan` the one a member
  *                      pays for now, with Stripe's page to change or cancel it
+ *   /membership/checkout {plan} → {url}: a page of Stripe's made for this student and plan, under Orbit's own logo. The
+ *                      Stripe account is shared, so the payment links carry another name; the app goes to the plan's
+ *                      link when this route cannot make a page
  *   /membership/code   {code} → {member: true}, 400 `bad_code`, or 429 `too_many_tries` after five tries in an hour
  *
  * The owner is always a member. A membership a refund or a dispute took back (revoked_at, set by the Stripe webhook)
@@ -118,6 +121,80 @@ async function status(ctx: Ctx): Promise<Response> {
   });
 }
 
+/** Stripe's version that knows a page's own branding. */
+const STRIPE_VERSION = '2025-09-30.clover';
+
+/** Orbit's name and look on Stripe's page. The picture is the mark and the word, white on nothing, for the dark side. */
+export const checkoutBranding = (appUrl: string): Record<string, string> => ({
+  'branding_settings[display_name]': 'Orbit',
+  'branding_settings[logo][type]': 'url',
+  'branding_settings[logo][url]': `${appUrl}/brand/orbit-checkout.png`,
+  'branding_settings[icon][type]': 'url',
+  'branding_settings[icon][url]': `${appUrl}/icon-192.png`,
+  'branding_settings[background_color]': '#0a0a0a',
+  'branding_settings[button_color]': '#0a0a0a',
+  'branding_settings[border_style]': 'rounded',
+  'branding_settings[font_family]': 'inter',
+});
+
+async function checkout(ctx: Ctx): Promise<Response> {
+  const userId = ctx.userId!;
+  const b = await body(ctx);
+  const planId = typeof b.plan === 'string' ? b.plan : '';
+  const [plan] = await ctx.db.sql<{ id: string; cents: number }>`
+    select id, cents from orbit.membership_plans where id = ${planId} and active`;
+  if (!plan) throw new HttpError(404, 'not_found', 'That plan is not offered.');
+  const unavailable = new HttpError(503, 'unavailable', 'unavailable right now');
+  const { stripeKey, appUrl } = ctx.env;
+  if (!stripeKey || !appUrl) throw unavailable;
+  const [user] = await ctx.db.sql<{
+    email: string;
+  }>`select email from orbit.users where id = ${userId}::uuid`;
+  const ask = async (path: string, form?: Record<string, string>) => {
+    const res = await ctx.fetch(`https://api.stripe.com/v1/${path}`, {
+      method: form ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${stripeKey}`, 'stripe-version': STRIPE_VERSION },
+      ...(form ? { body: new URLSearchParams(form) } : {}),
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (!res.ok) {
+      // Stripe's code for what went wrong, never its message, which can name the student
+      const said = (await res.json().catch(() => ({}))) as { error?: { code?: string; param?: string } };
+      console.error('[membership] checkout', res.status, said.error?.code ?? '', said.error?.param ?? '');
+      throw unavailable;
+    }
+    return (await res.json()) as Record<string, unknown>;
+  };
+  try {
+    // a plan's price is named after it in Stripe (lookup key orbit_<plan>), and must be what the student was shown
+    const found = (await ask(`prices?active=true&lookup_keys[]=orbit_${encodeURIComponent(plan.id)}`)).data as
+      | { id: string; unit_amount?: number }[]
+      | undefined;
+    const price = found?.[0];
+    if (!price || price.unit_amount !== plan.cents) throw unavailable;
+    const page = await ask('checkout/sessions', {
+      mode: 'subscription',
+      'line_items[0][price]': price.id,
+      'line_items[0][quantity]': '1',
+      client_reference_id: userId,
+      ...(user?.email ? { customer_email: user.email } : {}),
+      'metadata[app]': 'orbit',
+      'metadata[plan]': plan.id,
+      'subscription_data[metadata][app]': 'orbit',
+      'payment_method_types[0]': 'card',
+      payment_method_collection: 'if_required',
+      allow_promotion_codes: 'true',
+      success_url: `${appUrl}/onboarding/pay?paid={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appUrl}/onboarding/pay`,
+      ...checkoutBranding(appUrl),
+    });
+    if (typeof page.url !== 'string') throw unavailable;
+    return json(200, { url: page.url });
+  } catch {
+    throw unavailable;
+  }
+}
+
 /** The hour's counter of tries at a code, for this student. */
 function triesBucket(ctx: Ctx) {
   const hour = ctx.now().toISOString().slice(0, 13);
@@ -159,5 +236,6 @@ async function redeem(ctx: Ctx): Promise<Response> {
 
 export const membershipRoutes: Record<string, Route> = {
   '/membership': { method: 'POST', auth: true, run: status },
+  '/membership/checkout': { method: 'POST', auth: true, run: checkout },
   '/membership/code': { method: 'POST', auth: true, run: redeem },
 };
