@@ -201,9 +201,9 @@ export function RouteCard({
                         {targetLine}
                       </span>
                     )}
-                    {/* how the student knows them and the proof, on one line: the whole of it on hover */}
+                    {/* how the student knows them and the proof, on one line: the whole of it on hover, or wrapped on a phone, which has none */}
                     <span
-                      className={cx('block text-[12px] leading-[16px] text-ink-3', k === 0 && 'truncate')}
+                      className={cx('block text-[12px] leading-[16px] text-ink-3', k === 0 && 'md:truncate')}
                       title={
                         k === 0 && reasons && !friendly && h.text && !BARE_LINKEDIN.test(h.text)
                           ? h.text

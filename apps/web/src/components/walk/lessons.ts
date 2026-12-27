@@ -22,6 +22,8 @@ export interface WalkStep {
   press?: { on: () => HTMLElement | undefined; until: () => boolean };
   /** puts back what the press did, for someone who comes back to this step */
   undo?: () => unknown;
+  /** what the step before it did cannot be taken back (messages sent), so there is no going back from here */
+  after?: boolean;
   /** closes what the step was about, whichever way the student leaves it */
   leave?: () => unknown;
 }
@@ -183,14 +185,17 @@ export const LESSONS: Lesson[] = [
       {
         on: one('draft-panel'),
         title: 'The draft opens right here',
-        say: 'Written from what you two share. Change anything and send it from here. The chat stays where it was.',
+        say: 'Written from what you two share. You can change it and send it from here, and the chat stays where it was.',
         leave: closeDraft,
       },
       {
         on: () => pickAll()?.parentElement ?? undefined,
         title: 'Or write to everyone',
         say: 'Press the circle at the top to pick them all.',
-        press: { on: pickAll, until: open('find-bar') },
+        press: {
+          on: pickAll,
+          until: () => !!pickAll()?.querySelector<HTMLInputElement>('input:checked') && open('find-bar')(),
+        },
       },
       {
         on: one('find-bar'),
@@ -201,7 +206,7 @@ export const LESSONS: Lesson[] = [
       {
         on: one('send-many-row'),
         title: 'Written for each person',
-        say: 'Each one fits who it goes to. Press one to change it, or take someone off.',
+        say: 'Each one fits who it goes to. You can change any of them, or take someone off, before it goes.',
       },
       {
         on: one('send-many-bar'),
@@ -211,12 +216,14 @@ export const LESSONS: Lesson[] = [
       },
       {
         on: one('send-many-done'),
+        after: true,
         title: 'All sent',
         say: 'They are in your pipeline now. When someone replies, the card moves by itself.',
       },
       {
         at: '/',
         on: one('composer'),
+        after: true,
         title: 'One more thing',
         say: 'Type / to see the shortcuts. /email and /linkedin find new people and write to many at once.',
       },

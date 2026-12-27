@@ -17,7 +17,7 @@ import { onStartTour } from '../tour/startTour';
 import { LESSONS, type WalkStep } from './lessons';
 import { placeWords, type Side } from './place';
 import { cardAt, makeStage, ORBI, ORBI_SCALE, orbiOn, type Pose, sideOf, timeFor } from './stage';
-import { setWalking, WALK_KEY } from './walking';
+import { AGAIN_KEY, setWalking, WALK_KEY } from './walking';
 import './walk.css';
 
 type Where = { is: 'hello' | 'list' | 'end' } | { is: 'step'; lesson: number; step: number; run: number };
@@ -204,6 +204,20 @@ export default function Walk() {
     },
     [nav, stage],
   );
+  /** whether messages went out since the made-up people were last set up: they cannot be written to again */
+  const sent = useRef(false);
+  if (step?.after) sent.current = true;
+  const start = (l: number) => {
+    if (!sent.current || !LESSONS[l]!.steps.some((x) => x.after)) return go(l, 0);
+    sessionStorage.setItem(AGAIN_KEY, String(l));
+    nav('/walkthrough');
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, when it opens
+  useEffect(() => {
+    const again = sessionStorage.getItem(AGAIN_KEY);
+    sessionStorage.removeItem(AGAIN_KEY);
+    if (again !== null && LESSONS[Number(again)]) go(Number(again), 0);
+  }, []);
   const list = useCallback(() => {
     setWhere({ is: 'list' });
     // a panel left open would sit over the page the student is now free to use
@@ -221,7 +235,8 @@ export default function Walk() {
       setWhere({ is: 'end' });
     } else list();
   }, [where, step, done, go, list, nav]);
-  const back = () => where.is === 'step' && where.step > 0 && go(where.lesson, where.step - 1, true, true);
+  const back = () =>
+    where.is === 'step' && where.step > 0 && !step?.after && go(where.lesson, where.step - 1, true, true);
 
   // new words wait unseen on the card until it sets off with them
   // biome-ignore lint/correctness/useExhaustiveDependencies: once for every step
@@ -231,6 +246,8 @@ export default function Walk() {
   }, [run]);
 
   // the step itself: find what it is about, take everything there together, and see when it is done
+  /** its words are still being typed in */
+  const typing = useRef(false);
   const nextRef = useRef(next);
   nextRef.current = next;
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new step starts this, not each redraw
@@ -246,6 +263,7 @@ export default function Walk() {
     let played = false;
     // a question still being typed cannot be sent half way
     let typedAll = !step.type;
+    typing.current = !typedAll;
     // room was kept under a field for its answers: once they are there, the card looks for its place once more
     let settled = !step.type;
     let pressed = false;
@@ -631,12 +649,14 @@ export default function Walk() {
         typed = true;
         void typeInto(step.type.into, step.type.text, () => live).then(() => {
           typedAll = true;
+          typing.current = false;
         });
       }
     };
     frame = requestAnimationFrame(tick);
     return () => {
       live = false;
+      typing.current = false;
       step.leave?.();
       cancelAnimationFrame(frame);
       clearTimeout(calm);
@@ -724,6 +744,12 @@ export default function Walk() {
       if (where.is !== 'step') return;
       // the keyboard cannot press a faded button either
       const on = e.target as HTMLElement | null;
+      // nor send the words before they are all there
+      if (e.key === 'Enter' && typing.current && !on?.closest?.('.walk')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (
         (e.key === 'Enter' || e.key === ' ') &&
         on?.closest?.('button, a[href], [role="button"]') &&
@@ -733,13 +759,13 @@ export default function Walk() {
         e.stopPropagation();
         return;
       }
-      const typing = (e.target as HTMLElement | null)?.closest?.('input,textarea,[contenteditable="true"]');
+      const inField = (e.target as HTMLElement | null)?.closest?.('input,textarea,[contenteditable="true"]');
       if (e.key === 'Escape') {
         e.stopPropagation();
         e.preventDefault();
         list();
-      } else if (!typing && e.key === 'ArrowRight' && !step?.press) next();
-      else if (!typing && e.key === 'ArrowLeft') back();
+      } else if (!inField && e.key === 'ArrowRight' && !step?.press) next();
+      else if (!inField && e.key === 'ArrowLeft') back();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -771,7 +797,7 @@ export default function Walk() {
             ? 'Done'
             : 'Next'
           : undefined,
-      back: card.step > 0,
+      back: card.step > 0 && !cardStep?.after,
     };
 
   return createPortal(
@@ -804,14 +830,14 @@ export default function Walk() {
               <p className="walk-words">{typeof cardStep.say === 'string' ? cardStep.say : words}</p>
               {/* a step that asks for a press has one thing to press: the real button, lit on the page. Next shows
                   only on a step that explains, or if the button cannot be found */}
-              {(!cardStep.press || missing || card.step > 0) && (
+              {(!cardStep.press || missing || (card.step > 0 && !cardStep.after)) && (
                 <div className="walk-acts">
                   {(!cardStep.press || missing) && (
                     <button type="button" className="walk-next" onClick={next} data-testid="walk-next">
                       {card.step === LESSONS[card.lesson]!.steps.length - 1 ? 'Done' : 'Next'}
                     </button>
                   )}
-                  {card.step > 0 && (
+                  {card.step > 0 && !cardStep.after && (
                     <button type="button" className="walk-quiet" onClick={back} data-testid="walk-back">
                       Back
                     </button>
@@ -840,7 +866,7 @@ export default function Walk() {
                 title={l.name}
                 aria-label={l.name}
                 aria-current={i === bars.lesson || undefined}
-                onClick={() => go(i, 0)}
+                onClick={() => start(i)}
               >
                 <i
                   style={
@@ -942,7 +968,7 @@ export default function Walk() {
               type="button"
               className="walk-item"
               data-next={i === upNext || undefined}
-              onClick={() => go(i, 0)}
+              onClick={() => start(i)}
               data-testid={`walk-item-${l.id}`}
             >
               <span className="walk-tick" data-done={done.includes(l.id) || undefined}>

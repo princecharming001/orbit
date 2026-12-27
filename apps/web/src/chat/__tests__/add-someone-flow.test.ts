@@ -166,6 +166,17 @@ describe('"Got it." means something was kept', () => {
     expect(textOf(r)).toBe('Got it.');
   });
 
+  it('"open to" says what the student wants; "go to the map" is something to do', () => {
+    for (const said of [
+      'open to PM roles and I want to be in SF',
+      'Open to relocating. I want to work in New York',
+    ])
+      expect(textOf(run(said)), said).toMatch(/^Got it\.?$/);
+    expect(
+      textOf(run('go to the map and show me the search for her because I think she would help')),
+    ).not.toMatch(/did not save/);
+  });
+
   it('a statement with nothing to keep is never "Got it."', () => {
     for (const said of [
       'I went to the library earlier today and it was very loud in there',

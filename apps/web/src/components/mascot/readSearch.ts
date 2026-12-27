@@ -14,20 +14,38 @@ import type { PaletteAction } from '../commandActions';
 const AFTER_WHOM =
   /^(?:[^a-z0-9]|$|(?:and|or|on|in|at|to|a|an|the|about|for|from|now|please|again|up|with|by|via|that|this|there|here|if|when|asking|saying|then|too|as|through|who|what|where|why|how|today|tomorrow|tonight|next|back|over|off|first|later|soon|before|after|some|something|because|so|but|is|was)\b)/i;
 
-/** The words with "her", "him", "she's" and the like said as the person's name; as they were when someone else is named. */
+/** Names that are words too: "Will she reply", "Mark her as replied". Only with a last name, or not first, is it someone. */
+const ALSO_WORDS = new Set(
+  'will mark may grant chase hunter grace rose art bill drew pat sue rob frank faith hope joy dawn summer sky case page dean chance max miles price penny rich ray june april august guy an so'.split(
+    ' ',
+  ),
+);
+/** Someone named here who may not be in Orbit at all: "a note to sarah and ask her", "tell sam to call him". */
+const TO_SOMEONE =
+  /\b(?:(?:write|message|note|email|text|dm|draft|talk|speak|introduce|introduction|intro|reach out|follow up|reply|thank you)\s+(?:(?:to|with)\s+)|(?:^|\b(?:to|and|then|please|you|just|lets|let's)\s+|[,;.]\s*)(?:message|email|text|dm|call|ask|tell|thank|ping|meet|remind)\s+)(?!(?:her|him|them|me|us|you|it|to|the|a|an|my|our|this|that|these|those|for|about|and|or|if|when|what|who|how|why|everyone|someone|anyone|people|again|now|back|today|tomorrow|later|first|soon|next|with|on|in|at|up|as)\b)(\p{L}[\p{L}'-]+)/iu;
+const PRONOUN = /\b(?:she|he|her|hers|him|his|them)\b/i;
+
+/**
+ * The words with "her", "him", "she's" and the like said as the person's name. As they were whenever someone else is
+ * named or may be: a message to the wrong person is far worse than being asked who.
+ */
 export function named(text: string, who: Person | undefined, people: readonly Person[]): string {
   if (!who) return text;
   const name = who.displayName;
   // "write to Maya about her": two people, and which one is meant takes the whole talk to know
-  const other = mentioned(text, people);
-  if (other && other.id !== who.id) return text;
+  if (firstsIn(text, people).some((p) => p.id !== who.id)) return text;
+  const to = TO_SOMEONE.exec(text)?.[1]?.toLowerCase();
+  if (to && !name.toLowerCase().split(/\s+/).includes(to) && PRONOUN.test(text)) return text;
+  // someone Orbit does not know, by a whole name: "Sarah Kim said she can talk"
+  const whole = /(?<!\p{L})\p{Lu}\p{Ll}+ \p{Lu}\p{Ll}+/u.exec(text)?.[0].toLowerCase();
+  if (whole && whole !== name.toLowerCase()) return text;
   let done = false;
   const one = (word: string) => {
     done = true;
     return word;
   };
   const out = text
-    .replace(/\b(?:this|that|the same) (?:person|one|guy|girl|woman|man)(['’]s)?/gi, (_, s) =>
+    .replace(/\b(?:this|that|the same) (?:person|guy|girl|woman|man)(['’]s)?/gi, (_, s) =>
       one(name + (s ?? '')),
     )
     .replace(/\b(she|he)(['’]s)?\b/gi, (_, _p, s) => one(name + (s ? ' is' : '')))
@@ -43,24 +61,36 @@ export function named(text: string, who: Person | undefined, people: readonly Pe
   );
 }
 
-/** The one person a request names: by their whole name, or by a first name only one person has. */
-export function mentioned(text: string, people: readonly Person[]): Person | undefined {
-  const low = ` ${text.toLowerCase().replace(/[^\p{L}\p{N}' -]+/gu, ' ')} `;
-  let whole: Person | undefined;
-  const firsts = new Map<string, Person | null>();
-  const caps = new Set((text.match(/\b\p{Lu}\p{Ll}{2,}/gu) ?? []).map((w) => w.toLowerCase()));
+/** Everyone a request could be naming: whole names first; a first name counts for each person who has it. */
+function firstsIn(text: string, people: readonly Person[]): Person[] {
+  const words = text
+    .toLowerCase()
+    .replace(/['’]s\b/g, '')
+    .replace(/[^\p{L}\p{N}' -]+/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+  const low = ` ${words.join(' ')} `;
+  // a capital inside the sentence says a name; the first word has one anyway
+  const caps = new Set((text.match(/(?<=\S\s+)\p{Lu}\p{Ll}+/gu) ?? []).map((w) => w.toLowerCase()));
+  const had = new Set(words);
+  const whole: Person[] = [];
+  const first: Person[] = [];
   for (const p of people) {
     const n = p.displayName.toLowerCase().trim();
     if (!n) continue;
-    if (n.includes(' ') && low.includes(` ${n} `)) {
-      if (!whole || n.length > whole.displayName.length) whole = p;
-    }
+    if (n.includes(' ') && low.includes(` ${n} `)) whole.push(p);
     const f = n.split(/\s+/)[0]!;
-    if (caps.has(f)) firsts.set(f, firsts.has(f) ? null : p);
+    if (f.length > 1 && had.has(f) && (!ALSO_WORDS.has(f) || caps.has(f))) first.push(p);
   }
-  if (whole) return whole;
-  const one = [...firsts.values()];
-  return one.length === 1 && one[0] ? one[0] : undefined;
+  // "Maya Chen" is not also the other Maya
+  const said = new Set(whole.map((p) => p.displayName.toLowerCase().split(/\s+/)[0]));
+  return [...whole, ...first.filter((p) => !said.has(p.displayName.toLowerCase().split(/\s+/)[0]))];
+}
+
+/** The one person a request names: by their whole name, or by a first name only one person has. */
+export function mentioned(text: string, people: readonly Person[]): Person | undefined {
+  const all = firstsIn(text, people);
+  return all.length === 1 ? all[0] : undefined;
 }
 
 // ---- where ----------------------------------------------------------------------------------------------
@@ -207,8 +237,7 @@ export function readSearch(
   if (loose) return look(loose[1]!, at(loose[2]), true);
   // "elena cohen on the map": no verb, so only for someone they have
   const just = re(`(.+?),? (?:on|in) ${PLACE}`).exec(t);
-  if (just && at(just[2])?.to !== '/' && whoFor(tidy(just[1]!), people).one)
-    return look(just[1]!, at(just[2]));
+  if (just && at(just[2])?.to !== '/' && someone(tidy(just[1]!), people)) return look(just[1]!, at(just[2]));
   const bare = re('(?:search(?: up)?(?: for)?|look up)\\s+(.+)').exec(t);
   // "search for my drafts" is the page itself
   if (bare && !re(PLACE).test(bare[1]!)) return look(bare[1]!);
@@ -217,7 +246,7 @@ export function readSearch(
 
 /** Whether there is a second thing to do in it ("Maya and write to her"), and not just an "and" ("Ernst and Young"). */
 function split(t: string): boolean {
-  const m = /(?:\s+and\s+(?:then\s+)?|\s*[,;]\s*(?:then\s+)?|\s+then\s+)(.+)$/i.exec(t);
+  const m = /(?:\s*[,;]\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)(.+)$/i.exec(t);
   return !!m && DOES.test(m[1]!);
 }
 
@@ -231,8 +260,14 @@ export function known(words: string, people: readonly Person[]): boolean {
   );
 }
 
-/** Who a search is for: the one person it can only mean, or how many it could. */
-export function whoFor(words: string, people: readonly Person[]): { one?: Person; many: number } {
+/**
+ * Who a search is for: the one person it can only mean, or how many it could. `near` is a guess, for a name nobody has
+ * that is a letter or two off one somebody does: said back as a question, never taken as the answer.
+ */
+export function whoFor(
+  words: string,
+  people: readonly Person[],
+): { one?: Person; many: number; near?: Person } {
   const terms = searchTerms(words);
   if (!terms.length) return { many: 0 };
   const said = terms.join(' ');
@@ -251,5 +286,9 @@ export function whoFor(words: string, people: readonly Person[]): { one?: Person
     close = off < least ? [p] : [...close, p];
     least = off;
   }
-  return close.length === 1 ? { one: close[0], many: 1 } : { many: 0 };
+  return close.length === 1 ? { near: close[0], many: 0 } : { many: 0 };
 }
+const someone = (words: string, people: readonly Person[]) => {
+  const { one, near } = whoFor(words, people);
+  return !!one || !!near;
+};

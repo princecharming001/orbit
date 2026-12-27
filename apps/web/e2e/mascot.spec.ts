@@ -372,4 +372,8 @@ test('a search on a phone, with less motion, for more than one and for nobody', 
   await expect(line).toContainText(/\d+ people match priya/, { timeout: 15_000 });
   await ask(page, 'look up zzqx on the map');
   await expect(line).toContainText('I searched for zzqx', { timeout: 15_000 });
+  // a slip in a name is asked about, never taken for somebody
+  await ask(page, 'search for elna cohen on the map');
+  await line.getByRole('button', { name: 'Yes, Elena Cohen' }).click({ timeout: 15_000 });
+  await expect(line).toContainText("Here's Elena Cohen", { timeout: 15_000 });
 });

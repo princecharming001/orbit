@@ -455,6 +455,10 @@ export function fillExamples(text: string, ctx: Pick<RouterContext, 'people' | '
     .replaceAll('{company}', ctx.companies[0] ?? 'Stripe');
 }
 
+/** A message that starts by telling Orbit where to go or what to look for; "open to PM roles" is about the student. */
+const SOMETHING_TO_DO =
+  /^(?:please\s+|can you\s+)*(?:(?:go to|take me to|open)\s+(?:the\s+|my\s+)?(?:map|people|pipeline|drafts|inbox|friends|chats?|conversations|settings|discover)\b|(?:show me|search for|search the|look up|find (?:me|her|him|them))\b)/i;
+
 function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // one key on its own ("a") is a slip: a short neutral line, never a nudge about someone
   if (isStrayKey(raw)) return { kind: 'text', text: STRAY_KEY_LINE };
@@ -2234,27 +2238,26 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // something the student told Orbit about themselves, not a request: acknowledged, not "I didn't catch that".
   // What Orbit keeps of it (a memory, a goal to track) is said under the reply, after the turn (afterTurn.ts).
-  // "go to the map and show me her" is something to do, whatever else is in it: never answered as a fact not kept
-  if (
-    mayHoldFacts(text) &&
-    !/^(?:please\s+|can you\s+)*(?:go to|take me|open|show|find|search|look up)\b/i.test(text)
-  ) {
+  if (mayHoldFacts(text)) {
     // "Got it." only when the turn keeps something (afterTurn.ts says what); otherwise nothing was stored and it says so
     const kept = extractStatements(text);
     if (kept.memories.length || kept.recruiting || kept.profile) return { kind: 'text', text: 'Got it.' };
-    // "we met at the Hartwell club fair" with nobody on screen: the person comes first
-    if (/\bmet\b/i.test(text))
+    // "go to the map and show me her" is something to do, whatever else is in it: never answered as a fact not kept
+    if (!SOMETHING_TO_DO.test(text)) {
+      // "we met at the Hartwell club fair" with nobody on screen: the person comes first
+      if (/\bmet\b/i.test(text))
+        return {
+          kind: 'text',
+          text: 'Who did you meet? Say their name and where they work, like: Jordan Lee at Figma.',
+        };
+      // an Orbit account has the server read what was said, so there the acknowledgement stands
+      if (ctx.account) return { kind: 'text', text: 'Got it.' };
+      // nothing to keep: say so in words (a reply, not a menu, so a model turn still reads it as a thought)
       return {
         kind: 'text',
-        text: 'Who did you meet? Say their name and where they work, like: Jordan Lee at Figma.',
+        text: 'I did not save that. To keep something, start with note:, like: note: Ethan likes rock climbing.',
       };
-    // an Orbit account has the server read what was said, so there the acknowledgement stands
-    if (ctx.account) return { kind: 'text', text: 'Got it.' };
-    // nothing to keep: say so in words (a reply, not a menu, so a model turn still reads it as a thought)
-    return {
-      kind: 'text',
-      text: 'I did not save that. To keep something, start with note:, like: note: Ethan likes rock climbing.',
-    };
+    }
   }
 
   // a keyboard mash, or frustration inside a longer message: a person would answer it, not offer a menu

@@ -381,7 +381,7 @@ html[data-walk] :is(.bg-black\/20, .bg-black\/25, .bg-\[rgba\(10\,10\,10\,0\.38\
 /* during a step, the one thing to press is the button the step asks for: every other button and link does nothing.
    Text the student can change stays as it is */
 html[data-walk-step]
-:is(button, a[href], [role="button"], select, summary):not(
+:is(button, a[href], [role="button"], select, summary, input:is([type="checkbox"], [type="radio"])):not(
   [data-walk-press],
   [data-walk-press] *,
   :has([data-walk-press]),

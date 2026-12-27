@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSession } from '../../state/session';
 import { Spinner } from '../../ui';
-import { WALK_KEY } from './walking';
+import { AGAIN_KEY, WALK_KEY } from './walking';
 
 let building: Promise<string> | undefined;
 export default function WalkStart() {
@@ -20,8 +20,9 @@ export default function WalkStart() {
       });
     void building.then(async (id) => {
       if (!live) return;
-      sessionStorage.setItem(WALK_KEY, 'start');
-      sessionStorage.removeItem(`${WALK_KEY}:done`);
+      const again = sessionStorage.getItem(AGAIN_KEY) !== null;
+      sessionStorage.setItem(WALK_KEY, again ? 'on' : 'start');
+      if (!again) sessionStorage.removeItem(`${WALK_KEY}:done`);
       await setUserId(id);
       nav('/', { replace: true });
     });

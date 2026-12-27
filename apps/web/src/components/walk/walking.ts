@@ -23,3 +23,5 @@ export const useWalking = () =>
   );
 /** Set by the walkthrough's own address, read once by the shell. */
 export const WALK_KEY = 'orbit:walk';
+/** A part played after its messages went out starts over with fresh people: which one, for the address to open on. */
+export const AGAIN_KEY = 'orbit:walk:again';

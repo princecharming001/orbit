@@ -39,6 +39,7 @@ import { RESTARTS, threadActions } from '../../chat/ui/threadStore';
 import { usePeople } from '../../db/rows';
 import { db } from '../../db/schema';
 import { featureOn } from '../../engine/features';
+import { parseMapQuery } from '../../engine/mapSearch';
 import { confirmHandoff, revertHandoff, undoQueued } from '../../engine/send';
 import { useSession } from '../../state/session';
 import { Avatar } from '../../ui';
@@ -137,6 +138,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   here.current = loc;
   const openPrep = useOpenPrep();
   const people = usePeople(userId ?? undefined)?.list ?? NOBODY;
+  const peopleRef = useRef(people);
+  peopleRef.current = people;
   const notices = useNotices(userId ?? undefined);
 
   const bot = useRef<HTMLButtonElement>(null);
@@ -227,11 +230,18 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   restRef.current = rest;
 
   /** Says a line: in the talk while that is open, else beside it, wherever it is standing. */
+  /** who the talk is about: the last person named in it or shown by it */
+  const about = useRef<{ id: string; at: number } | undefined>(undefined);
+  const nowAbout = useCallback((p: Person | undefined) => {
+    about.current = p && { id: p.id, at: Date.now() };
+  }, []);
+
   const say = useCallback((text: string, extra: Partial<Omit<Line, 'id' | 'text'>> = {}) => {
     // what it is busy with is one line that changes, so its Stop stays under the finger
     const id = (extra.busy && busyId.current) || ++lineId.current;
     busyId.current = extra.busy ? id : 0;
     const next: Line = { id, text, acts: [], ...extra };
+    if (extra.person) about.current = { id: extra.person.id, at: Date.now() };
     spoke.current = Date.now();
     setCheck(undefined);
     setLog((was) => [...was.filter((l) => !l.busy), next].slice(-20));
@@ -400,13 +410,15 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
 
   /** Types into a page's own search, in front of the student, and shows them who came up. */
   const seek = async (go: { words: string; page?: PaletteAction }, asked: string, id: number) => {
-    const { one, many } = whoFor(go.words, people);
+    const { one, many, near } = whoFor(go.words, people);
     const live = () => turn.current === id;
     // no page named: the one that is up when it can search for this, else the map for someone they have
     let to = go.page?.to;
     if (!to) {
-      const mine = known(go.words, people) || !!one;
-      if (!mine && here.current.pathname !== '/map') return askRef.current(asked);
+      const mine = known(go.words, people) || !!one || !!near;
+      // "look up her email" is a question, whatever page is up; the map can also read "engineers at Stripe"
+      if (!mine && !(here.current.pathname === '/map' && parseMapQuery(go.words)))
+        return askRef.current(asked);
       if (!searchField()) to = '/map';
     }
     show(false);
@@ -474,8 +486,21 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         ? `Here's ${one.displayName}.`
         : many > 1
           ? `${many} people match ${typed}. Pick one.`
-          : `I searched for ${typed}.`,
-      el && one ? { person: one } : {},
+          : near
+            ? `Nobody called ${typed}. Did you mean ${near.displayName}?`
+            : `I searched for ${typed}.`,
+      el && one
+        ? { person: one }
+        : near
+          ? {
+              acts: [
+                {
+                  label: `Yes, ${near.displayName}`,
+                  run: () => void doLocalRef.current({ ...go, kind: 'search', words: near.displayName }),
+                },
+              ],
+            }
+          : {},
     );
     void settle(id, 6000);
   };
@@ -501,12 +526,18 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const showReply = useCallback(
     async (r: Reply, asked: string, cid: string, id: number) => {
       if (turn.current !== id) return;
+      // what it answered is what the talk is about now: one person, or nobody in particular, so that "write to him"
+      // after a new name is never someone from before
+      const told = r.kind === 'go' || r.kind === 'line' ? r.names : [];
+      const by = mentioned([asked, ...told, 'line' in r ? r.line : ''].join(' , '), peopleRef.current);
+      if (r.kind !== 'stuck') nowAbout(by);
       const full: Act = { label: 'See it all', run: () => inChat(cid) };
       if (r.kind === 'go') return travel(r.href, r.line, looksFor(r.href, r.names), id);
       if (r.kind === 'check') {
         const draft = r.draftId ? await db.outbound.get(r.draftId) : undefined;
         const to = draft ? await db.people.get(draft.personId) : undefined;
         if (turn.current !== id) return;
+        if (to) nowAbout(to);
         const wrote = to && draft ? `Here is a message to ${to.firstName || to.displayName}.` : r.title;
         setLog((was) => [...was.filter((l) => !l.busy), { id: ++lineId.current, text: wrote, acts: [] }]);
         spoke.current = Date.now();
@@ -632,17 +663,11 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const askRef = useRef(ask);
   askRef.current = ask;
 
-  /** who the talk is about: the last person named in it or shown by it */
-  const about = useRef<{ id: string; at: number } | undefined>(undefined);
   const cameAt = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: when the page changed
   useEffect(() => {
     cameAt.current = Date.now();
   }, [loc.pathname]);
-  const lastPerson = line?.person ?? log.filter((l) => l.person).at(-1)?.person;
-  useEffect(() => {
-    if (lastPerson) about.current = { id: lastPerson.id, at: Date.now() };
-  }, [lastPerson]);
   const whoNow = (): Person | undefined => {
     const on = /^\/people\/([^/?]+)$/.exec(here.current.pathname)?.[1];
     const a = about.current;
@@ -683,7 +708,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     // "write to her" is whoever was last spoken of, or whose page is up when that was opened since
     const said = named(t, whoNow(), people);
     const spoken = mentioned(said, people);
-    if (spoken) about.current = { id: spoken.id, at: Date.now() };
+    if (spoken) nowAbout(spoken);
     const local = readLocally(said, { actions, people });
     if (local) void doLocal(local, said);
     else void ask(said);

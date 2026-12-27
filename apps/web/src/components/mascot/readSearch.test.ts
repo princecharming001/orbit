@@ -2,7 +2,7 @@ import type { Person } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { paletteActions } from '../commandActions';
 import { readLocally } from './readLocally';
-import { named, whoFor } from './readSearch';
+import { mentioned, named, whoFor } from './readSearch';
 
 const person = (id: string, displayName: string, currentOrganizationRaw = 'Datadog') =>
   ({
@@ -64,6 +64,8 @@ describe('what a student says when they want something looked for', () => {
 
   it('does the page first when there is more to do after it', () => {
     expect(read('go to people and search for Maya and write to her')).toMatch(/^\/people then /);
+    expect(read('go to people, find Maya, and write to her')).toMatch(/^\/people then /);
+    expect(read('go to people and find Maya, and move her to replied')).toMatch(/^\/people then /);
     expect(read('show me the filters on the map')).toBe('/map then show me the filters');
   });
 });
@@ -74,14 +76,37 @@ describe('who a name is for', () => {
     expect(whoFor('priya', people)).toEqual({ many: 2 });
     expect(whoFor('zzqx', people)).toEqual({ many: 0 });
   });
-  it('a slip in a whole name is the closest one, and nobody when two are as close', () => {
-    expect(whoFor('elna cohen', people).one?.id).toBe('1');
-    expect(whoFor('elna cohen', [...people, person('5', 'Anna Cohen')]).one?.id).toBe('1');
-    expect(whoFor('mara chen', [people[1]!, person('6', 'Mary Chen')]).one).toBeUndefined();
+  it('a slip in a whole name is a guess at the closest one, and nobody when two are as close', () => {
+    expect(whoFor('elna cohen', people)).toMatchObject({ near: { id: '1' }, many: 0 });
+    expect(whoFor('elna cohen', [...people, person('5', 'Anna Cohen')]).near?.id).toBe('1');
+    expect(whoFor('mara chen', [people[1]!, person('6', 'Mary Chen')]).near).toBeUndefined();
+    // a real name nobody has is a question, never somebody else
+    expect(whoFor('john lee', [person('7', 'Joan Lee')]).one).toBeUndefined();
   });
-  it('she and him are who the talk is about, unless someone else is named', () => {
-    expect(named('is her email right', people[0], people)).toBe("is Elena Cohen's email right");
-    expect(named('introduce her to Maya Chen', people[0], people)).toContain('Maya Chen');
+  it('she and him are who the talk is about', () => {
+    const say = (q: string) => named(q, people[0], people);
+    expect(say('is her email right')).toBe("is Elena Cohen's email right");
+    expect(say('remind me to call her')).toBe('remind me to call Elena Cohen');
+    expect(say('ask her for a call')).toBe('ask Elena Cohen for a call');
     expect(named('search for her', undefined, people)).toBe('search for her');
+  });
+  it.each([
+    'introduce her to Maya Chen',
+    'write to maya and ask her about the internship',
+    'write to Priya and ask her for a call',
+    'draft a note to Sarah Kim and ask her for a call',
+    'draft a note to sarah and ask her for a call',
+    'remind me to call maya and thank her',
+    'delete that one',
+    'send this one',
+  ])('left as it was said when it may be someone or something else: %s', (q) =>
+    expect(named(q, people[0], people)).toBe(q),
+  );
+  it('a name that is also a word is only someone when it is used as one', () => {
+    const more = [...people, person('8', 'Will Park'), person('9', 'Mark Diaz')];
+    expect(named('Will she reply?', people[0], more)).toBe('Will Elena Cohen reply?');
+    expect(named('Mark her as replied', people[0], more)).toBe('Mark Elena Cohen as replied');
+    expect(mentioned('write to Will', more)?.id).toBe('8');
+    expect(mentioned('will it rain', more)).toBeUndefined();
   });
 });
