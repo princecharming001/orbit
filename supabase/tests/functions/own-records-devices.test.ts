@@ -62,6 +62,8 @@ beforeEach(async () => {
   await wipeDatabase();
 });
 afterEach(async () => {
+  // a change still being noted is written before the next test puts this database away
+  await flushQueue();
   await leaveFakeApi();
 });
 
