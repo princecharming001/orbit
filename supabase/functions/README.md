@@ -17,7 +17,8 @@ Plan: `docs/plan/16-network-agent-infrastructure.md` (§9, §11–§13, §16, §
 ## Layout and bundling
 
 - `_shared/` holds the pure modules every account-mode function uses: `db.ts` (postgres.js over `SUPABASE_DB_URL`,
-  `prepare: false`, behind a small `Db` interface; a PGlite adapter for tests), `http.ts` (CORS, JSON errors, request
+  through the dedicated pooler on the same host, port 6543, so many functions share a few of the database's 60
+  connections; behind a small `Db` interface; a PGlite adapter for tests; load test in `scripts/loadtest`), `http.ts` (CORS, JSON errors, request
   ids, the one-line JSON log of §16 with hashed user ids), `session.ts`, `google.ts`, `vault.ts`, `queue.ts`,
   `budget.ts`, `claude.ts`, `ratelimit.ts`, `crypto.ts`, `origins.ts` (the allowed-origin rule `orbit-claude` and
   `orbit-connectors` also import).

@@ -105,7 +105,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
            to_char(linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
            to_char(autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, graph_version,
            counts, (counts is not null and counts_at >= changed_at) as fresh,
-           (counts is not null and counts_at > now() - interval '1 hour') as recent, live_topic
+           (counts is not null and counts_at > now() - interval '1 day') as recent, live_topic
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db.sql<{
       id: string;
@@ -169,7 +169,7 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
           (i.backfill?.phase === 'recent' || i.backfill?.phase === 'deep')),
     );
   let mark = marks[0];
-  // only the setup screen shows the counts: after setup an hour-old count does, and the browser goes by the marks
+  // only the setup screen shows the counts: after setup a day-old count does, and the browser goes by the marks
   let counts = mark && (mark.fresh || (!setup && mark.recent)) ? (mark.counts ?? {}) : undefined;
   const [pending] = await Promise.all([
     setup

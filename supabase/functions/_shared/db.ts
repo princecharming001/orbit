@@ -157,25 +157,88 @@ const arrayTypes = Object.fromEntries(
 /**
  * How long an unused connection stays open. The API keeps its own between a student's clicks: a new one costs TCP, TLS
  * and the password handshake across regions, about 0.6 s, which was most of /sync/status's time at 20 s. Nobody waits
- * on the other functions, and each of their short-lived instances held its share of the 60 for as long.
+ * on the other functions. Through the pooler an open connection costs the database nothing, but the pooler too has a
+ * limit (200 on the smallest size), so an instance keeps few and lets them go.
  */
 export const CLICKS_IDLE_SEC = 240;
 export const BEHIND_IDLE_SEC = 30;
 
 /**
- * The production database: one small pool per function instance. The connections are the database's own (60 for every
- * app on the project, about half of them taken at rest), so a pool stays small: prepared statements share a connection's
- * wire, so four carry more than they did.
+ * How a function reaches the database.
+ * - `direct`: Postgres itself (port 5432). Each connection is one of the database's own 60.
+ * - `dedicated`: PgBouncer beside the database (db.<project>.supabase.co:6543, Supabase's Pro plan). Many functions share
+ *   a few of the database's connections. It keeps prepared statements, and holds a connection for a client until every
+ *   statement it sent is answered, so several may share the wire (functions/db-pooler.test.ts, scripts/loadtest).
+ * - `shared`: Supabase's pooler for every project (*.pooler.supabase.com:6543). It keeps no prepared statements, and
+ *   hands the connection on after the first answer: with a second statement already on the wire, one student's rows
+ *   could answer another's. Only one statement at a time may use a connection there.
  */
-export function connectDb(url: string, max = 4, idleSec = BEHIND_IDLE_SEC): Db {
-  // A statement with parameters takes two round trips the first time a connection sees it (what types are they, then
-  // run it) and one from then on, and only then can several share the wire. The transaction pooler (port 6543) keeps no
-  // statements between transactions, so there every one takes two.
-  const pooled = new URL(url).port === '6543';
+export type DbRoute = 'direct' | 'dedicated' | 'shared';
+
+export function dbRoute(url: string): DbRoute {
+  const u = new URL(url);
+  if (u.port !== '6543') return 'direct';
+  return /(^|\.)pooler\.supabase\.com$/i.test(u.hostname) ? 'shared' : 'dedicated';
+}
+
+/**
+ * The address a function uses, from the one Supabase gives it. SUPABASE_DB_URL is always the direct one and cannot be
+ * changed; the dedicated pooler is on the same host with the same user and password, on port 6543. Any other address
+ * (a pooler already, a local database) is left as it is.
+ */
+export function pooledUrl(url: string): string {
+  const u = new URL(url);
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || '5432') !== '5432') return url;
+  u.port = '6543';
+  return u.href;
+}
+
+/** At most `max` at once; the rest wait their turn, in order. */
+export function gate(max: number): <T>(run: () => Promise<T>) => Promise<T> {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async (run) => {
+    if (running >= max) await new Promise<void>((go) => waiting.push(go));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      // the turn passes straight on, so nobody slips in between
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+
+/** One statement or one transaction to a connection at a time (`shared` above). */
+function oneAtATime(db: Db, max: number): Db {
+  const turn = gate(max);
+  return {
+    sql: (strings, ...values) => turn(() => db.sql(strings, ...values)),
+    query: (text, params) => turn(() => db.query(text, params)),
+    // inside a transaction the connection is the client's own until it ends
+    begin: (fn) => turn(() => db.begin(fn)),
+  };
+}
+
+/**
+ * The production database: one small pool per function instance, through the pooler where there is one. A statement
+ * with parameters takes two round trips the first time a connection sees it (what types are they, then run it) and one
+ * from then on, and only then can several share the wire: four carry more than they did.
+ */
+export function connectDb(address: string, max = 4, idleSec = BEHIND_IDLE_SEC): Db {
+  const url = pooledUrl(address);
+  const route = dbRoute(url);
   const sql = postgres(url, {
-    prepare: !pooled,
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
-    ...(pooled ? {} : { connection: { plan_cache_mode: 'force_custom_plan' } as Record<string, string> }),
+    prepare: route !== 'shared',
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
+    // A pooler takes no such setting from a client.
+    ...(route === 'direct'
+      ? {
+          connection: { plan_cache_mode: 'force_custom_plan' } as Record<string, string>,
+        }
+      : {}),
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
@@ -183,7 +246,8 @@ export function connectDb(url: string, max = 4, idleSec = BEHIND_IDLE_SEC): Db {
     connect_timeout: 10,
     onnotice: () => {},
   });
-  return wrapPostgres(sql, false);
+  const db = wrapPostgres(sql, false);
+  return route === 'shared' ? oneAtATime(db, max) : db;
 }
 
 // ---- PGlite (tests) -------------------------------------------------------------------------------------------------

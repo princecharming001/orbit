@@ -106,8 +106,8 @@ The first start should be watched: job runs in `orbit.job_runs` staying `ok`, an
   36 GB at 1,000 (an estimate from 4 students). A larger size before a few hundred students.
 - **Orbit in a project of its own.** It shares one Supabase project with other apps: a size change restarts all of
   them, and one app's load is the others' problem.
-- **The API's connections.** Each API isolate connects straight to the database. With many students at once, give
-  the functions the pooler's address under a name of their own (`SUPABASE_DB_URL` is set by Supabase).
+- **The API's connections.** Done December 27 2026: every function goes through the dedicated pooler, at an address
+  worked out from `SUPABASE_DB_URL` (`_shared/db.ts`). `scripts/loadtest` runs 500 students against a private copy.
 - Not servers, but gates all the same: Google's verification for reading Gmail (plan 12, F2), and Unipile's price a
   connected LinkedIn account (plan 34).
 

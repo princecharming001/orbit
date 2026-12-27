@@ -67,23 +67,43 @@ export function worstGoogle(rows: AccountRow[]): AccountRow | undefined {
   return pool.reduce<AccountRow | undefined>((w, r) => (!w || rank(r) < rank(w) ? r : w), undefined);
 }
 
-/** What readiness is worked out from, read from the same rows /sync/status reads. */
-export async function readinessInput(db: Db, userId: string): Promise<ReadinessInput> {
+/**
+ * What readiness is worked out from, read from the same rows /sync/status reads. `kept`: the counts may be the ones
+ * kept with the student's marks (orbit-api/sync.ts statusFor), when nothing changed since or setup is over; counting
+ * reads the whole network, and every opening of the app asks. The note that says Orbit is ready counts for itself.
+ */
+export async function readinessInput(
+  db: Db,
+  userId: string,
+  { kept = false }: { kept?: boolean } = {},
+): Promise<ReadinessInput> {
   const [accounts, counts, pending] = await Promise.all([
     db.sql<AccountRow>`
       select provider, status, sync_state from orbit.integration_accounts
        where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
        order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
+    // (coalesce looks at the second only when there is no first)
     db.sql<{ people: number; messages: number; ties: number }>`
+      with kept as (
+        select m.counts from orbit.user_marks m join orbit.users u on u.id = m.user_id
+         where ${kept}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
+           and (m.counts_at >= m.changed_at
+                or (coalesce(u.onboarding->>'completed_at', '') <> '' and m.counts_at > now() - interval '1 day')))
       select
-        (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
-           and p.deleted_at is null and p.merged_into is null
-           and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int as people,
-        (select count(*) from orbit.messages where user_id = ${userId}::uuid
-           and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int as messages,
-        (select count(*) from orbit.ties where user_id = ${userId}::uuid
-           and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int as ties`,
+        coalesce(
+          (select (counts->>'people')::int from kept),
+          (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
+             and p.deleted_at is null and p.merged_into is null
+             and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int) as people,
+        coalesce(
+          (select (counts->>'messages')::int from kept),
+          (select count(*) from orbit.messages where user_id = ${userId}::uuid
+             and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int) as messages,
+        coalesce(
+          (select (counts->>'ties')::int from kept),
+          (select count(*) from orbit.ties where user_id = ${userId}::uuid
+             and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int) as ties`,
     // the import's own work (reading, classifying, scoring, matching), due now or within a couple of minutes: a send
     // scheduled for tomorrow morning or a cadence check-in next week is not the import, and would keep it waiting
     db.query<{ n: number }>(
@@ -137,9 +157,11 @@ async function channels(secret: Secret): Promise<{ email: boolean; sms: boolean 
 /** What POST /notify/status answers. */
 export async function notifyStatusOf(secret: Secret, db: Db, userId: string) {
   const [input, row, user, avail] = await Promise.all([
-    readinessInput(db, userId),
+    readinessInput(db, userId, { kept: true }),
     contactOf(db, userId),
-    db.sql<{ email: string | null }>`select email from orbit.users where id = ${userId}::uuid`,
+    db.sql<{
+      email: string | null;
+    }>`select email from orbit.users where id = ${userId}::uuid`,
     channels(secret),
   ]);
   return {

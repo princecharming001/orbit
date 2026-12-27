@@ -21,14 +21,19 @@ function toParam(v) {
   if (v instanceof Date) return v.toISOString();
   if (Array.isArray(v)) return arrayLiteral(v);
   if (typeof v === "bigint") return v.toString();
-  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
+  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array))
+    return JSON.stringify(v);
   return v;
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text2, params) => {
-    const rows = await sql.unsafe(text2, params.map(toParam), {
-      prepare: true
-    });
+    const rows = await sql.unsafe(
+      text2,
+      params.map(toParam),
+      {
+        prepare: true
+      }
+    );
     return Array.from(rows);
   };
   return {
@@ -39,7 +44,9 @@ function wrapPostgres(sql, inTx) {
         return await sql.savepoint(
           (tx) => fn(wrapPostgres(tx, true))
         );
-      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
+      return await sql.begin(
+        (tx) => fn(wrapPostgres(tx, true))
+      );
     }
   };
 }
@@ -125,12 +132,52 @@ var arrayTypes = Object.fromEntries(
   ])
 );
 var BEHIND_IDLE_SEC = 30;
-function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
-  const pooled = new URL(url).port === "6543";
+function dbRoute(url) {
+  const u2 = new URL(url);
+  if (u2.port !== "6543") return "direct";
+  return /(^|\.)pooler\.supabase\.com$/i.test(u2.hostname) ? "shared" : "dedicated";
+}
+function pooledUrl(url) {
+  const u2 = new URL(url);
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u2.hostname) || (u2.port || "5432") !== "5432")
+    return url;
+  u2.port = "6543";
+  return u2.href;
+}
+function gate(max) {
+  let running = 0;
+  const waiting = [];
+  return async (run) => {
+    if (running >= max) await new Promise((go) => waiting.push(go));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+function oneAtATime(db2, max) {
+  const turn = gate(max);
+  return {
+    sql: (strings, ...values) => turn(() => db2.sql(strings, ...values)),
+    query: (text2, params) => turn(() => db2.query(text2, params)),
+    // inside a transaction the connection is the client's own until it ends
+    begin: (fn) => turn(() => db2.begin(fn))
+  };
+}
+function connectDb(address, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const url = pooledUrl(address);
+  const route = dbRoute(url);
   const sql = postgres(url, {
-    prepare: !pooled,
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
-    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    prepare: route !== "shared",
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
+    // A pooler takes no such setting from a client.
+    ...route === "direct" ? {
+      connection: { plan_cache_mode: "force_custom_plan" }
+    } : {},
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
@@ -139,7 +186,8 @@ function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
     onnotice: () => {
     }
   });
-  return wrapPostgres(sql, false);
+  const db2 = wrapPostgres(sql, false);
+  return route === "shared" ? oneAtATime(db2, max) : db2;
 }
 
 // supabase/functions/_shared/crypto.ts

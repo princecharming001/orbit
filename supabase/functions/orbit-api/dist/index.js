@@ -21,14 +21,19 @@ function toParam(v) {
   if (v instanceof Date) return v.toISOString();
   if (Array.isArray(v)) return arrayLiteral(v);
   if (typeof v === "bigint") return v.toString();
-  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
+  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array))
+    return JSON.stringify(v);
   return v;
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text6, params) => {
-    const rows = await sql.unsafe(text6, params.map(toParam), {
-      prepare: true
-    });
+    const rows = await sql.unsafe(
+      text6,
+      params.map(toParam),
+      {
+        prepare: true
+      }
+    );
     return Array.from(rows);
   };
   return {
@@ -39,7 +44,9 @@ function wrapPostgres(sql, inTx) {
         return await sql.savepoint(
           (tx) => fn(wrapPostgres(tx, true))
         );
-      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
+      return await sql.begin(
+        (tx) => fn(wrapPostgres(tx, true))
+      );
     }
   };
 }
@@ -126,12 +133,52 @@ var arrayTypes = Object.fromEntries(
 );
 var CLICKS_IDLE_SEC = 240;
 var BEHIND_IDLE_SEC = 30;
-function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
-  const pooled = new URL(url).port === "6543";
+function dbRoute(url) {
+  const u2 = new URL(url);
+  if (u2.port !== "6543") return "direct";
+  return /(^|\.)pooler\.supabase\.com$/i.test(u2.hostname) ? "shared" : "dedicated";
+}
+function pooledUrl(url) {
+  const u2 = new URL(url);
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u2.hostname) || (u2.port || "5432") !== "5432")
+    return url;
+  u2.port = "6543";
+  return u2.href;
+}
+function gate(max) {
+  let running = 0;
+  const waiting = [];
+  return async (run) => {
+    if (running >= max) await new Promise((go2) => waiting.push(go2));
+    else running++;
+    try {
+      return await run();
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else running--;
+    }
+  };
+}
+function oneAtATime(db2, max) {
+  const turn = gate(max);
+  return {
+    sql: (strings, ...values) => turn(() => db2.sql(strings, ...values)),
+    query: (text6, params) => turn(() => db2.query(text6, params)),
+    // inside a transaction the connection is the client's own until it ends
+    begin: (fn) => turn(() => db2.begin(fn))
+  };
+}
+function connectDb(address2, max = 4, idleSec = BEHIND_IDLE_SEC) {
+  const url = pooledUrl(address2);
+  const route = dbRoute(url);
   const sql = postgres(url, {
-    prepare: !pooled,
-    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size
-    ...pooled ? {} : { connection: { plan_cache_mode: "force_custom_plan" } },
+    prepare: route !== "shared",
+    // planned for the values given, as an unprepared statement is: students' tables differ a hundredfold in size.
+    // A pooler takes no such setting from a client.
+    ...route === "direct" ? {
+      connection: { plan_cache_mode: "force_custom_plan" }
+    } : {},
     types: { ...pgTypes, ...arrayTypes },
     fetch_types: false,
     max,
@@ -140,7 +187,8 @@ function connectDb(url, max = 4, idleSec = BEHIND_IDLE_SEC) {
     onnotice: () => {
     }
   });
-  return wrapPostgres(sql, false);
+  const db2 = wrapPostgres(sql, false);
+  return route === "shared" ? oneAtATime(db2, max) : db2;
 }
 
 // supabase/functions/_shared/features.ts
@@ -2799,7 +2847,7 @@ function makeServices(cfg, base2) {
   const now = base2.now ?? (() => /* @__PURE__ */ new Date());
   const doFetch = timedFetch(cfg.fetch ?? ((...a) => fetch(...a)), OUTSIDE_CALL_MS);
   const p2 = { fetch: doFetch, sleep: cfg.sleep, random: cfg.random, clock: () => now().getTime() };
-  const gate = (name) => switchGate(base2.db, name);
+  const gate2 = (name) => switchGate(base2.db, name);
   const env2 = cfg.env;
   const google = googleConfigOf(env2, doFetch, now);
   let tokens3 = cfg.tokens;
@@ -2822,27 +2870,27 @@ function makeServices(cfg, base2) {
       fetch: cfg.fetch,
       now,
       client: cfg.anthropic,
-      enabled: gate("anthropic"),
+      enabled: gate2("anthropic"),
       batch: env2.claudeBatch !== void 0 && batchFlagOn(env2.claudeBatch),
       behind: base2.behind
     }),
-    exa: createExa({ ...p2, apiKey: env2.exaKey, gate: gate("exa") }),
+    exa: createExa({ ...p2, apiKey: env2.exaKey, gate: gate2("exa") }),
     unipile: createUnipileResearch({
       ...p2,
       apiKey: env2.unipileKey,
       baseUrl: env2.unipileBase,
-      gate: gate("unipile_reads"),
+      gate: gate2("unipile_reads"),
       targetTake
     }),
-    apollo: createApollo({ ...p2, apiKey: env2.apolloKey, gate: gate("apollo") }),
-    hunter: createHunter({ ...p2, apiKey: env2.hunterKey, gate: gate("hunter") }),
-    enrow: createEnrow({ ...p2, apiKey: env2.enrowKey, gate: gate("enrow") }),
-    icypeas: createIcypeas({ ...p2, apiKey: env2.icypeasKey, gate: gate("icypeas") }),
-    reoon: createReoon({ ...p2, apiKey: env2.reoonKey, gate: gate("reoon") }),
+    apollo: createApollo({ ...p2, apiKey: env2.apolloKey, gate: gate2("apollo") }),
+    hunter: createHunter({ ...p2, apiKey: env2.hunterKey, gate: gate2("hunter") }),
+    enrow: createEnrow({ ...p2, apiKey: env2.enrowKey, gate: gate2("enrow") }),
+    icypeas: createIcypeas({ ...p2, apiKey: env2.icypeasKey, gate: gate2("icypeas") }),
+    reoon: createReoon({ ...p2, apiKey: env2.reoonKey, gate: gate2("reoon") }),
     semanticScholar: createSemanticScholar({ ...p2, apiKey: env2.semanticScholarKey, anonymous: true }),
     village: villageFor(
       cfg,
-      () => createVillage({ ...p2, secretKey: env2.villageKey, baseUrl: env2.villageBase, gate: gate("village") })
+      () => createVillage({ ...p2, secretKey: env2.villageKey, baseUrl: env2.villageBase, gate: gate2("village") })
     ),
     embed: cfg.embed ?? supabaseEmbed(),
     mailer: makeMailer(env2, doFetch),
@@ -6146,24 +6194,39 @@ function worstGoogle(rows) {
     const phase = typeof bf?.phase === "string" ? bf.phase : r.status === "active" ? "recent" : null;
     return PHASE_RANK[phase ?? "recent"] ?? 0;
   };
-  return pool2.reduce((w, r) => !w || rank2(r) < rank2(w) ? r : w, void 0);
+  return pool2.reduce(
+    (w, r) => !w || rank2(r) < rank2(w) ? r : w,
+    void 0
+  );
 }
-async function readinessInput(db2, userId) {
+async function readinessInput(db2, userId, { kept = false } = {}) {
   const [accounts, counts2, pending] = await Promise.all([
     db2.sql`
       select provider, status, sync_state from orbit.integration_accounts
        where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
        order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
+    // (coalesce looks at the second only when there is no first)
     db2.sql`
+      with kept as (
+        select m.counts from orbit.user_marks m join orbit.users u on u.id = m.user_id
+         where ${kept}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
+           and (m.counts_at >= m.changed_at
+                or (coalesce(u.onboarding->>'completed_at', '') <> '' and m.counts_at > now() - interval '1 day')))
       select
-        (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
-           and p.deleted_at is null and p.merged_into is null
-           and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int as people,
-        (select count(*) from orbit.messages where user_id = ${userId}::uuid
-           and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int as messages,
-        (select count(*) from orbit.ties where user_id = ${userId}::uuid
-           and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int as ties`,
+        coalesce(
+          (select (counts->>'people')::int from kept),
+          (select count(*) from orbit.people p where p.user_id = ${userId}::uuid and not p.is_self
+             and p.deleted_at is null and p.merged_into is null
+             and orbit.person_in_use(p.sources, p.source_account, ${NO_SOURCES.hidden}::text[]))::int) as people,
+        coalesce(
+          (select (counts->>'messages')::int from kept),
+          (select count(*) from orbit.messages where user_id = ${userId}::uuid
+             and provider <> all(${NO_SOURCES.excluded.providers}::text[]))::int) as messages,
+        coalesce(
+          (select (counts->>'ties')::int from kept),
+          (select count(*) from orbit.ties where user_id = ${userId}::uuid
+             and kind <> all(${NO_SOURCES.excluded.tieKinds}::text[]))::int) as ties`,
     // the import's own work (reading, classifying, scoring, matching), due now or within a couple of minutes: a send
     // scheduled for tomorrow morning or a cadence check-in next week is not the import, and would keep it waiting
     db2.query(
@@ -6186,7 +6249,11 @@ async function readinessInput(db2, userId) {
       total: bf?.total == null ? null : Number(bf.total),
       stopped: backfillStopped(g.sync_state?.gmail)
     } : void 0,
-    linkedin: li ? { status: li.status, stage: str7(ls?.stage), syncedAt: str7(ls?.syncedAt) } : void 0,
+    linkedin: li ? {
+      status: li.status,
+      stage: str7(ls?.stage),
+      syncedAt: str7(ls?.syncedAt)
+    } : void 0,
     pending: pending[0]?.n ?? 0,
     counts: counts2[0]
   };
@@ -6209,7 +6276,7 @@ async function channels(secret2) {
 }
 async function notifyStatusOf(secret2, db2, userId) {
   const [input, row, user, avail] = await Promise.all([
-    readinessInput(db2, userId),
+    readinessInput(db2, userId, { kept: true }),
     contactOf(db2, userId),
     db2.sql`select email from orbit.users where id = ${userId}::uuid`,
     channels(secret2)
@@ -26566,7 +26633,7 @@ async function addMessage(tx, claimId, m) {
      where id = ${claimId}::uuid`;
   return row;
 }
-async function oneAtATime(tx, userId) {
+async function oneAtATime2(tx, userId) {
   await tx.sql`select 1 from orbit.users where id = ${userId}::uuid for no key update`;
 }
 async function blockedBetween(db2, a, b) {
@@ -26612,7 +26679,7 @@ async function mailBounty(s, appUrl, now, n) {
   const seen = await lastSeenAt(s.db, u2.id);
   if (seen && now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
   const claimed = await s.db.begin(async (tx) => {
-    await oneAtATime(tx, u2.id);
+    await oneAtATime2(tx, u2.id);
     const [today] = await tx.sql`
       select count(*)::int as n from orbit.audit_log
        where user_id = ${u2.id}::uuid and action = 'bounty.mailed'
@@ -27515,7 +27582,7 @@ var claim = move(async (tx, { r, b, me: me2, now, mail }) => {
   if (blocked) throw notOpen(403);
   if (r.status !== "open") throw notOpen();
   const note2 = typeof b.note === "string" && optWords(b.note, "note", BOUNTY_NOTE_MAX, true) || "";
-  await oneAtATime(tx, me2);
+  await oneAtATime2(tx, me2);
   const had = await claimOf(tx, r.id, me2);
   if (had?.status === "passed") throw new HttpError(409, "passed", "They went another way on this one.");
   const live = had?.status === "active" || had?.status === "helped";
@@ -27650,7 +27717,7 @@ var resolve = move(async (tx, { r, b, me: me2, now, mail }) => {
   const thanks = typeof b.thanks === "string" && b.thanks.trim() ? text3(b, "thanks", BOUNTY_NOTE_MAX) : void 0;
   if (r.status === "done") return;
   if (r.status !== "open") throw notOpen();
-  await oneAtATime(tx, me2);
+  await oneAtATime2(tx, me2);
   const ids = [];
   for (const user of new Set(b.helped.map((x) => x.toLowerCase()))) {
     const c = await claimOf(tx, r.id, user);
@@ -27997,7 +28064,7 @@ async function send(ctx) {
   const first = await partyOf(db2, claimId, me2);
   await tidyBounties(db2, [first.group_slug], now, first.bounty_id);
   const { row, fresh: fresh2, to } = await db2.begin(async (tx) => {
-    await oneAtATime(tx, me2);
+    await oneAtATime2(tx, me2);
     const c = await partyOf(tx, claimId, me2, true);
     const to2 = c.side === "asker" ? "helper" : "asker";
     const [stored2] = await tx.query(
@@ -36524,8 +36591,8 @@ function webSourcesFor(s) {
   if (s.web) return s.web;
   const cache4 = sqlSharedCache(s.db, () => s.now().getTime());
   const out = [];
-  const gate = switchGate(s.db, "web_search");
-  const engine = { fetch: s.fetch, timeoutMs: 1e4, maxRetries: 1, gate };
+  const gate2 = switchGate(s.db, "web_search");
+  const engine = { fetch: s.fetch, timeoutMs: 1e4, maxRetries: 1, gate: gate2 };
   for (const e of [
     createSerperSearch({ ...engine, apiKey: s.env.serperKey }),
     createParallelSearch({ ...engine, apiKey: s.env.parallelKey })
@@ -36535,7 +36602,7 @@ function webSourcesFor(s) {
   const client = s.anthropic ?? (s.env.anthropicKey ? new Anthropic2({ apiKey: s.env.anthropicKey, fetch: s.fetch, maxRetries: 1 }) : void 0);
   if (client)
     out.push(
-      gatedWeb(claudeWeb(client, cache4, { model: GATHER_MODEL }), [gate, switchGate(s.db, "anthropic")])
+      gatedWeb(claudeWeb(client, cache4, { model: GATHER_MODEL }), [gate2, switchGate(s.db, "anthropic")])
     );
   return out;
 }
@@ -40126,62 +40193,90 @@ async function candidates(db2, me2, opts) {
       select id, case when a = ${me2}::uuid then b else a end as other, status, requested_by
         from orbit.friendships where a = ${me2}::uuid or b = ${me2}::uuid),
     my_friends as (select other from rel where status = 'active'),
+    mutuals as (
+      select o.other as id, count(*)::int as n
+        from my_friends mf
+        join lateral (
+          select b as other from orbit.friendships where a = mf.other and status = 'active'
+          union all
+          select a as other from orbit.friendships where b = mf.other and status = 'active') o on true
+       group by 1),
+    -- the student's contacts who are on Orbit, by address
     mine as (
-      select pi.value_norm as email,
+      select u.id as other_id,
              max(coalesce(ts.score, round(coalesce(p.strength, 0) * 100)))::int as closeness,
              (array_agg(p.id::text order by p.updated_at desc))[1] as person_id,
              (array_agg(p.linkedin_url order by p.updated_at desc) filter (where p.linkedin_url is not null))[1]
                as linkedin_url
-        from orbit.person_identities pi
+        from orbit.users u
+        join orbit.person_identities pi
+          on pi.user_id = ${me2}::uuid and pi.kind = 'email' and pi.value_norm = lower(u.email)
         join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
          and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])
         left join orbit.tie_scores ts on ts.person_id = p.id and ts.user_id = p.user_id
-       where pi.user_id = ${me2}::uuid and pi.kind = 'email'
+       where u.deleted_at is null
        group by 1),
     c as (
       select u.id, u.full_name, u.first_name, u.last_name, u.email, u.avatar_url, u.school, u.grad_year,
-             u.current_title, u.current_org, u.last_seen_at,
-             (select closeness from mine where mine.email = lower(u.email)) as in_contacts,
-             (select person_id from mine where mine.email = lower(u.email)) as person_id,
-             coalesce(
-               (select linkedin_url from mine where mine.email = lower(u.email)),
-               (select p4.linkedin_url from orbit.people p4
-                 where p4.user_id = u.id and p4.is_self and p4.deleted_at is null and p4.linkedin_url is not null
-                 limit 1)) as linkedin_url,
+             u.current_title, u.current_org, u.last_seen_at, mine.closeness as in_contacts, mine.person_id,
+             mine.linkedin_url as contact_url,
              exists (
                select 1 from orbit.person_identities pi2
                  join orbit.people p2 on p2.id = pi2.person_id and p2.deleted_at is null
                 where pi2.user_id = u.id and pi2.kind = 'email' and pi2.value_norm = (select email from me)
              ) as knows_me,
-             (select count(*) from orbit.friendships f
-               where f.status = 'active' and (f.a = u.id or f.b = u.id)
-                 and (case when f.a = u.id then f.b else f.a end) in (select other from my_friends))::int as mutual,
+             coalesce(mutuals.n, 0) as mutual,
              ((select school_domain from me) is not null and u.school_domain = (select school_domain from me))
                or ((select school from me) <> '' and lower(coalesce(u.school, '')) = (select school from me))
                as same_school,
              (u.grad_year is not null and (select grad_year from me) is not null
                and abs(u.grad_year - (select grad_year from me)) <= 1) as near_year,
              ((select org from me) <> '' and lower(coalesce(u.current_org, '')) = (select org from me)) as same_org,
-             (select count(*) from orbit.people p3
-               where p3.user_id = u.id and p3.deleted_at is null and p3.merged_into is null
-                 and not coalesce(p3.is_self, false))::int as connections,
              r.status as rel_status, r.requested_by, r.id as friendship_id
         from orbit.users u
         left join rel r on r.other = u.id
+        left join mine on mine.other_id = u.id
+        left join mutuals on mutuals.id = u.id
        where u.id <> ${me2}::uuid and u.deleted_at is null
-         and coalesce(r.status, '') not in ('active', 'blocked'))
-    select * from c
-     where (${opts.email ?? null}::text is null or lower(c.email) = ${opts.email ?? null}::text)
-       and (${pattern}::text is null
-            or lower(coalesce(c.full_name, '')) like ${pattern}::text
-            or lower(coalesce(c.first_name, '') || ' ' || coalesce(c.last_name, '')) like ${pattern}::text)
-       and (not ${opts.tied}::boolean
-            or c.in_contacts is not null or c.knows_me or c.mutual > 0 or c.same_school or c.same_org)
-     limit ${opts.limit * 4}`;
+         and coalesce(r.status, '') not in ('active', 'blocked')
+         and (${opts.email ?? null}::text is null or lower(u.email) = ${opts.email ?? null}::text)
+         and (${pattern}::text is null
+              or lower(coalesce(u.full_name, '')) like ${pattern}::text
+              or lower(coalesce(u.first_name, '') || ' ' || coalesce(u.last_name, '')) like ${pattern}::text)),
+    best as (
+      select c.*,
+             (case when in_contacts is null then 0 else 5 + least(4, greatest(0, in_contacts) / 25.0) end)
+               + (case when knows_me then 3 else 0 end) + 2 * least(3, mutual)
+               + (case when same_school and near_year then 3 when same_school then 2 else 0 end)
+               + (case when same_org then 1 else 0 end)
+               + (case when last_seen_at > ${new Date(opts.now.getTime() - 14 * DAY_MS9)}::timestamptz then 0.5 else 0 end)
+               as strength
+        from c
+       where not ${opts.tied}::boolean
+             or in_contacts is not null or knows_me or mutual > 0 or same_school or same_org
+       order by strength desc, id
+       limit ${opts.limit * 4})
+    select best.id, full_name, first_name, last_name, email, avatar_url, school, grad_year, current_title, current_org,
+           last_seen_at, in_contacts, person_id, knows_me, mutual, same_school, near_year, same_org, rel_status,
+           requested_by, friendship_id,
+           coalesce(
+             contact_url,
+             (select p4.linkedin_url from orbit.people p4
+               where p4.user_id = best.id and p4.is_self and p4.deleted_at is null and p4.linkedin_url is not null
+               limit 1)) as linkedin_url,
+           -- the count kept with their marks (sync.ts statusFor), or counted here for someone who has none yet
+           coalesce(
+             (select (um.counts->>'people')::int from orbit.user_marks um where um.user_id = best.id),
+             (select count(*) from orbit.people p3
+               where p3.user_id = best.id and p3.deleted_at is null and p3.merged_into is null
+                 and not coalesce(p3.is_self, false))::int) as connections
+      from best
+     order by strength desc, best.id`;
 }
 function tieScore(c, now) {
   let s = 0;
-  if (c.in_contacts !== null) s += 5 + Math.min(4, Math.max(0, c.in_contacts) / 25);
+  if (c.in_contacts !== null)
+    s += 5 + Math.min(4, Math.max(0, c.in_contacts) / 25);
   if (c.knows_me) s += 3;
   s += 2 * Math.min(3, c.mutual);
   if (c.same_school) s += c.near_year ? 3 : 2;
@@ -40192,8 +40287,10 @@ function tieScore(c, now) {
 }
 var yy = (y) => y ? ` '${String(y).slice(-2)}` : "";
 function reasonFor2(c) {
-  if (c.in_contacts !== null) return c.in_contacts >= 60 ? "You know them well" : "In your contacts";
-  if (c.mutual > 0) return c.mutual === 1 ? "1 mutual friend" : `${c.mutual} mutual friends`;
+  if (c.in_contacts !== null)
+    return c.in_contacts >= 60 ? "You know them well" : "In your contacts";
+  if (c.mutual > 0)
+    return c.mutual === 1 ? "1 mutual friend" : `${c.mutual} mutual friends`;
   if (c.knows_me) return "Has you in their network";
   if (c.same_school && c.school) return `${c.school}${yy(c.grad_year)}`;
   if (c.same_org && c.current_org) return `Also at ${c.current_org}`;
@@ -40256,19 +40353,21 @@ async function toInvite(db2, me2, school, now, skip = 0, hidden = NO_SOURCES.hid
      limit ${(skip + SUGGEST_TO_INVITE) * 3 + 1}`;
   const score2 = (r) => {
     const days2 = r.last_interaction_at ? (now.getTime() - new Date(r.last_interaction_at).getTime()) / DAY_MS9 : Number.POSITIVE_INFINITY;
-    return (r.closeness ?? 0) + (r.is_alumni ? 15 : 0) + (["peer", "classmate", "friend", "family_friend", "colleague"].includes(r.relationship_type ?? "") ? 10 : 0) + (days2 <= 60 ? 10 : 0) + (r.photo_url ? 5 : 0);
+    return (r.closeness ?? 0) + (r.is_alumni ? 15 : 0) + (["peer", "classmate", "friend", "family_friend", "colleague"].includes(
+      r.relationship_type ?? ""
+    ) ? 10 : 0) + (days2 <= 60 ? 10 : 0) + (r.photo_url ? 5 : 0);
   };
-  const ranked = rows.sort((a, b) => score2(b) - score2(a) || a.id.localeCompare(b.id));
-  const page3 = ranked.slice(skip, skip + SUGGEST_TO_INVITE).map(
-    (r) => ({
-      personId: r.id,
-      name: r.display_name,
-      photoUrl: r.photo_url,
-      headline: r.title && r.org_raw ? `${r.title} at ${r.org_raw}` : r.org_raw ?? r.title,
-      reason: inviteReason(r, school, now),
-      via: r.has_email ? "email" : "linkedin"
-    })
+  const ranked = rows.sort(
+    (a, b) => score2(b) - score2(a) || a.id.localeCompare(b.id)
   );
+  const page3 = ranked.slice(skip, skip + SUGGEST_TO_INVITE).map((r) => ({
+    personId: r.id,
+    name: r.display_name,
+    photoUrl: r.photo_url,
+    headline: r.title && r.org_raw ? `${r.title} at ${r.org_raw}` : r.org_raw ?? r.title,
+    reason: inviteReason(r, school, now),
+    via: r.has_email ? "email" : "linkedin"
+  }));
   return { rows: page3, more: ranked.length > skip + SUGGEST_TO_INVITE };
 }
 function shown(b, key2) {
@@ -40283,8 +40382,15 @@ async function suggest(ctx) {
   const skipOrbit = shown(b, "onOrbitShown");
   const skipInvite = shown(b, "toInviteShown");
   const { hidden } = await sourcesFor(ctx.db, me2, ctx.offered);
-  const found = await candidates(ctx.db, me2, { tied: true, limit: skipOrbit + SUGGEST_ON_ORBIT + 1, hidden });
-  const ranked = found.filter((c) => !(c.rel_status === "pending" && c.requested_by !== me2)).map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || b2.c.connections - a.c.connections || a.c.id.localeCompare(b2.c.id));
+  const found = await candidates(ctx.db, me2, {
+    tied: true,
+    limit: skipOrbit + SUGGEST_ON_ORBIT + 1,
+    hidden,
+    now
+  });
+  const ranked = found.filter((c) => !(c.rel_status === "pending" && c.requested_by !== me2)).map((c) => ({ c, s: tieScore(c, now) })).sort(
+    (a, b2) => b2.s - a.s || b2.c.connections - a.c.connections || a.c.id.localeCompare(b2.c.id)
+  );
   const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map(({ c }) => view(c, me2));
   const invite2 = await toInvite(ctx.db, me2, u2.school, now, skipInvite, hidden);
   const out = {
@@ -40307,12 +40413,14 @@ async function search(ctx) {
     tied: false,
     email: email2,
     limit: 1,
-    hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden
+    hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden,
+    now
   }) : await candidates(ctx.db, me2, {
     tied: true,
     q,
     limit: SEARCH_RESULTS,
-    hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden
+    hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden,
+    now
   });
   const results = found.map((c) => ({ c, s: tieScore(c, now) })).sort((a, b2) => b2.s - a.s || nameOf2(a.c).localeCompare(nameOf2(b2.c))).slice(0, SEARCH_RESULTS).map(({ c }) => view(c, me2));
   const out = { results };
@@ -40334,7 +40442,11 @@ async function request(ctx) {
        and created_at > ${new Date(now.getTime() - DAY_MS9)}::timestamptz
        and not (a = ${other.id}::uuid or b = ${other.id}::uuid)`;
   if ((today?.n ?? 0) >= REQUESTS_PER_DAY)
-    throw new HttpError(429, "rate_limited", `at most ${REQUESTS_PER_DAY} requests a day`);
+    throw new HttpError(
+      429,
+      "rate_limited",
+      `at most ${REQUESTS_PER_DAY} requests a day`
+    );
   const friendshipId = await requestFriendship(db2, u2, other.id, now);
   await db2.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
@@ -40360,7 +40472,8 @@ async function link(ctx) {
   let expires = open ? new Date(open.expires_at) : void 0;
   if (!code) {
     code = "";
-    while (code.length < 22) code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
+    while (code.length < 22)
+      code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
     code = code.slice(0, 22);
     expires = new Date(now.getTime() + LINK_DAYS * DAY_MS9);
     await db2.sql`
@@ -40566,7 +40679,10 @@ var GROUP_FACES = 5;
 var GROUP_MEMBERS_MAX = 200;
 function defOf2(b) {
   const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
-  if (!def) throw badRequest(`slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(", ")}`);
+  if (!def)
+    throw badRequest(
+      `slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(", ")}`
+    );
   return def;
 }
 var NOT_BLOCKED2 = `not exists (select 1 from orbit.friendships x
@@ -40622,7 +40738,11 @@ async function groupViews(db2, me2) {
       ...joined && row?.verified_by ? { verifiedBy: row.verified_by } : {},
       members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
       people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
-      faces: faces.map((f2) => ({ userId: f2.id, name: nameOf2(f2), avatarUrl: f2.avatar_url })),
+      faces: faces.map((f2) => ({
+        userId: f2.id,
+        name: nameOf2(f2),
+        avatarUrl: f2.avatar_url
+      })),
       proof: def.open ? "open" : byEmail ? "email" : "none",
       yours,
       ...def.open ? { open: true } : {}
@@ -40658,7 +40778,8 @@ async function join(ctx) {
   const domain = def.emailDomains[0] ?? "";
   let by;
   if (def.open) by = "open";
-  else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
+  else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def)))
+    by = "email";
   else
     throw refusal(
       "needs_proof",
@@ -40712,13 +40833,17 @@ async function members(ctx) {
   const [mine] = await db2.sql`
     select true as ok from orbit.group_members
      where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member'`;
-  if (!mine) throw refusal("not_a_member", `Join ${def.name} to see who is in it.`);
+  if (!mine)
+    throw refusal("not_a_member", `Join ${def.name} to see who is in it.`);
   const rows = await db2.query(
     `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
             (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
-            (select count(*) from orbit.people p
-              where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
-                and not coalesce(p.is_self, false))::int as network,
+            -- the count kept with their marks (sync.ts statusFor), or counted here for someone who has none yet
+            coalesce(
+              (select (um.counts->>'people')::int from orbit.user_marks um where um.user_id = u.id),
+              (select count(*) from orbit.people p
+                where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
+                  and not coalesce(p.is_self, false))::int) as network,
             exists (select 1 from orbit.friendships f
                      where f.status = 'active' and ((f.a = u.id and f.b = $1::uuid)
                                                  or (f.b = u.id and f.a = $1::uuid))) as is_friend,
@@ -62268,7 +62393,7 @@ async function statusFor(db2, userId, src = NO_SOURCES) {
            to_char(linkedin_at at time zone 'utc', ${MARK_ISO}) as linkedin_at,
            to_char(autopilot_at at time zone 'utc', ${MARK_ISO}) as autopilot_at, graph_version,
            counts, (counts is not null and counts_at >= changed_at) as fresh,
-           (counts is not null and counts_at > now() - interval '1 hour') as recent, live_topic
+           (counts is not null and counts_at > now() - interval '1 day') as recent, live_topic
       from orbit.user_marks where user_id = ${userId}::uuid`,
     db2.sql`
     select id, is_primary, provider, status, email, scopes, external_account_id is not null as linked, sync_state,
