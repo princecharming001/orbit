@@ -275,6 +275,125 @@ const settingsOf = async (userId: string) =>
     }>`select settings from orbit.users where id = ${userId}::uuid`
   )[0]!.settings;
 
+describe('who an edit was to', () => {
+  it('is kept with the edit, from the draft on the server and from the browser, and only for the student’s own people', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const other = await signedInUser(t);
+    const theirs = await addPerson(t, other.userId, { name: 'Lee Ko' });
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    const d = await aDraft(userId, p);
+    await t.db.sql`
+      update orbit.drafts set plan = '{"stage":"active","move":"reply","basis":"person"}'::jsonb where id = ${d.id}::uuid`;
+    const row = (personId: string) => ({
+      kind: 'bump',
+      before: 'Just bumping this.',
+      after: 'Bumping this.',
+      distance: 1,
+      personId,
+      channel: 'linkedin',
+      stage: 'dormant',
+      move: 'restart',
+      basis: 'channel',
+    });
+    const mine = crypto.randomUUID();
+    const notMine = crypto.randomUUID();
+    const r = await call<{ results: { ok: boolean }[] }>('/sync/push', token, {
+      changes: [
+        { table: 'drafts', op: 'upsert', id: d.id, row: { body: SAM_SENT } },
+        { table: 'draft_edits', op: 'upsert', id: mine, row: row(p) },
+        { table: 'draft_edits', op: 'upsert', id: notMine, row: row(theirs) },
+      ],
+    });
+    expect(r.body.results.map((x) => x.ok)).toEqual([true, true, true]);
+    const rows = await t.db.sql<Record<string, unknown>>`
+      select id, draft_id, person_id, channel, stage, move, basis from orbit.draft_edits where user_id = ${userId}::uuid`;
+    expect(rows.find((x) => x.draft_id === d.id)).toMatchObject({
+      person_id: p,
+      channel: 'gmail',
+      stage: 'active',
+      move: 'reply',
+      basis: 'person',
+    });
+    expect(rows.find((x) => x.id === mine)).toMatchObject({
+      person_id: p,
+      channel: 'linkedin',
+      stage: 'dormant',
+    });
+    expect(rows.find((x) => x.id === notMine)).toMatchObject({ person_id: null });
+  });
+
+  it('a lesson holds only where its edits were', async () => {
+    const { userId } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    const ids = await someEdits(userId, 3);
+    await t.db.sql`
+      update orbit.draft_edits set person_id = ${p}::uuid, channel = 'linkedin', stage = 'active'
+       where id = any(${ids.slice(0, 2)}::uuid[])`;
+    const net = fakeNet();
+    const claude = anthropic(() => ({
+      notes: [
+        { text: 'You skip the greeting', avoid: '', evidence: ids.slice(0, 2), scope: 'person' },
+        { text: 'You ask for less time', avoid: '', evidence: ids, scope: 'person' },
+      ],
+    }));
+    net.use(claude.answer);
+    const s = makeServices(agentConfig(net), { db: t.db, now: () => new Date(NOW) });
+    const r = await distillVoice(s, userId);
+    expect(r.added.map((n) => n.scope)).toEqual([{ personId: p, name: 'Ana' }, undefined]);
+    // who it was to is a number to the model, never a name or an id
+    expect(userText(claude.requests[0]!)).toContain('to="person 1"');
+    expect(userText(claude.requests[0]!)).not.toContain('Ana');
+    expect(styleCardOf(await loadUserRow(t.db, userId)).notes).not.toContain('greeting');
+  });
+
+  it('why a draft was thrown away is kept with it, said with the press or after', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    const push = (id: string, row: Record<string, unknown>) =>
+      call<{ results: { ok: boolean }[] }>('/sync/push', token, {
+        changes: [{ table: 'drafts', op: 'upsert', id, row }],
+      });
+    const why = async (id: string) =>
+      (
+        await t.db.sql<{ discard_reason: string | null }>`
+        select discard_reason from orbit.drafts where id = ${id}::uuid`
+      )[0]!.discard_reason;
+    const d = await aDraft(userId, p);
+    expect((await push(d.id, { status: 'discarded' })).body.results[0]!.ok).toBe(true);
+    expect(await why(d.id)).toBeNull();
+    expect((await push(d.id, { status: 'discarded', discardReason: 'too_long' })).body.results[0]!.ok).toBe(
+      true,
+    );
+    expect(await why(d.id)).toBe('too_long');
+    expect((await push(d.id, { status: 'discarded', discardReason: 'rude' })).body.results[0]!.ok).toBe(
+      false,
+    );
+  });
+});
+
+describe('how the student writes to one person', () => {
+  it('is set, read back with the notes and undone; another student’s person is not found', async () => {
+    const call = api(t, fakeNet());
+    const { userId, token } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Ana Cole', email: 'ana@example.com' });
+    type Notes = { notes: { text: string; tone?: string; length?: string; scope?: { name?: string } }[] };
+    const set = await call<Notes>('/voice/tone', token, { personId: p, tone: 'casual' });
+    expect(set.status).toBe(200);
+    expect(set.body.notes).toMatchObject([{ tone: 'casual', scope: { personId: p, name: 'Ana' } }]);
+    await call('/voice/tone', token, { personId: p, length: 'shorter' });
+    expect((await call<Notes>('/voice', token)).body.notes).toMatchObject([
+      { tone: 'casual', length: 'shorter' },
+    ]);
+    expect((await call<Notes>('/voice/tone', token, { personId: p, tone: null })).body.notes).toEqual([]);
+    expect((await call('/voice/tone', token, { personId: p })).status).toBe(400);
+    expect((await call('/voice/tone', token, { personId: p, tone: 'rude' })).status).toBe(400);
+    const other = await signedInUser(t);
+    expect((await call('/voice/tone', other.token, { personId: p, tone: 'casual' })).status).toBe(404);
+  });
+});
+
 describe('notes learned from the edits', () => {
   it('voice.distill keeps at most eight, each backed by real edits, and never learns a forgotten one again', async () => {
     const { userId } = await signedInUser(t, {
@@ -301,14 +420,16 @@ describe('notes learned from the edits', () => {
           text: 'You cut "thanks either way" every time.',
           avoid: 'Thanks either way',
           evidence: [ids[0], ids[1]],
+          scope: 'everyone',
         },
         ...Array.from({ length: 11 }, (_, i) => ({
           text: `You keep rule ${i} in mind`,
           avoid: '',
           evidence: [ids[i % 5], ids[(i + 1) % 5]],
+          scope: 'everyone',
         })),
         // evidence Claude made up: dropped
-        { text: 'You always mention the weather', avoid: '', evidence: ['not-an-edit'] },
+        { text: 'You always mention the weather', avoid: '', evidence: ['not-an-edit'], scope: 'everyone' },
       ],
     }));
     net.use(claude.answer);

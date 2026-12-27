@@ -315,6 +315,95 @@ export function registerText(r: WritingRegister, first: string): string {
     .join('\n');
 }
 
+/** How the student asked to sound with someone (style/voice.ts wayFor). */
+export interface Way {
+  tone?: 'casual' | 'neutral' | 'formal';
+  length?: 'shorter' | 'longer';
+}
+
+/** The register with what the student asked for laid over what was read from their messages. */
+export function withWay(r: WritingRegister, way: Way): WritingRegister {
+  let out = r;
+  if (way.tone === 'casual')
+    out = {
+      ...out,
+      greeting: /^(hey|yo|sup|hiya)\b/.test(out.greeting ?? '') ? out.greeting : 'hey {first}',
+      signs: 0,
+      endsWithPeriod: Math.min(out.endsWithPeriod, 0.3),
+      formality: Math.min(out.formality, 0.3),
+    };
+  if (way.tone === 'neutral')
+    out = { ...out, casing: 'proper', emoji: 0, shortForms: [], openings: [], formality: 0.5 };
+  if (way.tone === 'formal')
+    out = {
+      ...out,
+      casing: 'proper',
+      greets: 1,
+      greeting: /^(hi|hello|dear)\b/.test(out.greeting ?? '') ? out.greeting : 'hi {first}',
+      openings: [],
+      signs: 1,
+      signoff: out.signoff && SIGNOFF.test(out.signoff) ? out.signoff : 'Best',
+      exclaims: 0,
+      emoji: 0,
+      endsWithPeriod: 1,
+      shortForms: [],
+      formality: 0.9,
+    };
+  const by = way.length === 'shorter' ? 0.7 : way.length === 'longer' ? 1.4 : 1;
+  if (by !== 1 && out.words) {
+    const n = (x: number) => Math.max(2, Math.round(x * by));
+    const w = out.words;
+    out = { ...out, words: { p25: n(w.p25), p50: n(w.p50), p75: n(w.p75), p90: n(w.p90) } };
+  }
+  return out;
+}
+
+/** The same, said to the writer: it comes before every habit read from their messages. */
+export function wayText(way: Way, first: string): string {
+  const said = [
+    way.tone === 'casual' && 'casual, the way they text a friend',
+    way.tone === 'neutral' && 'plain: friendly, neither casual nor formal',
+    way.tone === 'formal' && 'formal: full sentences, a greeting and a sign-off',
+    way.length === 'shorter' && 'shorter than usual',
+    way.length === 'longer' && 'a little longer than usual',
+  ].filter(Boolean);
+  return said.length
+    ? `the user asked for this with ${first}, before any habit here: ${said.join('; ')}`
+    : '';
+}
+
+/**
+ * How the student writes to someone, in a few words for the person's page: "short, lower-case, no sign-off". Undefined
+ * with fewer than three of their own messages to them.
+ */
+export function registerWords(r: WritingRegister): string | undefined {
+  return r.basis === 'person' && r.n >= 3 ? habitWords(r) : undefined;
+}
+
+/** The habits in a register, in a few words. Undefined without enough messages for a length. */
+export function habitWords(r: WritingRegister): string | undefined {
+  if (!r.words) return undefined;
+  const w = r.words.p50;
+  return [
+    w <= 15 ? 'short' : w <= 60 ? 'a few lines' : 'long',
+    r.casing === 'lower' ? 'lower-case' : '',
+    r.greets < RARE
+      ? 'no greeting'
+      : r.greets >= 0.5 && r.greeting
+        ? `starts "${r.greeting
+            .replace(/\{first\}/, '')
+            .replace(/\{.*\}/, '')
+            .trim()}"`
+        : '',
+    r.signs < RARE ? 'no sign-off' : r.signs >= 0.5 && r.signoff ? `signs "${r.signoff}"` : '',
+    r.exclaims >= 0.5 ? 'exclamation marks' : '',
+    r.emoji >= 0.5 ? 'emoji' : '',
+  ]
+    .filter(Boolean)
+    .slice(0, 4)
+    .join(', ');
+}
+
 /**
  * The student's own messages to show the writer, picked by who they went to and what kind they are, never by topic: to
  * this person first, then the same kind to people of their standing, then the same kind here. Three to five, no two that

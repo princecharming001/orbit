@@ -381,6 +381,31 @@ describe('POST /drafts/words: the words of a draft the browser keeps', () => {
     expect(systemText(claude.requests[0]!)).toContain('This is the next message between them');
   });
 
+  it('is written the way the student set for them, before any habit, with the lessons about them', async () => {
+    const { claude, call, token, maya } = await setupApi(() =>
+      said('Hello Maya, are you free on Thursday? Best', {
+        ask: { kind: 'question', text: 'free thursday?' },
+      }),
+    );
+    const set = await call('/voice/tone', token, { personId: maya, tone: 'formal' });
+    expect(set.status).toBe(200);
+    const r = await call<{ draft: DraftWords }>('/drafts/words', token, {
+      personId: maya,
+      kind: 'outreach',
+      channel: 'linkedin',
+      conversation: [
+        { id: 'i1', at: iso(3 * DAY), out: false, channel: 'instagram', text: 'that ramen place was so good' },
+        { id: 'i2', at: iso(2 * DAY), out: true, channel: 'instagram', text: 'fr we need to go back' },
+      ],
+    });
+    expect(r.status).toBe(200);
+    expect(userText(claude.requests[0]!)).toMatch(
+      /the user asked for this with Maya, before any habit here: formal/,
+    );
+    expect(r.body.draft.stage).toBeTruthy();
+    expect(r.body.draft.body).toMatch(/Hello Maya/);
+  });
+
   it('refuses another student’s person', async () => {
     const { call, token } = await setupApi(() => said('x'));
     const other = await signedInUser(t);

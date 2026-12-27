@@ -53,6 +53,7 @@ import {
   DRAFT_AFTER_ACCEPT,
   readiness,
   SOURCE_CONNECT_REASONS,
+  setPersonTone,
 } from '@orbit/core';
 import { createRolesSim, type RolesSim } from '../engine/rolesSim';
 import type { AccountUser } from '../integrations/orbitApi';
@@ -1463,6 +1464,15 @@ export function createFakeOrbitApi(
         else if (body.action === 'forget') n.forgottenAt = iso(clock);
         else return error(400, 'bad_request', 'action is keep or forget');
         return json(200, { note: n });
+      }
+      case '/voice/tone': {
+        state.voice.notes = setPersonTone(
+          state.voice.notes,
+          { personId: String(body.personId) },
+          { tone: body.tone as never, length: body.length as never },
+          { now: new Date(iso(clock)), newId: () => `tone-${body.personId}` },
+        );
+        return json(200, { notes: state.voice.notes.filter((n) => !n.forgottenAt) });
       }
       case '/voice/relearn':
         state.voice.relearnRequests += 1;

@@ -624,6 +624,10 @@ export interface DraftWords {
   note?: string;
   /** what only the student can fill in */
   needsInput: string[];
+  /** where the two stood and what it was written from, kept with the student's edit of it */
+  stage?: string;
+  move?: string;
+  basis?: string;
 }
 export interface DraftWordsResponse {
   draft: DraftWords;
@@ -1830,6 +1834,17 @@ export interface ReplyAnswerResponse {
 }
 
 /** One thing Orbit learned from the student's edits (plan 29 B2.4), kept or forgotten in Settings → Voice. */
+export type WritingTone = 'casual' | 'neutral' | 'formal';
+export type WritingLength = 'shorter' | 'longer';
+/** Where a note holds. Everything named has to match. */
+export interface NoteScope {
+  channel?: string;
+  /** core relationship/brief.ts Stage */
+  stage?: string;
+  personId?: string;
+  /** their first name, to say who it is about */
+  name?: string;
+}
 export interface VoiceNote {
   id: string;
   /** one line in the student's words: "You cut 'Thanks either way' every time" */
@@ -1838,6 +1853,11 @@ export interface VoiceNote {
   evidence: string[];
   /** the phrase the note says the student never uses, exactly as Orbit wrote it; drafting avoids it */
   avoid?: string | null;
+  /** where it holds: one channel, people at one stage, or one person; missing: everywhere */
+  scope?: NoteScope | null;
+  /** how the student wants to sound there: their own press, or what they keep asking for */
+  tone?: WritingTone | null;
+  length?: WritingLength | null;
   createdAt: string;
   keptAt: string | null;
   /** a forgotten note is never re-learned */
@@ -1860,6 +1880,15 @@ export interface VoiceNoteRequest {
 }
 export interface VoiceNoteResponse {
   note: VoiceNote;
+}
+/** POST /voice/tone { personId, tone?, length? }: how the student writes to one person; tone null goes back to what Orbit reads */
+export interface VoiceToneRequest {
+  personId: string;
+  tone?: WritingTone | null;
+  length?: WritingLength;
+}
+export interface VoiceToneResponse {
+  notes: VoiceNote[];
 }
 /** POST /voice/relearn: rebuilds the card from sent mail; the job runs in the background */
 export interface VoiceRelearnResponse {
@@ -2015,6 +2044,7 @@ export const API_ROUTES = [
   '/replies/answer',
   '/voice',
   '/voice/notes',
+  '/voice/tone',
   '/voice/relearn',
   // the thumbs under a chat answer
   '/chat/feedback',

@@ -13,7 +13,6 @@ import type { StyleCard } from '@orbit/core/types';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
 import { firstNameOf, iso, vec } from '../rows.ts';
-import type { Services } from '../services.ts';
 import { NO_SOURCES } from '../sources/states.ts';
 import { notesOf } from '../voice/voice.ts';
 

@@ -11,7 +11,7 @@
  * The prompts for the two model calls (distilling edits into notes, and the judge for first messages) live here too,
  * so the server and the browser ask the same question.
  */
-import type { VoiceNote } from '../server/api';
+import type { NoteScope, VoiceNote, WritingLength, WritingTone } from '../server/api';
 import { wordCount } from '../text/email';
 import type { StyleCard } from '../types';
 import { personalStyle } from './card';
@@ -35,6 +35,12 @@ export interface VoiceEdit {
   before: string;
   after: string;
   kind?: string;
+  /** who it was to and where, so a lesson stays where it belongs */
+  channel?: string | null;
+  stage?: string | null;
+  personId?: string | null;
+  /** their first name, to say who a note is about */
+  name?: string | null;
 }
 
 /** A note the distiller (or the observations) proposes, before it is merged. */
@@ -43,6 +49,7 @@ export interface LearnedNote {
   /** a phrase the note says the student never uses, exactly as they would write it */
   avoid?: string | null;
   evidence: string[];
+  scope?: NoteScope | null;
 }
 
 // ---- the card in plain sentences ---------------------------------------------------------------------------------
@@ -151,15 +158,212 @@ export function activeVoiceNotes<T extends Pick<VoiceNote, 'forgottenAt'>>(notes
   return (notes ?? []).filter((n) => !n.forgottenAt);
 }
 
+// ---- notes that hold in one place ------------------------------------------------------------------------------------
+
+/** The three places a note can be about, narrowest first. */
+const PLACES = ['personId', 'stage', 'channel'] as const;
+export const isScoped = (n: Pick<VoiceNote, 'scope'>): boolean =>
+  !!n.scope && PLACES.some((k) => !!n.scope![k]);
+const scopeKey = (s: NoteScope | null | undefined) => PLACES.map((k) => s?.[k] ?? '').join('|');
+
+/** The notes in force for a message there that do not hold everywhere, narrowest first. */
+export function scopedNotes(
+  notes: VoiceNote[] | undefined,
+  at: { personId?: string; stage?: string; channel?: string },
+): VoiceNote[] {
+  const rank = (n: VoiceNote) => PLACES.findIndex((k) => !!n.scope?.[k]);
+  return activeVoiceNotes(notes)
+    .filter((n) => isScoped(n) && PLACES.every((k) => !n.scope![k] || n.scope![k] === at[k]))
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+/** People whose tone is kept; the oldest go past this. */
+export const TONE_PEOPLE_MAX = 200;
+/** This many people at one stage asked for the same way change how Orbit starts with the others there. */
+export const STAGE_VOTES = 3;
+
+const STAGE_WORDS: Record<string, string> = {
+  never: 'people you have never written to',
+  reached_out: 'people who have not answered yet',
+  they_wrote: 'people who wrote to you first',
+  active: 'people you talk to',
+  dormant: 'people you have not talked to in a while',
+  closed: 'people who said no',
+};
+const CHANNEL_NAMES: Record<string, string> = {
+  gmail: 'email',
+  linkedin: 'LinkedIn',
+  instagram: 'Instagram',
+  x: 'X',
+  imessage: 'Messages',
+};
+
+/** "With Maya", "On LinkedIn", "With people you talk to": where a note holds, in words. Empty when it holds everywhere. */
+export function scopeWords(s: NoteScope | null | undefined): string {
+  if (!s) return '';
+  if (s.personId) return `With ${s.name || 'one person'}`;
+  if (s.stage) return `With ${STAGE_WORDS[s.stage] ?? 'some people'}`;
+  if (s.channel) return `On ${CHANNEL_NAMES[s.channel] ?? s.channel}`;
+  return '';
+}
+
+const TONE_WORDS: Record<WritingTone, string> = {
+  casual: 'You keep it casual',
+  neutral: 'You keep it plain, not too casual or formal',
+  formal: 'You write more formally',
+};
+const LENGTH_WORDS: Record<WritingLength, string> = {
+  shorter: 'you keep it shorter',
+  longer: 'you write a bit longer',
+};
+const wayWords = (tone?: WritingTone | null, length?: WritingLength | null) => {
+  const t = [tone && TONE_WORDS[tone], length && LENGTH_WORDS[length]].filter(Boolean).join(', and ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
+/** What the student asked to change in a draft, when it is about how it sounds ("make it shorter", "less formal"). */
+export function toneAsked(changes: readonly string[]): { tone?: WritingTone; length?: WritingLength } {
+  const out: { tone?: WritingTone; length?: WritingLength } = {};
+  for (const c of changes) {
+    const t = c.toLowerCase().trim();
+    // a longer ask is about this message ("mention the fair and make the second line shorter")
+    if (t.split(/\s+/).length > 6) continue;
+    if (/\b(more formal|too casual|less casual|more professional)\b/.test(t)) out.tone = 'formal';
+    else if (/\b(less formal|too formal|casual|more relaxed|more chill)\b/.test(t)) out.tone = 'casual';
+    else if (/\b(formal|professional)\b/.test(t)) out.tone = 'formal';
+    if (/\b(shorter|shorten|too long|more concise|concise|trim)\b/.test(t)) out.length = 'shorter';
+    else if (/\b(longer|too short|more detail(?:ed)?)\b/.test(t)) out.length = 'longer';
+  }
+  return out;
+}
+
+/**
+ * How the student wants to write to one person, set or taken away (`tone: null`). `length` alone leaves the tone as it
+ * is. Three people at one stage asked for the same way make it how Orbit starts with others at that stage; forgetting
+ * that note keeps it from coming back.
+ */
+export function setPersonTone(
+  notes: VoiceNote[] | undefined,
+  who: { personId: string; name?: string; stage?: string },
+  way: { tone?: WritingTone | null; length?: WritingLength | null },
+  opts: { now: Date; newId: () => string },
+): VoiceNote[] {
+  const at = opts.now.toISOString();
+  const isTone = (n: VoiceNote) => !!n.tone || !!n.length;
+  const mine = (n: VoiceNote) => isTone(n) && n.scope?.personId === who.personId;
+  const had = activeVoiceNotes(notes).find(mine);
+  const tone = way.tone === undefined ? (had?.tone ?? null) : way.tone;
+  // taking the tone away takes everything asked for with it
+  const length = way.tone === null ? null : way.length === undefined ? (had?.length ?? null) : way.length;
+  let out = (notes ?? []).filter((n) => !mine(n));
+  if (!tone && !length) return out;
+  const stage = who.stage ?? had?.evidence[0];
+  out.push({
+    id: had?.id ?? opts.newId(),
+    text: wayWords(tone, length),
+    // the stage they were at is the evidence a stage's own note is counted from
+    evidence: stage ? [stage] : [],
+    scope: { personId: who.personId, ...(who.name ? { name: who.name } : {}) },
+    ...(tone ? { tone } : {}),
+    ...(length ? { length } : {}),
+    createdAt: had?.createdAt ?? at,
+    keptAt: at,
+    forgottenAt: null,
+  });
+  const people = out.filter((n) => isTone(n) && n.scope?.personId && !n.forgottenAt);
+  if (people.length > TONE_PEOPLE_MAX) {
+    const drop = new Set(
+      people
+        .sort((a, b) => String(a.keptAt).localeCompare(String(b.keptAt)))
+        .slice(0, people.length - TONE_PEOPLE_MAX)
+        .map((n) => n.id),
+    );
+    out = out.filter((n) => !drop.has(n.id));
+  }
+  if (!stage) return out;
+  const forStage = out.find((n) => isTone(n) && !n.scope?.personId && n.scope?.stage === stage);
+  if (forStage?.forgottenAt) return out;
+  const votes = (f: (n: VoiceNote) => boolean) =>
+    people.filter((n) => n.evidence[0] === stage && f(n)).length;
+  const won = {
+    tone: tone && votes((n) => n.tone === tone) >= STAGE_VOTES ? tone : (forStage?.tone ?? null),
+    length: length && votes((n) => n.length === length) >= STAGE_VOTES ? length : (forStage?.length ?? null),
+  };
+  if (!won.tone && !won.length) return out;
+  out = out.filter((n) => n !== forStage);
+  out.push({
+    id: forStage?.id ?? opts.newId(),
+    text: wayWords(won.tone, won.length),
+    evidence: [],
+    scope: { stage },
+    ...(won.tone ? { tone: won.tone } : {}),
+    ...(won.length ? { length: won.length } : {}),
+    createdAt: forStage?.createdAt ?? at,
+    keptAt: forStage?.keptAt ?? null,
+    forgottenAt: null,
+  });
+  return out;
+}
+
+/**
+ * How the student wants to sound in one message: what they set for the person, else what they ask for at that stage
+ * while Orbit has too little of their own writing to this person to go by.
+ */
+export function wayFor(
+  notes: VoiceNote[] | undefined,
+  at: { personId: string; stage: string },
+  /** the register was read from their own messages to this person */
+  fromThem: boolean,
+): { tone?: WritingTone; length?: WritingLength; by?: 'person' | 'stage' } {
+  const live = activeVoiceNotes(notes).filter((n) => n.tone || n.length);
+  const own = live.find((n) => n.scope?.personId === at.personId);
+  const stage = fromThem ? undefined : live.find((n) => !n.scope?.personId && n.scope?.stage === at.stage);
+  const tone = own?.tone ?? stage?.tone ?? undefined;
+  const length = own?.length ?? stage?.length ?? undefined;
+  return {
+    ...(tone ? { tone } : {}),
+    ...(length ? { length } : {}),
+    ...(tone || length ? { by: own ? 'person' : 'stage' } : {}),
+  };
+}
+
+/** Where a note learned from edits holds: only as wide as every edit behind it. */
+export function scopeOf(
+  asked: 'everyone' | 'channel' | 'stage' | 'person',
+  evidence: readonly string[],
+  edits: readonly VoiceEdit[],
+): NoteScope | null {
+  const behind = edits.filter((e) => evidence.includes(e.id));
+  const same = <K extends 'channel' | 'stage' | 'personId'>(k: K) => {
+    const v = behind[0]?.[k];
+    return behind.length > 0 && v && behind.every((e) => e[k] === v) ? v : undefined;
+  };
+  if (asked === 'person') {
+    const personId = same('personId');
+    const name = behind.find((e) => e.name)?.name;
+    return personId ? { personId, ...(name ? { name } : {}) } : null;
+  }
+  if (asked === 'stage') {
+    const stage = same('stage');
+    return stage ? { stage } : null;
+  }
+  if (asked === 'channel') {
+    const channel = same('channel');
+    return channel ? { channel } : null;
+  }
+  return null;
+}
+
 /**
  * The card drafting uses: the student's card with the notes in force added to its notes, and each phrase a note
  * says they never use added to its avoid list. Without notes in force the card is returned as it was.
  */
 export function withVoiceNotes(
   card: StyleCard,
-  notes: (Pick<VoiceNote, 'text' | 'forgottenAt'> & { avoid?: string | null })[] | undefined,
+  notes: (Pick<VoiceNote, 'text' | 'forgottenAt' | 'scope'> & { avoid?: string | null })[] | undefined,
 ): StyleCard {
-  const live = activeVoiceNotes(notes);
+  // a note about one channel, stage or person is read by the draft it is about (scopedNotes), never by every draft
+  const live = activeVoiceNotes(notes).filter((n) => !isScoped(n));
   if (!live.length) return card;
   const lines = live.map((n) => n.text.trim().replace(/[.]$/, '')).filter(Boolean);
   const avoid = [...card.avoid];
@@ -194,7 +398,9 @@ export function mergeVoiceNotes(
 ): { notes: VoiceNote[]; added: VoiceNote[] } {
   const all = (current ?? []).map((n) => ({ ...n, evidence: [...(n.evidence ?? [])] }));
   const forgotten = all.filter((n) => n.forgottenAt);
-  const gone = new Set(forgotten.map((n) => normaliseNoteText(n.text)));
+  // how the student writes to someone is theirs to set: never merged with, dropped for or counted against a lesson
+  const set = all.filter((n) => !n.forgottenAt && (n.tone || n.length));
+  const gone = new Set(forgotten.filter((n) => !n.tone && !n.length).map((n) => normaliseNoteText(n.text)));
   const goneAvoid = new Set(
     forgotten
       .map((n) => avoidOf(n))
@@ -213,6 +419,9 @@ export function mergeVoiceNotes(
     const same = all.find(
       (n) =>
         !n.forgottenAt &&
+        !n.tone &&
+        !n.length &&
+        scopeKey(n.scope) === scopeKey(l.scope) &&
         (normaliseNoteText(n.text) === key ||
           (!!avoid && normaliseNoteText(avoidOf(n) ?? '') === normaliseNoteText(avoid))),
     );
@@ -225,6 +434,7 @@ export function mergeVoiceNotes(
       id: opts.newId(),
       text,
       ...(avoid ? { avoid } : {}),
+      ...(l.scope && scopeKey(l.scope) !== '||' ? { scope: l.scope } : {}),
       evidence: [...new Set(l.evidence)].slice(-30),
       createdAt: at,
       keptAt: null,
@@ -234,7 +444,7 @@ export function mergeVoiceNotes(
     added.push(note);
     touched.add(note.id);
   }
-  const live = all.filter((n) => !n.forgottenAt);
+  const live = all.filter((n) => !n.forgottenAt && !n.tone && !n.length);
   const rank = (n: VoiceNote) => (n.keptAt ? 0 : touched.has(n.id) ? 1 : 2);
   const keep = new Set(
     [...live]
@@ -245,7 +455,7 @@ export function mergeVoiceNotes(
   const kept = forgotten
     .sort((a, b) => String(b.forgottenAt).localeCompare(String(a.forgottenAt)))
     .slice(0, FORGOTTEN_KEEP);
-  const notes = [...live.filter((n) => keep.has(n.id)), ...kept];
+  const notes = [...live.filter((n) => keep.has(n.id)), ...set, ...kept];
   return { notes, added: added.filter((n) => keep.has(n.id)) };
 }
 
@@ -493,7 +703,7 @@ export interface VoiceCheckResult {
 
 export interface VoiceCheckContext {
   card: StyleCard;
-  notes?: (Pick<VoiceNote, 'text' | 'forgottenAt'> & { avoid?: string | null })[];
+  notes?: (Pick<VoiceNote, 'text' | 'forgottenAt' | 'scope'> & { avoid?: string | null })[];
   /** a few messages the student sent (the server's closest sent mail): their greeting and sign-off count as theirs */
   exemplars?: string[];
 }
@@ -621,7 +831,7 @@ export function voiceCheck(
   for (const a of card.avoid)
     if (has(said, a)) problems.push({ code: 'avoid', detail: `It says '${a.trim()}', which you never say.` });
   const seen = new Set(card.avoid.map((a) => a.trim().toLowerCase()));
-  for (const n of activeVoiceNotes(ctx.notes)) {
+  for (const n of activeVoiceNotes(ctx.notes).filter((x) => !isScoped(x))) {
     const a = avoidOf(n);
     if (a && !seen.has(a.toLowerCase()) && has(said, a)) {
       seen.add(a.toLowerCase());
@@ -688,7 +898,8 @@ export function meanVoiceScore(scores: number[]): number | null {
 export const VOICE_DISTILL_SYSTEM = [
   'You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.',
   `Return at most ${VOICE_NOTES_MAX} notes. Each note is one short line in the second person, in plain words the student would use about themselves, such as "You cut 'Thanks either way' every time" or "You sign with your first name only".`,
-  'A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about a particular person or company.',
+  'A note must be backed by at least two edits, and its evidence lists the ids of those edits exactly as given. Leave out anything a single edit shows, anything the style card already says, and anything about what was said to a person or company.',
+  'Each edit names its channel, how well the student knew the person (stage: never, reached_out, they_wrote, active, dormant, closed) and who it was to. `scope` says where a note holds: "everyone" when the edits behind it differ in all three; "channel" when it shows only on one channel; "stage" when it shows only with people at one stage ("With people you talk to already you cut the greeting" is the note "You cut the greeting" with scope "stage"); "person" when it shows only with one person. Never put the channel, the stage or a name in the note itself.',
   'When a note is about a phrase the student always removes or replaces, put that phrase in `avoid` exactly as Orbit wrote it; otherwise leave `avoid` empty.',
   'Never repeat a note the student forgot, in any wording. Use no dashes and no exclamation marks.',
 ].join('\n');
@@ -701,6 +912,9 @@ export function voiceDistillUser(input: {
   forgotten: string[];
 }): string {
   const clip = (s: string) => (s.length > 1500 ? `${s.slice(0, 1500)}...` : s);
+  // people are numbered: the reader has no use for who they are
+  const people = [...new Set(input.edits.map((e) => e.personId).filter((id) => !!id))];
+  const to = (id: string) => `person ${people.indexOf(id) + 1}`;
   return [
     `<style_card>\n${cardProse(input.card).join('\n')}\n</style_card>`,
     input.kept.length ? `<kept_notes>\n${input.kept.join('\n')}\n</kept_notes>` : '',
@@ -710,7 +924,7 @@ export function voiceDistillUser(input: {
     '<edits>',
     ...input.edits.map(
       (e) =>
-        `<edit id="${e.id}"${e.kind ? ` kind="${e.kind}"` : ''}>\n<orbit_wrote>\n${clip(e.before)}\n</orbit_wrote>\n<student_sent>\n${clip(e.after)}\n</student_sent>\n</edit>`,
+        `<edit id="${e.id}"${e.kind ? ` kind="${e.kind}"` : ''}${e.channel ? ` channel="${e.channel}"` : ''}${e.stage ? ` stage="${e.stage}"` : ''}${e.personId ? ` to="${to(e.personId)}"` : ''}>\n<orbit_wrote>\n${clip(e.before)}\n</orbit_wrote>\n<student_sent>\n${clip(e.after)}\n</student_sent>\n</edit>`,
     ),
     '</edits>',
   ]

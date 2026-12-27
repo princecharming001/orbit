@@ -216,8 +216,12 @@ export async function rowFor(draft: OutboundMessage, person: Person, w: DraftWor
     briefVersion: w.briefVersion,
     draftedAt: new Date().toISOString(),
     plan:
-      w.reason || w.note
-        ? { ...(w.reason ? { reason: w.reason } : {}), ...(w.note ? { note: w.note } : {}) }
+      w.reason || w.note || w.stage
+        ? {
+            ...(w.reason ? { reason: w.reason } : {}),
+            ...(w.note ? { note: w.note } : {}),
+            ...(w.stage ? { stage: w.stage, move: w.move, basis: w.basis } : {}),
+          }
         : undefined,
     claims: undefined,
     opening: undefined,

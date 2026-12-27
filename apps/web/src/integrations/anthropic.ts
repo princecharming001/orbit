@@ -37,6 +37,7 @@ import {
   RAPPORT_LLM_GUIDE,
   type RapportReading,
   rapportFromLlm,
+  scopeOf,
   stepOf,
   strictSchema,
   VOICE_DISTILL_SYSTEM,
@@ -1059,7 +1060,14 @@ export async function llmVoiceNotes(input: {
   forgotten: string[];
 }): Promise<LearnedNote[] | undefined> {
   const schema = z.object({
-    notes: z.array(z.object({ text: z.string(), avoid: z.string(), evidence: z.array(z.string()) })),
+    notes: z.array(
+      z.object({
+        text: z.string(),
+        avoid: z.string(),
+        evidence: z.array(z.string()),
+        scope: z.enum(['everyone', 'channel', 'stage', 'person']),
+      }),
+    ),
   });
   const r = await runParse(
     'drafts',
@@ -1070,7 +1078,12 @@ export async function llmVoiceNotes(input: {
     1500,
     { quiet: true },
   );
-  return r?.notes.map((n) => ({ text: n.text, avoid: n.avoid.trim() || null, evidence: n.evidence }));
+  return r?.notes.map((n) => ({
+    text: n.text,
+    avoid: n.avoid.trim() || null,
+    evidence: n.evidence,
+    scope: scopeOf(n.scope, n.evidence, input.edits),
+  }));
 }
 
 /** What Claude read in a chat turn: memories, and recruiting targets the student stated. Checked by the caller. */

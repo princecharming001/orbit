@@ -60,6 +60,7 @@ import { writeOnServer } from '../../engine/serverWords';
 import { newestCardsBrief, waitingFrom } from '../../engine/waiting';
 import { orbitRunsWarmUp } from '../../engine/warmupAuto';
 import { startWarmUpOneClick } from '../../engine/warmupOneClick';
+import { learnFromChange } from '../../engine/writingTo';
 import { isServerUser } from '../../integrations/orbitApi';
 import { z } from '../../zod';
 import type { ToolContext } from '../types';
@@ -684,6 +685,7 @@ export const updateDraftBody = defineTool({
       draft = await settledDraft(draft);
       if ((draft.bodyFinal ?? draft.bodyDraft) === before)
         throw new Error('Orbit could not rewrite this message just now. The text is unchanged.');
+      await learnFromChange(ctx.user, draft.personId, change);
       if (input.subject === undefined) {
         const out = { ...(await draftOut(ctx, draft)), issues: [] };
         return ok('draft', out, out, 'Rewrote it.', `/inbox?draft=${draft.id}`);

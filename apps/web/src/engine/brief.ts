@@ -27,6 +27,7 @@ import {
   isColdPitch,
   isQuietDay,
   isRuleSuggestion,
+  isScoped,
   liftOdds,
   newId,
   nicheWords,
@@ -41,6 +42,7 @@ import {
   resumeOneLiner,
   STAGE_LABELS,
   schoolShort,
+  scopedNotes,
   scoreCandidate,
   selectForBrief,
   settleIntroAsk,
@@ -1163,7 +1165,14 @@ export async function buildDraftContext(
     // plan 29 §B2.4: what Orbit learned from the student's edits, the notes in force, shapes every draft
     styleCard: withVoiceNotes(
       style?.card ?? defaultStyleCard(settings?.tonePreset ?? 'warm', user.firstName),
-      settings?.voiceNotes,
+      // the ones about this person or this channel hold here as much as the ones that hold everywhere
+      [
+        ...(settings?.voiceNotes ?? []).filter((n) => !isScoped(n)),
+        ...scopedNotes(settings?.voiceNotes, { personId: person.id, channel }).map((n) => ({
+          ...n,
+          scope: undefined,
+        })),
+      ],
     ),
     person: {
       firstName: person.firstName,

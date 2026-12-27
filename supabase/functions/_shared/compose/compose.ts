@@ -42,9 +42,12 @@ import {
   registerText,
   standingOf,
   type WritingRegister,
+  wayText,
+  withWay,
 } from '@orbit/core/relationship/register';
 import { messageHash, unansweredBefore } from '@orbit/core/safety/rules';
 import type { DraftWords, Slot } from '@orbit/core/server/api';
+import { scopedNotes, wayFor } from '@orbit/core/style/voice';
 import { stripQuotedReply } from '@orbit/core/text/email';
 import type { ComposedMessage, GoalKind, MessageKind } from '@orbit/core/types';
 import { z } from 'zod/v4';
@@ -58,7 +61,7 @@ import { linkedinReachOf } from '../sending/reach.ts';
 import type { Services } from '../services.ts';
 import { slotsFor } from '../slots/slots.ts';
 import { NO_SOURCES, offeredOf, sourcesFor } from '../sources/states.ts';
-import { learnedCardFor } from '../voice/voice.ts';
+import { learnedCardFor, notesOf } from '../voice/voice.ts';
 import { validZone } from '../zones.ts';
 import {
   buildUserContext,
@@ -207,6 +210,8 @@ export interface PreparedCompose {
   fit(out: ComposeOutput): string[];
   plan: DraftPlan;
   brief: RelationshipBrief;
+  /** what the student's way of writing here was read from (core relationship/register.ts) */
+  basis: WritingRegister['basis'];
   /** `note`: the note to forward, which an intro request that points to one carries inside it */
   finish(r: ModelRun, opts?: { note?: string }): Promise<ComposeResult>;
   /** the message as it would be stored, without storing it (the note an intro request carries) */
@@ -257,6 +262,9 @@ export async function composeWords(
     reason: r.plan.reason,
     ...(r.note ? { note: r.note } : {}),
     needsInput: markers,
+    stage: p.brief.stage,
+    move: r.plan.move,
+    basis: p.basis,
   };
 }
 
@@ -695,7 +703,18 @@ export async function prepareCompose(
   // how the student writes this kind of message to this person: read from what they sent, nothing stored
   const sent = await soon.sent;
   const standing = standingOf(person);
-  const register = buildRegister(sent, { move: plan.move, firstName: meFirst, standing });
+  const read = buildRegister(sent, { move: plan.move, firstName: meFirst, standing });
+  // and how they asked to sound with this person, which comes before what was read
+  const notes = notesOf(user.settings);
+  const way = third
+    ? {}
+    : wayFor(notes, { personId: person.id, stage: brief.stage }, read.basis === 'person');
+  const register = withWay(read, way);
+  const lessons = third
+    ? []
+    : scopedNotes(notes, { personId: person.id, stage: brief.stage, channel: req.channel }).filter(
+        (n) => !n.tone && !n.length,
+      );
   const examples = confirms ? [] : examplesFor(sent, register, { standing, onlyThem: brief.otherLanguage });
   const wantsAsk = !plan.noAsk;
   const askKind = askKindFor(req.kind, goalKind, wantsTimes && wantsAsk, playbook.form.ask);
@@ -798,7 +817,17 @@ export async function prepareCompose(
     conversation: talk ? fence.wrap('conversation', talk) : '',
     open: openLines,
     via: viaText,
-    register: third ? '' : registerText(register, first),
+    register: third
+      ? ''
+      : [
+          registerText(register, first),
+          wayText(way, first),
+          lessons.length
+            ? `learned from their edits to messages like this: ${lessons.map((n) => n.text.replace(/[.]$/, '')).join('; ')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
     voice: voiceText(card, { registered: register.basis !== 'preset' }),
     examples: examples
       .map((e, i) => `Example ${i + 1}${e.toThem ? `, sent to ${first}` : ''}:\n${e.text}`)
@@ -912,6 +941,7 @@ export async function prepareCompose(
     fit: (out) => (sample || confirms || third ? [] : fitOf(out.body, out.addresses).rewrite),
     plan,
     brief,
+    basis: register.basis,
     finish: async (run, opts) => {
       const r = await finishCompose(run, opts);
       return { ...r, draft: r.draft! };

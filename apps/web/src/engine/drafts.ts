@@ -105,7 +105,7 @@ export async function restoreDraft(draftId: string): Promise<boolean> {
     .where('id')
     .equals(draftId)
     .filter((m) => m.status === 'cancelled')
-    .modify({ status: 'draft' });
+    .modify({ status: 'draft', discardReason: undefined });
   return n > 0;
 }
 

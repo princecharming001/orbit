@@ -23,7 +23,8 @@ const MIN_SAMPLES = 5;
 const LOWER_SHARE = 0.6;
 const SIGN_SHARE = 0.3;
 
-const hasWords = (s: string) => /[A-Za-z]{3}/.test(s) && s.trim().length > 20;
+// a short message says as much about how they type as a long one ("sounds good, see you then")
+const hasWords = (s: string) => /[A-Za-z]{2}/.test(s);
 
 /** The text a message starts with, past a quoted reply or leading punctuation. */
 const opening = (s: string) => s.replace(/^[\s"'(\-*•>]+/, '');

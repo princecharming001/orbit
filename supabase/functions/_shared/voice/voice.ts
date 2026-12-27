@@ -11,7 +11,7 @@
  * into at most eight notes (users.settings.voice_notes) the student keeps or forgets; drafting reads the ones in force
  * into the card (compose/context.ts styleCardOf).
  */
-import type { VoiceNote, VoiceResponse } from '@orbit/core/server/api';
+import type { VoiceNote, VoiceResponse, WritingLength, WritingTone } from '@orbit/core/server/api';
 import { buildStyleCard, defaultStyleCard, mergeStyleCard, STYLE_MIN_SAMPLES } from '@orbit/core/style/card';
 import {
   activeVoiceNotes,
@@ -21,6 +21,8 @@ import {
   type LearnedNote,
   meanVoiceScore,
   mergeVoiceNotes,
+  scopeOf,
+  setPersonTone,
   VOICE_DISTILL_SYSTEM,
   VOICE_EDITS_FOR_DISTILL,
   VOICE_NOTES_MAX,
@@ -37,6 +39,7 @@ import type { ClaudeResult } from '../claude.ts';
 import type { Db } from '../db.ts';
 import { embeddable } from '../memory/memory.ts';
 import type { Queue } from '../queue.ts';
+import { loadBrief } from '../relationship/load.ts';
 import { vec } from '../rows.ts';
 import type { Embed, Services } from '../services.ts';
 import { NO_SOURCES } from '../sources/states.ts';
@@ -267,6 +270,10 @@ export async function recordDraftEdit(
     body: string;
     body_original?: string | null;
     ask?: { replyToMessageId?: string } | null;
+    person_id?: string | null;
+    channel?: string | null;
+    /** where the two stood when it was written (compose.ts DraftPlanLine) */
+    plan?: { stage?: string; move?: string; basis?: string } | null;
   },
 ): Promise<boolean> {
   const before = d.body_original;
@@ -283,8 +290,11 @@ export async function recordDraftEdit(
      where draft_id = ${d.id}::uuid and user_id = ${d.user_id}::uuid returning id`;
   if (updated.length) return true;
   await db.sql`
-    insert into orbit.draft_edits (user_id, draft_id, kind, reply_class, before, after, distance)
-    values (${d.user_id}::uuid, ${d.id}::uuid, ${d.kind}, ${cls}, ${before}, ${d.body}, ${distance}::int)
+    insert into orbit.draft_edits (user_id, draft_id, kind, reply_class, before, after, distance,
+                                   person_id, channel, stage, move, basis)
+    values (${d.user_id}::uuid, ${d.id}::uuid, ${d.kind}, ${cls}, ${before}, ${d.body}, ${distance}::int,
+            ${d.person_id ?? null}::uuid, ${d.channel ?? null}, ${d.plan?.stage ?? null}, ${d.plan?.move ?? null},
+            ${d.plan?.basis ?? null})
     on conflict (draft_id) where draft_id is not null do update
       set after = excluded.after, distance = excluded.distance`;
   return true;
@@ -306,6 +316,11 @@ export async function pushDraftEdit(
     after: string;
     distance: number;
     createdAt?: string | null;
+    personId?: string | null;
+    channel?: string | null;
+    stage?: string | null;
+    move?: string | null;
+    basis?: string | null;
   },
 ): Promise<Record<string, unknown> | undefined> {
   const [own] = e.draftId
@@ -313,6 +328,11 @@ export async function pushDraftEdit(
         select id from orbit.drafts where id = ${e.draftId}::uuid and user_id = ${userId}::uuid`
     : [];
   const draftId = own?.id ?? null;
+  // the person is named only when they are the student's own
+  const [who] = e.personId
+    ? await db.sql<{ id: string }>`
+        select id from orbit.people where id = ${e.personId}::uuid and user_id = ${userId}::uuid`
+    : [];
   if (draftId) {
     const [r] = await db.sql<Record<string, unknown>>`
       update orbit.draft_edits set after = ${e.after}, distance = ${e.distance}::int
@@ -321,9 +341,11 @@ export async function pushDraftEdit(
     if (r) return r;
   }
   const [r] = await db.sql<Record<string, unknown>>`
-    insert into orbit.draft_edits (id, user_id, draft_id, kind, reply_class, before, after, distance, created_at)
+    insert into orbit.draft_edits (id, user_id, draft_id, kind, reply_class, before, after, distance, created_at,
+                                   person_id, channel, stage, move, basis)
     values (${id}::uuid, ${userId}::uuid, ${draftId}::uuid, ${e.kind}, ${e.replyClass ?? null}, ${e.before}, ${e.after},
-            ${e.distance}::int, coalesce(${e.createdAt ?? null}::timestamptz, now()))
+            ${e.distance}::int, coalesce(${e.createdAt ?? null}::timestamptz, now()),
+            ${who?.id ?? null}::uuid, ${e.channel ?? null}, ${e.stage ?? null}, ${e.move ?? null}, ${e.basis ?? null})
     on conflict (id) do update set after = excluded.after, distance = excluded.distance
      where orbit.draft_edits.user_id = ${userId}::uuid
     returning id, draft_id, kind, distance, created_at`;
@@ -364,6 +386,7 @@ const DistillS = z.object({
         // "" when the note is not about one phrase
         avoid: z.string().max(200),
         evidence: z.array(z.string().max(80)).max(40),
+        scope: z.enum(['everyone', 'channel', 'stage', 'person']),
       }),
     )
     .max(VOICE_NOTES_MAX * 2),
@@ -382,7 +405,27 @@ export interface DistillResult {
 /** The newest edit time a distillation has read (users.settings.voice_distilled_at); the next reads only later ones. */
 export const DISTILLED_AT = 'voice_distilled_at';
 
-type EditRow = { id: string; kind: string; before: string; after: string; created_at: Date | string };
+type EditRow = {
+  id: string;
+  kind: string;
+  before: string;
+  after: string;
+  created_at: Date | string;
+  channel: string | null;
+  stage: string | null;
+  person_id: string | null;
+  name: string | null;
+};
+const asEdit = (r: EditRow): VoiceEdit => ({
+  id: r.id,
+  kind: r.kind,
+  before: r.before,
+  after: r.after,
+  channel: r.channel,
+  stage: r.stage,
+  personId: r.person_id,
+  name: r.name?.trim().split(/\s+/)[0] ?? null,
+});
 
 /**
  * `voice.distill`: the edits since the last distillation (plan 35 C1: the last thirty were re-read every night) and
@@ -404,15 +447,16 @@ export async function distillVoice(
   const last = u?.settings?.[DISTILLED_AT];
   const since = !opts.full && typeof last === 'string' && !Number.isNaN(Date.parse(last)) ? last : null;
   const rows = await db.sql<EditRow>`
-    select id, kind, before, after, created_at from orbit.draft_edits
-     where user_id = ${userId}::uuid and (${since}::timestamptz is null or created_at > ${since}::timestamptz)
-     order by created_at desc limit ${VOICE_EDITS_FOR_DISTILL}::int`;
+    select e.id, e.kind, e.before, e.after, e.created_at, e.channel, e.stage, e.person_id, p.display_name as name
+      from orbit.draft_edits e left join orbit.people p on p.id = e.person_id and p.user_id = e.user_id
+     where e.user_id = ${userId}::uuid and (${since}::timestamptz is null or e.created_at > ${since}::timestamptz)
+     order by e.created_at desc limit ${VOICE_EDITS_FOR_DISTILL}::int`;
   // nothing new since the last reading; or, the first time, too little to read anything from
   if (!u || rows.length === 0 || (!since && rows.length < 2))
     return { by: 'too_few_edits', added: [], notes: notesOf(u?.settings) };
   const current = notesOf(u.settings);
   const card = storedCard(u.settings ?? {}, u.first_name ?? '');
-  const edits: VoiceEdit[] = rows.map((r) => ({ id: r.id, kind: r.kind, before: r.before, after: r.after }));
+  const edits = rows.map(asEdit);
   const request = {
     task: 'voice_distill' as const,
     system: VOICE_DISTILL_SYSTEM,
@@ -444,8 +488,9 @@ export async function distillFromBatch(
   answer: (schema: typeof DistillS) => Promise<ClaudeResult<z.infer<typeof DistillS>>>,
 ): Promise<DistillResult> {
   const rows = await s.db.sql<EditRow>`
-    select id, kind, before, after, created_at from orbit.draft_edits
-     where user_id = ${userId}::uuid and id = any(${editIds}::uuid[]) order by created_at desc`;
+    select e.id, e.kind, e.before, e.after, e.created_at, e.channel, e.stage, e.person_id, p.display_name as name
+      from orbit.draft_edits e left join orbit.people p on p.id = e.person_id and p.user_id = e.user_id
+     where e.user_id = ${userId}::uuid and e.id = any(${editIds}::uuid[]) order by e.created_at desc`;
   const r = await answer(DistillS);
   if (!rows.length) {
     const [u] = await s.db.sql<{ settings: Record<string, unknown> }>`
@@ -461,7 +506,7 @@ async function applyDistill(
   rows: EditRow[],
   r: ClaudeResult<z.infer<typeof DistillS>>,
 ): Promise<DistillResult> {
-  const edits: VoiceEdit[] = rows.map((x) => ({ id: x.id, kind: x.kind, before: x.before, after: x.after }));
+  const edits = rows.map(asEdit);
   const ids = new Set(edits.map((e) => e.id));
   let by: DistillResult['by'] = 'observations';
   let learned: LearnedNote[];
@@ -473,6 +518,8 @@ async function applyDistill(
         avoid: n.avoid.trim() || null,
         evidence: n.evidence.filter((e) => ids.has(e)),
       }))
+      // held only as wide as every edit behind it
+      .map((n, i) => ({ ...n, scope: scopeOf(r.data.notes[i]!.scope, n.evidence, edits) }))
       // a note with nothing behind it is a guess
       .filter((n) => n.evidence.length > 0)
       .slice(0, VOICE_NOTES_MAX);
@@ -515,6 +562,39 @@ export async function decideNote(
       update orbit.users set settings = settings || jsonb_build_object('voice_notes', ${JSON.stringify(r.notes)}::jsonb)
        where id = ${userId}::uuid`;
     return r.note;
+  });
+}
+
+/**
+ * How the student wants to sound with one person: set on their page, or asked for in a draft ("shorter", "more
+ * casual"). Kept with the notes; enough people at one stage asked for the same way set how Orbit starts with the others
+ * there (core style/voice.ts setPersonTone). Undefined when the person is not theirs.
+ */
+export async function setTone(
+  db: Db,
+  userId: string,
+  personId: string,
+  way: { tone?: WritingTone | null; length?: WritingLength | null },
+  now: Date,
+  excludedProviders: readonly string[] = NO_SOURCES.excluded.providers,
+): Promise<VoiceNote[] | undefined> {
+  const [p] = await db.sql<{ display_name: string }>`
+    select display_name from orbit.people where id = ${personId}::uuid and user_id = ${userId}::uuid`;
+  if (!p) return undefined;
+  const { stage } = (await loadBrief(db, { userId, personId, now, excludedProviders })).brief;
+  return db.begin(async (tx) => {
+    const [u] = await tx.sql<{ settings: Record<string, unknown> }>`
+      select settings from orbit.users where id = ${userId}::uuid for update`;
+    const notes = setPersonTone(
+      notesOf(u?.settings),
+      { personId, name: p.display_name.trim().split(/\s+/)[0], stage },
+      way,
+      { now, newId: () => crypto.randomUUID() },
+    );
+    await tx.sql`
+      update orbit.users set settings = settings || jsonb_build_object('voice_notes', ${JSON.stringify(notes)}::jsonb)
+       where id = ${userId}::uuid`;
+    return notes;
   });
 }
 

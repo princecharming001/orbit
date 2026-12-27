@@ -182,6 +182,8 @@ import type {
   VoiceNoteResponse,
   VoiceRelearnResponse,
   VoiceResponse,
+  VoiceToneRequest,
+  VoiceToneResponse,
   WarmUpCommentResult,
   WarmUpPreviewResult,
   WarmUpRun,
@@ -637,6 +639,7 @@ export interface ApiRoutes {
   // the student's voice (plan 29 §B2.4)
   '/voice': [Record<string, never>, VoiceResponse];
   '/voice/notes': [VoiceNoteRequest, VoiceNoteResponse];
+  '/voice/tone': [VoiceToneRequest, VoiceToneResponse];
   '/voice/relearn': [Record<string, never>, VoiceRelearnResponse];
   // the thumbs under a chat answer
   '/chat/feedback': [ChatFeedbackRequest, ChatFeedbackResponse];

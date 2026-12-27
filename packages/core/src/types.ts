@@ -1211,6 +1211,8 @@ export interface OutboundMessage {
   briefVersion?: string;
   /** why the words say what they say, in one line each, for under the draft */
   plan?: DraftPlanLine;
+  /** why the student threw it away, when they said */
+  discardReason?: DiscardReason;
   /**
    * Orbit approved it itself, under the trust ladder or autopilot an older build ran. Both are gone: such a message
    * is never sent, and the outbox puts it back as a draft for the student.
@@ -1236,6 +1238,10 @@ export interface DraftPlanLine {
   note?: string;
   /** Orbit started this one and it should wait: another draft is open, they asked for later, they said no */
   held?: 'hold' | 'skip' | 'ask_student';
+  /** where the two stood when it was written, kept with the student's edit of it */
+  stage?: string;
+  move?: string;
+  basis?: string;
 }
 
 /** A file on a draft: the bytes live in the browser's files table (and, for an account, in orbit.user_files). */
@@ -1472,6 +1478,9 @@ export interface FeedbackEvent {
  * many words changed. Every edited send writes one, in both modes; an account pushes them to orbit.draft_edits,
  * where the nightly distillation reads them into notes.
  */
+/** Why the student threw a draft away, when they said. */
+export type DiscardReason = 'too_long' | 'too_formal' | 'too_casual' | 'wrong_context' | 'not_now';
+
 export interface DraftEdit {
   id: ID;
   userId: ID;
@@ -1483,6 +1492,12 @@ export interface DraftEdit {
   /** words taken out or put in */
   distance: number;
   createdAt: string;
+  /** who it was to and where the two stood, so a lesson stays where it belongs */
+  personId?: ID;
+  channel?: string;
+  stage?: string;
+  move?: string;
+  basis?: string;
 }
 
 export interface Notification {
