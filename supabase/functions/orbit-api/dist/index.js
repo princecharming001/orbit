@@ -24240,7 +24240,7 @@ var TABLES = [
   { table: "recommendations", key: "id", cursor: "updated_at" },
   { table: "intro_requests", key: "id", cursor: "updated_at" },
   // plan 29 §B2.3: the cards and notices the reply funnel raises, in the browser's own shapes, and the browser's own
-  // cards (20270205). A card still open past its time has expired, whoever raised it.
+  // cards (20270214). A card still open past its time has expired, whoever raised it.
   {
     table: "suggestions",
     key: "id",
@@ -61205,6 +61205,11 @@ async function pushOwn(db2, userId, c, dropped) {
     if (twin && twin.id !== c.id) {
       cur = twin;
       how.twin = true;
+      if (c.table === "briefs")
+        await db2.query(
+          "update orbit.suggestions set brief_id = $1::uuid where user_id = $2::uuid and brief_id = $3::uuid",
+          [twin.id, userId, c.id]
+        );
     }
   }
   if (c.table === "chat_messages" || c.table === "chat_actions") {

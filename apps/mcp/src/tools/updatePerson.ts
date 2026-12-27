@@ -6,10 +6,10 @@ import { clean, joined, line } from '../text.ts';
 import { tool } from '../tool.ts';
 import { readTime, timeZoneOf } from '../when.ts';
 
-/** The board's columns as the student sees them. */
 /** The longest notes the app itself saves. */
 const MAX_NOTES = 20_000;
 
+/** The board's columns as the student sees them. */
 const STAGES = {
   to_contact: 'identified',
   reached_out: 'outreach_sent',

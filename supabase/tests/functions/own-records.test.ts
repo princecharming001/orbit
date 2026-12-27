@@ -1,5 +1,5 @@
 /**
- * The student's own records that used to live in one browser alone (20270202 to 20270207, orbit-api/ownRecords.ts):
+ * The student's own records that used to live in one browser alone (20270211 to 20270216, orbit-api/ownRecords.ts):
  * reminders, target companies and plans, Send to many batches, the cards on Today, briefs and conversations. They go up
  * through /sync/push, come down on the student's other devices, are joined when two devices held the same thing, are
  * removed by deleted_at, and nobody else reaches them. Nothing here sends anything.
@@ -541,6 +541,7 @@ describe('conversations', () => {
       updatedAt: expect.stringContaining('2026-12-01'),
     });
     const { rows } = await s.device()('chat_messages');
+    rows.sort((a, b) => Number(a.seq) - Number(b.seq));
     expect(rows.map((r) => r.content)).toEqual([[{ type: 'text', text: 'who?' }], 'plain words']);
     const actions = (await s.device()('chat_actions')).rows;
     expect(actions.map((a) => [a.id, a.status]).sort()).toEqual([

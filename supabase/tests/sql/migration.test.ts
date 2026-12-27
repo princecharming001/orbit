@@ -120,7 +120,7 @@ describe('orbit core migration', () => {
       'orbit-comments',
       // plan 32 §6.1: nightly YC company facts, scheduled by 20261108_orbit_network_search.sql
       'orbit-company-facts-nightly',
-      // Orbit inside other assistants: expired sign-ins and old logs, nightly, scheduled by 20270201_orbit_connect.sql
+      // Orbit inside other assistants: expired sign-ins and old logs, nightly, scheduled by 20270210_orbit_connect.sql
       'orbit-connect-clean',
       // plan 34 E2: the morning cost digest, scheduled by 20261115_orbit_housekeeping.sql
       'orbit-cost-digest',

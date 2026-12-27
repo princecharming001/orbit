@@ -279,7 +279,7 @@ const TABLES: PullTable[] = [
   { table: 'recommendations', key: 'id', cursor: 'updated_at' },
   { table: 'intro_requests', key: 'id', cursor: 'updated_at' },
   // plan 29 §B2.3: the cards and notices the reply funnel raises, in the browser's own shapes, and the browser's own
-  // cards (20270205). A card still open past its time has expired, whoever raised it.
+  // cards (20270214). A card still open past its time has expired, whoever raised it.
   {
     table: 'suggestions',
     key: 'id',

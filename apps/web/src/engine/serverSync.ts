@@ -41,7 +41,7 @@ import {
   stageEventToRow,
 } from '@orbit/core';
 import Dexie, { type Table, type Transaction } from 'dexie';
-import { type ActionDismissalRow, db, type OutboxRow, type TieLabelRow } from '../db/schema';
+import { type ActionDismissalRow, db, type OutboxRow, QUIET_TABLES, type TieLabelRow } from '../db/schema';
 import { buildId, reportError } from '../errorReport';
 import {
   accountUser,
@@ -61,8 +61,34 @@ import { heldAsPressed } from './approving';
 import { contactFromScore } from './contact';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { type LiveChannel, openLiveChannel } from './liveChannel';
+import {
+  buildOwn,
+  isBulk,
+  isNews,
+  isOwn,
+  mergeNoted,
+  type Noted,
+  noteOf,
+  OWN_TARGETS,
+  ownStep,
+  queueEarlierRows,
+  takeAnswer,
+  writeOwn,
+} from './ownRows';
 import { linkedInImageExpired } from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';
+import {
+  aliases,
+  forgetMadeHere,
+  idBook,
+  isUuid,
+  madeHere,
+  PREFIXED,
+  rememberAliases,
+  resetSyncIdsForTests,
+  serverIdOf,
+  UUID,
+} from './syncIds';
 import {
   isLeader,
   leaderKnown,
@@ -73,6 +99,8 @@ import {
   tellTabs,
 } from './tabLeader';
 import { mirrorWarmUpRuns } from './warmupMirror';
+
+export { isUuid, serverIdOf } from './syncIds';
 
 // ---- tables -------------------------------------------------------------------------------------------------------
 
@@ -112,6 +140,8 @@ export const PULL_TARGETS: { table: string; dexie: string }[] = [
   { table: 'profile_marks', dexie: 'profileMarks' },
   // plan 52: the student's line for each bounty chat (engine/bountyChats.ts)
   { table: 'bounty_chats', dexie: 'bountyChats' },
+  // reminders, target companies and plans, cards, briefs, batches and conversations (engine/ownRows.ts)
+  ...OWN_TARGETS,
 ];
 const DEXIE_OF = new Map(PULL_TARGETS.map((t) => [t.table, t.dexie]));
 
@@ -129,54 +159,15 @@ const PUSH_ORDER = [
   'memories',
   'action_dismissals',
   'profile_marks',
+  ...OWN_TARGETS.map((t) => t.table),
 ];
 
 const CURSOR_KEY = 'serverSync.cursor';
 const CURSOR_OWNER_KEY = 'serverSync.cursorUser';
-const ALIAS_KEY = 'serverSync.aliases';
 const MAX_PAGES = 200;
 const PULL_LIMIT = 500;
 
 // ---- ids ----------------------------------------------------------------------------------------------------------
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PREFIXED = /^[a-z]+_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-
-export function isUuid(id: unknown): id is string {
-  return typeof id === 'string' && UUID.test(id);
-}
-
-/** The id a local row goes up under: the uuid itself, or the uuid inside a prefixed id; undefined otherwise. */
-export function serverIdOf(id: string | undefined | null): string | undefined {
-  if (!id) return undefined;
-  if (UUID.test(id)) return id.toLowerCase();
-  const m = PREFIXED.exec(id);
-  return m ? m[1]!.toLowerCase() : undefined;
-}
-
-let aliasCache: Record<string, string> | undefined;
-
-/**
- * Server id → the id of the row this browser made. Read from storage every time and merged with what this tab
- * learned: another tab adds to it too, and a tab that kept its own copy wrote rows it made itself a second time
- * (and saved its older copy back over the other tab's).
- */
-async function aliases(): Promise<Record<string, string>> {
-  const stored = await Dexie.ignoreTransaction(() => db.kv.get(ALIAS_KEY)).catch(() => undefined);
-  aliasCache = { ...((stored?.value as Record<string, string> | undefined) ?? {}), ...(aliasCache ?? {}) };
-  return aliasCache;
-}
-
-async function rememberAliases(pairs: [string, string][]): Promise<void> {
-  const map = await aliases();
-  let changed = false;
-  for (const [server, local] of pairs)
-    if (server !== local && map[server] !== local) {
-      map[server] = local;
-      changed = true;
-    }
-  if (changed) await Dexie.ignoreTransaction(() => db.kv.put({ key: ALIAS_KEY, value: map }));
-}
 
 /** Which table a reference points into. */
 const REF_TABLE: Record<string, string> = {
@@ -185,29 +176,6 @@ const REF_TABLE: Record<string, string> = {
   goalId: 'userGoals',
   threadId: 'threads',
 };
-
-const madeHereCache = new Map<string, { at: number; map: Map<string, string> }>();
-
-/**
- * The rows of a table this browser made itself, by the uuid inside their id: `c_<uuid>` goes up to the server as
- * `<uuid>` (serverIdOf), so the server's `<uuid>` coming down IS that row, whether or not the alias map still says
- * so. (The map is forgotten on sign-out; the rows are not. Without this, signing back in brought every person,
- * card, note and draft made in this browser down a second time: two cards for one person on the pipeline.)
- */
-async function madeHere(dexie: string): Promise<Map<string, string>> {
-  const hit = madeHereCache.get(dexie);
-  if (hit && Date.now() - hit.at < 10_000) return hit.map;
-  const map = new Map<string, string>();
-  const keys = await Dexie.ignoreTransaction(() => dexieTable(dexie).toCollection().primaryKeys()).catch(
-    () => [] as unknown[],
-  );
-  for (const k of keys) {
-    const m = PREFIXED.exec(String(k));
-    if (m) map.set(m[1]!.toLowerCase(), String(k));
-  }
-  madeHereCache.set(dexie, { at: Date.now(), map });
-  return map;
-}
 
 /** The alias map, with every id in these rows that is a row this browser made (learned ones are saved). */
 async function aliasesFor(dexie: string, rows: Record<string, unknown>[]): Promise<Record<string, string>> {
@@ -257,6 +225,14 @@ const FROM_TIE_SCORE = ['tieScore', 'tieBand', 'tieExplanation', 'contact'] as c
 
 /** Transactions that carry rows from the server: the outbox hooks skip them. */
 const serverTx = new WeakSet<object>();
+
+/** Write rows that are not queued to go back up. */
+async function serverWrite(tables: Table[], fn: () => Promise<void>): Promise<void> {
+  await db.transaction('rw', tables, async (tx) => {
+    serverTx.add(tx);
+    await fn();
+  });
+}
 
 function fromServer(trans: Transaction | undefined): boolean {
   let t = trans as (Transaction & { parent?: Transaction }) | undefined;
@@ -529,6 +505,8 @@ export async function writeFromServer(
 ): Promise<number> {
   const dexie = DEXIE_OF.get(table);
   if (!dexie || (!rows.length && !deleted.length)) return 0;
+  if (isOwn(table))
+    return writeOwn(table, rows as Record<string, unknown>[], userId, deleted, isQueued, serverWrite);
   const map = await aliasesFor(dexie, rows as Record<string, unknown>[]);
   const t = dexieTable(dexie);
   let ready = (rows as Record<string, unknown>[]).map((r) => withDefaults(table, localize(r, map), userId));
@@ -751,8 +729,11 @@ export async function keepServerDraft(draft: unknown, userId: string): Promise<v
 /** Pull every page of changes since the stored cursor. One pull at a time, in this tab and across tabs. */
 export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Promise<PullOutcome> {
   pulling ??= withPullLock(async () => {
+    // what this browser alone held goes up once, before anything comes down over it
+    await queueEarlierRows(userId).catch((e) => console.warn('[orbit sync] earlier rows', e));
     // local edits go up first, so the rows that come down already carry them
     await pushOutbox().catch(() => undefined);
+    await openCursorToOwnRows();
     // the cursor belongs to the account it was saved for: one saved for another account (or before cursors said whose
     // they were) is dropped, so this account's pull starts from the beginning and nothing older than it is skipped
     const owner = (await db.kv.get(CURSOR_OWNER_KEY))?.value;
@@ -787,7 +768,10 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
           tables.add(table);
         }
       }
-      await db.kv.put({ key: CURSOR_KEY, value: r.value.cursor });
+      await db.kv.bulkPut([
+        { key: CURSOR_KEY, value: r.value.cursor },
+        { key: OWN_CURSOR_KEY, value: r.value.cursor },
+      ]);
       more = !!hasMore;
       again = !!r.value.again;
       // a warm-up Orbit runs moved (a step ran, it finished or stopped), or its chat arrived: the chat's plan follows
@@ -801,14 +785,43 @@ export function pullNow(userId: string, opts: { signal?: AbortSignal } = {}): Pr
   return pulling;
 }
 
+/** The cursor as this version of Orbit last saved it (openCursorToOwnRows). */
+const OWN_CURSOR_KEY = 'serverSync.ownCursor';
+
+/**
+ * A version of Orbit from before the student's own records came down (a browser that has just been updated, or a tab
+ * still open on the old one) read past them: its cursor says they were seen, and they never came again. Their places are
+ * taken out of a cursor this version did not save, so they are read from the start.
+ */
+async function openCursorToOwnRows(): Promise<void> {
+  const [cursor, ours] = await db.kv.bulkGet([CURSOR_KEY, OWN_CURSOR_KEY]);
+  const text = cursor?.value;
+  if (typeof text !== 'string' || !text || ours?.value === text) return;
+  let opened: string;
+  try {
+    const at = JSON.parse(atob(text.replace(/-/g, '+').replace(/_/g, '/'))) as Record<string, unknown>;
+    const marks = at._marks as Record<string, string> | undefined;
+    for (const { table } of OWN_TARGETS) {
+      delete at[table];
+      if (marks) delete marks[table];
+    }
+    opened = btoa(JSON.stringify(at)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  } catch {
+    // not a cursor this version can read: the server takes it or refuses it, as before
+    return;
+  }
+  await db.kv.put({ key: CURSOR_KEY, value: opened });
+}
+
 /**
  * Forget the cursor (sign-out, a different account): the next pull starts from the beginning. The aliases are kept:
  * the rows this browser made are still here under their own ids, and the pull that starts over must land on them.
  */
 export async function resetSyncState(): Promise<void> {
-  madeHereCache.clear();
+  forgetMadeHere();
   await db.kv.bulkDelete([CURSOR_KEY, CURSOR_OWNER_KEY, REPAIRS_KEY, PULLED_KEY]);
-  await db.outbox.clear();
+  // a change to the student's own records says whose it is: it waits for them to be back (dueNow), and is not lost
+  await db.outbox.filter((e) => !e.userId).delete();
 }
 
 /**
@@ -851,7 +864,7 @@ export async function repairDoubledRows(): Promise<number> {
   }
   if (!pairs.length) return 0;
   await rememberAliases(pairs);
-  madeHereCache.clear();
+  forgetMadeHere();
   // whatever pointed at a copy points at the row
   const map = Object.fromEntries(pairs);
   const points = (r: Record<string, unknown>) =>
@@ -900,6 +913,8 @@ const OUTBOX_SOURCES: { dexie: string; table: string; key?: 'personId' | 'resume
   { dexie: 'actionDismissals', table: 'action_dismissals' },
   // a Profile page mark, and taking one back (deletedAt)
   { dexie: 'profileMarks', table: 'profile_marks' },
+  // what used to stay in the browser it was made in (engine/ownRows.ts)
+  ...OWN_TARGETS,
 ];
 
 /** Whether a write to this row should go to the server: account mode, signed in, and the student's own row. */
@@ -910,7 +925,8 @@ function outboxWanted(row: { userId?: unknown } | undefined, owned = true): bool
   return !owned || row.userId === me;
 }
 
-let queued = new Map<string, Pick<OutboxRow, 'table' | 'id' | 'op'>>();
+type Queued = Pick<OutboxRow, 'table' | 'id' | 'op'> & Noted;
+let queued = new Map<string, Queued>();
 let queueTimer: ReturnType<typeof setTimeout> | undefined;
 /** the writes to the outbox table, one after another, so a flush waits for one the timer already started */
 let persisting: Promise<void> = Promise.resolve();
@@ -921,18 +937,30 @@ function persistSoon(): Promise<void> {
 }
 
 /** Note a change for the outbox; written to the `outbox` table just after the transaction that made it. */
-export function queueChange(table: string, id: string, op: OutboxRow['op'] = 'upsert'): void {
-  queued.set(`${table}:${id}`, { table, id, op });
+export function queueChange(table: string, id: string, op: OutboxRow['op'] = 'upsert', noted?: Noted): void {
+  const key = `${table}:${id}`;
+  queued.set(key, { table, id, op, ...(noted ? mergeNoted(queued.get(key), { ...noted, op }) : {}) });
   queueTimer ??= setTimeout(() => {
     queueTimer = undefined;
     void persistSoon();
   }, 0);
 }
 
+/** the changes being written to the outbox at this moment */
+let writing = new Map<string, Queued>();
+const isQueued = (key: string) => queued.has(key) || writing.has(key);
+
 async function persistQueued(): Promise<void> {
   const batch = queued;
-  queued = new Map();
   if (!batch.size) return;
+  queued = new Map();
+  writing = batch;
+  await writeQueued(batch).finally(() => {
+    writing = new Map();
+  });
+}
+
+async function writeQueued(batch: Map<string, Queued>): Promise<void> {
   const now = new Date().toISOString();
   await Dexie.ignoreTransaction(async () => {
     const existing = await db.outbox.bulkGet([...batch.keys()]);
@@ -940,6 +968,7 @@ async function persistQueued(): Promise<void> {
       [...batch.entries()].map(([key, c], i) => ({
         key,
         ...c,
+        ...(isOwn(c.table) ? mergeNoted(existing[i], c) : {}),
         attempts: 0,
         createdAt: existing[i]?.createdAt ?? now,
         updatedAt: now,
@@ -969,17 +998,26 @@ export function installOutboxHooks(): void {
       String(src.key ? (obj[src.key] ?? key) : (obj.id ?? key));
     // a resume line changed or removed: its upload goes up again, never deleted for one line
     const delOp: OutboxRow['op'] = src.dexie === 'resumeFacets' ? 'upsert' : 'delete';
+    /** beside the change itself, for the student's own records; false when it is nothing to send */
+    const note = (how: Parameters<typeof noteOf>[1], obj: Record<string, unknown>, mods?: object) => {
+      if (!isOwn(src.table)) return undefined;
+      const noted = noteOf(src.table, how, obj, mods);
+      return noted ? { ...noted, userId: accountUser()?.id } : false;
+    };
     t.hook('creating', function (key, obj, trans) {
       if (fromServer(trans) || !outboxWanted(obj, src.owned ?? true)) return;
-      this.onsuccess = () => queueChange(src.table, idOf(obj, key));
+      const noted = note('creating', obj);
+      if (noted !== false) this.onsuccess = () => queueChange(src.table, idOf(obj, key), 'upsert', noted);
     });
-    t.hook('updating', function (_mods, key, obj, trans) {
+    t.hook('updating', function (mods, key, obj, trans) {
       if (fromServer(trans) || !outboxWanted(obj, src.owned ?? true)) return;
-      this.onsuccess = () => queueChange(src.table, idOf(obj, key));
+      const noted = note('updating', obj, mods);
+      if (noted !== false) this.onsuccess = () => queueChange(src.table, idOf(obj, key), 'upsert', noted);
     });
     t.hook('deleting', function (key, obj, trans) {
       if (fromServer(trans) || !outboxWanted(obj, src.owned ?? true)) return;
-      this.onsuccess = () => queueChange(src.table, idOf(obj, key), delOp);
+      const noted = note('deleting', obj);
+      if (noted !== false) this.onsuccess = () => queueChange(src.table, idOf(obj, key), delOp, noted);
     });
   }
 }
@@ -1271,7 +1309,7 @@ async function stoppedDraft(entry: OutboxRow, e: { code: string; message: string
 }
 
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
-const QUIET_TABLES = new Set(['draft_edits']);
+const QUIET = new Set(['draft_edits', ...QUIET_TABLES]);
 
 /**
  * The server does not hold a row this change points at (a chat's person, a stage change's chat): `missing_ref`, or
@@ -1312,6 +1350,14 @@ async function refsOf(e: Pick<OutboxRow, 'table' | 'id' | 'op'>): Promise<[strin
     case 'action_dismissals': {
       const d = await db.actionDismissals.get(e.id);
       return d?.personId ? [['people', d.personId]] : [];
+    }
+    case 'action_items':
+    case 'suggestions': {
+      const r = await (e.table === 'suggestions' ? db.suggestions : db.actionItems).get(e.id);
+      const out: [string, string][] = [];
+      if (r?.personId) out.push(['people', r.personId]);
+      if (r?.chatId) out.push(['chats', r.chatId]);
+      return out;
     }
     default:
       return [];
@@ -1420,7 +1466,87 @@ let batchLimit = PUSH_BATCH;
 /** Whether a queued change is due: one the server refused waits for the student, a failing one for its next time. */
 function due(e: OutboxRow, now: number): boolean {
   if (e.stuck === 'rejected') return false;
+  if ((absentUntil.get(e.table) ?? 0) > now) return false;
   return !e.nextAttemptAt || Date.parse(e.nextAttemptAt) <= now;
+}
+
+/**
+ * Tables a server from before them said it does not know (the web app is out a little before the functions), and until
+ * when they are left alone: their changes wait in the outbox, with no try counted and nothing said to the student.
+ */
+const absentUntil = new Map<string, number>();
+const ABSENT_FOR_MS = 10 * 60_000;
+
+function notThereYet(table: string, err: { code?: string; message?: string } | undefined): boolean {
+  return (
+    isOwn(table) && err?.code === 'not_allowed' && /cannot be changed from the app/.test(err.message ?? '')
+  );
+}
+
+/** The change is the signed-in student's, not one left by someone else who used this browser. */
+const mine = (e: OutboxRow) => !e.userId || e.userId === accountUser()?.id;
+
+/** A push's size: the server takes 5 MB. */
+const PUSH_BYTES = 4_000_000;
+/** Requests one push makes when a later step waited for an earlier one (ownRows OwnTable.step), or not all fitted. */
+const PUSH_ROUNDS = 6;
+
+/** What goes in the next request: everything due, the long and many (conversations) only in the room that is left. */
+async function dueNow(clock: number, stuck: (e: OutboxRow) => boolean) {
+  const all = db.outbox.orderBy('createdAt').filter((e) => mine(e) && (stuck(e) || due(e, clock)));
+  const first = await all
+    .clone()
+    .and((e) => !isBulk(e.table))
+    .limit(batchLimit)
+    .toArray();
+  const room = batchLimit - first.length;
+  const long =
+    room > 0
+      ? await all
+          .and((e) => isBulk(e.table))
+          .limit(room)
+          .toArray()
+      : [];
+  const found = [...first, ...long];
+  // a row that may be joined onto another device's goes first, and what names it after the answer
+  const step = Math.min(
+    ...found.filter((e) => isOwn(e.table) && (e.made || e.first)).map((e) => ownStep(e.table)),
+  );
+  const now = found.filter((e) => !isOwn(e.table) || ownStep(e.table) <= step);
+  return { now, waits: now.length < found.length || (found.length === batchLimit && long.length > 0) };
+}
+
+/** An answered change to one of the student's own records: the row that stands comes back, maybe another device's. */
+async function answered(
+  entry: OutboxRow,
+  change: PushChange,
+  was: Record<string, unknown> | undefined,
+  res: { row?: Record<string, unknown>; dropped?: string[] },
+): Promise<void> {
+  const userId = accountUser()?.id;
+  if (!userId) return;
+  if (res.row && entry.op === 'upsert') await takeAnswer(entry, change, res.row, was, userId, serverWrite);
+  // the person or chat it names was not there: once it is, the change goes again and names it
+  const left = res.dropped?.some((f) => f === 'personId' || f === 'chatId');
+  const again = !!left && entry.attempts < MAX_ATTEMPTS;
+  if (again) await queueMissingRefs(entry, undefined);
+  await flushQueue();
+  await db.transaction('rw', db.outbox, async () => {
+    const now = await db.outbox.get(entry.key);
+    if (!now) return;
+    if (now.updatedAt !== entry.updatedAt) {
+      // edited again meanwhile: only what changed since goes next (without `recent`, the row as it is, whole)
+      if (now.op === 'upsert' && now.recent && !again)
+        await db.outbox.update(entry.key, {
+          made: undefined,
+          first: undefined,
+          fields: now.recent,
+          from: now.recentFrom,
+        });
+    } else if (again)
+      await db.outbox.update(entry.key, { attempts: entry.attempts + 1, made: undefined, first: undefined });
+    else await db.outbox.delete(entry.key);
+  });
 }
 
 /**
@@ -1432,147 +1558,195 @@ export function pushOutbox(opts: { stuck?: boolean; only?: string[] } = {}): Pro
   if (opts.stuck && pushing) return pushing.catch(() => undefined).then(() => pushOutbox(opts));
   // one tab at a time: two tabs' timers reading the same queue would each send the same change
   pushing ??= oneTabAtATime('orbit-sync-push', async (): Promise<PushOutcome> => {
-    await flushQueue();
-    const clock = Date.now();
-    // `only`: the stuck changes to send now are these (autoRetryStuck); without it, every stuck change
-    const only = opts.only ? new Set(opts.only) : undefined;
-    const found = await db.outbox
-      .orderBy('createdAt')
-      .filter((e) => (opts.stuck && !!e.stuck && (!only || only.has(e.key))) || due(e, clock))
-      .limit(batchLimit)
-      .toArray();
-    if (!found.length) return { ok: true, sent: 0, failed: 0, dropped: 0 };
-    // what these changes point at, when the server may not have it yet, goes first in the same push
-    const entries = [...(await parentsToSend(found)), ...found].slice(0, Math.max(1, batchLimit));
-    const pairs: [string, string][] = [];
-    const changes: { entry: OutboxRow; change: PushChange }[] = [];
-    const unsendable: string[] = [];
-    for (const entry of entries) {
-      const change = await buildChange(entry, pairs);
-      if (change) changes.push({ entry, change });
-      else unsendable.push(entry.key);
+    const out = await pushOnce(opts);
+    // a plan waits for its company's answer, a long conversation for the room it needs: the rest goes right after
+    for (let i = 1; i < PUSH_ROUNDS && out.waits && out.ok && out.sent; i++) {
+      const next = await pushOnce({});
+      out.sent += next.sent;
+      out.failed += next.failed;
+      out.dropped += next.dropped;
+      if (next.rejected) out.rejected = (out.rejected ?? 0) + next.rejected;
+      out.ok = next.ok;
+      out.waits = next.waits && next.sent > 0;
+      if (next.message) out.message = next.message;
     }
-    if (unsendable.length) await db.outbox.bulkDelete(unsendable);
-    if (!changes.length) return { ok: true, sent: 0, failed: 0, dropped: unsendable.length };
-    changes.sort((a, b) => PUSH_ORDER.indexOf(a.change.table) - PUSH_ORDER.indexOf(b.change.table));
-    await rememberAliases(pairs);
-    const r = await callApi('/sync/push', { changes: changes.map((c) => c.change) });
-    if (!r.ok) {
-      // the server answered and refused the request as a whole (too big, or a shape it does not take): the next
-      // push sends half as many, and a change refused on its own is the one at fault
-      const refusedWhole =
-        r.reason === 'error' && !!r.status && r.status >= 400 && r.status < 500 && r.status !== 409;
-      if (refusedWhole && changes.length > 1) batchLimit = Math.max(1, Math.floor(changes.length / 2));
-      else if (refusedWhole) {
-        const { entry } = changes[0]!;
-        const now = await db.outbox.get(entry.key);
-        if (now && now.updatedAt === entry.updatedAt) {
-          if (QUIET_TABLES.has(entry.table)) await db.outbox.delete(entry.key);
-          else {
-            await db.outbox.update(entry.key, {
-              stuck: 'rejected',
-              code: r.code ?? 'invalid',
-              attempts: now.attempts + 1,
-              lastError: r.message,
-            });
-            reportStuck(entry, r.code ?? 'invalid', r.message);
-          }
-        }
-        batchLimit = PUSH_BATCH;
-        return { ok: false, sent: 0, failed: 0, dropped: unsendable.length, rejected: 1, message: r.message };
-      }
-      // nothing went up; everything stays queued for the next try
-      return { ok: false, sent: 0, failed: changes.length, dropped: unsendable.length, message: r.message };
-    }
-    batchLimit = PUSH_BATCH;
-    let sent = 0;
-    let failed = 0;
-    let rejected = 0;
-    let dropped = unsendable.length;
-    const results = r.value.results ?? [];
-    for (let i = 0; i < changes.length; i++) {
-      const { entry } = changes[i]!;
-      const res = results[i];
-      // a row edited again while this push was out stays queued: its newer version goes next time
-      const now = await db.outbox.get(entry.key);
-      const same = !!now && now.updatedAt === entry.updatedAt;
-      if (res?.ok) {
-        sent++;
-        if (same) await db.outbox.delete(entry.key);
-      } else if (isMissingRef(res?.error)) {
-        // what it points at is not on the server: that row is queued from here, and this change goes after it on the
-        // next push, on the normal path (five tries, then long intervals). Never a refusal for good.
-        failed++;
-        await queueMissingRefs(entry, res?.error?.message);
-        if (!same) continue;
-        const attempts = now.attempts + 1;
-        const stuck = attempts >= MAX_ATTEMPTS;
-        await db.outbox.update(entry.key, {
-          attempts,
-          lastError: res?.error?.message,
-          code: res?.error?.code,
-          stuck: stuck ? 'failing' : undefined,
-          nextAttemptAt: stuck ? new Date(Date.now() + stuckRetryDelay(attempts)).toISOString() : undefined,
-        });
-        if (stuck) reportStuck(entry, res?.error?.code, res?.error?.message);
-      } else if (res?.error && PERMANENT.has(res.error.code)) {
-        // already gone on the server, or bookkeeping: nothing of the student's is lost
-        const nothingLost =
-          (entry.op === 'delete' && res.error.code === 'not_found') ||
-          QUIET_TABLES.has(entry.table) ||
-          (await stoppedDraft(entry, res.error));
-        if (nothingLost) {
-          dropped++;
-          if (same) await db.outbox.delete(entry.key);
-        } else {
-          rejected++;
-          if (same) {
-            await db.outbox.update(entry.key, {
-              stuck: 'rejected',
-              code: res.error.code,
-              attempts: now.attempts + 1,
-              lastError: res.error.message,
-              nextAttemptAt: undefined,
-            });
-            reportStuck(entry, res.error.code, res.error.message);
-          }
-        }
-      } else {
-        failed++;
-        if (!same) continue;
-        const attempts = now.attempts + 1;
-        if (attempts >= MAX_ATTEMPTS || now.stuck === 'rejected')
-          reportStuck(entry, res?.error?.code ?? 'failed', res?.error?.message);
-        // five failures: kept, and tried again at long intervals instead of every few seconds. One the server had
-        // refused that now fails for another reason stays listed, and the push timer takes it up again.
-        await db.outbox.update(
-          entry.key,
-          attempts >= MAX_ATTEMPTS
-            ? {
-                attempts,
-                lastError: res?.error?.message,
-                code: res?.error?.code,
-                stuck: 'failing',
-                nextAttemptAt: new Date(Date.now() + stuckRetryDelay(attempts)).toISOString(),
-              }
-            : now.stuck === 'rejected'
-              ? { attempts, lastError: res?.error?.message, code: res?.error?.code, stuck: 'failing' }
-              : { attempts, lastError: res?.error?.message },
-        );
-      }
-    }
-    return { ok: failed === 0 && rejected === 0, sent, failed, dropped, rejected };
+    const { waits: _w, ...rest } = out;
+    return rest;
   }).finally(() => {
     pushing = undefined;
   });
   return pushing;
 }
 
+/** One request's worth. `waits`: there is more to send as soon as this is answered. */
+async function pushOnce(opts: {
+  stuck?: boolean;
+  only?: string[];
+}): Promise<PushOutcome & { waits?: boolean }> {
+  await flushQueue();
+  const clock = Date.now();
+  // `only`: the stuck changes to send now are these (autoRetryStuck); without it, every stuck change
+  const only = opts.only ? new Set(opts.only) : undefined;
+  const { now: found, waits: later } = await dueNow(
+    clock,
+    (e) => !!opts.stuck && !!e.stuck && (!only || only.has(e.key)),
+  );
+  let waits = later;
+  if (!found.length) return { ok: true, sent: 0, failed: 0, dropped: 0 };
+  // what these changes point at, when the server may not have it yet, goes first in the same push
+  const entries = [...(await parentsToSend(found)), ...found].slice(0, Math.max(1, batchLimit));
+  const pairs: [string, string][] = [];
+  const changes: { entry: OutboxRow; change: PushChange; was?: Record<string, unknown> }[] = [];
+  const unsendable: string[] = [];
+  const book = entries.some((e) => isOwn(e.table)) ? await idBook() : undefined;
+  let bytes = 0;
+  for (const entry of entries) {
+    const own = book && isOwn(entry.table) ? await buildOwn(entry, book) : undefined;
+    const change = isOwn(entry.table) ? own?.change : await buildChange(entry, pairs);
+    if (!change) {
+      unsendable.push(entry.key);
+      continue;
+    }
+    if (isOwn(entry.table)) {
+      bytes += new Blob([JSON.stringify(change)]).size;
+      if (bytes > PUSH_BYTES && changes.length) {
+        waits = true;
+        break;
+      }
+    }
+    changes.push({ entry, change, was: own?.was });
+  }
+  // what is changed from here on, while the request is out, is told apart from what is in it
+  const marked = changes.filter(({ entry }) => entry.recent || entry.recentFrom).map((c) => c.entry.key);
+  if (marked.length)
+    await db.outbox.where('key').anyOf(marked).modify({ recent: undefined, recentFrom: undefined });
+  if (unsendable.length) await db.outbox.bulkDelete(unsendable);
+  if (!changes.length) return { ok: true, sent: 0, failed: 0, dropped: unsendable.length, waits };
+  changes.sort((a, b) => PUSH_ORDER.indexOf(a.change.table) - PUSH_ORDER.indexOf(b.change.table));
+  await rememberAliases(pairs);
+  const r = await callApi('/sync/push', { changes: changes.map((c) => c.change) });
+  if (!r.ok) {
+    // the server answered and refused the request as a whole (too big, or a shape it does not take): the next
+    // push sends half as many, and a change refused on its own is the one at fault
+    const refusedWhole =
+      r.reason === 'error' && !!r.status && r.status >= 400 && r.status < 500 && r.status !== 409;
+    if (refusedWhole && changes.length > 1) batchLimit = Math.max(1, Math.floor(changes.length / 2));
+    else if (refusedWhole) {
+      const { entry } = changes[0]!;
+      const now = await db.outbox.get(entry.key);
+      if (now && now.updatedAt === entry.updatedAt) {
+        if (QUIET.has(entry.table)) await db.outbox.delete(entry.key);
+        else {
+          await db.outbox.update(entry.key, {
+            stuck: 'rejected',
+            code: r.code ?? 'invalid',
+            attempts: now.attempts + 1,
+            lastError: r.message,
+          });
+          reportStuck(entry, r.code ?? 'invalid', r.message);
+        }
+      }
+      batchLimit = PUSH_BATCH;
+      return { ok: false, sent: 0, failed: 0, dropped: unsendable.length, rejected: 1, message: r.message };
+    }
+    // nothing went up; everything stays queued for the next try
+    return { ok: false, sent: 0, failed: changes.length, dropped: unsendable.length, message: r.message };
+  }
+  batchLimit = PUSH_BATCH;
+  // rows of these tables are on the server from now on, and may come back at once
+  if (book) forgetMadeHere(OWN_TARGETS.map((t) => t.dexie));
+  let sent = 0;
+  let failed = 0;
+  let rejected = 0;
+  let dropped = unsendable.length;
+  const results = r.value.results ?? [];
+  for (let i = 0; i < changes.length; i++) {
+    const { entry, change, was } = changes[i]!;
+    const res = results[i];
+    if (res?.error && notThereYet(entry.table, res.error)) {
+      absentUntil.set(entry.table, Date.now() + ABSENT_FOR_MS);
+      continue;
+    }
+    // a row edited again while this push was out stays queued: its newer version goes next time
+    const now = await db.outbox.get(entry.key);
+    const same = !!now && now.updatedAt === entry.updatedAt;
+    if (res?.ok) {
+      sent++;
+      if (isOwn(entry.table)) await answered(entry, change, was, res);
+      else if (same) await db.outbox.delete(entry.key);
+    } else if (isMissingRef(res?.error)) {
+      // what it points at is not on the server: that row is queued from here, and this change goes after it on the
+      // next push, on the normal path (five tries, then long intervals). Never a refusal for good.
+      failed++;
+      await queueMissingRefs(entry, res?.error?.message);
+      if (!same) continue;
+      const attempts = now.attempts + 1;
+      const stuck = attempts >= MAX_ATTEMPTS;
+      await db.outbox.update(entry.key, {
+        attempts,
+        lastError: res?.error?.message,
+        code: res?.error?.code,
+        stuck: stuck ? 'failing' : undefined,
+        nextAttemptAt: stuck ? new Date(Date.now() + stuckRetryDelay(attempts)).toISOString() : undefined,
+      });
+      if (stuck) reportStuck(entry, res?.error?.code, res?.error?.message);
+    } else if (res?.error && PERMANENT.has(res.error.code)) {
+      // already gone on the server, or bookkeeping: nothing of the student's is lost
+      const nothingLost =
+        (entry.op === 'delete' && res.error.code === 'not_found') ||
+        QUIET.has(entry.table) ||
+        (await stoppedDraft(entry, res.error));
+      if (nothingLost) {
+        dropped++;
+        if (same) await db.outbox.delete(entry.key);
+        // it stays in this browser only: nothing for the student to do, something for us to see
+        if (isOwn(entry.table) && entry.op === 'upsert')
+          reportStuck(entry, res.error.code, res.error.message);
+      } else {
+        rejected++;
+        if (same) {
+          await db.outbox.update(entry.key, {
+            stuck: 'rejected',
+            code: res.error.code,
+            attempts: now.attempts + 1,
+            lastError: res.error.message,
+            nextAttemptAt: undefined,
+          });
+          reportStuck(entry, res.error.code, res.error.message);
+        }
+      }
+    } else {
+      failed++;
+      if (!same) continue;
+      const attempts = now.attempts + 1;
+      if (attempts >= MAX_ATTEMPTS || now.stuck === 'rejected')
+        reportStuck(entry, res?.error?.code ?? 'failed', res?.error?.message);
+      // five failures: kept, and tried again at long intervals instead of every few seconds. One the server had
+      // refused that now fails for another reason stays listed, and the push timer takes it up again.
+      await db.outbox.update(
+        entry.key,
+        attempts >= MAX_ATTEMPTS
+          ? {
+              attempts,
+              lastError: res?.error?.message,
+              code: res?.error?.code,
+              stuck: 'failing',
+              nextAttemptAt: new Date(Date.now() + stuckRetryDelay(attempts)).toISOString(),
+            }
+          : now.stuck === 'rejected'
+            ? { attempts, lastError: res?.error?.message, code: res?.error?.code, stuck: 'failing' }
+            : { attempts, lastError: res?.error?.message },
+      );
+    }
+  }
+  return { ok: failed === 0 && rejected === 0, sent, failed, dropped, rejected, waits };
+}
+
 // ---- changes that did not save ------------------------------------------------------------------------------------
 
 /** The queued changes the server would not take: what the notice lists. */
 export async function stuckChanges(): Promise<OutboxRow[]> {
-  return db.outbox.filter((e) => !!e.stuck).sortBy('createdAt');
+  return db.outbox.filter((e) => !!e.stuck && mine(e) && !QUIET.has(e.table)).sortBy('createdAt');
 }
 
 /** One stuck change in plain words ("your note about Priya Shah"), from the row as it is in this browser. */
@@ -1618,6 +1792,20 @@ export async function describeChange(e: Pick<OutboxRow, 'table' | 'id' | 'op'>):
       return 'a goal';
     case 'memories':
       return 'forgetting a memory';
+    case 'action_items': {
+      const a = await db.actionItems.get(e.id);
+      return about(
+        e.op === 'delete' ? 'removing a reminder' : 'a reminder',
+        'about',
+        await nameOf(a?.personId),
+      );
+    }
+    case 'target_companies': {
+      if (e.op === 'delete') return 'taking a company off your list';
+      return about('your notes', 'on', (await db.targetCompanies.get(e.id))?.nameRaw);
+    }
+    case 'send_batches':
+      return e.op === 'delete' ? 'discarding a batch of messages' : 'a batch of messages';
     default:
       return 'a change';
   }
@@ -1638,7 +1826,7 @@ export async function retryStuckChanges(): Promise<PushOutcome> {
  * build tries it once more. Returns undefined when nothing was stuck.
  */
 export async function autoRetryStuck(build: string = buildId()): Promise<PushOutcome | undefined> {
-  const rows = await db.outbox.filter((e) => !!e.stuck && e.autoRetryBuild !== build).toArray();
+  const rows = await db.outbox.filter((e) => !!e.stuck && mine(e) && e.autoRetryBuild !== build).toArray();
   if (!rows.length) return undefined;
   const keys = rows.map((e) => e.key);
   // a fresh start under this build: five tries again if it fails for now, and a missing row is healed first
@@ -1739,8 +1927,15 @@ async function pulledFor(userId: string, key: string): Promise<boolean> {
   // only the server's own mark says "nothing changed": the counts an older server sends can stay the same through
   // an edit, so by them every opening pulls, as before
   if (!key.startsWith('m:')) return false;
-  const [kept, cursor, owner] = await db.kv.bulkGet([PULLED_KEY, CURSOR_KEY, CURSOR_OWNER_KEY]);
+  const [kept, cursor, owner, ours] = await db.kv.bulkGet([
+    PULLED_KEY,
+    CURSOR_KEY,
+    CURSOR_OWNER_KEY,
+    OWN_CURSOR_KEY,
+  ]);
   const v = kept?.value as { key?: string; cursor?: string } | undefined;
+  // read to its end by a version that did not know the student's own records (openCursorToOwnRows)
+  if (ours?.value !== cursor?.value) return false;
   return !!cursor?.value && owner?.value === userId && v?.cursor === cursor.value && v?.key === key;
 }
 
@@ -1948,7 +2143,7 @@ export function startServerSync(o: SyncLoopOptions): () => void {
   let lastKey = '';
   let retriedStuck = false;
   const derived = async (out: PullOutcome) => {
-    if (!out.changed || !o.onPulled) return;
+    if (!out.changed || !o.onPulled || !isNews(out.tables)) return;
     const now = Date.now();
     if (now - lastDerived < DERIVED_EVERY_MS && !o.onboarding) return;
     lastDerived = now;
@@ -2201,7 +2396,8 @@ export function startServerSync(o: SyncLoopOptions): () => void {
 
 /** Test hook: forget in-memory state (aliases, status, the queue). */
 export function resetServerSyncForTests(): void {
-  aliasCache = undefined;
+  resetSyncIdsForTests();
+  absentUntil.clear();
   lastStatus = undefined;
   lastStatusJson = '';
   queued = new Map();

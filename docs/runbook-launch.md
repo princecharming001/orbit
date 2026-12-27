@@ -150,9 +150,21 @@ In Render's log, look for the step `alert` (more than 2 in 100 calls failing ove
 `tool_error` and `http_error`. Set a log alert on `"step":"alert"` and on `spend_refused`. To go back a version: Render,
 the service, Events, Rollback.
 
-First start (owner, once): apply the migrations `20270201` to `20270207`, deploy the functions, then Render, New,
+First start (owner, once): apply the migrations `20270210` to `20270216`, deploy the functions, then Render, New,
 Blueprint, this repository, and give each value it asks for. `ORBIT_LOG_SALT` must be the value `orbit-api` has; if
 `orbit-api` has none, leave it out of both. Point `mcp.tryorbit.today` at the address Render shows.
+
+Check on the running server, before anyone but the owner can connect:
+
+- [ ] In Claude, ask which Orbit tools it has. `approve_send`, `edit_draft` and `cancel_send` must not be among them, and
+      after a Send box opens it must not be able to say the box's code.
+- [ ] Visitors are counted apart: make many quick failed sign-ins on one network until it is told to wait, then sign in
+      from another. If the second is told to wait too, Render is not passing the visitor's address on.
+- [ ] A batch of three to your own addresses: restart the service after the first goes. The rest go within three
+      minutes, once each.
+
+The `sends` switch in Settings, Launch stops sending everywhere at once, the app and here. The `sending` switch above
+stops it here alone.
 
 ## 3. Roll back a function
 
