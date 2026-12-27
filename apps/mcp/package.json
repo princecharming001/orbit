@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "cards": "node scripts/cards.mjs",
+    "build": "node scripts/cards.mjs --check && node scripts/build.mjs",
     "start": "node dist/server.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"

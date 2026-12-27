@@ -10,6 +10,7 @@
  * (sending/send.ts). Nothing here adds a limit of its own.
  */
 import { messageHash } from '@orbit/core/safety/rules';
+import { emailHeldError, isSafeAmount, linkedinSendError } from '@orbit/core/safety/sendWords';
 import type { ServerDraft } from '@orbit/core/server/api';
 import type { Behind } from '../behind.ts';
 import { type DraftRow, loadDraft, toServerDraft } from '../compose/drafts.ts';
@@ -35,7 +36,10 @@ export interface SendResult {
   /** `changed`: the words are not the ones the box showed. `refused`: Orbit would not send it, `error` says why */
   status: 'sent' | 'scheduled' | 'sending' | 'changed' | 'refused' | 'failed';
   error?: string;
+  /** why, in the student's words */
   message?: string;
+  /** held at today's safe amount: the student may press again to go past it */
+  past?: true;
 }
 export interface SendView {
   id: string;
@@ -199,7 +203,8 @@ export async function editSend(
 /**
  * Send. The box is claimed first, in one conditional update, so two presses never send twice. One message is waited
  * for; more than one go out behind the answer, and the box reads the results as they come (`pollSend`).
- * `pastSafe`: the student pressed the separate button that goes past the safe amount for today.
+ * `pastSafe`: the student pressed the separate button that goes past the safe amount for today, on an open box or on
+ * one that just finished with messages held there.
  */
 export async function pressSend(
   s: Services,
@@ -214,6 +219,20 @@ export async function pressSend(
        set state = 'sending', via = ${opts.via}, approved_at = ${now}::timestamptz, progress_at = ${now}::timestamptz,
            past_safe = ${opts.pastSafe === true}::boolean
      where id = ${found.id}::uuid and state = 'open' and expires_at > ${now}::timestamptz returning *`;
+  // the separate press that goes past the safe amount: only the messages held there, and only while the box is fresh
+  if (!claimed && opts.pastSafe && found.state === 'done' && !found.past_safe && !found.send_at) {
+    const kept = (found.results ?? []).filter((x) => !x.past);
+    const [again] =
+      kept.length === (found.results ?? []).length
+        ? []
+        : await s.db.sql<Row>`
+            update orbit_private.connect_sends
+               set state = 'sending', past_safe = true, results = ${JSON.stringify(kept)}::jsonb, finished_at = null,
+                   approved_at = ${now}::timestamptz, progress_at = ${now}::timestamptz
+             where id = ${found.id}::uuid and state = 'done' and past_safe = false
+               and finished_at > ${new Date(now.getTime() - SEND_TTL_MS)}::timestamptz returning *`;
+    if (again) return carryOn(s, userId, again, opts.behind);
+  }
   if (!claimed) return view(await find(s.db, userId, { id: found.id }), now);
   return carryOn(s, userId, claimed, opts.behind);
 }
@@ -253,8 +272,15 @@ async function carryOn(s: Services, userId: string, r: Row, behind: Behind | und
 
 async function sendAll(s: Services, userId: string, r: Row): Promise<void> {
   const done = new Set((r.results ?? []).map((x) => x.draftId));
+  const channels = await channelsOf(s.db, userId, r);
+  // LinkedIn messages go with a person's pauses between them, as Send to many does
+  let tapped = (r.results ?? []).some((x) => x.status === 'sent' && channels.get(x.draftId) === 'linkedin');
   for (const item of r.items) {
     if (done.has(item.draftId)) continue;
+    if (channels.get(item.draftId) === 'linkedin') {
+      if (tapped) await pause(s);
+      tapped = true;
+    }
     const late = s.now().getTime() - new Date(r.approved_at ?? s.now()).getTime() > RESUME_MS;
     const result: SendResult = late
       ? { draftId: item.draftId, status: 'failed', error: 'interrupted' }
@@ -268,6 +294,15 @@ async function sendAll(s: Services, userId: string, r: Row): Promise<void> {
     update orbit_private.connect_sends set state = 'done', finished_at = ${s.now()}::timestamptz
      where id = ${r.id}::uuid`;
 }
+
+async function channelsOf(db: Db, userId: string, r: Row): Promise<Map<string, string>> {
+  const rows = await db.sql<{ id: string; channel: string }>`
+    select id, channel from orbit.drafts
+     where user_id = ${userId}::uuid and id = any(${r.items.map((i) => i.draftId)}::uuid[])`;
+  return new Map(rows.map((x) => [x.id, x.channel]));
+}
+
+const pause = (s: Services) => s.sleep(Math.round(5_000 + s.random() * 7_000));
 
 async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Promise<SendResult> {
   const { draftId } = item;
@@ -296,7 +331,7 @@ async function sendOne(s: Services, userId: string, r: Row, item: SendItem): Pro
   } catch (e) {
     if (e instanceof HttpError) return { draftId, status: 'refused', error: e.code, message: e.message };
     console.error('[orbit connect send]', e instanceof Error ? e.name : 'error');
-    return { draftId, status: 'failed', error: 'failed' };
+    return { draftId, status: 'failed', error: 'failed', message: 'That did not work. Try again.' };
   }
 }
 
@@ -305,7 +340,14 @@ function resultOf(d: ServerDraft): SendResult {
   if (d.status === 'sending') return { draftId: d.id, status: 'sending' };
   if ((d.status === 'approved' || d.status === 'scheduled') && !d.error)
     return { draftId: d.id, status: 'scheduled' };
-  return { draftId: d.id, status: 'failed', ...(d.error ? { error: d.error } : {}) };
+  const why = d.channel === 'linkedin' ? linkedinSendError : emailHeldError;
+  return {
+    draftId: d.id,
+    status: 'failed',
+    ...(d.error ? { error: d.error } : {}),
+    message: why(d.error),
+    ...(isSafeAmount(d.error) ? { past: true as const } : {}),
+  };
 }
 
 // ---- what a box shows ----------------------------------------------------------------------------------------------

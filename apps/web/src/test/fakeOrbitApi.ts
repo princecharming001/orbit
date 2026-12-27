@@ -795,7 +795,7 @@ export function createFakeOrbitApi(
     // what this account is shown: what is offered to everyone, and for the owner every feature (the real
     // _shared/features.ts featuresShownTo)
     const shownFeatures = () =>
-      state.isOwner ? [...new Set([...state.features, 'roles', 'comments'])] : state.features;
+      state.isOwner ? [...new Set([...state.features, 'roles', 'comments', 'assistants'])] : state.features;
     // sign-in and sessions
     if (route === '/auth/session') {
       if (body.code !== code)
@@ -931,7 +931,7 @@ export function createFakeOrbitApi(
       if (!state.isOwner) return error(403, 'forbidden', 'Only the owner of this Orbit can do this.');
       if (route === '/admin/features')
         return json(200, {
-          features: ['roles', 'comments'].map((feature) => ({
+          features: ['roles', 'comments', 'assistants'].map((feature) => ({
             feature,
             offered: state.features.includes(feature),
           })),

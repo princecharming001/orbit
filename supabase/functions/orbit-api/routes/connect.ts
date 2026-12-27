@@ -23,13 +23,23 @@ import {
   type SendView,
   sendCards,
 } from '../../_shared/connect/sends.ts';
-import { badRequest, json } from '../../_shared/http.ts';
+import { featureOffered } from '../../_shared/features.ts';
+import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import type { Ctx, Route } from '../api.ts';
+import { isOwner } from './admin.ts';
 import { body, uuid } from './body.ts';
 
 export const CONNECT_URL = 'https://mcp.tryorbit.today';
 
+/** Connecting is open once the owner launches it (Settings, Launch); what is already connected keeps working. */
+async function offered(ctx: Ctx): Promise<void> {
+  if (isOwner(ctx)) return;
+  if (!(await featureOffered(ctx.db, 'assistants', ctx.env.features ?? [])))
+    throw new HttpError(404, 'not_offered', 'Connecting an assistant to Orbit is not open yet.');
+}
+
 async function request(ctx: Ctx): Promise<Response> {
+  await offered(ctx);
   const b = await body(ctx);
   const [r, [u]] = await Promise.all([
     viewRequest(ctx.db, b.request, ctx.now()),
@@ -39,6 +49,7 @@ async function request(ctx: Ctx): Promise<Response> {
 }
 
 async function decide(ctx: Ctx): Promise<Response> {
+  await offered(ctx);
   const b = await body(ctx);
   if (typeof b.allow !== 'boolean') throw badRequest('allow is required');
   const { uid, ticket } = await decideRequest(ctx.db, ctx.userId!, b.request, b.allow, ctx.now());

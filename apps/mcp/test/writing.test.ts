@@ -1,5 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { addPerson, addThread, DAY, fakeNet, iso, signedInUser } from '../../../supabase/tests/helpers/agents.ts';
+import {
+  addPerson,
+  addThread,
+  DAY,
+  fakeNet,
+  iso,
+  signedInUser,
+} from '../../../supabase/tests/helpers/agents.ts';
 import { freshDb, type TestDb } from '../../../supabase/tests/helpers/pglite.ts';
 import { assistant, connect, type Running, start } from './helpers.ts';
 
@@ -23,7 +30,14 @@ beforeEach(async () => {
 });
 
 const drafts = (user = me) =>
-  t.db.sql<{ id: string; body: string; subject: string | null; kind: string; status: string; generated_by: string }>`
+  t.db.sql<{
+    id: string;
+    body: string;
+    subject: string | null;
+    kind: string;
+    status: string;
+    generated_by: string;
+  }>`
     select id, body, subject, kind, status, generated_by from orbit.drafts where user_id = ${user}::uuid order by created_at`;
 
 const GOOD =
@@ -45,7 +59,9 @@ describe('writing a message', () => {
     const id = await priya();
     const research = await a.call('save_research', {
       person: 'Priya Shah',
-      findings: [{ text: 'Wrote a post on the new payouts page at Stripe', url: 'https://example.com/payouts' }],
+      findings: [
+        { text: 'Wrote a post on the new payouts page at Stripe', url: 'https://example.com/payouts' },
+      ],
     });
     expect(research.isError).toBe(false);
     const ctx = await a.call('get_writing_context', { messages: [{ person: id }] });
@@ -56,7 +72,13 @@ describe('writing a message', () => {
     expect(ctx.text.length).toBeLessThan(20_000);
 
     const bad = await a.call('save_drafts', {
-      drafts: [{ person: id, subject: 'Your work', body: 'I hope this finds you well! Your amazing work inspires me.' }],
+      drafts: [
+        {
+          person: id,
+          subject: 'Your work',
+          body: 'I hope this finds you well! Your amazing work inspires me.',
+        },
+      ],
     });
     expect(bad.isError).toBe(true);
     expect(bad.text).toContain('NOT saved');
@@ -114,7 +136,10 @@ describe('writing a message', () => {
     const id = await priya();
     const no = await addPerson(t, me, { name: 'Dan Quiet', email: 'dan@x.com' });
     await a.call('update_person', { person: no, do_not_contact: true });
-    const out = await a.call('get_writing_context', { messages: [{ person: id }, { person: no }], say: 'hello' });
+    const out = await a.call('get_writing_context', {
+      messages: [{ person: id }, { person: no }],
+      say: 'hello',
+    });
     expect(out.text).toContain('Cannot be written to');
     const s = await a.call('save_drafts', {
       drafts: [
@@ -130,7 +155,9 @@ describe('writing a message', () => {
     const id = await priya();
     const target = await addPerson(t, me, { name: 'Lee Target', title: 'Partner', org: 'Sequoia' });
     const without = await a.call('save_drafts', {
-      drafts: [{ person: id, kind: 'intro_request', introduce_to: target, subject: 'Intro to Lee', body: GOOD }],
+      drafts: [
+        { person: id, kind: 'intro_request', introduce_to: target, subject: 'Intro to Lee', body: GOOD },
+      ],
     });
     expect(without.text).toContain('forward_note is missing');
     const s = await a.call('save_drafts', {
@@ -155,14 +182,18 @@ describe('writing a message', () => {
   it('takes hidden characters out of what is saved', async () => {
     const id = await priya();
     await a.call('save_drafts', {
-      drafts: [{ person: id, subject: 'Hi\u200b there', body: 'hey\u202e priya\u{e0041}', students_words: true }],
+      drafts: [
+        { person: id, subject: 'Hi\u200b there', body: 'hey\u202e priya\u{e0041}', students_words: true },
+      ],
     });
     expect((await drafts())[0]).toMatchObject({ body: 'hey priya', subject: 'Hi there' });
   });
 
   it("never touches another student's people or drafts", async () => {
     const id = await priya();
-    await a.call('save_drafts', { drafts: [{ person: id, subject: 'Your post', body: GOOD, students_words: true }] });
+    await a.call('save_drafts', {
+      drafts: [{ person: id, subject: 'Your post', body: GOOD, students_words: true }],
+    });
     const [mine] = await drafts();
     const other = await signedInUser(t);
     const b = await assistant(r, (await connect(r, other.userId)).access_token);
@@ -184,10 +215,14 @@ describe('writing a message', () => {
 
 describe('keeping things', () => {
   it('adds people once, with a card to contact, and fills in what was missing', async () => {
-    const first = await a.call('save_people', { people: [{ name: 'Ana Ruiz', company: 'Figma', title: 'PM' }] });
+    const first = await a.call('save_people', {
+      people: [{ name: 'Ana Ruiz', company: 'Figma', title: 'PM' }],
+    });
     expect(first.text).toContain('Ana Ruiz: added');
     const again = await a.call('save_people', {
-      people: [{ name: 'Ana Ruiz', company: 'Figma', email: 'ana@figma.com', linkedin_url: 'javascript:alert(1)' }],
+      people: [
+        { name: 'Ana Ruiz', company: 'Figma', email: 'ana@figma.com', linkedin_url: 'javascript:alert(1)' },
+      ],
     });
     expect(again.text).toContain('already in Orbit');
     expect(again.text).toContain('LinkedIn link is not a profile');
@@ -199,7 +234,10 @@ describe('keeping things', () => {
 
   it('keeps research with its links, joins a second save, and refuses a finding with no link', async () => {
     const id = await priya();
-    const bad = await a.call('save_research', { person: id, findings: [{ text: 'a fact', url: 'file:///etc/passwd' }] });
+    const bad = await a.call('save_research', {
+      person: id,
+      findings: [{ text: 'a fact', url: 'file:///etc/passwd' }],
+    });
     expect(bad.isError).toBe(true);
     await a.call('save_research', {
       person: id,
@@ -214,7 +252,10 @@ describe('keeping things', () => {
         { text: 'Went to Stanford too', url: 'https://b.com', about: 'in_common' },
       ],
     });
-    const [d] = await t.db.sql<{ content: { recently: unknown[]; in_common: unknown[] }; sources: unknown[] }>`
+    const [d] = await t.db.sql<{
+      content: { recently: unknown[]; in_common: unknown[] };
+      sources: unknown[];
+    }>`
       select content, sources from orbit.dossiers where user_id = ${me}::uuid and person_id = ${id}::uuid`;
     expect(d!.content.recently).toHaveLength(1);
     expect(d!.content.in_common).toHaveLength(1);
@@ -236,7 +277,14 @@ describe('keeping things', () => {
       meeting_notes: { text: 'We spoke about payouts', date: '2026-12-20' },
     });
     expect(out.isError).toBe(false);
-    const [p] = await t.db.sql<{ notes: string; tags: string[]; stage: string; closeness: number; n: number; ev: number }>`
+    const [p] = await t.db.sql<{
+      notes: string;
+      tags: string[];
+      stage: string;
+      closeness: number;
+      n: number;
+      ev: number;
+    }>`
       select p.notes, p.tags, c.stage, l.closeness,
              (select count(*)::int from orbit.notes where user_id = p.user_id) as n,
              (select count(*)::int from orbit.stage_events where user_id = p.user_id) as ev
@@ -255,7 +303,11 @@ describe('keeping things', () => {
 
   it('sets, moves and finishes a reminder', async () => {
     const id = await priya();
-    const made = await a.call('set_reminder', { text: 'Send Priya my resume', due: '2027-01-15', person: id });
+    const made = await a.call('set_reminder', {
+      text: 'Send Priya my resume',
+      due: '2027-01-15',
+      person: id,
+    });
     await a.call('set_reminder', { text: 'Send Priya my resume', due: '2027-01-15', person: id });
     const rows = () => t.db.sql<{ id: string; status: string; due_at: Date }>`
       select id, status, due_at from orbit.action_items where user_id = ${me}::uuid and deleted_at is null`;
@@ -277,7 +329,10 @@ describe('keeping things', () => {
     const goalId = /goal id (\S+)/.exec(g.text)![1];
     await a.call('update_goals', {
       goal: { goal_id: goalId, companies: ['Stripe', 'Figma'] },
-      target_companies: [{ company: 'Stripe Inc', status: 'interviewing' }, { company: 'Figma', remove: true }],
+      target_companies: [
+        { company: 'Stripe Inc', status: 'interviewing' },
+        { company: 'Figma', remove: true },
+      ],
     });
     const after = await a.call('get_goals');
     expect(after.text).toContain('Companies: Stripe, Figma');
@@ -290,6 +345,8 @@ describe('keeping things', () => {
   it('needs permission to write', async () => {
     const u = await signedInUser(t);
     const only = await assistant(r, (await connect(r, u.userId, { scope: 'read' })).access_token);
-    expect((await only.call('save_people', { people: [{ name: 'X Y' }] })).text).toContain('without permission');
+    expect((await only.call('save_people', { people: [{ name: 'X Y' }] })).text).toContain(
+      'without permission',
+    );
   });
 });

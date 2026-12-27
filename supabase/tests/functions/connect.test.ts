@@ -392,6 +392,25 @@ describe('the Send box', () => {
     expect(sends(net)).toHaveLength(3);
   });
 
+  it('holds what passes the safe amount for today, and sends it only on a second, separate press', async () => {
+    const { net, userId, s, drafts, open } = await setup(['Ana Ruiz', 'Bo Chen']);
+    for (let i = 0; i < 14; i++)
+      await t.db.sql`
+        insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, sent_at)
+        values (${userId}::uuid, ${drafts[0]!.personId}::uuid, 'gmail', 'reply', 'x', ${`earlier ${i}`}, 'sent', now())`;
+    const box = await open();
+    const first = await pressSend(s, userId, { code: box.code }, { via: 'chat' });
+    expect(first.results).toMatchObject([{ status: 'sent' }, { status: 'failed', past: true }]);
+    expect(first.results[1]!.message).toMatch(/as many emails as Orbit allows/);
+    // pressing the same button again changes nothing
+    expect((await pressSend(s, userId, { code: box.code }, { via: 'chat' })).results).toEqual(first.results);
+    expect(sends(net)).toHaveLength(1);
+    const go = () => pressSend(s, userId, { code: box.code }, { via: 'chat', pastSafe: true });
+    await Promise.all([go(), go()]);
+    expect((await go()).results.map((x) => x.status)).toEqual(['sent', 'sent']);
+    expect(sends(net)).toHaveLength(2);
+  });
+
   it('picks a stopped batch up where it was, and sends nobody twice', async () => {
     const { net, userId, s, at, drafts, open } = await setup(['Ana Ruiz', 'Bo Chen']);
     const box = await open();

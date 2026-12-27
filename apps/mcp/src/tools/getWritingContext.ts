@@ -95,7 +95,7 @@ export const getWritingContext = tool<{ messages: Wanted[]; say?: string }>({
 function person(name: string, noEmail: boolean, p: PreparedCompose): string {
   const { userContext: _u, voice: _v, examples: _e, ...own } = p.blocks;
   return joined(
-    `\n=== ${name} (id ${p.req.personId}), ${p.req.channel === 'gmail' ? 'email' : p.asNote ? 'a note on a LinkedIn connection request, at most 200 characters' : 'LinkedIn message'} ===`,
+    `\n=== ${name} (id ${p.req.personId}), ${p.req.channel === 'gmail' ? 'email' : p.asNote ? 'the note on a LinkedIn connection request' : 'LinkedIn message'} ===`,
     noEmail &&
       'Orbit has no email address for them. Ask the student for it (never guess one), or write on LinkedIn.',
     !p.sourceIds.length &&

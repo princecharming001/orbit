@@ -11,6 +11,7 @@
       "packages/**",
       "supabase/**",
       "!**/dist",
+      "!**/*.gen.ts",
       "!**/node_modules",
       "!**/playwright-report",
       "!**/test-results"
