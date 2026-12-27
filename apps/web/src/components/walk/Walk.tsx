@@ -7,6 +7,7 @@ import { Check, List } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { inWalkFrame, orbiStays, tellPage } from '../../walkFrame';
 import { Body } from '../mascot/Body';
 import type { Mood } from '../mascot/Face';
 import { inSight, measure } from '../mascot/find';
@@ -698,7 +699,7 @@ export default function Walk() {
         scale: big ? 1.5 : 0.9,
         card: 0,
         // over the list the dark lifts as a whole (walk.css); closing it first would be a flash of black
-        hole: big ? 0 : (now?.hole ?? 0),
+        hole: big || inWalkFrame ? 0 : (now?.hole ?? 0),
       };
     };
     let frame = 0;
@@ -741,7 +742,10 @@ export default function Walk() {
   }, [where.is]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (where.is !== 'step') return;
+      if (where.is !== 'step') {
+        if (e.key === 'Escape' && inWalkFrame) leave();
+        return;
+      }
       // the keyboard cannot press a faded button either
       const on = e.target as HTMLElement | null;
       // nor send the words before they are all there
@@ -770,6 +774,31 @@ export default function Walk() {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   });
+
+  /** back to the student's own Orbit; on the server that shows only this, the made-up one stays to look around in */
+  const leave = () => {
+    if (inWalkFrame) return tellPage(done.length === LESSONS.length ? 'done' : 'skipped');
+    setAway(true);
+    list();
+  };
+  // up and drawn: the page it lies over can show it
+  useEffect(() => {
+    let two = 0;
+    const one = requestAnimationFrame(() => {
+      two = requestAnimationFrame(() => tellPage('ready'));
+    });
+    return () => {
+      cancelAnimationFrame(one);
+      cancelAnimationFrame(two);
+    };
+  }, []);
+  // between the parts there is nothing to use on the made-up student's page
+  useEffect(() => {
+    if (!inWalkFrame || where.is === 'step') return;
+    const page = document.getElementById('root');
+    page?.toggleAttribute('inert', true);
+    return () => void page?.toggleAttribute('inert', false);
+  }, [where.is]);
 
   const upNext = LESSONS.findIndex((l) => !done.includes(l.id));
 
@@ -802,8 +831,15 @@ export default function Walk() {
 
   return createPortal(
     <div className="walk" ref={root} data-mascot data-testid="walk" data-at={key}>
-      {where.is !== 'list' && <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />}
-      <div className="walk-veil" ref={veil} data-off={where.is === 'list' || undefined} aria-hidden />
+      {(where.is !== 'list' || inWalkFrame) && (
+        <div className="walk-block" ref={block} onMouseDown={keepCursor} aria-hidden />
+      )}
+      <div
+        className="walk-veil"
+        ref={veil}
+        data-off={(where.is === 'list' && !inWalkFrame) || undefined}
+        aria-hidden
+      />
       <div
         ref={say}
         className="walk-say"
@@ -905,7 +941,9 @@ export default function Walk() {
           <p>
             {f === 'hello'
               ? 'Let’s try three things together. The people are made up and nothing gets sent.'
-              : 'I’ll be asleep in the corner. Tap me to ask something, or to have me do it for you.'}
+              : !inWalkFrame || orbiStays
+                ? 'I’ll be asleep in the corner. Tap me to ask something, or to have me do it for you.'
+                : 'Now try it with your own people.'}
           </p>
           <div className="walk-acts">
             {f === 'hello' ? (
@@ -913,30 +951,22 @@ export default function Walk() {
                 <button type="button" className="walk-next" onClick={() => go(0, 0)} data-testid="walk-start">
                   Start
                 </button>
-                <button type="button" className="walk-quiet" onClick={list}>
-                  Let me pick
+                <button type="button" className="walk-quiet" onClick={leave} data-testid="walk-later">
+                  Not now
                 </button>
               </>
             ) : (
               <>
-                <button
-                  type="button"
-                  className="walk-next"
-                  onClick={() => nav('/walkthrough')}
-                  data-testid="walk-again"
-                >
-                  Play it again
+                <button type="button" className="walk-next" onClick={leave} data-testid="walk-leave">
+                  {inWalkFrame ? 'Go to my Orbit' : 'Look around'}
                 </button>
                 <button
                   type="button"
                   className="walk-quiet"
-                  onClick={() => {
-                    setAway(true);
-                    list();
-                  }}
-                  data-testid="walk-leave"
+                  onClick={() => nav('/walkthrough')}
+                  data-testid="walk-again"
                 >
-                  Look around
+                  Play it again
                 </button>
               </>
             )}
@@ -981,13 +1011,8 @@ export default function Walk() {
             </button>
           ))}
           <div className="walk-foot">
-            <button
-              type="button"
-              className="walk-quiet"
-              onClick={() => setAway(true)}
-              data-testid="walk-away"
-            >
-              Look around
+            <button type="button" className="walk-quiet" onClick={leave} data-testid="walk-away">
+              {inWalkFrame ? 'Go to my Orbit' : 'Look around'}
             </button>
           </div>
         </div>

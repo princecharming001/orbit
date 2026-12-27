@@ -18,6 +18,7 @@ import { arrives } from '../../lib/arrives';
 import { soon } from '../../lib/soon';
 import { useSession } from '../../state/session';
 import { cx, useToast } from '../../ui';
+import { inWalkFrame } from '../../walkFrame';
 import { chipRows, homeChips } from '../agent/chipList';
 import { useChatEngine } from '../engineContext';
 import { Composer } from './Composer';
@@ -170,7 +171,7 @@ export function ChatHome() {
           </button>
         </p>
       )}
-      {mode === 'router' && modeNote && !modeNote.fixKey && (
+      {mode === 'router' && !inWalkFrame && modeNote && !modeNote.fixKey && (
         // on a phone the home says it once; in a conversation the room is the thread's (CH-28)
         <p className={cx(inConversation && 'max-sm:hidden')} data-testid="router-note">
           {firstSentence(modeNote.text)}{' '}

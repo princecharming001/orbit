@@ -1,5 +1,6 @@
 import type { Ref } from 'react';
 import { Face, type Mood } from './Face';
+import './mascot.css';
 
 /** The mascot drawn where it only shows the way and is not pressed (the walkthrough, setup). `useMotion` moves it. */
 export function Body({ ref, mood, id }: { ref: Ref<HTMLSpanElement>; mood: Mood; id: string }) {

@@ -216,7 +216,9 @@ export function MorningBrief() {
           emptyAt.current = Date.now();
           return;
         }
-        if (openedOnHome.current && now.current === '/') void open(true, built);
+        // never under the walkthrough, where it would be used up unseen
+        const covered = !!document.querySelector('.walk-host[role="dialog"]');
+        if (openedOnHome.current && now.current === '/' && !covered) void open(true, built);
         else setDue(true);
       });
     };
