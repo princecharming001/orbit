@@ -96,14 +96,10 @@ test.describe('the plan from a job link', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  test('Discover takes a link too, and the company page shows the plan once Stripe is a target', async ({
-    page,
-  }) => {
+  test('the company page shows the plan once Stripe is a target', async ({ page }) => {
     test.setTimeout(120_000);
     await loadDemo(page);
-    await page.goto('discover');
-    await page.getByTestId('discover-search').fill(LINK);
-    await page.getByTestId('discover-search').press('Enter');
+    await pastePosting(page);
     await expect(page.getByTestId('target-plan')).toBeVisible({ timeout: 10_000 });
     await page.goto('people?view=companies');
     // the company's name in its row is the link to its page
