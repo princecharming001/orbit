@@ -1928,7 +1928,7 @@ export interface ChatFeedbackResponse {
 }
 
 /** What a student tells Orbit about the app with "/fb": the longest note, the page it names, and the owner's list. */
-export const FEEDBACK_LIMITS = { text: 2000, page: 200, rows: 100 } as const;
+export const FEEDBACK_LIMITS = { text: 2000, page: 200, rows: 500 } as const;
 /** POST /feedback: `id` is made by the browser, so a note sent twice is kept once. */
 export interface AppFeedbackRequest {
   id: string;

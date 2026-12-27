@@ -135,7 +135,7 @@ export async function feedbackSaid(
     case 'here':
       return {
         ok: true,
-        text: 'Wrote it down, but only in this browser. Notes reach us once you have an account.',
+        text: "I can only keep that in this browser, so it won't reach the team. Once you have an account, tell me again and I'll pass it on.",
       };
     default:
       return { ok: false, text: "Shoot, that didn't save. Try it again?" };

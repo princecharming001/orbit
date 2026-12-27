@@ -83,9 +83,10 @@ export const LINES = {
     "It's quiet right now, but you showed up {n} days this week. That's the part you control.",
   ],
   fave: ['Lowkey got a good feeling about {who}.', "Can't explain it, but I'm rooting for {who}."],
+  // the first through Orbit: they may have had answers by email long before
   firstReply: [
-    'Dude. {who} wrote back. Your first reply ever.',
-    '{who} wrote back. First one ever. I did a lap.',
+    'Dude. {who} wrote back. Your first reply on here.',
+    '{who} wrote back. First one on here, so I did a lap.',
   ],
   notNow: ['All good. Forget I asked.', 'Fair enough.'],
   wrongPage: ['Yeah so that was the wrong page. My bad.', 'Oops. Wrong spot, my bad. Where to?'],

@@ -50,7 +50,7 @@ describe('/fb', () => {
   });
   it('without an account it stays here and says so', async () => {
     api.server = false;
-    expect((await feedbackSaid(u, 'nice')).text).toMatch(/only in this browser/);
+    expect((await feedbackSaid(u, 'nice')).text).toMatch(/only keep that in this browser/);
     expect(api.call).not.toHaveBeenCalled();
   });
   it('only the owner can read the list, by asking or with /fb list', async () => {

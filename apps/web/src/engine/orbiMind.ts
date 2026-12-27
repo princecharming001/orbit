@@ -75,23 +75,39 @@ export const dayOf = (d: Date) =>
 
 // ---- what it hears ----------------------------------------------------------------------------------------
 
-const NERVOUS =
-  /\b(?:i'?m|i am|i was|i feel|i get|im|kinda|so|too|really|lowkey|honestly)\b[^.?!]{0,24}\b(?:scared|nervous|anxious|terrified|intimidated|afraid|freaking out|stressed)\b/i;
-const WORN_OUT =
-  /\b(?:(?:rough|hard|bad|awful|terrible|brutal|long|tough) (?:week|day|few days)|(?:i'?m|i am|im|feeling|so) (?:so |really |just |kinda |pretty )*(?:exhausted|burnt out|burned out|drained|overwhelmed|worn out)|i need a break)\b/i;
+const FEELING = '(?:scared|nervous|anxious|terrified|intimidated|afraid|freaking out|stressed)';
+const NERVOUS = new RegExp(
+  `\\b(?:i'?m|i am|i was|i feel|i get|im|kinda|so|too|really|lowkey|honestly)\\b[^.?!]{0,24}\\b${FEELING}\\b`,
+  'i',
+);
+const NOT_NERVOUS = new RegExp(
+  `\\b(?:not|never|no longer|isn'?t|wasn'?t|aren'?t|don'?t)\\b[^.?!]{0,20}\\b${FEELING}\\b`,
+  'i',
+);
+/** A call they already have is what scares them, not something that worked out. */
+const ABOUT_A_CALL = /\b(?:call|meeting|chat|coffee|interview|zoom)\b/i;
+const HARD = '(?:rough|hard|bad|awful|terrible|brutal|tough)';
+/** Their own week, said by them: "I had a rough week", "it's been a brutal few days", or just "rough week". */
+const WORN_OUT = new RegExp(
+  [
+    `^(?:ugh|man|dude|honestly|oof)?[, ]*(?:(?:it'?s|its|this was|what|had|such) )?(?:been )?(?:such )?(?:a )?(?:really |pretty |so )?${HARD} (?:week|day|few days)[.! ]*$`,
+    `\\b(?:i'?ve had|i had|i'?m having|im having|it'?s been|its been|this (?:was|is|has been))\\b[^.?!]{0,16}\\b${HARD} (?:week|day|few days)\\b`,
+    `\\bmy (?:week|day) (?:was|is|has been) (?:so |really |pretty )?${HARD}\\b`,
+    `\\b(?:i'?m|i am|im|i feel|feeling) (?:so |really |just |kinda |pretty |completely )*(?:exhausted|burnt out|burned out|drained|overwhelmed|worn out)\\b`,
+    '\\bi need a break\\b',
+  ].join('|'),
+  'i',
+);
 
 /** Keeps what it would remember if it were a friend: who they were nervous about, and that they are worn out. */
 export function hear(userId: string, text: string, about: Person | undefined, now = new Date()): void {
   const at = now.toISOString();
   if (WORN_OUT.test(text)) changeMind(userId, () => ({ rough: at }), now);
-  if (about && NERVOUS.test(text))
-    changeMind(
-      userId,
-      (m) => ({
-        nerves: [...m.nerves.filter((n) => n.personId !== about.id), { personId: about.id, at }].slice(-20),
-      }),
-      now,
-    );
+  if (!about) return;
+  const others = (m: Mind) => m.nerves.filter((n) => n.personId !== about.id);
+  if (NOT_NERVOUS.test(text)) changeMind(userId, (m) => ({ nerves: others(m) }), now);
+  else if (NERVOUS.test(text) && !ABOUT_A_CALL.test(text))
+    changeMind(userId, (m) => ({ nerves: [...others(m), { personId: about.id, at }].slice(-20) }), now);
 }
 
 /** The same, from the chat page: reads the people only when there is something to remember. */
@@ -210,7 +226,8 @@ export function momentFor(w: Week, m: Mind, chance = Math.random()): Moment | un
   const newest = [...w.replied].sort((a, b) =>
     w.answers.get(b.id)!.at.localeCompare(w.answers.get(a.id)!.at),
   )[0];
-  if (newest && w.replied.length > m.replies) {
+  // one from before they met is old news that a first sync brought in
+  if (newest && w.replied.length > m.replies && w.answers.get(newest.id)!.at > m.met) {
     // the first one ever, unless it is a no: nobody wants a lap for that
     if (m.replies === 0 && w.replied.length === 1 && !w.answers.get(newest.id)!.no)
       return { kind: 'lap', who: newest };
@@ -315,16 +332,31 @@ export function questionFor(
   return all.find((q) => !m.asked.includes(q.id) && !(q.key && known[q.key]?.trim()));
 }
 
-const PASS = /^(?:nah|no|nope|skip|pass|not now|later|idk|i don'?t know|no idea|dunno|nothing|none)[.! ]*$/i;
-const ASKS_FOR =
-  /^(?:\/|(?:hey |ok |okay |please |can you |could you |will you )*(?:show|take|open|find|write|send|draft|message|email|text|add|remove|move|search|look up|go|pull|remind|prep|help|undo|stop|cancel|who|what|when|where|how|why|which|do i|did i|is there|are there)\b)/i;
+const PASS =
+  /^(?:nah|no|nope|skip|pass|not now|later|maybe later|idk|i don'?t know|no idea|dunno|nothing|none|never ?mind|nvm|no thanks|not really|(?:i'?d )?rather not(?: say)?|forget it)[.! ]*$/i;
+/** How a request is dressed up: "hey can you", "i want to", "let's". */
+const LEAD =
+  /^(?:(?:hey|yo|hi|ok|okay|so|wait|actually|orbi|please|pls|can (?:you|u|we)|could you|will you|would you|i (?:want|need|wanna|gotta|have)(?: you)?(?: to)?|i'?d like (?:you )?to|let'?s|help me)[, ]+)+/i;
+/** Words that only ever begin a request here. */
+const DO =
+  /^(?:\/|show|open|draft|remind|undo|stop|cancel|look up|search|schedule|book|set up|pull up|take me|go to|go back|tell me|give me|get me|send|message|email|text|dm|reply|follow up)\b|^\//i;
+/** Words that begin a request only with something of Orbit's after them: "write Maya a note", not "write music". */
+const MAYBE_DO =
+  /^(?:write|find|add|move|remove|delete|change|make|prep|help|go|get|check|compare)\b.*\b(?:me|my|his|her|their|a|an|the|this|that|to) (?:\w+ )?(?:message|draft|email|note|person|people|list|map|page|chat|call|reply|follow[- ]?up|pipeline|settings|calendar|discover|drafts|linkedin|intro)\b|^(?:find|add)\b.*\b(?:people|someone|alumni|founders|recruiters|\d+)\b/i;
+const QUESTION =
+  /^(?:who|what|when|where|how|why|which)(?:'s|’s)?\b\s+(?:is|are|was|were|do|does|did|can|could|should|would|will|has|have|to)\b|^(?:who|what|where|how)(?:'s|’s)\b|^(?:do i|did i|am i|is there|are there|any|anything|is|are|can|should)\b/i;
 /** Whether what was typed answers the question, passes on it, or is about something else. */
 export function readAnswer(text: string): 'answer' | 'pass' | 'other' {
   const t = text.trim();
   if (PASS.test(t)) return 'pass';
-  if (!t || /\?\s*$/.test(t) || ASKS_FOR.test(t)) return 'other';
+  if (!t || /\?\s*$/.test(t)) return 'other';
+  const bare = t.replace(LEAD, '');
+  if (DO.test(bare) || MAYBE_DO.test(bare) || QUESTION.test(t)) return 'other';
   return 'answer';
 }
+/** A question that got something else for an answer may come round again, another week. */
+export const askAgain = (userId: string, q: Question): Mind =>
+  changeMind(userId, (m) => ({ asked: m.asked.filter((id) => id !== q.id) }));
 
 /**
  * Keeps an answer where the rest of Orbit reads it: the student's own words (drafts, the chat and Discover) or a
@@ -383,8 +415,9 @@ export function remarkFor(
     if (!who || who.hiddenAt || m.said[`nerves:${n.personId}`]) continue;
     const call = w.calls.get(n.personId);
     const a = w.answers.get(n.personId);
-    if (call) return { kind: 'cameTrue', who, call };
-    if (a && a.at > n.at && !a.no && !a.automatic) return { kind: 'cameTrue', who };
+    // it worked out once they answered after that: a call that was already there is what they were scared of
+    if (!a || a.at <= n.at || a.no || a.automatic) continue;
+    return { kind: 'cameTrue', who, ...(call && Date.parse(call) > now.getTime() ? { call } : {}) };
   }
   if (m.fave) {
     const who = people.get(m.fave.personId);

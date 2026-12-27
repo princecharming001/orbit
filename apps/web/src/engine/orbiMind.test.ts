@@ -60,6 +60,10 @@ const askedAll = ['nerdOut', 'lookUpTo', 'offClock'];
 beforeEach(() => localStorage.clear());
 
 describe('big from small', () => {
+  it('an old answer a first sync brought in is not news', () => {
+    const old = week({ sent: 3, replied: [maya], answers: answered(maya, ago(90)) });
+    expect(momentFor(old, mind({ replies: 0, sent: 3 }))).toBeUndefined();
+  });
   it('says nothing about what was there before it first looked', () => {
     expect(momentFor(week({ replied: [maya], answers: answered(maya, ago(1)) }), mind())).toBeUndefined();
   });
@@ -104,10 +108,13 @@ describe('what it says when opened', () => {
   it('brings back who they were scared of once there is a call or an answer, and once', () => {
     hear('u', "i'm so scared to text Maya", maya, NOW);
     const m = { ...readMind('u', NOW), met: ago(20), nerves: [{ personId: 'maya', at: ago(3) }] };
-    expect(m.nerves).toHaveLength(1);
+    expect(readMind('u', NOW).nerves).toHaveLength(1);
     const call = new Date(NOW.getTime() + 86_400_000).toISOString();
-    const r = remarkFor(week({ calls: new Map([['maya', call]]) }), m, known, people, NOW)!;
+    const calls = new Map([['maya', call]]);
+    const r = remarkFor(week({ calls, answers: answered(maya, ago(1)) }), m, known, people, NOW)!;
     expect(r).toMatchObject({ kind: 'cameTrue', who: maya, call });
+    // a call that was already there is what scared them, not a win
+    expect(remarkFor(week({ calls }), { ...m, asked: askedAll }, known, people, NOW)).toBeUndefined();
     expect(remarkFor(week({ answers: answered(maya, ago(1)) }), m, known, people, NOW)).toMatchObject({
       kind: 'cameTrue',
     });
@@ -127,7 +134,30 @@ describe('what it says when opened', () => {
   it('does not take "nervous" about nobody, or a plain mention, for nerves', () => {
     hear('u', "i'm nervous", undefined, NOW);
     hear('u', 'text Maya about the offer', maya, NOW);
+    hear('u', "i'm so nervous about my call with Maya", maya, NOW);
     expect(readMind('u', NOW).nerves).toEqual([]);
+  });
+  it('knows when they are over it, and whose week it was', () => {
+    hear('u', "i'm scared to text Maya", maya, NOW);
+    hear('u', "i'm not scared of Maya anymore", maya, NOW);
+    expect(readMind('u', NOW).nerves).toEqual([]);
+    for (const t of [
+      'Tell Maya I hope her tough week got better',
+      "i'm not exhausted",
+      'a hard day at work for him',
+    ])
+      hear('u', t, undefined, NOW);
+    expect(readMind('u', NOW).rough).toBeUndefined();
+    for (const t of [
+      'rough week',
+      "it's been a brutal few days",
+      'i had a really hard week',
+      "i'm so burnt out",
+    ]) {
+      localStorage.clear();
+      hear('u', t, undefined, NOW);
+      expect(readMind('u', NOW).rough, t).toBeTruthy();
+    }
   });
   it('notices effort only when it is there and nobody answered', () => {
     const m = mind({ asked: askedAll });
@@ -159,10 +189,32 @@ describe('its one question a week', () => {
     expect(questionFor(known, mind({ asked: askedAll }), NOW)).toBeUndefined();
   });
   it('tells an answer from a pass and from something else', () => {
-    for (const t of ['my dad ran a bank', 'a robotics club in high school', 'founders at climate startups'])
+    for (const t of [
+      'my dad ran a bank',
+      'a robotics club in high school',
+      'founders at climate startups',
+      'write music',
+      'When I was 12 my dad got laid off',
+      'Help people learn to code',
+      'find peace honestly',
+      'going to open mics',
+    ])
       expect(readAnswer(t), t).toBe('answer');
-    for (const t of ['nah', 'idk', 'not now', 'Skip.']) expect(readAnswer(t), t).toBe('pass');
-    for (const t of ['show me my map', 'who should I text?', '/fb slow', 'find people at Stripe'])
+    for (const t of ['nah', 'idk', 'not now', 'Skip.', 'never mind', 'rather not say', 'no thanks'])
+      expect(readAnswer(t), t).toBe('pass');
+    for (const t of [
+      'show me my map',
+      'who should I text?',
+      '/fb slow',
+      'find people at Stripe',
+      'I want to email Maya',
+      'Tell me about Stripe',
+      'Schedule a call with Maya',
+      'Give me 10 people at Stripe',
+      'write Maya a message',
+      'who should I text',
+      'can you draft something for Jonah',
+    ])
       expect(readAnswer(t), t).toBe('other');
   });
   it('what they answer reaches Discover, can be taken back, and never replaces their own words', async () => {

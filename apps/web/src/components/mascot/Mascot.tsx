@@ -44,6 +44,7 @@ import { feedbackList, feedbackSaid, ownerAsksFeedback, saidAt } from '../../eng
 import { featureOn } from '../../engine/features';
 import { parseMapQuery } from '../../engine/mapSearch';
 import {
+  askAgain,
   changeMind,
   clumsiness,
   hear,
@@ -59,6 +60,8 @@ import {
   type Week,
 } from '../../engine/orbiMind';
 import { confirmHandoff, revertHandoff, undoQueued } from '../../engine/send';
+import { pulledOnce } from '../../engine/serverSync';
+import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { Avatar } from '../../ui';
 import { conversationHref } from '../ConversationPeek';
@@ -243,7 +246,12 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
 
   // ---- resting, waking, speaking ------------------------------------------------------------------------
 
+  /** the next thing said is what they think of Orbit: "/fb" was sent by itself. Anything else done ends that. */
+  const fbNext = useRef(false);
+  /** when it last took the student to a page */
+  const moved = useRef(0);
   const begin = useCallback(() => {
+    fbNext.current = false;
     abort.current?.abort();
     abort.current = undefined;
     setWorking(false);
@@ -371,6 +379,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           if (turn.current !== id) return;
         }
         nav(href);
+        moved.current = Date.now();
         motion.unring();
         await wait(80);
       }
@@ -424,6 +433,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         if (here.current.pathname !== go.page.to) {
           const old = find({ title: true });
           nav(go.page.to!);
+          moved.current = Date.now();
           const fresh = () => {
             const t = find({ title: true });
             return t === old ? undefined : t;
@@ -734,8 +744,6 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     return id ? people.find((p) => p.id === id) : undefined;
   };
 
-  /** the next thing said is what they think of Orbit: "/fb" was sent by itself */
-  const fbNext = useRef(false);
   /** "/fb": keeps what the student thinks of Orbit, or shows the owner what everyone said */
   const feedback = async (words: string) => {
     if (!user) return;
@@ -791,29 +799,25 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const asked = opener?.q;
     setOpener(undefined);
     setLog((was) => (was.length ? [...was, mine] : [...first, mine]));
-    if (FB.test(t) || fbNext.current) {
+    const forFb = fbNext.current;
+    if (FB.test(t) || forFb) {
       const words = t.replace(FB, '').trim();
-      fbNext.current = !words;
+      if (forFb && readAnswer(words) === 'pass') {
+        begin();
+        setMood('idle');
+        return void say(says('notNow'));
+      }
       if (!words) {
         begin();
+        fbNext.current = true;
         setMood('ask');
         return void say(says('fbAsk'));
       }
       return void feedback(words);
     }
     if (ownerAsksFeedback(t)) return void feedback('list');
-    if (asked && user) {
-      const how = readAnswer(t);
-      // a page or a person by name is somewhere to go, not an answer
-      if (how === 'pass') {
-        begin();
-        setMood('idle');
-        return void say(says('notNow'));
-      }
-      if (how === 'answer' && !smallTalk(t) && !readLocally(t, { actions, people }))
-        return void learn(asked, t);
-    }
-    if (WRONG_PAGE.test(t)) {
+    if (WRONG_PAGE.test(t) && Date.now() - moved.current < 60_000) {
+      moved.current = 0;
       begin();
       setMood('stuck');
       return void say(says('wrongPage'), { acts: [{ label: 'Go back', run: () => nav(-1) }] });
@@ -824,6 +828,18 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       const m = readMind(userId);
       const n = `${m.bumps} ${m.bumps === 1 ? 'thing' : 'things'}`;
       return void say(says(m.landings >= 40 ? 'upToGood' : 'upToNew', { n, landings: m.landings }));
+    }
+    if (asked && user && !ASKS_WAITING.test(t)) {
+      const how = readAnswer(t);
+      // a page or a person by name is somewhere to go, not an answer
+      if (how === 'pass') {
+        begin();
+        setMood('idle');
+        return void say(says('notNow'));
+      }
+      if (how === 'answer' && !smallTalk(t) && !readLocally(t, { actions, people }))
+        return void learn(asked, t);
+      askAgain(user.id, asked);
     }
     if (ASKS_WAITING.test(t)) {
       begin();
@@ -1057,6 +1073,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const lookNow = useRef<() => Promise<void>>(async () => {});
   lookNow.current = async () => {
     if (!userId || document.hidden) return;
+    // nothing is counted from an account that has not come down yet
+    if (isServerUser(userId) && !(await pulledOnce(userId))) return;
     const now = new Date();
     const [week, goals] = await Promise.all([readWeek(userId, now), db.goals.get(userId)]);
     saw.current = { week, known: goals ?? {} };
@@ -1074,12 +1092,21 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   useEffect(() => {
     if (!userId) return;
     saw.current = undefined;
+    fbNext.current = false;
+    setOpener(undefined);
     const look = () => void lookNow.current().catch(() => undefined);
+    // what it saw before the page was left is old by the time they are back
+    const seen = () => {
+      if (document.hidden) saw.current = undefined;
+      else look();
+    };
+    document.addEventListener('visibilitychange', seen);
     const first = setTimeout(look, 2500);
     const t = setInterval(look, 45_000);
     return () => {
       clearTimeout(first);
       clearInterval(t);
+      document.removeEventListener('visibilitychange', seen);
     };
   }, [userId]);
   // the owner asked for the feedback somewhere else in Orbit

@@ -377,3 +377,156 @@ test('a search on a phone, with less motion, for more than one and for nobody', 
   await line.getByRole('button', { name: 'Yes, Elena Cohen' }).click({ timeout: 15_000 });
   await expect(line).toContainText(/(Here's|Found|There's) Elena Cohen/, { timeout: 15_000 });
 });
+
+/** what it remembers, as if it met the student long ago */
+const remembers = (page: Page, mind: object) =>
+  page.addInitScript((m) => {
+    if (!localStorage.getItem('orbit:orbi:demo-user'))
+      localStorage.setItem(
+        'orbit:orbi:demo-user',
+        JSON.stringify({
+          met: '2020-01-01T00:00:00.000Z',
+          landings: 0,
+          bumps: 0,
+          said: {},
+          asked: [],
+          nerves: [],
+          ...m,
+        }),
+      );
+  }, mind);
+const pagesClear = async (page: Page) => {
+  const brief = page.getByTestId('morning-minimize');
+  if (await brief.isVisible().catch(() => false)) await brief.click();
+};
+
+test('while it works, Stop is where Send is, and typing brings Send back', async ({ page }) => {
+  await open(page);
+  await ask(page, 'compare my two best chats and tell me which one matters more');
+  const stop = page.getByTestId('mascot-stop');
+  await expect(stop).toBeVisible();
+  const at = await box(stop);
+  await page.getByTestId('mascot-input').fill('wait');
+  const send = page.getByRole('button', { name: 'Send', exact: true }).last();
+  await expect(send).toBeVisible();
+  const there = await box(send);
+  expect(Math.abs(at.x - there.x) + Math.abs(at.y - there.y)).toBeLessThanOrEqual(3);
+  // nothing in the talk itself to press for it
+  await expect(page.getByRole('log').getByRole('button', { name: 'Stop' })).toHaveCount(0);
+});
+
+test('its question of the week: an answer is kept, and can be taken back', async ({ page }) => {
+  await remembers(page, { asked: ['story', 'wantToMeet', 'proudOf', 'aim', 'networkingHard'] });
+  await open(page);
+  await pagesClear(page);
+  await page.waitForTimeout(4000);
+  await page.getByTestId('mascot-button').click();
+  await expect(page.getByTestId('mascot-opener')).toHaveAttribute('data-kind', 'question');
+  await ask(page, 'old synthesizers and how they were built');
+  await expect(page.getByTestId('mascot-panel')).toContainText('remember that');
+  await page.getByTestId('mascot-panel').getByRole('button', { name: 'Undo' }).click();
+  await expect(page.getByTestId('mascot-panel')).toContainText(/put it back|undone/i);
+  // once a day at most
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(page.getByTestId('mascot-button')).toBeVisible();
+  await page.waitForTimeout(4000);
+  await page.getByTestId('mascot-button').click();
+  await expect(page.getByTestId('mascot-panel').locator('[data-kind="question"]')).toHaveCount(0);
+});
+
+test('"/fb" by itself asks, and the next thing said is the note', async ({ page }) => {
+  await open(page);
+  await ask(page, '/fb');
+  await ask(page, 'the map is slow on my laptop');
+  await expect(page.getByTestId('mascot-panel')).toContainText('only keep that in this browser');
+  const kept = await page.evaluate(() => localStorage.getItem('orbit:feedback:demo-user') ?? '');
+  expect(JSON.parse(kept)).toMatchObject([{ text: 'the map is slow on my laptop', page: '/' }]);
+});
+
+/** Someone the student wrote to through Orbit writes back: the message as a sync would bring it in. */
+const writesBack = (page: Page, n: number) =>
+  page.evaluate(async (count) => {
+    const idb = await new Promise<IDBDatabase>((res, rej) => {
+      const r = indexedDB.open('orbit');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    const people = await new Promise<{ id: string; userId: string; isHuman: boolean; hiddenAt?: string }[]>(
+      (res) => {
+        const r = idb.transaction('people').objectStore('people').getAll();
+        r.onsuccess = () => res(r.result);
+      },
+    );
+    const tx = idb.transaction(['messages', 'outbound'], 'readwrite');
+    const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const them = people.filter((p) => p.isHuman && !p.hiddenAt).slice(0, count);
+    for (const p of them) {
+      const row = { userId: p.userId, personId: p.id, threadId: `t-${p.id}` };
+      tx.objectStore('outbound').put({
+        ...row,
+        id: `e2e-out-${p.id}`,
+        status: 'sent',
+        kind: 'cold_outreach',
+        channel: 'gmail',
+        bodyDraft: 'Hi',
+        sentAt: ago(30),
+        createdAt: ago(31),
+      });
+      tx.objectStore('messages').put({
+        ...row,
+        id: `e2e-in-${p.id}`,
+        fromPersonId: p.id,
+        direction: 'inbound',
+        bodyText: 'Sure, happy to chat. Does Thursday work?',
+        sentAt: ago(1),
+      });
+    }
+    await new Promise((res) => {
+      tx.oncomplete = res;
+    });
+  }, n);
+
+test('"/fb" left unanswered is over once Orbi is closed: the next thing said is not feedback', async ({
+  page,
+}) => {
+  await open(page);
+  await ask(page, '/fb');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('mascot-panel')).toHaveCount(0);
+  await ask(page, 'who should I message today');
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => localStorage.getItem('orbit:feedback:demo-user'))).toBeNull();
+});
+
+test('a new reply gets a nod and no words, and it goes back to sleep', async ({ page }) => {
+  await remembers(page, { replies: 1, sent: 100_000 });
+  await open(page);
+  await pagesClear(page);
+  await writesBack(page, 2);
+  await page.reload();
+  await expect(page.locator('[data-testid="mascot-button"][data-does="nod"]')).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByTestId('mascot-line')).toHaveCount(0);
+  await expect(page.getByTestId('mascot-button')).toHaveAttribute('data-mood', 'sleep');
+});
+
+test('the first reply gets a lap round the screen, and says who it was', async ({ page }) => {
+  await remembers(page, { replies: 0, sent: 100_000 });
+  await open(page);
+  await pagesClear(page);
+  await writesBack(page, 1);
+  await page.reload();
+  await expect(page.getByTestId('mascot-button')).toBeVisible();
+  const xs: number[] = [];
+  const ys: number[] = [];
+  await expect(async () => {
+    const b = await box(page.getByTestId('mascot-button'));
+    xs.push(b.x);
+    ys.push(b.y);
+    await expect(page.getByTestId('mascot-line')).toContainText(/first/i, { timeout: 60 });
+  }).toPass({ timeout: 25_000, intervals: [60] });
+  expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(500);
+  expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(250);
+});
