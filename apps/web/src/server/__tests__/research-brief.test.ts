@@ -294,7 +294,7 @@ describe('the quick brief', () => {
   it('skips the web when it would cross the cap, and writes from LinkedIn alone when the writer would', async () => {
     const web = fakeWeb(PAGES, { usd: 0.5 });
     const llm = fakeClaude((p) => brief(p));
-    const out = await runBrief({ web: [web.source], claude: llm.claude, clock }, dana, limits(0.03));
+    const out = await runBrief({ web: [web.source], claude: llm.claude, clock }, dana, limits(0.015));
     if (out.status !== 'partial') throw new Error(out.status);
     expect(out.notes).toEqual(
       expect.arrayContaining(['web search skipped: cost cap', 'synthesis skipped: cost cap']),
@@ -336,8 +336,8 @@ describe('the paid-answer fix', () => {
     });
     const llm = fakeClaude((p) => bad(p));
     const notes: string[] = [];
-    const budget = { spent: 0, cap: 0.17, notes };
-    // the first call costs $0.14, so the retry's estimate (about $0.04) no longer fits in $0.17
+    const budget = { spent: 0, cap: 0.155, notes };
+    // the first call costs $0.14, so the retry's estimate (about $0.02) no longer fits in $0.155
     const out = await writeBrief(llm.claude, { system: 's', user: '[S1] profile' }, ['S1'], budget);
     expect(llm.calls).toHaveLength(1);
     expect(out.content).not.toBeNull();
