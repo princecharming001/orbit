@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 
 const call = vi.hoisted(() => vi.fn());
 vi.mock('../../integrations/orbitApi', () => ({ callApi: call }));
+
 import { TheirShots } from './Shots';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
