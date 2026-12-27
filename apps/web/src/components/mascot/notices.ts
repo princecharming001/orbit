@@ -24,7 +24,7 @@ export interface Notice {
   prep?: string;
   run?: () => void;
   dismiss?: () => void;
-  /** worth waking up for: when it happened */
+  /** worth waking up for (a call about to start, a message that did not go): when it happened */
   news?: string;
 }
 
@@ -119,7 +119,6 @@ export async function readNotices(userId: string, now = new Date()): Promise<Not
       act: 'Reply',
       person: p,
       href: conversationHref(p.id),
-      news: r.at,
     });
   }
   for (const s of asks) {
@@ -184,7 +183,6 @@ export function useNotices(userId: string | undefined): Notice[] {
         act: 'See them',
         href: '/people',
         dismiss: () => setReady(false),
-        news: new Date().toISOString(),
       });
     return rows.slice(0, ROWS);
   }, [read, line, ready]);
@@ -262,10 +260,7 @@ export function useNews(
       const { notices, busy, say } = now.current;
       const at = new Date();
       const news = notices.filter(
-        (n) =>
-          n.news &&
-          !told.told.includes(n.id) &&
-          (n.kind === 'call' || n.kind === 'ready' || n.news > told.seen),
+        (n) => n.news && !told.told.includes(n.id) && (n.kind === 'call' || n.news > told.seen),
       );
       const may = quietHours(at) ? news.filter((n) => n.kind === 'call') : news;
       if (!may.length || document.hidden || busy()) return;
