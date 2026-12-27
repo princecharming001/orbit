@@ -15,6 +15,7 @@ import {
   DEFAULT_LIMITS,
   defaultOrigins,
   makeHandler,
+  rejectBody,
   rejectCall,
   SMALLTALK_MAX_MESSAGES,
   type Take,
@@ -340,5 +341,28 @@ describe('the app on shared access: memory and resume reads', () => {
     );
     expect(err?.reason).toBe('shared_limit');
     expect(sharedClaudePause()).toBeUndefined();
+  });
+});
+
+describe('the proxy: which models the chat may ask for', () => {
+  const body = (model: string, fallback?: string) => ({
+    model,
+    max_tokens: 1000,
+    messages: [{ role: 'user', content: 'hi' }],
+    ...(fallback ? { fallbacks: [{ model: fallback }] } : {}),
+  });
+  it('serves the chat model with its own fallback, and the model before it for a page not yet reloaded', () => {
+    expect(rejectBody(body('claude-sonnet-5-6', 'claude-sonnet-5-5'))).toBeUndefined();
+    expect(rejectBody(body('claude-opus-5-5', 'claude-opus-5'))).toBeUndefined();
+    expect(rejectCall('chat', body('claude-sonnet-5-6'), 100)).toBeUndefined();
+  });
+  it('still refuses any other model or fallback before a cent is spent', () => {
+    expect(rejectBody(body('claude-fable-5-2'))).toBe('That model is not available here.');
+    expect(rejectBody(body('claude-sonnet-5-6', 'claude-opus-4-8'))).toBe(
+      'That fallback model is not available here.',
+    );
+    expect(rejectCall('chat', body('claude-haiku-5-5'), 100)).toBe(
+      'The chat does not run on the light model here.',
+    );
   });
 });

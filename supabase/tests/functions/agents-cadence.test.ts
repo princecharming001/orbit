@@ -294,8 +294,9 @@ describe('memory extraction (§10.6)', () => {
   });
 
   it('routes every task to the §13.1 model and effort', () => {
-    for (const k of ['compose', 'reply', 'dossier'] as const)
-      expect(TASKS[k]).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
+    expect(TASKS.compose).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
+    for (const k of ['compose_known', 'reply', 'dossier'] as const)
+      expect(TASKS[k]).toMatchObject({ model: 'claude-sonnet-5-6', effort: 'medium' });
     for (const k of ['fit', 'reply_classify', 'memory_extract', 'goal_infer'] as const)
       expect(TASKS[k]).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low' });
   });

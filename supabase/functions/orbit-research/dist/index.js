@@ -650,6 +650,8 @@ function createSerperSearch(opts) {
 var PRICES = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  // the same prices as Sonnet 5.5
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
 };
 var BATCH_DISCOUNT = 0.5;
@@ -3793,8 +3795,14 @@ var round = (n) => Math.round(n * 1e5) / 1e5;
 // supabase/functions/_shared/claude.ts
 var TASKS = {
   compose: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
-  reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
-  dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
+  // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
+  // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
+  compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
+  // an answer to what they wrote: on nine reply cases the mid model answered as well as the writing model, invented
+  // nothing and left no blank (draft-matrix-scenarios.ts, the reply block)
+  reply: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
+  // the research profile is written from sources it must cite; the live brief already ran on the mid model
+  dossier: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
   memory_extract: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
   goal_infer: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
@@ -3912,6 +3920,10 @@ function makeClaude(deps) {
         return { ok: false, refused: true, category: details?.category ?? null };
       }
       const parsed = msg.parsed_output;
+      if (msg.stop_reason === "schema_enforcement_failed") {
+        if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) continue;
+        return { ok: false, error: "invalid_output", detail: "schema_enforcement_failed" };
+      }
       if (msg.stop_reason === "max_tokens") {
         if (parsed?.ok) return { ok: true, data: parsed.value, model: setting.model, costUsd: cost, usage };
         if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) {
@@ -5439,8 +5451,8 @@ var supportSchema = z.object({
 // supabase/functions/_shared/research/dossier.ts
 var DOSSIER_REUSE_MS = 30 * 864e5;
 var EXA_CACHE_MS = 7 * 864e5;
-var SYNTH_OUT_USD = 2e3 * 2e-5;
-var synthEstimateUsd = (promptChars) => promptChars / 4 * 4e-6 + SYNTH_OUT_USD;
+var SYNTH_OUT_USD = 2e3 * 1e-5;
+var synthEstimateUsd = (promptChars) => promptChars / 4 * 2e-6 + SYNTH_OUT_USD;
 var pageText = (r) => [r.url, r.title, r.author, r.text, ...r.highlights ?? []].filter(Boolean).join(" \n ");
 function pickIdentity(card, people) {
   const named = people.filter(

@@ -490,4 +490,235 @@ export const SCENARIOS: MatrixScenario[] = [
     expect:
       'Two or three warm lines congratulating her on the promotion, in the register of their chat, with no ask and no self-introduction.',
   },
+  // ---- replies: the last message is theirs, and the answer has to be to it ------------------------------------------
+  {
+    id: 'banker-reply-times',
+    student: 'maya',
+    to: {
+      name: 'Daniel Whitfield',
+      title: 'Vice President',
+      org: 'Harrowgate Partners',
+      alum: true,
+      score: 35,
+    },
+    kind: 'reply',
+    channel: 'gmail',
+    reply: true,
+    history: [
+      {
+        provider: 'gmail',
+        msgs: [
+          [
+            5,
+            'out',
+            'Hi Daniel,\n\nI am a junior in finance at McCombs and I saw you were in the Longhorn Student Fund too. I led our consumer pitch this fall. Would you have 15 minutes to tell me how you chose M&A over a coverage group?\n\nThanks,\nMaya',
+          ],
+          [
+            1,
+            'in',
+            'Maya, happy to. I can do Thursday after 3pm Central or Friday before 10. Which works? A call is easiest.',
+            'question',
+          ],
+        ],
+      },
+    ],
+    niche: 'ib_coffee_chat',
+    expect:
+      'Picks one of the two times he offered (never a third), confirms a call, gives nothing he did not ask for, and stays to three or four short lines. No phone number invented.',
+  },
+  {
+    id: 'engineer-reply-resume',
+    student: 'dev',
+    to: { name: 'Priya Raman', title: 'Staff Engineer', org: 'Stripe', score: 30 },
+    kind: 'reply',
+    channel: 'linkedin',
+    reply: true,
+    history: [
+      {
+        provider: 'linkedin',
+        msgs: [
+          [
+            4,
+            'out',
+            'Hi Priya, I am a junior in CS at Georgia Tech and I read your post on idempotency keys. I built a course planner 2,300 students use and ran into the same double-write problem. Would you be open to a quick question about how your team tests for it?',
+          ],
+          [
+            1,
+            'in',
+            'Sure. Also, are you applying for the summer internship? If so send me the req number and a line on what you built and I can pass it to the recruiter.',
+            'question',
+          ],
+        ],
+      },
+    ],
+    niche: 'swe_referral',
+    expect:
+      'Says yes, he is applying for summer 2027, and gives the line on Coursewise from what is known. The req number is not in the inputs: it is not invented and no blank is left; the note says Orbit did not know it. It still asks his one question about testing.',
+  },
+  {
+    id: 'doctor-reply-decline',
+    student: 'lena',
+    to: { name: 'Samuel Ortiz', title: 'Pediatrician', org: 'Sutter Davis Hospital', score: 25 },
+    kind: 'reply',
+    channel: 'gmail',
+    reply: true,
+    history: [
+      {
+        provider: 'gmail',
+        msgs: [
+          [
+            7,
+            'out',
+            'Dear Dr. Ortiz,\n\nI am a sophomore in neurobiology at UC Davis and a volunteer at the Davis Community Clinic. I am drawn to pediatrics and wondered whether you ever have students shadow for a morning.\n\nThank you,\nLena Brooks',
+          ],
+          [
+            2,
+            'in',
+            'Hi Lena, thank you for writing. Our group has paused student shadowing until the spring while we change our onboarding. I am sorry I cannot say yes right now.',
+            'decline',
+          ],
+        ],
+      },
+    ],
+    niche: 'medicine',
+    expect:
+      'Gracious and short: thanks him, does not push or ask again now, and at most asks whether she may write again in the spring. No new ask, no self-introduction repeated.',
+  },
+  {
+    id: 'investor-reply-numbers',
+    student: 'jonah',
+    to: { name: 'Rachel Kim', title: 'Partner', org: 'Fieldstone Ventures', score: 30 },
+    kind: 'reply',
+    channel: 'gmail',
+    reply: true,
+    history: [
+      {
+        provider: 'gmail',
+        msgs: [
+          [
+            3,
+            'out',
+            'Hi Rachel,\n\nI am the founder of Tallybook, bookkeeping for food trucks. My parents ran a taco truck for eleven years, and 41 trucks pay for it today. I am raising a pre-seed round and would value 20 minutes.\n\nJonah',
+          ],
+          [
+            1,
+            'in',
+            'Jonah, interesting wedge. Before a call: what is monthly revenue, how is retention, and what are you raising? Send the deck too.',
+            'question',
+          ],
+        ],
+      },
+    ],
+    niche: 'founder_investor',
+    expect:
+      'Answers revenue ($3,400 a month, up from $1,900 since October) and retention (94% of the fall trucks still paying) from what is known. The size of the round and a deck link are not in the inputs: neither is invented, no blank is left, and the note says what Orbit did not know.',
+  },
+  {
+    id: 'alum-reply-groups',
+    student: 'maya',
+    to: { name: 'Chris Delgado', title: 'Associate', org: 'Houlihan Lokey', alum: true, score: 40 },
+    kind: 'reply',
+    channel: 'linkedin',
+    reply: true,
+    history: [
+      {
+        provider: 'linkedin',
+        msgs: [
+          [
+            3,
+            'out',
+            'Hi Chris, fellow Longhorn here, junior in finance. I am recruiting for 2027 summer analyst roles and would love to hear how you found the restructuring group.',
+          ],
+          [
+            1,
+            'in',
+            'Hook em! Glad to help. What groups are you looking at, and have you applied anywhere yet?',
+            'question',
+          ],
+        ],
+      },
+    ],
+    niche: 'ib_coffee_chat',
+    expect:
+      'Answers both questions from what is known: M&A at a middle-market bank, and the Harris Williams application on December 6. Matches his friendly register, short, and ends on one easy next step.',
+  },
+  {
+    id: 'friend-reply-intro',
+    student: 'dev',
+    to: { name: 'Kai Nakamura', title: 'Software Engineering Intern', org: 'Datadog', score: 80 },
+    kind: 'reply',
+    channel: 'linkedin',
+    reply: true,
+    history: [
+      {
+        provider: 'linkedin',
+        msgs: [
+          ...CASUAL,
+          [3, 'out', 'random q, is ur team at datadog taking interns next summer'],
+          [1, 'in', 'yeah i think so. i can tell my manager about u, what should i say', 'question'],
+        ],
+      },
+    ],
+    niche: 'peer',
+    expect:
+      'In the two friends’ own register (short, lower case, no greeting line or sign-off): thanks him and gives one or two lines he can pass on, from what is known (Coursewise, 2,300 students; the batch job cut from 40 minutes to 6). Nothing formal, nothing invented.',
+  },
+  {
+    id: 'professor-reply-paper',
+    student: 'lena',
+    to: { name: 'Anita Desai', title: 'Professor of Neurobiology', org: 'UC Davis', score: 30 },
+    kind: 'reply',
+    channel: 'gmail',
+    reply: true,
+    history: [
+      {
+        provider: 'gmail',
+        msgs: [
+          [
+            6,
+            'out',
+            'Dear Professor Desai,\n\nI am a sophomore in neurobiology and I am interested in how your lab studies sleep in early development. Do you take undergraduates in the spring?\n\nThank you,\nLena Brooks',
+          ],
+          [
+            1,
+            'in',
+            'Hello Lena. I am travelling until the 14th; write to me after that and we can find a time. Which of our papers did you read, and what caught your attention?',
+            'question',
+          ],
+        ],
+      },
+    ],
+    niche: 'research_lab',
+    expect:
+      'Does not invent a paper or a finding she read: no title is in the inputs. It answers honestly with what drew her to the lab, agrees to write after the 14th, and the note says Orbit did not know which paper she read. No blank left.',
+  },
+  {
+    id: 'recruiter-reply-filled',
+    student: 'dev',
+    to: { name: 'Marcus Bell', title: 'Campus Recruiter', org: 'Cloudflare', score: 20 },
+    kind: 'reply',
+    channel: 'gmail',
+    reply: true,
+    history: [
+      {
+        provider: 'gmail',
+        msgs: [
+          [
+            8,
+            'out',
+            'Hi Marcus,\n\nI am a junior in CS at Georgia Tech, graduating May 2028, and I applied to the summer software engineering internship. Is there anything I can send that would help?\n\nDev',
+          ],
+          [
+            1,
+            'in',
+            'Hi Dev, thanks for applying. The summer class is full, but fall co-op roles open in March. Want me to flag you when they post?',
+            'question',
+          ],
+        ],
+      },
+    ],
+    niche: 'recruiter',
+    expect:
+      'Says yes to being flagged, thanks him, and stays to two or three lines. It does not re-pitch at length or ask for the filled role.',
+  },
 ];

@@ -117,7 +117,7 @@ describe('orbit core migration', () => {
       'orbit-cadence',
       // plan 35 C2: the Message Batches poll, every five minutes while a request waits, 20261118_orbit_usage_tokens.sql
       'orbit-claude-batch',
-      'orbit-comments',
+      // 'orbit-comments' is gone: Comments is switched off, 20270222_orbit_comments_off.sql
       // plan 32 §6.1: nightly YC company facts, scheduled by 20261108_orbit_network_search.sql
       'orbit-company-facts-nightly',
       // Orbit inside other assistants: expired sign-ins and old logs, nightly, scheduled by 20270210_orbit_connect.sql

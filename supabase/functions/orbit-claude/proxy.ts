@@ -45,10 +45,15 @@ import { costUsd, PRICES, type Usage, WEB_SEARCH_USD } from '../_shared/prices.t
 export { clientIp, defaultOrigins, verifyOrbitSession };
 
 export const UPSTREAM = 'https://api.anthropic.com/v1/messages';
-export const ALLOWED_MODELS = new Set(['claude-opus-5-5']);
+/**
+ * The chat's model, and the one before it: a page loaded before a model change keeps working until it is reloaded.
+ * Each is priced by its own row of _shared/prices.ts.
+ */
+export const ALLOWED_MODELS = new Set(['claude-sonnet-5-6', 'claude-opus-5-5']);
 /** The light model the background reads (memory, resume) may use; the chat itself never does. */
 export const LIGHT_MODELS = new Set(['claude-haiku-5-5']);
-export const ALLOWED_FALLBACKS = new Set(['claude-opus-5']);
+/** Where a declined request may be answered instead: Sonnet 5.6 falls back to Sonnet 5.5, Opus 5.5 to Opus 5. */
+export const ALLOWED_FALLBACKS = new Set(['claude-sonnet-5-5', 'claude-opus-5']);
 export const ALLOWED_BETAS = new Set([
   'compact-2026-01-12',
   'server-side-fallback-2026-06-01',
@@ -305,7 +310,8 @@ export function callOf(req: Request): CallType | undefined {
 /** Why a memory or resume read may not be forwarded (on top of rejectBody), or undefined when it may. */
 export function rejectCall(call: CallType, body: unknown, bytes: number): string | undefined {
   const b = body as Record<string, unknown>;
-  if (call === 'chat') return LIGHT_MODELS.has(String(b.model)) ? 'The chat runs on Opus here.' : undefined;
+  if (call === 'chat')
+    return LIGHT_MODELS.has(String(b.model)) ? 'The chat does not run on the light model here.' : undefined;
   const limit = CALL_LIMITS[call];
   if (bytes > limit.maxBytes) return `A ${call} request is at most ${limit.maxBytes} bytes.`;
   if (typeof b.max_tokens !== 'number' || b.max_tokens > limit.maxTokens)

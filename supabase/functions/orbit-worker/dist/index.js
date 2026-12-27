@@ -297,6 +297,8 @@ var round = (n) => Math.round(n * 1e5) / 1e5;
 var PRICES = {
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  // the same prices as Sonnet 5.5
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }
 };
 var BATCH_DISCOUNT = 0.5;
@@ -309,8 +311,14 @@ function costUsd(model, u2) {
 // supabase/functions/_shared/claude.ts
 var TASKS = {
   compose: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
-  reply: { model: "claude-opus-5-5", effort: "medium", maxTokens: 4e3 },
-  dossier: { model: "claude-opus-5-5", effort: "medium", maxTokens: 8e3, flatNullable: true },
+  // the history between them carries the message, so the mid model writes it at half the price. On the draft bench it
+  // passed every known-person case first try (draft-matrix-live.test.ts). Its default effort is medium; set anyway
+  compose_known: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
+  // an answer to what they wrote: on nine reply cases the mid model answered as well as the writing model, invented
+  // nothing and left no blank (draft-matrix-scenarios.ts, the reply block)
+  reply: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 4e3 },
+  // the research profile is written from sources it must cite; the live brief already ran on the mid model
+  dossier: { model: "claude-sonnet-5-6", effort: "medium", maxTokens: 8e3, flatNullable: true },
   reply_classify: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1e3 },
   memory_extract: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
   goal_infer: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
@@ -444,6 +452,10 @@ function makeClaude(deps) {
         return { ok: false, refused: true, category: details?.category ?? null };
       }
       const parsed2 = msg.parsed_output;
+      if (msg.stop_reason === "schema_enforcement_failed") {
+        if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) continue;
+        return { ok: false, error: "invalid_output", detail: "schema_enforcement_failed" };
+      }
       if (msg.stop_reason === "max_tokens") {
         if (parsed2?.ok) return { ok: true, data: parsed2.value, model: setting.model, costUsd: cost, usage };
         if (attempt === 0 && !NO_RETRY_TASKS.has(req.task)) {
@@ -23434,11 +23446,13 @@ function unsupportedDetails(text6, context) {
     const hit = body2.match(p2.re);
     if (hit && !p2.anchor.test(context)) out.push(`${p2.what} ("${hit[0]}")`);
   }
-  for (const f of body2.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+  const ctxPlain = ctx.replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
+  for (const raw of body2.match(/\$?\d[\d,]*(\.\d+)?%?/g) ?? []) {
+    const f = raw.replace(/,+$/, "");
     const plain6 = f.replace(/[$,%]/g, "");
     const interesting = /[%$.]/.test(f) || Number(plain6) >= 100;
     if (!interesting || /^(19|20)\d\d$/.test(plain6)) continue;
-    if (!ctx.includes(plain6) && !ctx.includes(f.toLowerCase())) out.push(f);
+    if (!ctxPlain.includes(plain6) && !ctx.includes(f.toLowerCase())) out.push(f);
   }
   return [...new Set(out)];
 }
@@ -27350,6 +27364,18 @@ function dealsWith(body2, item) {
       );
   }
 }
+function vouchedFor(body2, item, d) {
+  const asked = new Set(contentWords(item.text).map(stem));
+  const names = (line) => contentWords(line).some((w2) => asked.has(stem(w2)));
+  if ((d.unanswered ?? []).some(names)) return true;
+  const said = new Set(contentWords(body2).map(stem));
+  return (d.addressed ?? []).some((line) => {
+    const cut = line.indexOf(":");
+    const how = contentWords(cut >= 0 ? line.slice(cut + 1) : line).map(stem);
+    const hits2 = how.filter((w2) => said.has(w2));
+    return hits2.length >= 2 || hits2.some((w2) => w2.length >= 6);
+  });
+}
 var sentences2 = (t) => t.split(/\n+|(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 var plain = (s) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 var short = (s) => s.length > 80 ? `${s.slice(0, 79).trimEnd()}…` : s;
@@ -27372,7 +27398,7 @@ function fitCheck(d, c) {
   }
   if (!third)
     for (const item of plan2.addresses.slice(0, 3))
-      if (dealsWith(body2, item)) continue;
+      if (dealsWith(body2, item) || vouchedFor(body2, item, d)) continue;
       else if (c.told)
         notes.push(
           item.kind === "promise" ? `Leaves out what you said you'd do: "${short(item.text)}"` : `Does not answer ${c.first}: "${short(item.text)}"`
@@ -29111,10 +29137,12 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     // the note that is passed on never repeats what the person asked wrote to the student
     third && quotesThem(out.body, theirWords2) ? [`private: "${quotesThem(out.body, theirWords2)}" is from a private conversation; leave it out`] : []
   );
-  const fitOf2 = (body2, addressed) => fitCheck({ body: body2, addressed }, { brief, plan: plan2, register, first, told: told && !strict });
+  const fitOf2 = (body2, addressed, unanswered) => fitCheck({ body: body2, addressed, unanswered }, { brief, plan: plan2, register, first, told: told && !strict });
   return {
     req,
-    task: req.kind === "reply" ? "reply" : "compose",
+    // someone they already know, where the history between them carries the message: the mid model, and a reply is
+    // on it too (claude.ts TASKS). A first message to a stranger keeps the writing model
+    task: req.kind === "reply" ? "reply" : known ? "compose_known" : "compose",
     system: COMPOSE_RULES,
     systemTail,
     user: userBlocks,
@@ -29124,7 +29152,7 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     blocks: blocks2,
     check,
     // an approved sample is the student's own word on how it reads, and a fixed confirmation has nothing to fit
-    fit: (out) => sample || confirms || third ? [] : fitOf2(out.body, out.addresses).rewrite,
+    fit: (out) => sample || confirms || third ? [] : fitOf2(out.body, out.addresses, out.unanswered).rewrite,
     plan: plan2,
     brief,
     basis: register.basis,
@@ -29202,7 +29230,7 @@ ${CONVERSATION_RULE(fence.tag)}` : ""}`;
     const v = validateComposed(composed, ctx);
     const issues = v.issues.filter((i) => i.blocking).map((i) => `${i.code}: ${i.detail}`);
     const unanswered = output && plan2.addresses.length ? tidyUnknown(output.unanswered?.[0]) ?? "" : "";
-    const note2 = sample || confirms || third || asNote ? void 0 : unanswered ? `Orbit doesn't know ${unanswered}, so this leaves it open` : fitOf2(composed.body, output?.addresses).notes[0];
+    const note2 = sample || confirms || third || asNote ? void 0 : unanswered ? `Orbit doesn't know ${unanswered}, so this leaves it open` : fitOf2(composed.body, output?.addresses, output?.unanswered).notes[0];
     const reason2 = unanswered || plan2.addresses.some((x) => !dealsWith(composed.body, x)) ? "" : plan2.reason;
     const validator = {
       ok: v.ok,
@@ -50927,6 +50955,10 @@ async function expireOld(db, userId, now) {
             or (posted_at is not null and posted_at < ${new Date(now.getTime() - (COMMENT_CAPS.maxPostAgeDays + 3) * DAY23)}::timestamptz))`;
 }
 
+// supabase/functions/_shared/features.ts
+var retired = /* @__PURE__ */ new Set(["comments"]);
+var isRetired = (f) => retired.has(f);
+
 // supabase/functions/_shared/ingest/coldPitch.ts
 var SWEEP_PEOPLE = 3e3;
 var SWEEP_MESSAGES = 3e4;
@@ -51379,6 +51411,7 @@ var BATCH_CONTINUATIONS = {
   // autopilot's first messages are gone: a request still waiting from before writes nothing
   "compose.first_touch": async () => "not_wanted",
   "comments.write": async (s, row, answer) => {
+    if (isRetired("comments")) return "not_wanted";
     const p2 = row.payload;
     if (!row.user_id || !p2.postId) return "no_user";
     return commentFromBatch(s, row.user_id, p2.postId, () => answer(commentSchema));
@@ -51486,16 +51519,19 @@ async function runCommentsTick(db, queue, now) {
 function commentsHandlers(config = { env: {} }) {
   return {
     "comments.tick": async (_job, ctx) => {
+      if (isRetired("comments")) return;
       const r = await runCommentsTick(ctx.db, ctx.queue, ctx.now());
       console.log(JSON.stringify({ fn: "orbit-worker", step: "comments.tick", ...r }));
     },
     "comments.look": async (job, ctx) => {
+      if (isRetired("comments")) return;
       if (!job.userId) throw new Error("comments.look needs a user");
       const s = makeServices(config, { db: ctx.db, now: ctx.now, queue: ctx.queue });
       const r = await runLook(s, job.userId, { manual: job.payload.manual === true });
       console.log(JSON.stringify({ fn: "orbit-worker", step: "comments.look", ...r }));
     },
     "comments.post": async (job, ctx) => {
+      if (isRetired("comments")) return;
       const id = job.payload.id;
       if (!job.userId) throw new Error("comments.post needs a user");
       if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id))
@@ -52471,9 +52507,9 @@ var INVESTIGATE_MS = 55e3;
 var INVESTIGATE_PAGES = 16;
 var DOSSIER_REUSE_MS = 30 * 864e5;
 var EXA_CACHE_MS = 7 * 864e5;
-var DOSSIER_MODEL = "claude-opus-5-5";
-var SYNTH_OUT_USD = 2e3 * 2e-5;
-var synthEstimateUsd = (promptChars) => promptChars / 4 * 4e-6 + SYNTH_OUT_USD;
+var DOSSIER_MODEL = "claude-sonnet-5-6";
+var SYNTH_OUT_USD = 2e3 * 1e-5;
+var synthEstimateUsd = (promptChars) => promptChars / 4 * 2e-6 + SYNTH_OUT_USD;
 var iso4 = (ms3) => new Date(ms3).toISOString();
 async function buildDossier(deps, input) {
   const now = deps.clock();
@@ -54652,6 +54688,7 @@ function profileSlug(url) {
   return m ? decodeURIComponent(m[1]).toLowerCase() : void 0;
 }
 async function authorWrote(db, userId, o) {
+  if (isRetired("comments")) return [];
   const ids = [...new Set(o.providerIds.filter(Boolean))];
   const slugs = [...new Set((o.profileUrls ?? []).map(profileSlug).filter((x) => !!x))];
   if (!ids.length && !slugs.length) return [];

@@ -33,7 +33,13 @@
  */
 import { OPTIONAL_SOURCES, type OptionalSource } from '@orbit/core/sources';
 import { isUuid } from '../../_shared/crypto.ts';
-import { featuresOffered, forgetFeatures, isFeature, KNOWN_FEATURES } from '../../_shared/features.ts';
+import {
+  featuresOffered,
+  forgetFeatures,
+  isFeature,
+  isRetired,
+  KNOWN_FEATURES,
+} from '../../_shared/features.ts';
 import { badRequest, HttpError, json } from '../../_shared/http.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
 import { resolveSecret } from '../../_shared/secrets.ts';
@@ -198,7 +204,11 @@ async function featuresList(ctx: Ctx): Promise<Response> {
   forgetFeatures(ctx.db);
   const on = await featuresOffered(ctx.db, ctx.env.features ?? []);
   const out: AdminFeaturesResponse = {
-    features: KNOWN_FEATURES.map((feature) => ({ feature, offered: on.includes(feature) })),
+    // a retired feature has no switch: nothing would turn it on
+    features: KNOWN_FEATURES.filter((f) => !isRetired(f)).map((feature) => ({
+      feature,
+      offered: on.includes(feature),
+    })),
   };
   return json(200, out);
 }
@@ -206,7 +216,7 @@ async function featuresList(ctx: Ctx): Promise<Response> {
 async function featuresPut(ctx: Ctx, raw: string): Promise<Response> {
   owner(ctx);
   const feature = raw.toLowerCase();
-  if (!isFeature(feature)) throw new HttpError(404, 'not_found', 'no such feature');
+  if (!isFeature(feature) || isRetired(feature)) throw new HttpError(404, 'not_found', 'no such feature');
   const b = await body(ctx);
   if (typeof b.offered !== 'boolean') throw badRequest('offered is true or false');
   const [r] = await ctx.db.sql<{ was: boolean }>`

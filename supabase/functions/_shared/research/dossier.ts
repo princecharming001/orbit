@@ -55,10 +55,10 @@ export const INVESTIGATE_MS = 55_000;
 export const INVESTIGATE_PAGES = 16;
 export const DOSSIER_REUSE_MS = 30 * 86_400_000;
 export const EXA_CACHE_MS = 7 * 86_400_000;
-export const DOSSIER_MODEL = 'claude-opus-5-5';
-/** Opus 5.5 list prices (§13.4) for the pre-call estimate: $4/M in, $20/M out, ~2k tokens out */
-const SYNTH_OUT_USD = 2000 * 20e-6;
-const synthEstimateUsd = (promptChars: number) => (promptChars / 4) * 4e-6 + SYNTH_OUT_USD;
+export const DOSSIER_MODEL = 'claude-sonnet-5-6';
+/** Sonnet 5.6 list prices (§13.4) for the pre-call estimate: $2/M in, $10/M out, ~2k tokens out */
+const SYNTH_OUT_USD = 2000 * 10e-6;
+const synthEstimateUsd = (promptChars: number) => (promptChars / 4) * 2e-6 + SYNTH_OUT_USD;
 
 export interface DossierDeps {
   exa: Exa;

@@ -201,7 +201,8 @@ export interface ComposeFrozen {
 /** A compose with its inputs built: the model's prompt, the check its answer must pass, and the step that stores it. */
 export interface PreparedCompose {
   req: ComposeRequest;
-  task: 'compose' | 'reply';
+  /** which writer: a reply's, a first message's, or the one for someone the student already knows (claude.ts TASKS) */
+  task: 'compose' | 'compose_known' | 'reply';
   /** the rules every draft shares, read from the cache */
   system: string;
   /** the rules of this one */
@@ -974,12 +975,14 @@ export async function prepareCompose(
         ? [`private: "${quotesThem(out.body, theirWords)}" is from a private conversation; leave it out`]
         : [],
     );
-  const fitOf = (body: string, addressed?: string[]) =>
-    fitCheck({ body, addressed }, { brief, plan, register, first, told: told && !strict });
+  const fitOf = (body: string, addressed?: string[], unanswered?: string[]) =>
+    fitCheck({ body, addressed, unanswered }, { brief, plan, register, first, told: told && !strict });
 
   return {
     req,
-    task: req.kind === 'reply' ? 'reply' : 'compose',
+    // someone they already know, where the history between them carries the message: the mid model, and a reply is
+    // on it too (claude.ts TASKS). A first message to a stranger keeps the writing model
+    task: req.kind === 'reply' ? 'reply' : known ? 'compose_known' : 'compose',
     system: COMPOSE_RULES,
     systemTail,
     user: userBlocks,
@@ -989,7 +992,7 @@ export async function prepareCompose(
     blocks,
     check,
     // an approved sample is the student's own word on how it reads, and a fixed confirmation has nothing to fit
-    fit: (out) => (sample || confirms || third ? [] : fitOf(out.body, out.addresses).rewrite),
+    fit: (out) => (sample || confirms || third ? [] : fitOf(out.body, out.addresses, out.unanswered).rewrite),
     plan,
     brief,
     basis: register.basis,
@@ -1099,7 +1102,7 @@ export async function prepareCompose(
         ? undefined
         : unanswered
           ? `Orbit doesn't know ${unanswered}, so this leaves it open`
-          : fitOf(composed.body, output?.addresses).notes[0];
+          : fitOf(composed.body, output?.addresses, output?.unanswered).notes[0];
     // "Answers Sam's question first" is said only of a draft that does
     const reason = unanswered || plan.addresses.some((x) => !dealsWith(composed.body, x)) ? '' : plan.reason;
     const validator = {

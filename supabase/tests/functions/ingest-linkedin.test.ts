@@ -4,7 +4,8 @@
  * the user's own messages outbound, webhooks store messages once, and the same person met on Gmail, LinkedIn and
  * Calendar is one person.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { reviveForTests } from '../../functions/_shared/features.ts';
 import { mergePeople, resolvePeople } from '../../functions/_shared/ingest/people.ts';
 import { makeWebhookHandler } from '../../functions/orbit-webhooks/webhooks.ts';
 import { CHATS_OVERLAP_MS } from '../../functions/orbit-worker/handlers/linkedin.ts';
@@ -523,7 +524,20 @@ describe('sync.linkedin', () => {
       t.db.sql<{ data: { source: string; reason?: string } }>`
         select c.data from orbit.chats c where c.user_id = ${u}::uuid`;
 
-    it('a message from them puts them in the pipeline', async () => {
+    // Comments is switched off (features.ts): live, a message is not looked up against old comments
+    it('changes nothing while Comments is switched off', async () => {
+      const u = await connectedUser(t.db, { linkedinAccount: 'acc-commented-off' });
+      await commented(u, 'ACoAuthorOff', 5);
+      const env = setup();
+      env.unipile.chats = [chatFrom('chat-author-off', 'ACoAuthorOff', 2)];
+      await sync(u);
+      await drain(t, env.handlers, env.time.now);
+      expect(await pipeline(u)).toHaveLength(0);
+    });
+
+    it('a message from them puts them in the pipeline, with Comments on', async () => {
+      reviveForTests('comments', true);
+      onTestFinished(() => reviveForTests('comments', false));
       const u = await connectedUser(t.db, { linkedinAccount: 'acc-commented' });
       await commented(u, 'ACoAuthorWrote', 5);
       const env = setup();

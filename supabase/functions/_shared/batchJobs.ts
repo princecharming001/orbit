@@ -24,6 +24,7 @@ import { commentFromBatch } from './comments/run.ts';
 import { commentSchema } from './comments/write.ts';
 import { type ComposeFrozen, type ComposeRequest, composeFromBatch } from './compose/compose.ts';
 import { composeSchema } from './compose/prompts.ts';
+import { isRetired } from './features.ts';
 import { HttpError } from './http.ts';
 import { autoReplyFromBatch } from './replies/replies.ts';
 import { readCompaniesFromBatch, readPeopleFromBatch } from './search/reading.ts';
@@ -74,6 +75,8 @@ export const BATCH_CONTINUATIONS: Record<string, Continuation> = {
   'compose.first_touch': async () => 'not_wanted',
 
   'comments.write': async (s, row, answer) => {
+    // Comments is switched off: an answer that was still on its way is not stored
+    if (isRetired('comments')) return 'not_wanted';
     const p = row.payload as { postId?: string };
     if (!row.user_id || !p.postId) return 'no_user';
     return commentFromBatch(s, row.user_id, p.postId, () => answer(commentSchema));
