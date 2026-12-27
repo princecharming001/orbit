@@ -54,6 +54,8 @@ import type {
   DraftComposeRequest,
   DraftIdRequest,
   DraftResponse,
+  DraftWordsRequest,
+  DraftWordsResponse,
   DueResponse,
   ForumPostResponse,
   ForumResponse,
@@ -180,6 +182,8 @@ import type {
   VoiceNoteResponse,
   VoiceRelearnResponse,
   VoiceResponse,
+  VoiceToneRequest,
+  VoiceToneResponse,
   WarmUpCommentResult,
   WarmUpPreviewResult,
   WarmUpRun,
@@ -312,6 +316,16 @@ export interface SyncStatus {
   setup?: boolean;
   /** the student's live channel (engine/liveChannel.ts); null or missing when the server has none */
   live?: { url: string; key: string; topic: string } | null;
+}
+
+/** What /sync/status is asked with so the first page of what changed comes along with it. */
+export interface PullAsk {
+  cursor: string;
+  limit: number;
+  /** what this browser last pulled to its end for: still so, and there is no page */
+  key?: string;
+  /** comes back with the page, to tell which request it answers */
+  tag: string;
 }
 
 /** POST /notify/status: the first import's readiness as the server works it out, and how the student is told. */
@@ -450,8 +464,11 @@ export interface ApiRoutes {
   // the owner's stop buttons for sends, automatic sends, warm-ups and sign-ups (GET the list, PUT one)
   '/admin/switches': [Record<string, never>, AdminSwitchesResponse];
   [route: `/admin/switches/${string}`]: [{ on: boolean }, { ok: true; resumed?: number }];
-  '/sync/status': [Record<string, never>, SyncStatus];
+  /** `pull`: the first page of changes comes along when something moved since `key` (a server before it leaves it out) */
+  '/sync/status': [{ pull?: PullAsk }, SyncStatus & { pull?: SyncPullResponse & { tag?: string } }];
   '/sync/pull': [SyncPullRequest, SyncPullResponse];
+  /** the reads of an opening in one request; only callApi itself sends it (OPEN_READS) */
+  '/open': [{ asks: Record<string, unknown> }, OpenAnswers];
   '/sync/push': [{ changes: PushChange[] }, { results: PushResult[] }];
   '/account/export': [Record<string, never>, { exportedAt: string; format: string; data: unknown }];
   '/account/delete': [{ confirm: 'DELETE' }, { deleted: boolean }];
@@ -550,6 +567,7 @@ export interface ApiRoutes {
   '/paths/close-to': [CloseToRequest, CloseToResponse];
   '/intros/ask': [IntroAskRequest, IntroAskResponse];
   '/drafts/compose': [DraftComposeRequest, DraftResponse];
+  '/drafts/words': [DraftWordsRequest, DraftWordsResponse];
   '/outreach/split': [OutreachSplitRequest, OutreachSplitResponse];
   '/drafts/approve': [DraftApproveRequest, DraftResponse];
   '/drafts/cancel': [DraftIdRequest, DraftResponse];
@@ -642,6 +660,7 @@ export interface ApiRoutes {
   // the student's voice (plan 29 §B2.4)
   '/voice': [Record<string, never>, VoiceResponse];
   '/voice/notes': [VoiceNoteRequest, VoiceNoteResponse];
+  '/voice/tone': [VoiceToneRequest, VoiceToneResponse];
   '/voice/relearn': [Record<string, never>, VoiceRelearnResponse];
   // the thumbs under a chat answer
   '/chat/feedback': [ChatFeedbackRequest, ChatFeedbackResponse];
@@ -823,6 +842,7 @@ const SLOW_ROUTES: Record<string, number> = {
   '/source/connect': 70_000,
   // the AI writes or thinks before it answers: a slow answer still arrives instead of reading as a lost connection
   '/drafts/compose': 60_000,
+  '/drafts/words': 60_000,
   '/replies/draft': 60_000,
   '/intros/ask': 60_000,
   '/paths/find': 60_000,
@@ -1192,16 +1212,25 @@ const READ_KEEP_MS: Record<string, number> = {
   '/sources': 15_000,
   // short: a friend who stops sharing on their side must be gone here soon
   '/friends': 5_000,
-  // asked again exactly when something about it moved (the sync mark, the sign-in window): never an answer from before
-  '/linkedin/status': 0,
+  // the app's own look as it opens, and the page's a moment later. Dropped when something about it moved: a change to
+  // that part of the server, or the sync status saying LinkedIn did (engine/serverSync.ts setStatus)
+  '/linkedin/status': 10_000,
+  '/zoom/status': 10_000,
+  '/meet/status': 10_000,
   '/auth/me': 0,
   '/membership': 0,
   '/friends/groups': 0,
-  '/zoom/status': 0,
-  '/meet/status': 0,
+  '/notify/status': 0,
+  '/replies/list': 0,
   // the page that opens and the sync engine's own look ask in the same moment
   '/sync/status': 0,
 };
+/**
+ * "Not connected" is kept only as long as a page takes to load: someone may be connecting right now. A caller that waits
+ * for a sign-in asks with `live`; Zoom's and Google's sign-ins leave the page, which starts over.
+ */
+const CONNECTIONS = new Set(['/linkedin/status', '/zoom/status', '/meet/status']);
+const NOT_CONNECTED_KEEP_MS = 3_000;
 /**
  * Reads that take input (whose people, which group, which words). They change nothing, so they drop nothing, and two
  * that ask the same thing in the same moment (the same route with the same body) share one request. Nothing is kept
@@ -1223,13 +1252,91 @@ const OTHER_READS = new Set([
   '/friends/groups/forum/posts',
 ]);
 
-type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean };
+// ---- the opening ----------------------------------------------------------------------------------------------------
+
+/**
+ * What the app asks as it opens, whoever asks it: the first of these after a load or a sign-in sends one request for
+ * all of them (POST /open), and each of the others takes its answer from it (plan 56). Every answer is used once, for
+ * this long after it landed; after that, and from a server without the route, a read is asked by itself.
+ */
+const OPEN_READS: Record<string, number> = {
+  '/auth/me': 30_000,
+  // what changed since is for the next look to say
+  '/sync/status': 5_000,
+  '/notify/status': 30_000,
+  '/replies/list': 30_000,
+  '/linkedin/status': 30_000,
+  '/zoom/status': 30_000,
+  '/meet/status': 30_000,
+};
+type OpenAnswers = { answers?: Record<string, { status: number; body: unknown } | undefined> };
+interface Opening {
+  answer: Promise<OpenAnswers['answers']>;
+  landed?: number;
+  /** answers taken, or out of date */
+  gone: Set<string>;
+}
+let opening: Opening | undefined;
+let openingBody: (() => Promise<ApiRoutes['/sync/status'][0] | undefined>) | undefined;
+
+/**
+ * What the opening asks /sync/status with (engine/serverSync.ts: where this browser's last pull ended). Undefined: it
+ * is left out, for a tab that will not use it (another tab of this browser does the syncing).
+ */
+export function askWithOpening(body: typeof openingBody): void {
+  openingBody = body;
+}
+
+/** This read's part of the opening, or undefined when it has none to give and the read is asked by itself. */
+async function fromOpening<R extends ClientRoute>(
+  route: R,
+  body: ApiRoutes[R][0],
+): Promise<ApiResult<ApiRoutes[R][1]> | undefined> {
+  const goodFor = OPEN_READS[route];
+  if (goodFor === undefined) return undefined;
+  const mine = (opening ??= startOpening(route, body));
+  if (mine.gone.has(route) || (mine.landed && Date.now() - mine.landed > goodFor)) return undefined;
+  const answers = await mine.answer;
+  // a change made meanwhile put it out of date
+  if (mine.gone.has(route)) return undefined;
+  mine.gone.add(route);
+  const a = answers?.[route];
+  // one the server could not answer is asked by itself, once: its own answer says what is wrong
+  if (!a || a.status >= 500) return undefined;
+  return interpret(new Response(JSON.stringify(a.body ?? {}), { status: a.status }));
+}
+
+function startOpening(first: string, body: unknown): Opening {
+  const mine: Opening = { answer: Promise.resolve(undefined), gone: new Set() };
+  mine.answer = (async () => {
+    const asks: Record<string, unknown> = Object.fromEntries(Object.keys(OPEN_READS).map((r) => [r, {}]));
+    const status =
+      first === '/sync/status' || !openingBody ? body : await openingBody().catch(() => undefined);
+    if (first === '/sync/status' || status) asks['/sync/status'] = status ?? {};
+    else delete asks['/sync/status'];
+    const r = await callServer('/open', { asks }, {});
+    mine.landed = Date.now();
+    // not signed in (yet): the opening is still to come
+    if (!r.ok && (r.reason === 'signed_out' || r.reason === 'off') && opening === mine) opening = undefined;
+    return r.ok ? r.value.answers : undefined;
+  })();
+  return mine;
+}
+
+/** What the opening holds and nobody has taken is out of date: all of it (another session), a part, or a route. */
+function dropOpening(part?: string): void {
+  if (!part) opening = undefined;
+  else for (const r of Object.keys(OPEN_READS)) if (r === part || partOf(r) === part) opening?.gone.add(r);
+}
+
+type Read = { at: number; answer: Promise<ApiResult<unknown>>; done: boolean; keep: number };
 /** by route for a read with no input, by route and body for one with */
 const reads = new Map<string, Read>();
 const routeOf = (key: string) => key.split('\n')[0]!;
 
 /** Forget what was read: everything, or one part of the server ("friends"). */
 export function forgetReads(part?: string): void {
+  dropOpening(part);
   for (const key of [...reads.keys()]) if (!part || partOf(routeOf(key)) === part) reads.delete(key);
 }
 const partOf = (route: string) => route.split('/')[1] ?? '';
@@ -1239,9 +1346,13 @@ const partOf = (route: string) => route.split('/')[1] ?? '';
  * Without this, a status asked right after such a change could be handed one that left before it.
  */
 const ALSO_DROPPED_BY: Record<string, string[]> = {
-  google: ['/sync/status'],
-  linkedin: ['/sync/status'],
+  google: ['/sync/status', '/notify/status', '/meet/status'],
+  linkedin: ['/sync/status', '/notify/status'],
   account: ['/sync/status'],
+  // an answer sent or a call booked leaves the list of replies waiting; the owner's switches are in "who am I"
+  drafts: ['/replies/list'],
+  calendar: ['/replies/list'],
+  admin: ['/auth/me'],
 };
 
 /**
@@ -1255,6 +1366,8 @@ export async function callApi<R extends ClientRoute>(
   body: ApiRoutes[R][0],
   opts: {
     signal?: AbortSignal;
+    /** for a caller waiting for the answer to change (a sign-in in another window): always asks the server */
+    live?: boolean;
     /** reads an answer that comes as a stream of events (integrations/draftStream.ts); any other answer is read whole */
     onStream?: (res: Response) => Promise<ApiResult<ApiRoutes[R][1]>>;
   } = {},
@@ -1265,16 +1378,23 @@ export async function callApi<R extends ClientRoute>(
     const part = partOf(route);
     const forget = () => {
       forgetReads(part);
-      for (const key of ALSO_DROPPED_BY[part] ?? []) reads.delete(key);
+      for (const key of ALSO_DROPPED_BY[part] ?? []) {
+        reads.delete(key);
+        dropOpening(key);
+      }
     };
     forget();
     return callServer(route, body, opts).finally(forget);
+  }
+  if (opts.live) {
+    forgetReads(partOf(route));
+    return callServer(route, body, opts);
   }
   // a read with input is the same question only with the same input, and is never kept once answered
   const keep = timed ?? 0;
   const key = timed === undefined ? `${route}\n${JSON.stringify(body ?? {})}` : route;
   const kept = reads.get(key);
-  if (kept && (!kept.done || Date.now() - kept.at < keep)) {
+  if (kept && (!kept.done || Date.now() - kept.at < kept.keep)) {
     const r = (await kept.answer) as ApiResult<ApiRoutes[R][1]>;
     if (opts.signal?.aborted) return failure('network', 'Stopped.');
     // each caller gets a copy of its own: one that sorts or fills in the list must not change another's
@@ -1282,13 +1402,23 @@ export async function callApi<R extends ClientRoute>(
   }
   // a request its caller can stop is that caller's alone: stopping it must not fail the others
   if (opts.signal) return callServer(route, body, opts);
-  const read: Read = { at: Date.now(), answer: callServer(route, body, opts), done: false };
+  const read: Read = {
+    at: Date.now(),
+    answer:
+      OPEN_READS[route] === undefined
+        ? callServer(route, body, opts)
+        : fromOpening(route, body).then((r) => r ?? callServer(route, body, opts)),
+    done: false,
+    keep,
+  };
   reads.set(key, read);
   const r = (await read.answer) as ApiResult<ApiRoutes[R][1]>;
   read.done = true;
   read.at = Date.now();
+  if (r.ok && CONNECTIONS.has(route) && (r.value as { status?: string }).status !== 'active')
+    read.keep = NOT_CONNECTED_KEEP_MS;
   // a failure is never kept: the next caller asks again
-  if ((!r.ok || !keep) && reads.get(key) === read) reads.delete(key);
+  if ((!r.ok || !read.keep) && reads.get(key) === read) reads.delete(key);
   return r.ok && keep ? structuredClone(r) : r;
 }
 

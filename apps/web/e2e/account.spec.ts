@@ -636,7 +636,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       const panel = page.getByTestId('draft-panel');
       await expect(panel).toBeVisible({ timeout: 20_000 });
       await expect(panel.getByTestId('draft-panel-person')).toHaveText('Rhea');
-      await expect(panel).toContainText('Hi Rhea');
+      // an account's draft is written on the server once it is open (test/fakeOrbitApi.ts says these words)
+      await expect(panel).toContainText('Written from your conversation.');
       await expect(page).toHaveURL(/discover\?tab=find/);
       await expect(rows).toHaveCount(5);
     });

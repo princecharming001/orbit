@@ -18,6 +18,15 @@ const unipileSecret = await resolveSecret(
   'ORBIT_UNIPILE_WEBHOOK_SECRET',
   'orbit_unipile_webhook_secret',
 );
+// the service account Pub/Sub signs Gmail pushes as (plan 56): read when a signed push arrives, again at most once a
+// minute while it is missing
+const gmailPushAddress = env('SUPABASE_URL') && `${env('SUPABASE_URL')}/functions/v1/orbit-webhooks/gmail`;
+let pushSender: { at: number; v?: string } | undefined;
+const readPushSender = async () => {
+  if (!pushSender || (!pushSender.v && Date.now() - pushSender.at > 60_000))
+    pushSender = { at: Date.now(), v: await providerSecret(env, db, 'GMAIL_PUBSUB_SENDER') };
+  return pushSender.v && gmailPushAddress ? { audience: gmailPushAddress, email: pushSender.v } : undefined;
+};
 // Zoom's webhook secret token: read when a Zoom webhook arrives, again at most once a minute while it is missing
 let zoomSecret: { at: number; v?: string } | undefined;
 const readZoomSecret = async () => {
@@ -41,6 +50,7 @@ Deno.serve(
   makeWebhookHandler({
     db,
     pubsubToken,
+    pubsubSender: readPushSender,
     unipileSecret,
     // plan 43 §3.1: the optional sources the owner offers, read once; unset is none and nothing changes
     offered: offeredSources(env('ORBIT_EXTRA_SOURCES')),

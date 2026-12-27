@@ -168,6 +168,18 @@ describe('CORS, routing and limits', () => {
     expect((await handler(req('/auth/me', { token }))).status).toBe(429);
   });
 
+  it('never counts a signed-in student by their address, which a whole campus can share', async () => {
+    const { handler } = harness({ limits: { ipPerMinute: 1, userPerMinute: 2, userPerDay: 100 } });
+    const headers = { 'x-forwarded-for': '9.9.9.9' };
+    for (let i = 0; i < 3; i++) {
+      const { token } = await signedIn();
+      expect((await handler(req('/auth/me', { token, headers }))).status).toBe(200);
+    }
+    // a token that does not check out is still counted by address
+    expect((await handler(req('/auth/me', { token: 'nope', headers }))).status).toBe(401);
+    expect((await handler(req('/auth/me', { token: 'nope', headers }))).status).toBe(429);
+  });
+
   it('sets a request id on every answer', async () => {
     const { handler } = harness();
     const r = await handler(req('/auth/me', { headers: { 'x-request-id': 'req-12345678' } }));

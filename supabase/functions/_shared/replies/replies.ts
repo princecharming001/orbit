@@ -158,6 +158,7 @@ function replyRequest(
   m: Awaited<ReturnType<typeof loadReplyMessage>>,
   userId: string,
   actor: 'user' | 'agent',
+  brief?: string,
 ): ComposeRequest {
   if (m.reply_class === 'unsubscribe')
     throw new HttpError(409, 'unsubscribe', 'they asked not to be contacted; no reply is drafted');
@@ -169,7 +170,37 @@ function replyRequest(
     channel: m.provider,
     replyToMessageId: m.id,
     actor,
+    ...(brief ? { brief } : {}),
   };
+}
+
+/** The group's own words for an interested reply, filled in for this person; none when the group leaves it to Orbit. */
+async function groupWords(db: Db, userId: string, personId: string): Promise<string | undefined> {
+  const [u] = await db.sql<{
+    full_name: string | null;
+    settings: Record<string, unknown>;
+    first_name: string | null;
+    org: string | null;
+  }>`
+    select u.full_name, u.settings, p.first_name, p.org_raw as org
+      from orbit.users u join orbit.people p on p.user_id = u.id and p.id = ${personId}::uuid
+     where u.id = ${userId}::uuid`;
+  const funnel = funnelFor(u?.settings?.reply_funnels as ReplyFunnel[] | undefined, personId);
+  if (!u || !funnel) return undefined;
+  return funnelReply(funnel, {
+    first: u.first_name,
+    company: u.org,
+    link: typeof u.settings?.scheduling_link === 'string' ? u.settings.scheduling_link : undefined,
+    signOff: (u.full_name ?? '').split(/\s+/)[0] || undefined,
+  });
+}
+
+/** Whether the message a draft answers asks something the group's own words would not answer. */
+async function asksMore(db: Db, userId: string, messageId: string | undefined): Promise<boolean> {
+  if (!messageId) return false;
+  const [m] = await db.sql<{ body_text: string | null }>`
+    select body_text from orbit.messages where id = ${messageId}::uuid and user_id = ${userId}::uuid`;
+  return !!m?.body_text && holdsQuestion(m.body_text);
 }
 
 /** A reply in the user's voice to one inbound message (§8.3). */
@@ -312,7 +343,13 @@ export async function maybeAutoReply(
             where user_id = ${userId}::uuid and thread_id = ${m.thread_id}::uuid and id <> ${m.id}::uuid)`;
     // nobody is waiting on an answer the student did not ask for: written at half price within the day (plan 35 C2)
     try {
-      const r = await composeDraftBatched(s, replyRequest(m, userId, 'agent'), {
+      // what the group says to an interested person is what the student wants said; it goes with the answer to
+      // anything else they asked (keepForStudent puts the words in as they are when there is nothing else)
+      const words =
+        cls === 'interested' && (await asksMore(db, userId, m.id))
+          ? await groupWords(db, userId, m.from_person_id)
+          : undefined;
+      const r = await composeDraftBatched(s, replyRequest(m, userId, 'agent', words), {
         handler: 'compose.auto_reply',
         payload: { messageId: m.id, cls },
         dedupeKey: `reply:${m.id}`,
@@ -360,8 +397,8 @@ export async function autoReplyFromBatch(
 
 /**
  * A reply draft Orbit wrote without being asked, kept for the student: an interested reply from someone in a Send to
- * many group gets that group's words (the booking link, or the student's own), not three times (plan 38 §G). It is
- * never approved here. Orbit never sends on its own (AUTO_SENDS_ALLOWED in core): `autonomyAllows` says no to every
+ * many group gets that group's words (the booking link, or the student's own), not three times (plan 38 §G); one that
+ * also asked something gets the answer and those words in one message. It is never approved here. Orbit never sends on its own (AUTO_SENDS_ALLOWED in core): `autonomyAllows` says no to every
  * message, whatever autonomy level, "answer simple replies" switch or pause a student has stored from before.
  */
 export async function keepForStudent(
@@ -371,21 +408,18 @@ export async function keepForStudent(
   cls: ReplyClass,
 ): Promise<AutoReplyOutcome> {
   const db = s.db;
-  const [u] = await db.sql<{ full_name: string | null; settings: Record<string, unknown> }>`
-    select full_name, settings from orbit.users where id = ${userId}::uuid`;
-  const funnel = funnelFor(u?.settings?.reply_funnels as ReplyFunnel[] | undefined, draft.person_id);
-  if (cls === 'interested' && funnel) {
-    const [who] = await db.sql<{ first_name: string | null; org: string | null }>`
-      select first_name, org_raw as org from orbit.people where id = ${draft.person_id}::uuid`;
-    const words = funnelReply(funnel, {
-      first: who?.first_name,
-      company: who?.org,
-      link: typeof u?.settings?.scheduling_link === 'string' ? u.settings.scheduling_link : undefined,
-      signOff: (u?.full_name ?? '').split(/\s+/)[0] || undefined,
-    });
-    if (words && words !== draft.body) {
+  const words = cls === 'interested' ? await groupWords(db, userId, draft.person_id) : undefined;
+  if (words && words !== draft.body) {
+    // a reply that also asked something keeps the answer Orbit wrote around the group's words, as long as the link
+    // they are there for is in it; a template cannot answer, so it is the group's words as they are
+    const links = words.match(/https?:\/\/\S+/g) ?? [];
+    const answers =
+      draft.generated_by === 'llm' &&
+      links.every((l) => draft.body.includes(l.replace(/[.,)]+$/, ''))) &&
+      (await asksMore(db, userId, draft.ask?.replyToMessageId));
+    if (!answers) {
       const [kept] = await db.sql<DraftRow>`
-        update orbit.drafts set body = ${words}, ask = coalesce(ask, '{}'::jsonb) - 'slots'
+        update orbit.drafts set body = ${words}, ask = coalesce(ask, '{}'::jsonb) - 'slots', plan = null
          where id = ${draft.id}::uuid and status = 'draft' returning *`;
       if (kept) draft = kept;
     }

@@ -487,3 +487,104 @@ describe('orbit-notify', () => {
     expect(looked).not.toContain(outsider.userId);
   });
 });
+
+describe('one campus address (every student behind it is counted alone)', () => {
+  const campus = (token: string) => ({ 'x-orbit-session': token, 'x-forwarded-for': '9.9.9.9' });
+  async function members() {
+    const [a, b] = [await signedInUser(t), await signedInUser(t)];
+    await join(a.userId);
+    await join(b.userId);
+    return [campus(a.token), campus(b.token)] as const;
+  }
+
+  it('orbit-claude', async () => {
+    const [a, b] = await members();
+    const handler = makeClaudeHandler({
+      apiKey: 'sk-ant-placeholder',
+      origins: (o) => o === ORIGIN,
+      take: connectorsTake(),
+      limits: { perMinute: 1, perDay: 100, globalPerDay: 100 },
+      sessionSecret: SECRET,
+      member: sqlMember(t.db),
+      fetch: (async () =>
+        jsonRes(200, { id: 'msg', type: 'message', content: [], usage: {} })) as unknown as typeof fetch,
+    });
+    const p = (headers: Record<string, string>) =>
+      handler(
+        new Request('https://ref.supabase.co/functions/v1/orbit-claude/v1/messages', {
+          method: 'POST',
+          headers: { origin: ORIGIN, 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({
+            model: 'claude-opus-5-5',
+            max_tokens: 100,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        }),
+      );
+    expect((await p(a)).status).toBe(200);
+    expect((await p(a)).status).toBe(429);
+    expect((await p(b)).status).toBe(200);
+  });
+
+  it('orbit-connectors', async () => {
+    const [a, b] = await members();
+    const handler = makeConnectorsHandler({
+      unipileKey: 'unipile-placeholder',
+      unipileBase: 'https://unipile.test',
+      villageKey: undefined,
+      villageBase: undefined,
+      origins: (o) => o === ORIGIN,
+      take: connectorsTake(),
+      limits: { perMinute: 1, perDay: 100 },
+      members: { sessionSecret: SECRET, member: sqlMember(t.db) },
+      fetch: (async () => jsonRes(500, {})) as unknown as typeof fetch,
+    });
+    const call = async (headers: Record<string, string>) =>
+      (
+        await handler(
+          new Request('https://ref.supabase.co/functions/v1/orbit-connectors/connect/start', {
+            method: 'POST',
+            headers: { origin: ORIGIN, 'content-type': 'application/json', ...headers },
+            body: '{}',
+          }),
+        )
+      ).status;
+    expect(await call(a)).not.toBe(429);
+    expect(await call(a)).toBe(429);
+    expect(await call(b)).not.toBe(429);
+  });
+
+  it('orbit-research counts members alone, and everyone else by address', async () => {
+    const [a, b] = await members();
+    const key = 'service-role-key-for-tests';
+    const handler = makeResearchHandler({
+      origins: (o) => o === ORIGIN,
+      signingKey: key,
+      browserKept: async () => true,
+      salt: 'test',
+      take: researchTake(() => NOW.getTime()),
+      store: memoryStore(() => NOW.getTime()),
+      cache: memorySharedCache(() => NOW.getTime()),
+      members: { sessionSecret: SECRET, member: sqlMember(t.db) },
+      visitorPerMinute: 1,
+      now: () => NOW,
+    });
+    const body = JSON.stringify({ accountId: 'acc_1', token: await accountToken('acc_1', key) });
+    const call = async (headers: Record<string, string>) =>
+      (
+        await handler(
+          new Request('https://ref.supabase.co/functions/v1/orbit-research/status', {
+            method: 'POST',
+            headers: { origin: ORIGIN, 'content-type': 'application/json', ...headers },
+            body,
+          }),
+        )
+      ).status;
+    expect(await call(a)).toBe(200);
+    expect(await call(a)).toBe(429);
+    expect(await call(b)).toBe(200);
+    const stranger = { 'x-forwarded-for': '9.9.9.9' };
+    expect(await call(stranger)).toBe(401);
+    expect(await call(stranger)).toBe(429);
+  });
+});

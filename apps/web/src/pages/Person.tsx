@@ -58,10 +58,12 @@ import { ResearchDebrief } from '../components/people/ResearchDebrief';
 import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
 import { ownNoteEntries, TimelineNote } from '../components/people/TimelineNote';
+import { WritingToCard } from '../components/people/WritingToCard';
 import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
 import { StartWarmUpOffer } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
+import { useDiscardDraft } from '../components/useDiscardDraft';
 import { WarmUpCard } from '../components/WarmUpCard';
 import { eventsWith, notesAbout } from '../db/reads';
 import { db } from '../db/schema';
@@ -74,7 +76,7 @@ import {
 } from '../engine/calendarInvite';
 import { contactOf, contactWords, inTouchAt } from '../engine/contact';
 import { conversationWith } from '../engine/conversation';
-import { composeDraft, discardDraft as discardDraftRow, lastInboundOf, restoreDraft } from '../engine/drafts';
+import { composeDraft, discardDraft as discardDraftRow, lastInboundOf } from '../engine/drafts';
 import { emailDraftFor } from '../engine/emailDraft';
 import { enrichOnView } from '../engine/enrichment';
 import {
@@ -262,6 +264,7 @@ export function PersonPage() {
   const noteParam = params.get('note') ?? undefined;
   const [noteTick, setNoteTick] = useState(0);
   const nav = useNavigate();
+  const discardWithUndo = useDiscardDraft(user);
   const toast = useToast();
   // null: looked it up and it is not there (merged, deleted, bad link); undefined: still loading.
   const found = useLiveQuery(async () => (id ? ((await db.people.get(id)) ?? null) : null), [id]);
@@ -556,17 +559,13 @@ export function PersonPage() {
   };
   /** Drop a draft the student started; `quiet` when nothing of theirs is in it, otherwise with an Undo. */
   const discardDraft = async (id: string, quiet = false) => {
-    await discardDraftRow(id);
+    const d = quiet ? undefined : drafts.find((x) => x.id === id);
+    if (d) await discardWithUndo(d);
+    else await discardDraftRow(id);
     if (id === draftId) {
       setComposing(undefined);
       setDraftId(undefined);
     }
-    if (!quiet)
-      toast.push({
-        text: 'Draft discarded.',
-        action: { label: 'Undo', onClick: () => restoreDraft(id) },
-        ttl: 7000,
-      });
   };
   const send = async (body: string, subject?: string) => {
     if (!draft) return;
@@ -1293,6 +1292,7 @@ export function PersonPage() {
             focus={noteParam ? (noteParam === '1' ? true : noteParam) : noteTick ? true : undefined}
             focusTick={noteTick}
           />
+          <WritingToCard user={user} person={person} />
           <TieScoreCard person={person} userId={user.id} />
           {isServerUser(user.id) && <DossierCard person={person} userId={user.id} />}
           <Card>

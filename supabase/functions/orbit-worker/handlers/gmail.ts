@@ -53,7 +53,6 @@ import {
 } from '../../_shared/ingest/fillBodies.ts';
 import { ingestGmail } from '../../_shared/ingest/gmail.ts';
 import { type Account, loadAccount, loadSelf, patchSyncState } from '../../_shared/ingest/util.ts';
-import { supabaseEmbed } from '../../_shared/services.ts';
 import type { Job, JobContext, JobHandler } from '../worker.ts';
 import { googleFor, type HandlerDeps, JobSkipped, jobAccount, LONG_VT_SEC } from './deps.ts';
 
@@ -190,8 +189,6 @@ const reauth = async <T>(fn: () => Promise<T>): Promise<T> => {
 
 export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
   const google = googleFor(deps);
-  // the student's sent mail is embedded as it arrives, for the drafts' exemplars (plan 29 §B2.4a)
-  const embed = deps.embed ?? supabaseEmbed();
 
   async function firstRun(api: GmailApi, userId: string, accountId: string, ctx: JobContext) {
     const self = await loadSelf(ctx.db, userId);
@@ -336,7 +333,6 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
             now,
             jobKey: `gmail:${job.msgId}`,
             history: true,
-            embed,
           },
           refs,
         );
@@ -526,7 +522,6 @@ export function gmailHandlers(deps: HandlerDeps): Record<string, JobHandler> {
         accountId: acct.id,
         now,
         jobKey: `gmail:${job.msgId}`,
-        embed,
       },
       batch.map((id) => ({ id })),
     );

@@ -20,6 +20,7 @@ import {
   isMissingRef,
   NEWS_EVERY_MS,
   NEWS_FOR_MS,
+  paceSignals,
   pullNow,
   pushablePhoto,
   pushOutbox,
@@ -304,6 +305,46 @@ describe('the loop (plan 35 B3)', () => {
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(3));
   });
 
+  it('what changed comes with the status that says so: a change is one request, not two (plan 56)', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    // the first pull of all has no cursor yet: asked for by itself
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    expect(api.calls.find((c) => c.route === '/sync/pull')?.withStatus).toBeUndefined();
+    await settled();
+    api.calls.length = 0;
+    api.state.pages.push({ changes: {} }, { changes: { people: [personRow(P1, 'Priya Shah')] } });
+    await db.kv.put({ key: 'serverSync.cursor', value: 'c1' });
+    api.state.status.marks = { changed: 'm2', linkedin: 'l1', autopilot: 'a1' };
+    vi.advanceTimersByTime(STATUS_EVERY_MS);
+    await vi.waitFor(async () => expect((await db.people.get(P1))?.displayName).toBe('Priya Shah'));
+    expect(api.calls.map((c) => [c.route, !!c.withStatus])).toEqual([
+      ['/sync/status', false],
+      ['/sync/pull', true],
+    ]);
+  });
+
+  it('a page from before an edit went up is not used: the server is asked again', async () => {
+    api.state.status.marks = { changed: 'm1', linkedin: 'l1', autopilot: 'a1' };
+    stop = startServerSync({ user: { id: user.id }, onboarding: false });
+    await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
+    await settled();
+    stop();
+    stop = undefined;
+    await writeFromServer('people', [personRow(P1, 'Priya Shah')], user.id);
+    await db.people.update(P1, { currentTitle: 'Head of Product' });
+    api.calls.length = 0;
+    const given = {
+      from: (await db.kv.get('serverSync.cursor'))?.value as string,
+      pushes: 0,
+      page: { changes: {}, deleted: {}, cursor: 'c99', hasMore: false },
+    };
+    await pullNow(user.id, { given: given as never });
+    expect(count('/sync/push')).toBe(1);
+    expect(api.calls.filter((c) => c.route === '/sync/pull' && !c.withStatus)).toHaveLength(1);
+    expect((await db.kv.get('serverSync.cursor'))?.value).not.toBe('c99');
+  });
+
   it('by the counts of a server that sends no marks, every opening pulls: counts can stay the same through an edit', async () => {
     stop = startServerSync({ user: { id: user.id }, onboarding: false });
     await vi.waitFor(() => expect(count('/sync/pull')).toBe(1));
@@ -460,6 +501,51 @@ describe('the loop (plan 35 B3)', () => {
       Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => true });
       resetOnlineForTests();
     }
+  });
+});
+
+describe('live signals during an import (plan 56)', () => {
+  let looks: number[];
+  let hurry: boolean;
+  const start = () =>
+    paceSignals({
+      look: () => looks.push(Date.now()),
+      lookedAt: () => looks.at(-1) ?? 0,
+      hurry: () => hurry,
+    });
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+    looks = [];
+    hurry = false;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a signal a second for five minutes is about four looks a minute, and the last is followed', () => {
+    const p = start();
+    for (let i = 0; i < 300; i++) {
+      p.signal();
+      vi.advanceTimersByTime(1000);
+    }
+    expect(looks.length).toBeGreaterThanOrEqual(20);
+    expect(looks.length).toBeLessThanOrEqual(23);
+    const last = Date.now() - 1000;
+    vi.advanceTimersByTime(15_000);
+    expect(looks.at(-1)).toBeGreaterThanOrEqual(last);
+    const settled = looks.length;
+    vi.advanceTimersByTime(120_000);
+    expect(looks).toHaveLength(settled);
+  });
+
+  it('one on its own is followed at once, and so is every one while the student waits for something', () => {
+    const p = start();
+    p.signal();
+    expect(looks).toHaveLength(1);
+    hurry = true;
+    for (let i = 0; i < 10; i++) p.signal();
+    expect(looks).toHaveLength(11);
+    p.stop();
   });
 });
 

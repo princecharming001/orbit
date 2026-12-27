@@ -235,6 +235,9 @@ describe('a card in Drafts', () => {
     const card = await mount(b, s);
     await db.outbound.update('out-ravi', { bodyDraft: 'A bad draft with no name.' });
     await pickWhy(card, 'Bad draft');
+    // what was off is asked next, and the new draft is written with it in mind
+    await until(() => !!toastButton('Too long'), 'what was off');
+    await act(async () => toastButton('Too long')!.click());
     await until(() => document.body.textContent?.includes('New draft for Ravi') ?? false, 'the toast');
     expect((await db.suggestions.get(s.id))!.status).toBe('pending');
     const out = (await db.outbound.get('out-ravi'))!;

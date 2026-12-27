@@ -282,6 +282,9 @@ describe('C2: Message Batches', () => {
       email: 'jane@northwind.example',
       title: 'PM',
     });
+    // something known about her, so a first message has to use it
+    await t.db.sql`
+      insert into orbit.facts (user_id, person_id, type, text) values (${userId}::uuid, ${person}::uuid, 'research', 'Spoke about warehouse robots')`;
     const BODY = {
       subject: 'Quick question',
       body: 'Hi Jane,\n\nI am a student at Berkeley and I would love to hear how you got into product at Northwind. Would you have 15 minutes next week?\n\nBest,\nSam',

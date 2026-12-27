@@ -1,4 +1,4 @@
-import { splitSignature, stripQuotedReply } from '../text/email';
+import { splitSignature, stripQuotedReply, unwrap } from '../text/email';
 import type { ReplyClass } from './replyClass';
 
 /**
@@ -186,18 +186,53 @@ const ASKING = [
   /\b(?:what|when|where|which|who|how|why) (?:do|does|did|would|will|should|are|is|were|was|have|has|can|could)\b[^.!?\n]*$/im,
 ];
 
+/** A question that only keeps the talk going ("hbu?", "right?"): nothing in it waits on an answer. */
+const TAG_QUESTION =
+  /^(?:(?:and|so|but|ok|okay|lol|haha|ya|yeah|yea|yes|no|nah)[, ]+)?(?:you|u|hbu|wbu|how about (?:you|u)|what about (?:you|u)|and (?:you|u)|right|yeah|yea|no|ok|okay|huh|eh|really|ya|cool|good|for real|fr|sound good|sounds good|make sense|makes sense|how are (?:you|u)(?: doing)?|how(?:'s| is|s) it going|how have (?:you|u) been|what'?s up|sup|wassup)\s*\?+$/i;
+/** The same at the end of a statement: "that's the one on Main, right?" */
+const TAG_ENDING = /,\s*(?:right|yeah|yea|no|ok|okay|huh|eh|ya|you|u|hbu|wbu)\s*\?+$/i;
+/** A closing line: an offer to answer, never something to answer. */
+const CLOSING_LINE =
+  /\b(?:let me know|lmk|reach out|shoot me|text me|message me|holler|hmu)\b[^.!?\n]{0,40}\b(?:if (?:you|u) (?:have|need|want|run into)|(?:any|other|more|further) (?:questions?|qs?|thoughts|concerns)|anything else|if (?:there'?s|there is) anything|how it goes|how (?:that|things) go(?:es)?|when(?:ever)? you(?:'re| are))\b/i;
+
+/** The words of a reply that can hold a question: no quoted history, signature, links or quoted phrases. */
+function askable(text: string): string {
+  const stripped = stripQuotedReply(text ?? '');
+  const body = (splitSignature(stripped).body || stripped).trim();
+  // a question mark that is not inside a quoted phrase ("why not?" said about someone else is still a question for
+  // the reader of this reply, so only straight quotes around a whole sentence are set aside)
+  return body
+    .replace(/https?:\/\/\S+|www\.\S+/g, '')
+    .replace(/"[^"\n]*"/g, '')
+    .replace(/\u201c[^\u201d\n]*\u201d/g, '');
+}
+
+const sentencesOf = (text: string) =>
+  unwrap(text)
+    .split(/\n+|(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+/**
+ * The questions in a message that wait on an answer: a "?" in a link, a tag question ("hbu?", "right?") and a closing
+ * line ("let me know if you have any questions") are not among them.
+ */
+export function questionsIn(text: string): string[] {
+  return sentencesOf(askable(text)).filter(
+    (s) => s.includes('?') && !TAG_QUESTION.test(s) && !TAG_ENDING.test(s) && !CLOSING_LINE.test(s),
+  );
+}
+
+/** One sentence asks without a question mark ("curious what team you are aiming for"). */
+export function asksSomething(sentence: string): boolean {
+  return !CLOSING_LINE.test(sentence) && !sentence.includes('?') && ASKING.some((re) => re.test(sentence));
+}
+
 /**
  * True when the reply asks the student something: a question mark, or an asking phrase, outside the quoted history
  * and the signature. "Thanks for reaching out, hope you are well" holds none; "Have you applied yet?" and "Let me
  * know if the portal worked" both do.
  */
 export function holdsQuestion(text: string): boolean {
-  const stripped = stripQuotedReply(text ?? '');
-  const body = (splitSignature(stripped).body || stripped).trim();
-  if (!body) return false;
-  // a question mark that is not inside a quoted phrase ("why not?" said about someone else is still a question for
-  // the reader of this reply, so only straight quotes around a whole sentence are set aside)
-  const unquoted = body.replace(/"[^"\n]*"/g, '').replace(/“[^”\n]*”/g, '');
-  if (/\?/.test(unquoted)) return true;
-  return ASKING.some((re) => re.test(unquoted));
+  return questionsIn(text).length > 0 || sentencesOf(askable(text)).some(asksSomething);
 }

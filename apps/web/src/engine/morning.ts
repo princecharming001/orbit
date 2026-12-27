@@ -13,6 +13,7 @@ import type {
   EmailThread,
   FeedbackEvent,
   MergeSuggestion,
+  OutboundMessage,
   Person,
   Suggestion,
   User,
@@ -41,6 +42,7 @@ import { notVolunteeredAmong } from './coldPitch';
 import { loadPointContext, whySignalsFor } from './personPoints';
 import { reachOutCandidates, reachOutWorthIt } from './reachOut';
 import { introducerIdFor, isColdRecommendation, waitingOnThem } from './recommend';
+import { planCard } from './relationship';
 import { type PersonSnapshot, restorePerson, snapshotPerson } from './send';
 import {
   answersSince,
@@ -376,7 +378,7 @@ export async function morningDeck(
     ...messages.filter((s) => !TIMELY.has(s.kind)),
     ...nonMessages.filter((s) => !QUESTIONS.has(s.kind) && !TIMELY.has(s.kind)),
   ].filter((s, i, all) => all.findIndex((x) => x.id === s.id) === i);
-  const decisions = ordered.slice(0, MORNING_MAX_DECISIONS);
+  const decisions = await fitting(user.id, ordered, outbound, byId, now);
   const deckPeople: Record<string, Person> = {};
   for (const s of decisions)
     for (const id of [s.personId, s.payload.otherPersonId, s.payload.introducerId])
@@ -545,7 +547,8 @@ export async function morningDeck(
 
   for (const m of moves) if (byId.has(m.personId)) deckPeople[m.personId] = byId.get(m.personId)!;
   const moreInDrafts = Math.max(0, ordered.length - decisions.length);
-  const moreMessages = ordered.slice(decisions.length).filter((s) => isMessageSuggestion(s.kind)).length;
+  const shownNow = new Set(decisions.map((s) => s.id));
+  const moreMessages = ordered.filter((s) => !shownNow.has(s.id) && isMessageSuggestion(s.kind)).length;
   // the drafts that have no card (one the student started, one waiting for "I sent it"): the deck cannot walk through
   // them, and they are part of the badge's number
   const draftsWithoutCard = Math.max(0, waiting.count - messages.length);
@@ -584,6 +587,37 @@ export async function morningDeck(
     peopleCount,
     ...(goalLine(goals?.success) ? { goal: goalLine(goals?.success) } : {}),
   };
+}
+
+/**
+ * The decisions of the day, each message card checked against the conversation as it is now (the server's planner,
+ * core relationship/plan.ts): one that should wait (another message to them is not answered yet, they said later or no)
+ * gives its place to the next card and stays in Drafts, and one that has something of theirs to answer first says so.
+ */
+async function fitting(
+  userId: string,
+  ordered: Suggestion[],
+  outbound: OutboundMessage[],
+  byId: Map<string, Person>,
+  now: Date,
+): Promise<Suggestion[]> {
+  const drafts = new Map(outbound.map((o) => [o.id, o]));
+  const out: Suggestion[] = [];
+  for (const s of ordered) {
+    if (out.length >= MORNING_MAX_DECISIONS) break;
+    const d = s.outboundMessageId ? drafts.get(s.outboundMessageId) : undefined;
+    const person = s.personId ? byId.get(s.personId) : undefined;
+    // the student's own words, and a follow-up they already approved, are theirs to send
+    if (!d || !person || d.bodyFinal !== undefined || d.afterAccept || !isMessageSuggestion(s.kind)) {
+      out.push(s);
+      continue;
+    }
+    const plan = await planCard(userId, person, d.kind, now).catch(() => undefined);
+    if (plan?.do === 'hold' || plan?.do === 'skip') continue;
+    const first = plan?.do === 'answer_first' || plan?.do === 'combine' || plan?.do === 'ask_student';
+    out.push(first && plan.reason ? { ...s, reasonText: `${plan.reason}.` } : s);
+  }
+  return out;
 }
 
 /** The student's win for the cycle on one line, at most 160 characters. */

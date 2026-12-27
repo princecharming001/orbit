@@ -20,6 +20,8 @@ import type { ReplyClass } from '@orbit/core/email/replyClass';
 import type { z } from 'zod/v4';
 import { cadenceLadder, loadCadence } from './cadence/cadence.ts';
 import type { BatchOutcome, BatchRow, ClaudeResult } from './claude.ts';
+import { commentFromBatch } from './comments/run.ts';
+import { commentSchema } from './comments/write.ts';
 import { type ComposeFrozen, type ComposeRequest, composeFromBatch } from './compose/compose.ts';
 import { composeSchema } from './compose/prompts.ts';
 import { HttpError } from './http.ts';
@@ -70,6 +72,12 @@ export const BATCH_CONTINUATIONS: Record<string, Continuation> = {
 
   // autopilot's first messages are gone: a request still waiting from before writes nothing
   'compose.first_touch': async () => 'not_wanted',
+
+  'comments.write': async (s, row, answer) => {
+    const p = row.payload as { postId?: string };
+    if (!row.user_id || !p.postId) return 'no_user';
+    return commentFromBatch(s, row.user_id, p.postId, () => answer(commentSchema));
+  },
 
   'voice.distill': async (s, row, answer) => {
     const p = row.payload as { editIds?: string[] };

@@ -43,10 +43,14 @@ export type DraftWords = Partial<OutboundMessage> & Pick<OutboundMessage, 'bodyD
  * draft is still exactly what was saved with the template: a draft, not edited, with the same words.
  */
 export function writeLater(
-  draft: Pick<OutboundMessage, 'id' | 'bodyDraft' | 'subject'>,
-  write: (onText: (text: string) => void) => Promise<DraftWords | undefined>,
+  draft: Pick<OutboundMessage, 'id' | 'bodyDraft' | 'subject' | 'bodyFinal'>,
+  write: (onText: (text: string) => void, stopped: () => boolean) => Promise<DraftWords | undefined>,
   saved?: () => Promise<unknown>,
+  /** `edited`: the student pressed to have it written again, so their own edits as they stood give way to it */
+  how: { edited?: boolean } = {},
 ): void {
+  const before = jobs.get(draft.id);
+  if (before) before.stopped = true;
   const job: Job = { stopped: false, done: Promise.resolve() };
   jobs.set(draft.id, job);
   show(draft.id, { phase: 'waiting' });
@@ -63,13 +67,17 @@ export function writeLater(
   };
   job.done = inLine(async () => {
     if (job.stopped) return;
-    const words = await write(onText);
+    const words = await write(onText, () => job.stopped);
     if (!words || job.stopped) return;
     const applied = await db.transaction('rw', db.outbound, async () => {
       const cur = await db.outbound.get(draft.id);
-      if (job.stopped || cur?.status !== 'draft' || cur.bodyFinal !== undefined) return false;
+      if (job.stopped || cur?.status !== 'draft') return false;
+      if (cur.bodyFinal !== undefined && !(how.edited && cur.bodyFinal === draft.bodyFinal)) return false;
       if (cur.bodyDraft !== draft.bodyDraft || (cur.subject ?? '') !== (draft.subject ?? '')) return false;
-      await db.outbound.update(draft.id, words);
+      await db.outbound.update(
+        draft.id,
+        how.edited ? { bodyFinal: undefined, bodyFinalHash: undefined, ...words } : words,
+      );
       return true;
     });
     if (applied) await saved?.();
@@ -83,6 +91,9 @@ export function writeLater(
       show(draft.id, undefined);
     });
 }
+
+/** Whether something is being written for it now. */
+export const isBeingWritten = (draftId: string): boolean => jobs.has(draftId);
 
 /** The student typed, sent or dropped it: the words they have are the draft, whatever the model still writes. */
 export function keepWords(draftId: string): void {

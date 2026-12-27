@@ -750,7 +750,9 @@ export async function tellWarmUpDone(
     // the message is theirs to send: it is put in Drafts now, so the line is true
     const full = person && chat ? await db.users.get(user.id) : undefined;
     if (full && person && !(await unsentDraftOf(person.id, 'outreach')))
-      await draftMessage(full, person.id, 'outreach', 'linkedin', chat?.id).catch(() => undefined);
+      await draftMessage(full, person.id, 'outreach', 'linkedin', chat?.id, {}, { unattended: true }).catch(
+        () => undefined,
+      );
     title = `Your message to ${first} is ready.`;
     body = 'It is in Drafts for you to send.';
   } else {

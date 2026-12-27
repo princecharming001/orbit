@@ -8,6 +8,7 @@ import type {
   BountyChat,
   CommunityMember,
   Dossier,
+  DraftWords,
   DueItem,
   Friend,
   FriendCloseness,
@@ -52,6 +53,7 @@ import {
   DRAFT_AFTER_ACCEPT,
   readiness,
   SOURCE_CONNECT_REASONS,
+  setPersonTone,
 } from '@orbit/core';
 import { createRolesSim, type RolesSim } from '../engine/rolesSim';
 import type { AccountUser } from '../integrations/orbitApi';
@@ -142,6 +144,10 @@ export interface FakeCall {
   route: string;
   body: Record<string, unknown>;
   auth?: string;
+  /** answered inside the app's one opening request (POST /open), not asked by itself */
+  opening?: boolean;
+  /** a page of changes that came with the status, not asked for by itself */
+  withStatus?: boolean;
 }
 
 export interface FakeState {
@@ -153,6 +159,10 @@ export interface FakeState {
   /** /sync/pull pages, served in order; the cursor is the index of the next page */
   pages: { changes: Record<string, Record<string, unknown>[]>; deleted?: Record<string, string[]> }[];
   pushed: { table: string; op: string; id: string; row?: Record<string, unknown> }[];
+  /** how many opening requests came (POST /open) */
+  opens: number;
+  /** a server from before POST /open */
+  noOpen?: boolean;
   /** push ids the server refuses, with the code */
   rejectPush: Map<string, string>;
   /**
@@ -218,6 +228,8 @@ export interface FakeState {
   composeLeft?: number;
   /** who writes an outreach message ('template': the model's budget is used up) */
   composeBy?: ServerDraft['generatedBy'];
+  /** what /drafts/words answers: the words, or a code to refuse with (`draft_hold`, `rate_limited`, …) */
+  words?: Partial<DraftWords> | { code: string; message: string; status?: number };
   /** an email approved to go now is held as a draft for this reason, as the server's sendDraft does */
   emailHeld?: string;
   /** how /outreach/split sorts people, or the code it refuses with (unset: 502 upstream) */
@@ -512,6 +524,7 @@ export function createFakeOrbitApi(
     refresh: undefined,
     pages: [],
     pushed: [],
+    opens: 0,
     rejectPush: new Map(),
     clientErrors: [],
     warmups: {
@@ -1461,6 +1474,15 @@ export function createFakeOrbitApi(
         else return error(400, 'bad_request', 'action is keep or forget');
         return json(200, { note: n });
       }
+      case '/voice/tone': {
+        state.voice.notes = setPersonTone(
+          state.voice.notes,
+          { personId: String(body.personId) },
+          { tone: body.tone as never, length: body.length as never },
+          { now: new Date(iso(clock)), newId: () => `tone-${body.personId}` },
+        );
+        return json(200, { notes: state.voice.notes.filter((n) => !n.forgottenAt) });
+      }
       case '/voice/relearn':
         state.voice.relearnRequests += 1;
         return json(200, { queued: true });
@@ -1536,6 +1558,15 @@ export function createFakeOrbitApi(
           ],
           jobs: { pending: 0 },
           ...(state.status.marks ? { marks: state.status.marks } : {}),
+          ...(await (async () => {
+            // the first page of what changed comes along when it was asked for and something did
+            const ask = body.pull as { cursor?: string; key?: string; tag?: string } | undefined;
+            const changed = state.status.marks?.changed;
+            if (!ask?.cursor || !changed || ask.key === `m:${changed}`) return {};
+            calls.push({ route: '/sync/pull', body: { cursor: ask.cursor }, withStatus: true });
+            const page = (await (await handle('/sync/pull', { cursor: ask.cursor }, req)).json()) as object;
+            return { pull: { ...page, tag: ask.tag } };
+          })()),
         });
       // membership: a test account is a member unless the test says otherwise (state.member = false)
       case '/membership':
@@ -2175,6 +2206,23 @@ export function createFakeOrbitApi(
         state.drafts.set(id, d);
         return json(200, { draft: d });
       }
+      case '/drafts/words': {
+        const w = state.words;
+        if (w && 'code' in w) return error(w.status ?? 409, w.code, w.message);
+        return json(200, {
+          draft: {
+            kind: body.kind,
+            askedKind: body.kind,
+            subject: body.channel === 'gmail' ? 'Quick question' : null,
+            body: 'Written from your conversation.',
+            generatedBy: 'llm',
+            briefVersion: 'b1',
+            reason: '',
+            needsInput: [],
+            ...w,
+          },
+        });
+      }
       case '/outreach/split':
         if (typeof state.split === 'function')
           return json(200, state.split(body as unknown as OutreachSplitRequest));
@@ -2497,7 +2545,21 @@ export function createFakeOrbitApi(
       state.clientErrors.push(body);
       return new Response(null, { status: 204 });
     }
-    calls.push({ route, body, auth: req.headers.get('authorization') ?? undefined });
+    const auth = req.headers.get('authorization') ?? undefined;
+    // the reads of an opening in one request: each is answered, and listed, as if it had been asked by itself
+    if (route === '/open') {
+      if (state.noOpen) return error(404, 'not_found', 'no such route');
+      if (!auth) return error(401, 'unauthorized', 'sign in again');
+      state.opens++;
+      const answers: Record<string, { status: number; body: unknown }> = {};
+      for (const [r, b] of Object.entries((body.asks ?? {}) as Record<string, Record<string, unknown>>)) {
+        calls.push({ route: r, body: b, auth, opening: true });
+        const res = await handle(r, b, req);
+        answers[r] = { status: res.status, body: await res.json() };
+      }
+      return json(200, { answers });
+    }
+    calls.push({ route, body, auth });
     return handle(route, body, req);
   };
 

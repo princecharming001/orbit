@@ -275,10 +275,14 @@ export async function runLogoSweep(db: Db, deps: SweepDeps, now: Date): Promise<
  * 1. Free: the profiles Orbit has already read for this student name each person's companies by LinkedIn's id. Each
  *    person's current position settles the company their row names, for this student (orbit_private.
  *    linkedin_company_picks); its logo is the copy kept when the profile was read.
+ *    So does the same person's profile when it was read for another student (orbit_private.profile_pages, keyed by the
+ *    person): what LinkedIn shows of them is the same whoever reads it. Another student's match is never taken by the
+ *    name alone.
  * 2. By name, from the company ledger (USER_SHARE): LinkedIn's company search, taken only when it answers plainly
  *    (linkedinCompanies chooseCompany). Rows found under older rules are checked again after the new names.
  * 3. By a person, from the profile ledger (PROFILE_SHARE): a company the name cannot settle ("Triumph", "Nova") is
  *    settled by reading the profile of one of the student's own people who works there: their position names it.
+ *    Someone read for anyone in the last SHARED_READ_MS is not read again: step 1 has seen what their profile says.
  *
  * One part works for SWEEP_JOB_MS; the handler queues the next while names are left and the day's shares are not spent.
  */
@@ -288,6 +292,8 @@ export const USER_SHARE = 0.7;
  * It runs before search_reading and stops one step's profiles short of that job's share (reading.ts SHARES).
  */
 export const PROFILE_SHARE = 0.54;
+/** A person's profile read for another student this recently is not read again to settle a company. */
+export const SHARED_READ_MS = 30 * 86_400_000;
 /** Parts a day at most for one student (each SWEEP_JOB_MS): the shares run out well before. */
 export const USER_MAX_PARTS = 24;
 /** The most companies one student's run considers, most people first. */
@@ -402,6 +408,8 @@ export interface UserLogoResult extends SweepResult {
   withLogo: number;
   /** companies settled for this student from profiles Orbit had read (no read spent) */
   fromReads: number;
+  /** companies settled from the same person's profile, read for another student (no read spent) */
+  fromShared: number;
   /** profiles read to settle a company */
   peopleRead: number;
 }
@@ -438,18 +446,25 @@ async function settle(cache: CompanyCache, accountId: string, pick: CompanyPick)
   await cache.putPick?.(accountId, pick);
 }
 
+/** The logos already kept for these company ids, on a shared row or a pick. */
+async function logosForIds(db: Db, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const rows = await db.sql<{ id: string; logo_url: string }>`
+    select company_id as id, logo_url from orbit_private.linkedin_company_picks
+     where company_id = any(${ids}::text[]) and logo_url is not null
+    union
+    select company_id, logo_url from orbit_private.linkedin_companies
+     where company_id = any(${ids}::text[]) and logo_url is not null`;
+  return new Map(rows.map((r) => [r.id, r.logo_url]));
+}
+
 /** A logo already kept for a company id: on a shared row or a pick of it, or the copy a profile read made. */
 async function logoForId(
   db: Db,
   id: string,
   deps: Pick<SweepDeps, 'fetch' | 'logosBase'>,
 ): Promise<string | undefined> {
-  const [row] = await db.sql<{ logo_url: string }>`
-    select logo_url from orbit_private.linkedin_companies where company_id = ${id} and logo_url is not null
-    union all
-    select logo_url from orbit_private.linkedin_company_picks where company_id = ${id} and logo_url is not null
-    limit 1`;
-  return row?.logo_url ?? (await keptLogoFor(id, deps.fetch, deps.logosBase));
+  return (await logosForIds(db, [id])).get(id) ?? (await keptLogoFor(id, deps.fetch, deps.logosBase));
 }
 
 /** One part of one student's pass. */
@@ -476,6 +491,7 @@ export async function runUserLogos(
     accounts: acct ? 1 : 0,
     withLogo: 0,
     fromReads: 0,
+    fromShared: 0,
     peopleRead: 0,
   };
   if (!acct) {
@@ -488,38 +504,55 @@ export async function runUserLogos(
       candidates.map((c) => c.key),
     )) ?? {};
 
-  // 1. free: what the profiles already read say about each person's company
-  const reads = await db.sql<{ name: string; experience: unknown }>`
-    select coalesce(o.name, p.org_raw) as name, r.experience
-      from orbit.profile_reads r
-      join orbit.people p on p.id = r.person_id and p.deleted_at is null
+  // 1. free: what the profiles already read say about each person's company, this student's reads first, then the same
+  // people's as read for another student (only the current positions LinkedIn names by id: all this needs of them)
+  const reads = await db.sql<{ name: string; experience: unknown; shared: boolean }>`
+    select coalesce(o.name, p.org_raw) as name, x.shared,
+           (select jsonb_agg(jsonb_build_object('company', e->>'company', 'companyId', e->>'companyId', 'current', true)
+                             order by i)
+              from jsonb_array_elements(x.experience) with ordinality j(e, i)
+             where e->>'companyId' is not null and e->'current' = 'true'::jsonb) as experience
+      from orbit.people p
       left join orbit.organizations o on o.id = p.org_id
-     where r.user_id = ${userId}::uuid and r.status = 'ok' and coalesce(o.name, p.org_raw) is not null
-       and jsonb_typeof(r.experience) = 'array'`;
+      left join orbit.profile_reads r
+        on r.person_id = p.id and r.user_id = p.user_id and r.status = 'ok' and jsonb_typeof(r.experience) = 'array'
+      left join orbit_private.profile_pages g
+        on r.person_id is null and g.member_id = p.linkedin_member_id and g.status = 'ok'
+       and jsonb_typeof(g.experience) = 'array'
+     cross join lateral (select coalesce(r.experience, g.experience) as experience, r.person_id is null as shared) x
+     where p.user_id = ${userId}::uuid and p.deleted_at is null and x.experience is not null
+       and coalesce(o.name, p.org_raw) is not null
+     order by x.shared`;
+  const named = new Map<string, { pos: { company?: string; companyId: string }; shared: boolean }>();
   for (const r of reads) {
     const key = companyNameKey(r.name);
-    if (!key || picks[key]) continue;
-    const pos = positionFor(
-      r.experience as { company?: string; companyId?: string; current?: boolean }[],
-      r.name,
-    );
-    if (!pos) continue;
+    if (!key || picks[key] || named.has(key) || !Array.isArray(r.experience)) continue;
+    const pos = positionFor(r.experience, r.name);
+    if (pos) named.set(key, { pos, shared: r.shared });
+  }
+  const logos = await logosForIds(db, [...new Set([...named.values()].map((n) => n.pos.companyId))]);
+  for (const [key, { pos, shared }] of named) {
+    if (deps.clock() >= deadline) {
+      result.stopped = 'time';
+      break;
+    }
     const pick: CompanyPick = {
       key,
       companyId: pos.companyId,
       name: pos.company,
-      logoUrl: await logoForId(db, pos.companyId, deps),
+      logoUrl: logos.get(pos.companyId) ?? (await keptLogoFor(pos.companyId, deps.fetch, deps.logosBase)),
       source: 'position',
     };
     await settle(cache, acct.id, pick);
     picks[key] = pick;
-    result.fromReads++;
+    if (shared) result.fromShared++;
+    else result.fromReads++;
   }
 
   // 1b. a company settled without a logo (the profile it came from had none to copy): its page, by id, once a week
   const u = { base: deps.baseUrl.replace(/\/+$/, ''), key: deps.apiKey };
   let companyLimit = false;
-  for (const c of candidates) {
+  for (const c of result.stopped ? [] : candidates) {
     const pk = picks[c.key];
     if (!pk || pk.logoUrl || !((c.now ?? 0) > 0 || c.target)) continue;
     if (pk.pickedAt && now.getTime() - Date.parse(pk.pickedAt) < PICK_LOGO_RETRY_MS) continue;
@@ -621,7 +654,10 @@ export async function runUserLogos(
         from orbit.people p
         left join orbit.organizations o on o.id = p.org_id
         left join orbit.profile_reads r on r.person_id = p.id and r.user_id = p.user_id
+        left join orbit_private.profile_pages g on g.member_id = p.linkedin_member_id and g.status = 'ok'
+             and g.read_at > ${new Date(now.getTime() - SHARED_READ_MS).toISOString()}::timestamptz
        where p.user_id = ${userId}::uuid and p.deleted_at is null and p.merged_into is null and not p.is_self
+         and g.member_id is null
          and p.hidden_at is null and p.linkedin_member_id is not null and coalesce(o.name, p.org_raw) is not null
          and (r.person_id is null or r.status <> 'ok')
        order by k, p.updated_at desc`;

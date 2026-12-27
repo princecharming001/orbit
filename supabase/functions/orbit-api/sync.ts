@@ -2,7 +2,9 @@
  * The sync endpoints (§11.1, §11.4, §18):
  *
  *   POST /sync/status                      counts, integration states, backfill progress, pending jobs (during setup),
- *                                          and the marks: when pulled data, LinkedIn and autopilot last changed
+ *                                          and the marks: when pulled data, LinkedIn and autopilot last changed.
+ *                                          With {pull: {cursor, limit?, key?, tag?}} the first page of /sync/pull comes
+ *                                          along as `pull` (with that tag), unless the changed mark is still `key`
  *   POST /sync/pull {cursor?, tables?, limit?}
  *        → {changes: {table: rows[]}, deleted: {table: ids[]}, cursor, hasMore, again?}
  *        again: something changed in the last moments, so ask once more in a few seconds
@@ -33,10 +35,34 @@ import { PULL_BY_NAME, PULL_TABLES, type PullTable, shapeRow } from './tables.ts
 export async function syncStatus(ctx: Ctx): Promise<Response> {
   const s = await statusFor(ctx.db, ctx.userId!, await sourcesFor(ctx.db, ctx.userId!, ctx.offered));
   const { liveUrl, liveKey } = ctx.env;
+  const page = await pullBeside(ctx, s.marks.changed);
   return json(200, {
     ...s,
     live: s.live && liveUrl && liveKey ? { url: liveUrl, key: liveKey, topic: `orbit:${s.live}` } : null,
+    ...(page ? { pull: page } : {}),
   });
+}
+
+/**
+ * The first page of changes, sent with the status that says there are some, so a change costs the browser one request
+ * and not two. Read after the marks, as a pull that followed the status was: "pulled to the end for this mark" stays
+ * true. Only for a browser that already holds a cursor (a first pull is many big pages, and the status must not wait
+ * for one). A page that cannot be read is left out, and the browser pulls as it always did.
+ */
+async function pullBeside(ctx: Ctx, changed: string | null) {
+  if (ctx.req.method !== 'POST') return undefined;
+  const asked = (await readJson(ctx.req, { optional: true }).catch(() => ({}) as Record<string, unknown>))
+    .pull as { cursor?: unknown; limit?: unknown; key?: unknown; tag?: unknown } | undefined;
+  if (!asked || typeof asked !== 'object' || typeof asked.cursor !== 'string' || !asked.cursor)
+    return undefined;
+  // the key the browser last pulled to its end for (its pullKey: `m:` and the changed mark)
+  if (!changed || asked.key === `m:${changed}`) return undefined;
+  try {
+    const page = await pullPage(ctx, asked);
+    return typeof asked.tag === 'string' ? { ...page, tag: asked.tag.slice(0, 40) } : page;
+  } catch {
+    return undefined;
+  }
 }
 
 /** A mark as the browser compares it: ISO time with microseconds, so two moves in one millisecond still differ. */
@@ -275,7 +301,11 @@ export const PULL_FROM = '1970-01-01T00:00:00.000Z';
 export const PULL_MAX_LIMIT = 2000;
 
 export async function syncPull(ctx: Ctx): Promise<Response> {
-  const body = await readJson(ctx.req, { optional: true });
+  return json(200, await pullPage(ctx, await readJson(ctx.req, { optional: true })));
+}
+
+/** One page of /sync/pull for the signed-in student. */
+async function pullPage(ctx: Ctx, body: { cursor?: unknown; tables?: unknown; limit?: unknown }) {
   const cursor = decodeCursor(body.cursor);
   const limit = Math.min(
     PULL_MAX_LIMIT,
@@ -289,8 +319,7 @@ export async function syncPull(ctx: Ctx): Promise<Response> {
   }
   const upTo = new Date(ctx.now().getTime() - ctx.pullLagMs);
   const sources = await sourcesFor(ctx.db, ctx.userId!, ctx.offered);
-  const out = await pull(ctx.db, ctx.userId!, { cursor, tables, limit, upTo, sources });
-  return json(200, out);
+  return pull(ctx.db, ctx.userId!, { cursor, tables, limit, upTo, sources });
 }
 
 /** Binds a table's off-rule filter (plan 43 §3.2): each named parameter it uses becomes the next positional one. */
@@ -1166,6 +1195,11 @@ const DraftPatchS = z.object({
   channel: z.enum(['gmail', 'linkedin', 'instagram', 'x', 'imessage']).optional(),
   // the student's star on a draft; null takes it off
   starredAt: z.string().datetime({ offset: true }).nullable().optional(),
+  // why the student threw it away, when they said
+  discardReason: z
+    .enum(['too_long', 'too_formal', 'too_casual', 'wrong_context', 'not_now'])
+    .nullable()
+    .optional(),
 });
 
 /**
@@ -1179,9 +1213,10 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
     body: row.body,
     channel: row.channel,
     starredAt: row.starredAt,
+    discardReason: row.discardReason,
   });
   if (!p.success) throw new ChangeError('invalid', p.error.issues[0]?.message ?? 'invalid draft change');
-  const { status, subject, body, channel, starredAt } = p.data;
+  const { status, subject, body, channel, starredAt, discardReason } = p.data;
   const hasSubject = 'subject' in row;
   const hasStar = starredAt !== undefined;
   if (!status && !hasSubject && body === undefined && !channel && !hasStar)
@@ -1195,6 +1230,7 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       channel = coalesce(${channel ?? null}::text, t.channel),
       starred_at = case when ${hasStar}::boolean then ${starredAt ?? null}::timestamptz else t.starred_at end,
       status = coalesce(${status ?? null}::text, t.status),
+      discard_reason = coalesce(${discardReason ?? null}::text, t.discard_reason),
       cancel_reason = case when ${status ?? null}::text = 'cancelled' then 'user' else t.cancel_reason end
      where t.id = ${id}::uuid and t.user_id = ${userId}::uuid
        and (t.status = 'draft' or (t.status = 'failed' and ${dismissing}::boolean))
@@ -1204,8 +1240,13 @@ async function pushDraft(db: Db, userId: string, id: string, row: Record<string,
       select status, to_jsonb(t) as row from orbit.drafts t where id = ${id}::uuid and user_id = ${userId}::uuid`;
     if (!cur) throw new ChangeError('not_found', `drafts ${id} was not found`);
     // dismissing a draft that is already dismissed is the same answer, not a conflict: nothing is left to save
-    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status))
+    if (dismissing && body === undefined && !hasSubject && !channel && DISMISSED.has(cur.status)) {
+      // the reason is pressed after the draft is gone
+      if (discardReason)
+        await db.sql`update orbit.drafts set discard_reason = ${discardReason}
+                      where id = ${id}::uuid and user_id = ${userId}::uuid`;
       return shape('drafts', cur.row);
+    }
     throw new ChangeError('conflict', `the draft is already ${cur.status}`);
   }
   const changed = ['status', 'subject', 'body', 'channel', 'starredAt'].filter((k) => k in row);
@@ -1224,6 +1265,11 @@ const DraftEditS = z.object({
   after: z.string().min(1).max(20_000),
   distance: z.number().int().min(0).max(100_000),
   createdAt: tsS.nullable().optional(),
+  personId: uuidS.nullable().optional(),
+  channel: z.string().max(20).nullable().optional(),
+  stage: z.string().max(20).nullable().optional(),
+  move: z.string().max(20).nullable().optional(),
+  basis: z.string().max(20).nullable().optional(),
 });
 
 /** An edit the browser recorded: a new row, or the server's own row for the same draft brought up to date. */

@@ -130,7 +130,7 @@ import { validZone, zonedTime } from '../zones.ts';
 import { draftFiles } from './files.ts';
 import { buildMime } from './mime.ts';
 import { linkedinReachOf, linkedinThreadFacts } from './reach.ts';
-import { markRequestSent, requestOut } from './requests.ts';
+import { markRequestSent, requestOut, studentWroteSince } from './requests.ts';
 import {
   gmailSend,
   gmailSentCopy,
@@ -1075,6 +1075,8 @@ export async function sendDraft(s: Services, draftId: string): Promise<SendResul
   if (afterAccepted) {
     const stop = await pacedStop(db, userId, d);
     if (stop === 'replied') return readyAgain('replied');
+    if (await studentWroteSince(db, userId, d.person_id, new Date(meta.accepted_at!)))
+      return readyAgain('wrote');
     if (stop) {
       await settle('cancelled', { cancel_reason: stop }, [
         'draft.cancel',

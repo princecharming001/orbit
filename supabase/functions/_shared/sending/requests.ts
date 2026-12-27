@@ -191,8 +191,8 @@ export async function readyAfterAccept(
 /**
  * When a follow-up the student approved with the request goes, or undefined when it waits for their tap: the words
  * are the ones approved (hash) and the approval is theirs in the audit log within AFTER_ACCEPT_APPROVAL_DAYS, they are
- * not do-not-contact and were not taken off the pipeline since, they did not write first since the approval, and the
- * accept was not noticed too late.
+ * not do-not-contact and were not taken off the pipeline since, neither of them wrote since (they after the approval,
+ * the student after the accept), and the accept was not noticed too late.
  */
 async function sendsOnItsOwn(
   db: Db,
@@ -215,6 +215,7 @@ async function sendsOnItsOwn(
      order by created_at desc limit 1`;
   if (!a) return undefined;
   if (await wroteSince(db, userId, r.person_id, new Date(a.created_at))) return undefined;
+  if (await studentWroteSince(db, userId, r.person_id, acceptedAt)) return undefined;
   return afterAcceptSendAt(acceptedAt, now, random);
 }
 
@@ -229,5 +230,28 @@ export async function wroteSince(db: Db, userId: string, personId: string, since
                     where t.user_id = ${userId}::uuid and t.participant_person_ids @> array[${personId}]::uuid[]
                       and coalesce(t.participant_count, 2) <= 2
                       and t.last_direction = 'in' and t.last_at > ${since}::timestamptz) as wrote`;
+  return !!r?.wrote;
+}
+
+/** The note on a request shows in the chat with the time of the accept: only what came after this is a new message. */
+const NOTE_MS = 60_000;
+
+/**
+ * The student wrote to them by hand after the accept, on LinkedIn or by email: the follow-up kept from before would
+ * land on top of their own message, so it waits for their tap.
+ */
+export async function studentWroteSince(
+  db: Db,
+  userId: string,
+  personId: string,
+  acceptedAt: Date,
+): Promise<boolean> {
+  const [r] = await db.sql<{ wrote: boolean }>`
+    select exists (select 1 from orbit.messages m join orbit.threads t on t.id = m.thread_id
+                    where m.user_id = ${userId}::uuid and m.direction = 'out' and not m.is_automated
+                      and m.sent_at > ${new Date(acceptedAt.getTime() + NOTE_MS)}::timestamptz
+                      and coalesce(t.participant_count, 2) <= 2
+                      and (m.to_person_ids @> array[${personId}]::uuid[]
+                           or t.participant_person_ids @> array[${personId}]::uuid[])) as wrote`;
   return !!r?.wrote;
 }

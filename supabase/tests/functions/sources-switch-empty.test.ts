@@ -19,6 +19,9 @@
  * specificity rule, the robotic phrases to avoid and the shape of each kind (docs/research/linkedin-messages.md).
  * Then for two feature keys: closeness reads LinkedIn and email only, so the instagram_follow and x_follow
  * features (0 for every person here) are gone from each score's features.
+ *
+ * Refreshed again for the draft's prompt and nothing else (plan 53): where the two stand, their conversation on every
+ * channel, what is waiting and how the student writes are in it, and its rules follow from them.
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

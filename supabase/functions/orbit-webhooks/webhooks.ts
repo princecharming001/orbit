@@ -3,7 +3,8 @@
  * authenticated by a shared secret compared in constant time, answered fast, and turned into a queued job; nothing
  * slow happens here.
  *
- *   POST /gmail?token=ORBIT_PUBSUB_TOKEN                Pub/Sub push → sync.gmail.incremental (gmail:<user>:<historyId>)
+ *   POST /gmail?token=ORBIT_PUBSUB_TOKEN                Pub/Sub push → sync.gmail.incremental (gmail:<user>:<historyId>);
+ *                                                        no token when Google signs it as GMAIL_PUBSUB_SENDER
  *   POST /unipile          x-orbit-webhook: secret      message_received → the message stored in its LinkedIn thread
  *                                                        + classify.message (the user's own: stored outbound only),
  *                                                        new_relation → the person and identities + score.person;
@@ -25,9 +26,11 @@
  */
 
 import type { OptionalSource } from '@orbit/core/sources';
+import type { JWTVerifyGetKey } from 'jose';
 import { authorWrote } from '../_shared/comments/dm.ts';
 import { isUuid, timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
+import { isPubSubPush } from '../_shared/google.ts';
 import {
   HttpError,
   json,
@@ -54,6 +57,11 @@ import { stripeEvent, stripeSigned } from './stripe.ts';
 export interface WebhookDeps {
   db: Db | undefined;
   pubsubToken: string | undefined;
+  /**
+   * Who Pub/Sub signs its pushes as (GMAIL_PUBSUB_SENDER, the subscription's service account) and the address it signs
+   * them for: then the push address needs no token in it. Undefined when not set.
+   */
+  pubsubSender?: () => Promise<{ audience: string; email: string; jwks?: JWTVerifyGetKey } | undefined>;
   unipileSecret: string | undefined;
   queue?: Queue;
   log?: Logger;
@@ -83,9 +91,12 @@ export function makeWebhookHandler(deps: WebhookDeps): (req: Request) => Promise
       if (req.method !== 'POST') throw new HttpError(405, 'method_not_allowed', 'POST only');
       const queue = () => deps.queue ?? sqlQueue(deps.db!);
       if (path === '/gmail') {
-        if (!deps.pubsubToken || !deps.db) return unconfigured();
-        if (!(await timingSafeEqual(url.searchParams.get('token'), deps.pubsubToken)))
-          throw new HttpError(403, 'forbidden', 'bad token');
+        if (!deps.db || !(deps.pubsubToken || deps.pubsubSender)) return unconfigured();
+        const sender = req.headers.has('authorization') ? await deps.pubsubSender?.() : undefined;
+        const known =
+          (!!deps.pubsubToken && (await timingSafeEqual(url.searchParams.get('token'), deps.pubsubToken))) ||
+          (!!sender && (await isPubSubPush(req.headers.get('authorization'), sender)));
+        if (!known) throw new HttpError(403, 'forbidden', 'bad token');
         userId = await gmailPush(deps.db, queue(), await body(req, 100_000));
         res = new Response(null, { status: 204 });
       } else if (path === '/unipile') {

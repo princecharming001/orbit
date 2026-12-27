@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db, wipeDatabase } from '../db/schema';
 import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import type { FathomMeeting } from '../integrations/notesApps';
+import { forgetReads } from '../integrations/orbitApi';
 import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { createLocalUser } from './account';
@@ -339,6 +340,8 @@ describe('an Orbit account: the server reads the call', () => {
     expect(await callAppStatus(user, 'google_meet')).toMatchObject({ connected: false, needsConsent: true });
     expect((await checkNotes(user, { now: at(10) })).asked).toEqual([]);
     m.granted = true;
+    // back from Google: the page starts over
+    forgetReads();
     await refreshCallApp(user, 'google_meet');
     expect((await checkNotes(user, { now: at(30) })).imported).toBe(1);
     expect((await db.notes.toArray())[0]!.source).toBe('google_meet');
