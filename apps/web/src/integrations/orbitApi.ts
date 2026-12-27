@@ -1210,6 +1210,8 @@ const READ_KEEP_MS: Record<string, number> = {
   // the page that opens and the sync engine's own look ask in the same moment
   '/sync/status': 0,
 };
+/** Reads kept only while they say connected: someone connecting right now must not be told "not connected" again. */
+const KEPT_ONCE_CONNECTED = new Set(['/linkedin/status', '/zoom/status', '/meet/status']);
 /**
  * Reads that take input (whose people, which group, which words). They change nothing, so they drop nothing, and two
  * that ask the same thing in the same moment (the same route with the same body) share one request. Nothing is kept
@@ -1345,6 +1347,8 @@ export async function callApi<R extends ClientRoute>(
   body: ApiRoutes[R][0],
   opts: {
     signal?: AbortSignal;
+    /** for a caller waiting for the answer to change (a sign-in in another window): always asks the server */
+    live?: boolean;
     /** reads an answer that comes as a stream of events (integrations/draftStream.ts); any other answer is read whole */
     onStream?: (res: Response) => Promise<ApiResult<ApiRoutes[R][1]>>;
   } = {},
@@ -1362,6 +1366,10 @@ export async function callApi<R extends ClientRoute>(
     };
     forget();
     return callServer(route, body, opts).finally(forget);
+  }
+  if (opts.live) {
+    forgetReads(partOf(route));
+    return callServer(route, body, opts);
   }
   // a read with input is the same question only with the same input, and is never kept once answered
   const keep = timed ?? 0;
@@ -1384,8 +1392,12 @@ export async function callApi<R extends ClientRoute>(
   const r = (await read.answer) as ApiResult<ApiRoutes[R][1]>;
   read.done = true;
   read.at = Date.now();
-  // a failure is never kept: the next caller asks again
-  if ((!r.ok || !keep) && reads.get(key) === read) reads.delete(key);
+  // a failure is never kept, nor "not connected": the next caller asks again
+  const keepIt =
+    r.ok &&
+    keep > 0 &&
+    (!KEPT_ONCE_CONNECTED.has(route) || (r.value as { status?: string }).status === 'active');
+  if (!keepIt && reads.get(key) === read) reads.delete(key);
   return r.ok && keep ? structuredClone(r) : r;
 }
 

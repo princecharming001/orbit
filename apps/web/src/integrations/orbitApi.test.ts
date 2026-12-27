@@ -424,6 +424,8 @@ describe('the opening (plan 56)', () => {
 
   it('LinkedIn, Zoom and Meet asked again within seconds are one request, and a change asks again', async () => {
     api.state.noOpen = true;
+    api.state.linkedin = { status: 'active', relations: 3 };
+    api.state.callApps.zoom.status = 'active';
     for (let i = 0; i < 3; i++)
       for (const r of ['/linkedin/status', '/zoom/status'] as const) await callApi(r, {});
     expect(alone()).toEqual(['/linkedin/status', '/zoom/status']);
@@ -433,6 +435,18 @@ describe('the opening (plan 56)', () => {
     tick(11_000);
     await callApi('/zoom/status', {});
     expect(alone().filter((r) => r === '/zoom/status')).toHaveLength(2);
+  });
+
+  it('"not connected" is never kept, and a caller waiting for a change always asks the server', async () => {
+    api.state.noOpen = true;
+    await callApi('/linkedin/status', {});
+    api.state.linkedin = { status: 'active', relations: 3 };
+    expect(await callApi('/linkedin/status', {})).toMatchObject({
+      value: { status: 'active', relations: 3 },
+    });
+    // the import goes on: the count kept a moment ago is not the answer to someone watching it
+    api.state.linkedin = { status: 'active', relations: 40 };
+    expect(await callApi('/linkedin/status', {}, { live: true })).toMatchObject({ value: { relations: 40 } });
   });
 });
 
