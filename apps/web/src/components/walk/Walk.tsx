@@ -637,6 +637,7 @@ export default function Walk() {
     frame = requestAnimationFrame(tick);
     return () => {
       live = false;
+      step.leave?.();
       cancelAnimationFrame(frame);
       clearTimeout(calm);
       window.removeEventListener('scroll', onScroll, { capture: true });

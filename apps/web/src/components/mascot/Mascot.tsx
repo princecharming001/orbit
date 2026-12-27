@@ -42,12 +42,12 @@ import { featureOn } from '../../engine/features';
 import { confirmHandoff, revertHandoff, undoQueued } from '../../engine/send';
 import { useSession } from '../../state/session';
 import { Avatar } from '../../ui';
-import { paletteActions } from '../commandActions';
+import { type PaletteAction, paletteActions } from '../commandActions';
 import { openMorningBrief } from '../morningAsk';
 import { useOpenPrep } from '../people/PrepHost';
 import { startTour } from '../tour/startTour';
 import { Face, type Mood } from './Face';
-import { find, inSight, type Look, OWN, waitFor } from './find';
+import { find, inSight, type Look, OWN, searchField, waitFor } from './find';
 import { isGuiding, useGuiding } from './guiding';
 import { type Notice, newsLine, studentBusy, useNews, useNotices } from './notices';
 import { onOpenMascot } from './openMascot';
@@ -62,7 +62,9 @@ import {
   settingLooks,
   smallTalk,
 } from './readLocally';
+import { known, mentioned, named, whoFor } from './readSearch';
 import { listen, type Reply, replyOf, sentWords } from './reply';
+import { fill, send, until } from './typeInto';
 import { lastSeen, reduced, useMotion } from './useMotion';
 import { useVoice } from './useVoice';
 import './mascot.css';
@@ -352,6 +354,23 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           id,
           { person: go.person },
         );
+      if (go.kind === 'then') {
+        // the page first, and the rest once it is up, as if it were said there
+        setMood('look');
+        if (here.current.pathname !== go.page.to) {
+          const old = find({ title: true });
+          nav(go.page.to!);
+          const fresh = () => {
+            const t = find({ title: true });
+            return t === old ? undefined : t;
+          };
+          await until(fresh, 3000, () => turn.current === id);
+        }
+        if (turn.current !== id) return;
+        const rest = readLocally(go.rest, { actions, people });
+        return rest && rest.kind !== 'then' ? doLocalRef.current(rest, go.rest) : askRef.current(go.rest);
+      }
+      if (go.kind === 'search') return seekRef.current(go, asked ?? go.words, id);
       if (go.kind === 'setting') return travel(hrefOf(go)!, go.spot.what, settingLooks(go.spot), id);
       // something on this page, by its words
       const el = find({ words: go.words });
@@ -374,10 +393,100 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       if (other) return doLocalRef.current(other);
       return askRef.current(asked ?? go.words);
     },
-    [actions, begin, motion, onAddPerson, point, rest, say, settle, travel],
+    [actions, begin, motion, nav, onAddPerson, people, point, rest, say, settle, travel],
   );
   const doLocalRef = useRef(doLocal);
   doLocalRef.current = doLocal;
+
+  /** Types into a page's own search, in front of the student, and shows them who came up. */
+  const seek = async (go: { words: string; page?: PaletteAction }, asked: string, id: number) => {
+    const { one, many } = whoFor(go.words, people);
+    const live = () => turn.current === id;
+    // no page named: the one that is up when it can search for this, else the map for someone they have
+    let to = go.page?.to;
+    if (!to) {
+      const mine = known(go.words, people) || !!one;
+      if (!mine && here.current.pathname !== '/map') return askRef.current(asked);
+      if (!searchField()) to = '/map';
+    }
+    show(false);
+    setCheck(undefined);
+    setLine(undefined);
+    setMood('look');
+    // the page being left stays up until the next one is ready: its search is not the one to type in
+    let old: { field?: HTMLElement; title?: HTMLElement } = {};
+    if (to && here.current.pathname !== to) {
+      old = { field: searchField(), title: find({ title: true }) };
+      nav(to);
+      motion.unring();
+    }
+    // a page that is up and still shows no search has none
+    let up = 0;
+    const field = await until(
+      () => {
+        const f = searchField();
+        if (f && f !== old.field) return { f };
+        const title = find({ title: true });
+        if (title && title !== old.title) up ||= performance.now();
+        return up && performance.now() - up > 700 ? {} : undefined;
+      },
+      6000,
+      live,
+    ).then((got) => got?.f);
+    if (!live()) return;
+    const looks: Look[] = [{ words: one?.displayName ?? go.words }];
+    if (!field) {
+      // a page with no search: they may still be on it
+      const el = find(looks[0]!);
+      if (!el) return one && !go.page ? travelRef.current(one, id) : askRef.current(asked);
+      if (!(await point(el, looks, id))) return;
+      say('Right here.', one ? { person: one } : {});
+      setMood('happy');
+      return void settle(id, 5000);
+    }
+    // the typing starts as Orbi comes in to land, not after
+    if (!(await Promise.race([point(field, [], id), wait(reduced() ? 0 : 800).then(live)]))) return;
+    let box = field;
+    if (box instanceof HTMLButtonElement) {
+      box.click();
+      const opened = await until(
+        () => {
+          const f = searchField();
+          return f instanceof HTMLInputElement ? f : undefined;
+        },
+        3000,
+        live,
+      );
+      if (!live()) return;
+      if (!opened) return askRef.current(asked);
+      box = opened;
+    }
+    const typed = one?.displayName ?? go.words;
+    if (!(await fill(box as HTMLInputElement, typed, live, reduced()))) return;
+    send(box as HTMLInputElement);
+    // what came up, wherever the page puts it
+    const el = many === 1 ? await waitFor(looks, 2500, () => !live()) : undefined;
+    if (!live()) return;
+    setMood('happy');
+    if (el && !(await point(el, looks, id))) return;
+    say(
+      el && one
+        ? `Here's ${one.displayName}.`
+        : many > 1
+          ? `${many} people match ${typed}. Pick one.`
+          : `I searched for ${typed}.`,
+      el && one ? { person: one } : {},
+    );
+    void settle(id, 6000);
+  };
+  const seekRef = useRef(seek);
+  seekRef.current = seek;
+  const toPerson = (p: Person, id: number) =>
+    travel(`/people/${p.id}`, `Here's ${p.firstName || p.displayName}.`, [{ words: p.displayName }], id, {
+      person: p,
+    });
+  const travelRef = useRef(toPerson);
+  travelRef.current = toPerson;
 
   // ---- asking the assistant -----------------------------------------------------------------------------
 
@@ -523,6 +632,24 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const askRef = useRef(ask);
   askRef.current = ask;
 
+  /** who the talk is about: the last person named in it or shown by it */
+  const about = useRef<{ id: string; at: number } | undefined>(undefined);
+  const cameAt = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: when the page changed
+  useEffect(() => {
+    cameAt.current = Date.now();
+  }, [loc.pathname]);
+  const lastPerson = line?.person ?? log.filter((l) => l.person).at(-1)?.person;
+  useEffect(() => {
+    if (lastPerson) about.current = { id: lastPerson.id, at: Date.now() };
+  }, [lastPerson]);
+  const whoNow = (): Person | undefined => {
+    const on = /^\/people\/([^/?]+)$/.exec(here.current.pathname)?.[1];
+    const a = about.current;
+    const id = a && Date.now() - a.at < TALK_MS && (!on || a.at > cameAt.current) ? a.id : on;
+    return id ? people.find((p) => p.id === id) : undefined;
+  };
+
   const hush = useRef(() => {});
   const request = (text: string) => {
     const t = text.trim();
@@ -553,10 +680,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         },
       );
     }
-    // "write to them" on a person's page means that person
-    const on = /^\/people\/([^/?]+)$/.exec(here.current.pathname)?.[1];
-    const who = on ? people.find((p) => p.id === on) : undefined;
-    const said = who ? t.replace(/\b(?:them|this person|him|her)\b/i, who.displayName) : t;
+    // "write to her" is whoever was last spoken of, or whose page is up when that was opened since
+    const said = named(t, whoNow(), people);
+    const spoken = mentioned(said, people);
+    if (spoken) about.current = { id: spoken.id, at: Date.now() };
     const local = readLocally(said, { actions, people });
     if (local) void doLocal(local, said);
     else void ask(said);

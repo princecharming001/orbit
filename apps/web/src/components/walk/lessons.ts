@@ -22,6 +22,8 @@ export interface WalkStep {
   press?: { on: () => HTMLElement | undefined; until: () => boolean };
   /** puts back what the press did, for someone who comes back to this step */
   undo?: () => unknown;
+  /** closes what the step was about, whichever way the student leaves it */
+  leave?: () => unknown;
 }
 export interface Lesson {
   id: string;
@@ -51,6 +53,18 @@ const COMPOSER = `${id('composer')} textarea, ${id('composer')} [contenteditable
 const jonah = saying('[data-testid^="chat-card-"]:not([data-testid="chat-card-move"])', 'Jonah Reyes');
 /** the newest answer in the chat of this kind */
 const last = (name: string) => () => all(id(name)).at(-1);
+const LOOKING_FOR = 'Software engineers in New York who went to Cornell';
+/** someone in the answer the student has not written to: the row with a mail icon this lesson writes from */
+const writable = saying(id('find-result'), 'Arjun Cohen');
+const mailOf = (row: HTMLElement | undefined) =>
+  row?.querySelector<HTMLElement>(id('find-email')) ?? undefined;
+/** the circle drawn round a checkbox, which is there but not seen */
+const pickAll = () =>
+  [...document.querySelectorAll<HTMLElement>(id('find-pick-all'))].at(-1)?.parentElement ?? undefined;
+const closeDraft = () =>
+  one('draft-panel')()?.querySelector<HTMLElement>('button[aria-label^="Close"]')?.click();
+/** the button that sends them all, once every one is written; then the one that says yes to it */
+const sendAll = () => one('send-many-confirm-send')() ?? all(`${id('send-many-schedule')}:not(:disabled)`)[0];
 const touch = () => window.matchMedia('(hover: none)').matches;
 
 export const LESSONS: Lesson[] = [
@@ -150,44 +164,58 @@ export const LESSONS: Lesson[] = [
       {
         at: '/',
         on: one('composer'),
-        type: { into: COMPOSER, text: 'Cornell alumni at Stripe' },
-        title: 'Say who you are looking for',
-        say: 'I typed one for you. Press the arrow.',
-        press: { on: send, until: () => open('find-people')() && !open('composer-stop')() },
+        type: { into: COMPOSER, text: LOOKING_FOR },
+        title: 'Describe who you want to meet',
+        say: 'A job, a city, a school. I typed one for you. Press the arrow.',
+        press: { on: send, until: () => open('find-result')() && !open('composer-stop')() },
       },
       {
         on: last('find-people'),
-        title: 'Here they are',
-        say: 'Everyone who fits, with how you know them and how close you are.',
+        title: 'Everyone who fits',
+        say: 'Each person, how you can reach them and how close you are. You can do everything from here.',
       },
       {
-        on: one('composer'),
-        type: { into: COMPOSER, text: 'Draft emails to the first 4' },
-        title: 'Write to all of them at once',
-        say: 'Just ask. Press the arrow.',
-        press: { on: send, until: () => open('send-list-send-all')() && !open('composer-stop')() },
+        on: writable,
+        title: 'Write to one person',
+        say: 'Press the mail icon next to Arjun.',
+        press: { on: () => mailOf(writable()), until: open('draft-panel') },
       },
       {
-        on: last('send-list'),
-        title: 'One message each',
-        say: 'Each is written for that person, from what you two share. You can open any of them and change it.',
+        on: one('draft-panel'),
+        title: 'The draft opens right here',
+        say: 'Written from what you two share. Change anything and send it from here. The chat stays where it was.',
+        leave: closeDraft,
       },
       {
-        on: last('send-list'),
+        on: () => pickAll()?.parentElement ?? undefined,
+        title: 'Or write to everyone',
+        say: 'Press the circle at the top to pick them all.',
+        press: { on: pickAll, until: open('find-bar') },
+      },
+      {
+        on: one('find-bar'),
+        title: 'One email each',
+        say: 'Press Email.',
+        press: { on: one('find-email-picked'), until: () => !!sendAll() },
+      },
+      {
+        on: one('send-many-row'),
+        title: 'Written for each person',
+        say: 'No two are the same. Press one to change it, or take someone off.',
+      },
+      {
+        on: one('send-many-bar'),
         title: 'Send them together',
-        say: 'Press Send all, then Yes. This is practice, so nobody gets it.',
-        press: {
-          on: () => last('send-list-send-all-yes')() ?? last('send-list-send-all')(),
-          until: () =>
-            !!last('send-list')() && !open('send-list-send-all')() && !open('send-list-send-all-yes')(),
-        },
+        say: 'Press Send all. This is practice, so nobody gets it.',
+        press: { on: sendAll, until: open('send-many-done') },
       },
       {
-        on: last('send-list'),
+        on: one('send-many-done'),
         title: 'All sent',
         say: 'They are in your pipeline now. When someone replies, the card moves by itself.',
       },
       {
+        at: '/',
         on: one('composer'),
         title: 'One more thing',
         say: 'Type / to see the shortcuts. /email and /linkedin find new people and write to many at once.',

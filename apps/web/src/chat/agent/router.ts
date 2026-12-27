@@ -2234,7 +2234,11 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
 
   // something the student told Orbit about themselves, not a request: acknowledged, not "I didn't catch that".
   // What Orbit keeps of it (a memory, a goal to track) is said under the reply, after the turn (afterTurn.ts).
-  if (mayHoldFacts(text)) {
+  // "go to the map and show me her" is something to do, whatever else is in it: never answered as a fact not kept
+  if (
+    mayHoldFacts(text) &&
+    !/^(?:please\s+|can you\s+)*(?:go to|take me|open|show|find|search|look up)\b/i.test(text)
+  ) {
     // "Got it." only when the turn keeps something (afterTurn.ts says what); otherwise nothing was stored and it says so
     const kept = extractStatements(text);
     if (kept.memories.length || kept.recruiting || kept.profile) return { kind: 'text', text: 'Got it.' };

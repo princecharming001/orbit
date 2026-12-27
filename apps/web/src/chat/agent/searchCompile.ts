@@ -153,7 +153,12 @@ function placesIn(text: string): string[] {
 
 /** "Berkeley alums", "alumni of Stanford", "from Michigan" (when it names a school). */
 function schoolsIn(text: string): string[] {
-  const a = /\b([A-Z][\w&.' -]*?)\s+(?:alums?|alumni|grads?)\b/.exec(text);
+  // "Find Cornell alumni": the school, never the word the sentence starts with
+  const asked = text.replace(
+    /^\s*(?:please\s+)?(?:find|show|search|list|get|give|look)(?:\s+(?:me|for|up|all|some))*\s+/i,
+    '',
+  );
+  const a = /\b([A-Z][\w&.' -]*?)\s+(?:alums?|alumni|grads?)\b/.exec(asked);
   if (a?.[1] && !/^(my|our|the|school)$/i.test(a[1].trim()))
     return [a[1].trim().replace(/^(?:all\s+)?/i, '')];
   const b =

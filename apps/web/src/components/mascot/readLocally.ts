@@ -8,6 +8,7 @@ import { matchRank, rankPeople, searchTerms } from '../../engine/search';
 import { taglineOf } from '../../engine/tagline';
 import { matchActions, type PaletteAction } from '../commandActions';
 import { type Look, matchName, telling } from './find';
+import { readSearch } from './readSearch';
 
 /** Hello, thanks, or what it is for: answered on the spot. */
 export function smallTalk(text: string): 'hello' | 'thanks' | 'help' | undefined {
@@ -28,12 +29,16 @@ export type Local =
   | { kind: 'setting'; spot: SettingSpot }
   | { kind: 'person'; person: Person }
   /** something on the page that is up, by its words; `press`: the student asked to open it, not to be shown it */
-  | { kind: 'here'; words: string; press: boolean };
+  | { kind: 'here'; words: string; press: boolean }
+  /** typed into the search of a page, in front of the student */
+  | { kind: 'search'; words: string; page?: PaletteAction }
+  /** a page, then something to do once it is up */
+  | { kind: 'then'; page: PaletteAction; rest: string };
 
 const POLITE =
   /^(?:(?:hey|hi|ok|okay|orbit|please|can you|could you|would you|will you|i (?:want|need|would like) (?:you )?to|help me)[,\s]+)+/i;
 const GO =
-  /^(?:take me|bring me|get me|go|jump|fly|switch|navigate|open(?: up)?|pull up|show(?: me)?)(?:\s+(?:back\s+)?to)?\s+(.+)$/i;
+  /^(?:take me|bring me|get me|go|jump|fly|switch|navigate|open(?: up)?|pull up|search for|show(?: me)?)(?:\s+(?:back\s+)?to)?\s+(.+)$/i;
 const WHERE =
   /^(?:where(?:'s| is| are| do i (?:find|see|go for)| can i (?:find|see))|show me where|point (?:to|at|me to|out)|circle|highlight|find the|which (?:button|tab) (?:is|do i))\s+(.+)$/i;
 
@@ -76,6 +81,9 @@ export function readLocally(
   { actions, people }: { actions: PaletteAction[]; people: Person[] },
 ): Local | undefined {
   const asked = text.trim().replace(POLITE, '');
+  const both = readSearch(asked, { actions, people });
+  if (both?.after) return { kind: 'then', ...both.after };
+  if (both?.search) return { kind: 'search', words: both.search.words, page: both.search.page };
   const where = WHERE.exec(asked);
   // where something is: it may be right here, so the page is asked first
   if (where) return { kind: 'here', words: trim(where[1]!), press: false };

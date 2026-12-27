@@ -342,3 +342,34 @@ test('with no mailbox joined, never says sent before it is', async ({ page }) =>
   await line.getByRole('button', { name: 'I sent it' }).click();
   await expect(line).toContainText('Marked as sent', { timeout: 10_000 });
 });
+
+test('searches a page in front of the student, and knows who "her" is', async ({ page }) => {
+  await open(page);
+  await ask(page, 'search for elena cohen on map');
+  const field = page.locator('main input[type="search"], main [role="search"] input').first();
+  const line = page.getByTestId('mascot-line');
+  await expect(page).toHaveURL(/\/map/, { timeout: 10_000 });
+  await expect(line).toContainText("Here's Elena Cohen", { timeout: 15_000 });
+  await expect(field).toHaveValue('Elena Cohen');
+  // from another page, by "her": the new page's search, never the one being left
+  await ask(page, 'go to people and look her up');
+  await expect(page).toHaveURL(/\/people/, { timeout: 10_000 });
+  await expect(page.getByTestId('people-search').locator('input')).toHaveValue('Elena Cohen', {
+    timeout: 15_000,
+  });
+  await expect(line).toContainText("Here's Elena Cohen", { timeout: 10_000 });
+  await ask(page, 'go to map screen and searh for her and show me search');
+  await expect(page).toHaveURL(/\/map/, { timeout: 10_000 });
+  await expect(field).toHaveValue('Elena Cohen', { timeout: 15_000 });
+});
+
+test('a search on a phone, with less motion, for more than one and for nobody', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await open(page);
+  await ask(page, 'go to people and search for priya');
+  const line = page.getByTestId('mascot-line');
+  await expect(line).toContainText(/\d+ people match priya/, { timeout: 15_000 });
+  await ask(page, 'look up zzqx on the map');
+  await expect(line).toContainText('I searched for zzqx', { timeout: 15_000 });
+});
