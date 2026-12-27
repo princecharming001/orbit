@@ -555,7 +555,7 @@ describe('Orbi on the no-key router: small talk', () => {
     ]) {
       const { r, text, options } = say(u, FULL);
       expect(r, u).toMatchObject({ kind: 'tool', tool: 'offer_choices' });
-      expect(text, u).toMatch(/on me|I missed|didn't land|got that wrong/);
+      expect(text, u).toMatch(/on me|my bad|I missed|didn't land|got that wrong/);
       expect(text, u).not.toMatch(/sorry you feel|I apologize|I understand your frustration/i);
       expect(text, u).toMatch(/like "write to Priya"/);
       expect(options.map((o) => o.label)).toEqual(["What's on today", 'Who went quiet', 'Show my drafts']);

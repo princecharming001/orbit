@@ -17,7 +17,7 @@ describe('how Orbi talks', () => {
     for (const [what, lines] of all)
       for (const l of lines) expect(facts(l), l).toEqual(facts(LINES[what][0]!));
     // whether it went is never left to be guessed
-    for (const l of waysTo('held')) expect(l).toMatch(/not sent|won't send/i);
+    for (const l of waysTo('held')) expect(l).toMatch(/not sent|didn't send/i);
     for (const l of waysTo('notSent')) expect(l).toMatch(/not sent/i);
     for (const what of ['held', 'notSent', 'pulled', 'backInDrafts'] as const)
       for (const l of waysTo(what)) expect(l).toContain('Drafts');

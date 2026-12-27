@@ -564,16 +564,16 @@ const JOKES = [
 ];
 
 const LINES = {
-  thanks: ['Anytime.', 'Of course.', 'Sure thing.', 'You got it.'],
+  thanks: ['Anytime.', 'Gotchu.', 'Anytime, dude.', 'You got it.'],
   laugh: ['Ha.', 'Ha, fair.', 'Ha, right.'],
-  howareyou: ['Doing good, thanks.', "Can't complain.", 'All good over here.'],
-  wyd: ['Just keeping an eye on your chats.', 'Not much, watching your chats for anything new.'],
-  compliment: ['Ha, thank you.', 'Appreciate that.', "That's kind, thank you."],
-  sorry: ['All good.', 'No worries.', 'No harm done.'],
+  howareyou: ['Doing good, thanks.', "Can't complain.", 'Pretty good, honestly.'],
+  wyd: ['Just keeping an eye on your chats.', 'Nothing much, watching your chats for anything new.'],
+  compliment: ['Aw, thanks.', 'Appreciate that, dude.', 'Ha, thanks.'],
+  sorry: ['All good.', 'No worries.', "Nah, you're good."],
   meh: ['Fair enough.', 'Fair.'],
   chill: ['Same here.', 'Nice, quiet is good.'],
-  goodnews: ["Congrats, that's big.", "Nice, that's great news.", 'Big. Congrats.'],
-  badnews: ['Ugh, sorry. That one stings.', "Sorry, that's a rough one.", 'That stings. Sorry.'],
+  goodnews: ["Dude, congrats. That's big.", "Yo, that's huge. Congrats.", "Let's go. Congrats."],
+  badnews: ['Ugh, sorry. That one stings.', "Sorry, that's rough.", 'Ugh, that sucks. Sorry.'],
   // these lines are the no-AI path: Orbit is not using AI here, so the helper never says it is one; it has no name but Orbit's
   identity: [
     "I'm Orbit's helper, and right now I run on simple rules, not AI.",
@@ -589,15 +589,15 @@ const LINES = {
   ],
   frustrated: [
     "Fair, that one's on me. Tell me what you need in a few words, {like}.",
-    "Yeah, I missed. Say it in a few words, {like}, and I'll get it.",
+    "Yeah, my bad. Say it in a few words, {like}, and I'll get it.",
     "Okay, that didn't land. Give me a few words, {like}.",
   ],
   missed: [
     'My bad, I missed that. Say it in a few words, {like}.',
-    'Right, I got that wrong. Try it in a few words, {like}.',
+    'Yeah, I got that wrong. Try it in a few words, {like}.',
   ],
   noise: ['Not sure what that was. What are we working on?', 'That one got past me. What are we working on?'],
-  wow: ['I know.', 'Right.'],
+  wow: ['I know, right.', 'Right.'],
   really: ['Yep.', 'For real.'],
 } as const;
 
@@ -657,7 +657,7 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
     case 'meet':
       return withNudge(opener('You too.'));
     case 'missme':
-      return withNudge(opener('Ha, it was quiet without you.'));
+      return withNudge(opener('Ha, it was kinda quiet without you.'));
     case 'identity':
       return withNudge(opener(one(LINES.identity)));
     case 'bot':
@@ -706,12 +706,8 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
       if (kit.empty) return kit.emptyNext('No worries, start small.');
       return kit.choose('No worries.', `${kit.nudge.statement} ${kit.nudge.question}`, kit.nudge.options);
     case 'vague':
-      if (kit.empty) return kit.emptyNext("Alright, I'll pick. Start small.");
-      return kit.choose(
-        "Alright, I'll pick.",
-        `${kit.nudge.statement} ${kit.nudge.question}`,
-        kit.nudge.options,
-      );
+      if (kit.empty) return kit.emptyNext("Bet, I'll pick. Start small.");
+      return kit.choose("Bet, I'll pick.", `${kit.nudge.statement} ${kit.nudge.question}`, kit.nudge.options);
     case 'progress':
       if (kit.empty) return kit.emptyNext('Nothing to measure yet.');
       return kit.choose(
@@ -733,7 +729,7 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
     case 'wyd':
       return withNudge(opener(one(LINES.wyd)));
     case 'fine':
-      return nudgeIfWaiting('Glad to hear it.');
+      return nudgeIfWaiting('Love that.');
     case 'chill':
       return nudgeIfWaiting(opener(one(LINES.chill)));
     case 'thanks':
@@ -861,7 +857,7 @@ function reply(s: Social, kit: SmallTalkKit): RouterIntent | undefined {
       );
     case 'game':
       return kit.choose(
-        "Not really my thing, I'm all networking.",
+        "Nah, not really my thing, I'm all networking.",
         'Want to find someone to reach out to instead?',
         [
           { label: 'Who should I meet', message: 'Who should I meet?' },
