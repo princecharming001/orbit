@@ -3,9 +3,9 @@
 // supabase/functions/_shared/db.ts
 import postgres from "npm:postgres@3.4.9";
 function toText(strings) {
-  let text2 = strings[0] ?? "";
-  for (let i = 1; i < strings.length; i++) text2 += `$${i}${strings[i]}`;
-  return text2;
+  let text3 = strings[0] ?? "";
+  for (let i = 1; i < strings.length; i++) text3 += `$${i}${strings[i]}`;
+  return text3;
 }
 function arrayLiteral(values) {
   const items = values.map((v) => {
@@ -21,32 +21,25 @@ function toParam(v) {
   if (v instanceof Date) return v.toISOString();
   if (Array.isArray(v)) return arrayLiteral(v);
   if (typeof v === "bigint") return v.toString();
-  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array))
-    return JSON.stringify(v);
+  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
 function wrapPostgres(sql, inTx) {
-  const run = async (text2, params) => {
-    const rows = await sql.unsafe(
-      text2,
-      params.map(toParam),
-      {
-        prepare: true
-      }
-    );
+  const run = async (text3, params) => {
+    const rows = await sql.unsafe(text3, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
     sql: (strings, ...values) => run(toText(strings), values),
-    query: (text2, params = []) => run(text2, params),
+    query: (text3, params = []) => run(text3, params),
     begin: async (fn) => {
       if (inTx)
         return await sql.savepoint(
           (tx) => fn(wrapPostgres(tx, true))
         );
-      return await sql.begin(
-        (tx) => fn(wrapPostgres(tx, true))
-      );
+      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
     }
   };
 }
@@ -86,13 +79,13 @@ var PG_ARRAYS = {
   3807: (x) => JSON.parse(x)
   // jsonb
 };
-function parseArray(text2, item) {
+function parseArray(text3, item) {
   let i = 0;
   const read = () => {
     const out = [];
     i++;
-    while (i < text2.length) {
-      const c = text2[i];
+    while (i < text3.length) {
+      const c = text3[i];
       if (c === "}") {
         i++;
         return out;
@@ -101,23 +94,23 @@ function parseArray(text2, item) {
       else if (c === "{") out.push(read());
       else if (c === '"') {
         let s = "";
-        for (i++; text2[i] !== '"'; i++) {
-          if (text2[i] === "\\") i++;
-          s += text2[i];
+        for (i++; text3[i] !== '"'; i++) {
+          if (text3[i] === "\\") i++;
+          s += text3[i];
         }
         i++;
         out.push(item(s));
       } else {
         const from = i;
-        while (i < text2.length && text2[i] !== "," && text2[i] !== "}") i++;
-        const s = text2.slice(from, i);
+        while (i < text3.length && text3[i] !== "," && text3[i] !== "}") i++;
+        const s = text3.slice(from, i);
         out.push(s === "NULL" ? null : item(s));
       }
     }
     return out;
   };
-  i = Math.max(0, text2.indexOf("{"));
-  return text2.includes("{") ? read() : [];
+  i = Math.max(0, text3.indexOf("{"));
+  return text3.includes("{") ? read() : [];
 }
 var arrayTypes = Object.fromEntries(
   Object.entries(PG_ARRAYS).map(([oid, item]) => [
@@ -139,8 +132,7 @@ function dbRoute(url) {
 }
 function pooledUrl(url) {
   const u2 = new URL(url);
-  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u2.hostname) || (u2.port || "5432") !== "5432")
-    return url;
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u2.hostname) || (u2.port || "5432") !== "5432") return url;
   u2.port = "6543";
   return u2.href;
 }
@@ -163,7 +155,7 @@ function oneAtATime(db2, max) {
   const turn = gate(max);
   return {
     sql: (strings, ...values) => turn(() => db2.sql(strings, ...values)),
-    query: (text2, params) => turn(() => db2.query(text2, params)),
+    query: (text3, params) => turn(() => db2.query(text3, params)),
     // inside a transaction the connection is the client's own until it ends
     begin: (fn) => turn(() => db2.begin(fn))
   };
@@ -192,11 +184,11 @@ function connectDb(address, max = 4, idleSec = BEHIND_IDLE_SEC) {
 
 // supabase/functions/_shared/crypto.ts
 var enc = new TextEncoder();
-async function sha256Bytes(text2) {
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text2)));
+async function sha256Bytes(text3) {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text3)));
 }
-async function sha256Hex(text2) {
-  return Array.from(await sha256Bytes(text2), (x) => x.toString(16).padStart(2, "0")).join("");
+async function sha256Hex(text3) {
+  return Array.from(await sha256Bytes(text3), (x) => x.toString(16).padStart(2, "0")).join("");
 }
 async function timingSafeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || !b) return false;
@@ -422,16 +414,16 @@ function looksLikeSchool(name) {
 function remembered(fn, max = 12e3) {
   let now = /* @__PURE__ */ new Map();
   let before = /* @__PURE__ */ new Map();
-  return (text2) => {
-    let v = now.get(text2);
+  return (text3) => {
+    let v = now.get(text3);
     if (v !== void 0) return v;
-    v = before.get(text2);
-    if (v === void 0) v = fn(text2);
+    v = before.get(text3);
+    if (v === void 0) v = fn(text3);
     if (now.size >= max) {
       before = now;
       now = /* @__PURE__ */ new Map();
     }
-    now.set(text2, v);
+    now.set(text3, v);
     return v;
   };
 }
@@ -517,10 +509,10 @@ function normalizeEmail(raw) {
   let e = raw.trim().toLowerCase();
   const m = e.match(/<([^>]+)>/);
   if (m?.[1]) e = m[1].trim().toLowerCase();
-  const at2 = e.lastIndexOf("@");
-  if (at2 < 0) return e;
-  let local = e.slice(0, at2);
-  let domain = e.slice(at2 + 1);
+  const at3 = e.lastIndexOf("@");
+  if (at3 < 0) return e;
+  let local = e.slice(0, at3);
+  let domain = e.slice(at3 + 1);
   if (domain === "googlemail.com") domain = "gmail.com";
   if (domain === "gmail.com") {
     local = local.split("+")[0].replace(/\./g, "");
@@ -875,10 +867,10 @@ function bareDomain(s) {
   const tld = labels[labels.length - 1];
   if (!COMPANY_TLDS.has(tld)) return void 0;
   const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
-  const at2 = labels.length - (twoLevel ? 3 : 2);
-  const stem = labels[at2];
+  const at3 = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at3];
   if (!stem) return void 0;
-  const suffix = labels.slice(at2 + 1).join(".");
+  const suffix = labels.slice(at3 + 1).join(".");
   return { domain: `${stem}.${suffix}`, stem, suffix };
 }
 function dropProgramSegments(s) {
@@ -892,11 +884,11 @@ function dropProgramSegments(s) {
 }
 var HEADLINE_SEGMENT = /\b(?:mba|m\.?s\.?|m\.?eng|m\.?e\.?t|b\.?s\.?|b\.?a\.?|ph\.?d|candidate|student|alum(?:nus|ni|na)?|intern|engineer|manager|founder|investor|ex-[a-z]+)\b/i;
 function cutAtBar(s) {
-  const at2 = s.indexOf("|");
-  if (at2 <= 0) return s;
-  const first = s.slice(0, at2).trim();
+  const at3 = s.indexOf("|");
+  if (at3 <= 0) return s;
+  const first = s.slice(0, at3).trim();
   if (!first) return s;
-  const rest = s.slice(at2 + 1).split("|").map((x) => x.trim()).filter(Boolean);
+  const rest = s.slice(at3 + 1).split("|").map((x) => x.trim()).filter(Boolean);
   return rest.some((seg) => looksLikeSchool(seg) || HEADLINE_SEGMENT.test(seg)) ? first : s;
 }
 function companyCore(raw) {
@@ -910,8 +902,8 @@ function companyCore(raw) {
   if (tail && tail.index > 0 && lower.length === s.length) s = s.slice(0, tail.index);
   return s.replace(/^(?:[\s&,/]|and\s)+|(?:[\s&,/]|\sand)+$/gi, "").trim();
 }
-function companyKeyOf(text2) {
-  let s = stripDiacritics(text2).toLowerCase().replace(/\([^)]*\)/g, " ");
+function companyKeyOf(text3) {
+  let s = stripDiacritics(text3).toLowerCase().replace(/\([^)]*\)/g, " ");
   s = s.replace(/\band\b/g, "&").replace(/[^a-z0-9&\s]/g, " ").replace(/\s*&\s*/g, " & ");
   const tokens = s.split(/\s+/).filter(Boolean);
   while (tokens.length > 1 && LEGAL_SUFFIXES.has(tokens[tokens.length - 1])) tokens.pop();
@@ -6857,8 +6849,8 @@ function afterAcceptSendAt(acceptedAt, noticedAt, random = Math.random) {
   const fromAccept = accepted + delay;
   return new Date(fromAccept >= noticedAt.getTime() ? fromAccept : noticedAt.getTime() + delay);
 }
-function clockWords(at2, timeZone) {
-  return at2.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
+function clockWords(at3, timeZone) {
+  return at3.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", ...timeZone ? { timeZone } : {} }).replace(/\s/g, " ").toLowerCase();
 }
 
 // packages/core/src/labels.ts
@@ -7119,9 +7111,9 @@ async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
   for (const a of accepted) {
     const { personId, acceptedAt } = typeof a === "string" ? { personId: a, acceptedAt: null } : a;
     const t = acceptedAt ? new Date(acceptedAt) : now;
-    const at2 = Number.isNaN(t.getTime()) || t > now ? now : t;
+    const at3 = Number.isNaN(t.getTime()) || t > now ? now : t;
     const had = when2.get(personId);
-    if (!had || at2 < had) when2.set(personId, at2);
+    if (!had || at3 < had) when2.set(personId, at3);
   }
   const personIds = [...when2.keys()];
   if (!personIds.length) return [];
@@ -7187,12 +7179,12 @@ async function readyAfterAccept(db2, userId, accepted, now, opts = {}) {
     const p = byId.get(id);
     if (!p || p.off_pipeline) continue;
     const first = p.first_name?.trim() || p.display_name.split(/\s+/)[0] || "They";
-    const at2 = goes.get(id);
-    const body2 = at2 ? `Your follow up sends about ${clockWords(at2, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
+    const at3 = goes.get(id);
+    const body2 = at3 ? `Your follow up sends about ${clockWords(at3, zone)}. Cancel it in Drafts, Scheduled.` : "Your message is ready to send.";
     await db2.sql`
       insert into orbit.notifications (user_id, kind, title, body, link, created_at, updated_at)
       values (${userId}::uuid, 'system', ${`${first} accepted your request`}, ${body2},
-              ${at2 ? "/inbox?tab=scheduled" : "/inbox"}, ${now}::timestamptz, ${now}::timestamptz)`;
+              ${at3 ? "/inbox?tab=scheduled" : "/inbox"}, ${now}::timestamptz, ${now}::timestamptz)`;
   }
   return out;
 }
@@ -7297,8 +7289,8 @@ var READY_KEEP = 20;
 async function zoomWebhook(db2, secret, raw, headers, now) {
   const ts = Number(headers.timestamp);
   if (!headers.signature || !Number.isFinite(ts)) return { status: 401 };
-  const at2 = ts > 1e12 ? ts : ts * 1e3;
-  if (Math.abs(now.getTime() - at2) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
+  const at3 = ts > 1e12 ? ts : ts * 1e3;
+  if (Math.abs(now.getTime() - at3) > ZOOM_WEBHOOK_MAX_AGE_MS) return { status: 401 };
   const expected = `v0=${await hmacSha256Hex(secret, `v0:${headers.timestamp}:${raw}`)}`;
   if (!await timingSafeEqual(headers.signature, expected)) return { status: 401 };
   let body2 = {};
@@ -9442,7 +9434,8 @@ var MOVED_LISTS = [
   ["messages", "cc_person_ids"],
   ["threads", "participant_person_ids"],
   ["calendar_events", "attendee_person_ids"],
-  ["notes", "person_ids"]
+  ["notes", "person_ids"],
+  ["send_batches", "person_ids"]
 ];
 var TAKEN_FIELDS = [
   "primary_email",
@@ -9689,7 +9682,7 @@ async function absorb(ctx, survivor, loser) {
 }
 async function insertIdentities(ctx, personId, i) {
   const src = i.identitySource ?? i.source;
-  const at2 = i.identityAt ?? ctx.now.toISOString();
+  const at3 = i.identityAt ?? ctx.now.toISOString();
   const rows = [];
   if (i.email?.includes("@")) rows.push(["email", normalizeEmail(i.email), i.email.trim()]);
   if (i.linkedinMemberId) rows.push(["linkedin_member", i.linkedinMemberId, i.linkedinMemberId]);
@@ -9700,7 +9693,7 @@ async function insertIdentities(ctx, personId, i) {
     if (ctx.identities.has(`${kind}:${norm2}`)) continue;
     await ctx.db.sql`
       insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source, created_at)
-      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm2}, ${raw}, ${src}, ${at2}::timestamptz)
+      values (${ctx.userId}::uuid, ${personId}::uuid, ${kind}, ${norm2}, ${raw}, ${src}, ${at3}::timestamptz)
       on conflict (user_id, kind, value_norm) do nothing`;
     ctx.identities.add(`${kind}:${norm2}`);
   }
@@ -9919,6 +9912,11 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
         where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
       p
     );
+    await tx.query(
+      `update orbit.send_batches set person_ids = ${dedupeArray("person_ids")}
+        where user_id = $1::uuid and person_ids @> array[$2::uuid]`,
+      p
+    );
     for (const table of [
       "affiliations",
       "chats",
@@ -9927,7 +9925,9 @@ async function mergePeople(db2, userId, survivor, loser, o = {}) {
       "facts",
       "recommendations",
       "memories",
-      "action_dismissals"
+      "action_dismissals",
+      "action_items",
+      "suggestions"
     ])
       moved(
         `${table}.person_id`,
@@ -10229,12 +10229,12 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
   const wanted = [];
   for (const m of messages) {
     if (m.skip) continue;
-    const text2 = (m.text ?? "").trim();
+    const text3 = (m.text ?? "").trim();
     const sentAt = unipileTime(m.timestamp ?? null);
-    if (!text2 || !sentAt) continue;
+    if (!text3 || !sentAt) continue;
     const own = isOwnMessage(m, ownIds);
     const from = own ? null : personOf(m.senderId) ?? (otherIds.length === 1 ? otherIds[0] : null);
-    wanted.push({ m, text: text2, sentAt, own, from });
+    wanted.push({ m, text: text3, sentAt, own, from });
   }
   const twins = wanted.length ? await db2.sql`
         select r.i, x.thread_id
@@ -10272,13 +10272,13 @@ async function storeChat(db2, userId, self, chat, messages, now, ownIds) {
             select ${userId}::uuid, ${threadId}::uuid, 'linkedin', r.id, case when r.own then 'out' else 'in' end,
                    r.from_id, case when r.own then ${otherIds}::uuid[] else '{}'::uuid[] end, r.at, r.snippet, r.body
               from jsonb_to_recordset(${rowsJson(
-      fresh.map(({ m, text: text2, sentAt, own, from }) => ({
+      fresh.map(({ m, text: text3, sentAt, own, from }) => ({
         id: m.id,
         own,
         from_id: from,
         at: sentAt,
-        snippet: text2.slice(0, 200),
-        body: text2
+        snippet: text3.slice(0, 200),
+        body: text3
       }))
     )}::jsonb) as r(id text, own boolean, from_id uuid, at timestamptz, snippet text, body text)
             on conflict (user_id, provider, external_id) do nothing
@@ -10445,17 +10445,17 @@ async function storeSocialChat(db2, userId, platform, chat, messages, o) {
     inbound: []
   };
   for (const m of messages) {
-    const text2 = (m.text ?? "").trim();
+    const text3 = (m.text ?? "").trim();
     const from = m.fromStudent ? null : personOf.get(m.senderAccountId) ?? (oneToOne ? partnerPerson : null);
     const to = m.fromStudent ? others : [];
     const stamp = m.fromStudent ? partner?.accountId ?? null : m.senderAccountId || partner?.accountId || null;
-    const words2 = pipeline && text2 ? text2 : null;
+    const words2 = pipeline && text3 ? text3 : null;
     const [row] = await db2.sql`
       insert into orbit.messages (user_id, thread_id, provider, external_id, direction, from_person_id, to_person_ids,
                                   sent_at, snippet, body_text, social_account_id, has_words)
       values (${userId}::uuid, ${threadId}::uuid, ${platform}, ${m.messageId}, ${m.fromStudent ? "out" : "in"},
               ${from ?? null}::uuid, ${to}::uuid[], ${m.at}::timestamptz, ${words2 ? words2.slice(0, 200) : null},
-              ${words2}, ${stamp}, ${m.hasWords && !!text2})
+              ${words2}, ${stamp}, ${m.hasWords && !!text3})
       on conflict (user_id, provider, external_id) do update set
         thread_id = excluded.thread_id,
         body_text = coalesce(orbit.messages.body_text, excluded.body_text),
@@ -10965,52 +10965,114 @@ async function stripeSigned(raw, header, secret, now) {
   const want = await hmacHex(secret, `${t}.${raw}`);
   return sigs.some((s) => sameText(s, want));
 }
+var text2 = (v) => typeof v === "string" && v ? v : null;
+var at2 = (seconds) => new Date(typeof seconds === "number" ? seconds * 1e3 : Date.now()).toISOString();
+async function settle(db2, customer) {
+  if (!customer) return { userId: null, result: "unchanged" };
+  const taken = await db2.sql`
+    with latest as (select refunded, dispute from orbit.stripe_payments
+                     where customer = ${customer} order by paid_at desc limit 1)
+    update orbit.memberships m
+       set revoked_at = coalesce(m.revoked_at, now()),
+           revoked_reason = case when latest.refunded then 'refunded' else 'disputed' end
+      from latest
+     where m.stripe_customer = ${customer} and (latest.refunded or latest.dispute = 'open')
+       and (m.revoked_at is null or m.revoked_reason in ('refunded', 'disputed'))
+    returning m.user_id::text`;
+  if (taken[0]) return { userId: taken[0].user_id, result: "revoked" };
+  const back = await db2.sql`
+    with latest as (select refunded, dispute from orbit.stripe_payments
+                     where customer = ${customer} order by paid_at desc limit 1)
+    update orbit.memberships m set revoked_at = null, revoked_reason = null
+      from latest
+     where m.stripe_customer = ${customer} and not latest.refunded and latest.dispute is distinct from 'open'
+       and m.revoked_reason in ('refunded', 'disputed')
+    returning m.user_id::text`;
+  if (!back[0]) return { userId: null, result: "unchanged" };
+  await queueFirstImport(db2, back[0].user_id);
+  return { userId: back[0].user_id, result: "restored" };
+}
+async function paid(db2, event) {
+  const o = event.data?.object ?? {};
+  const pi = text2(o.id);
+  const customer = text2(o.customer);
+  if (!pi || !customer) return { userId: null, result: "not_orbit" };
+  await db2.sql`
+    insert into orbit.stripe_payments (payment_intent, customer, paid_at)
+    values (${pi}, ${customer}, ${at2(event.created ?? o.created)}::timestamptz)
+    on conflict (payment_intent) do nothing`;
+  await db2.sql`
+    delete from orbit.stripe_payments p
+     where p.seen_at < now() - interval '7 days'
+       and not exists (select 1 from orbit.memberships m where m.stripe_customer = p.customer)`;
+  return settle(db2, customer);
+}
 async function paymentEvent(db2, event) {
   const o = event.data?.object ?? {};
-  const pi = typeof o.payment_intent === "string" && o.payment_intent ? o.payment_intent : null;
+  const pi = text2(o.payment_intent);
   if (!pi) return { userId: null, result: "not_orbit" };
   if (event.type === "charge.refunded") {
     if (o.refunded !== true) return { userId: null, result: "partial_refund" };
     const rows2 = await db2.sql`
       update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'refunded'
        where stripe_payment_intent = ${pi} returning user_id::text`;
-    return rows2[0] ? { userId: rows2[0].user_id, result: "revoked" } : { userId: null, result: "not_orbit" };
+    if (rows2[0]) return { userId: rows2[0].user_id, result: "revoked" };
+    const customer = text2(o.customer);
+    if (!customer) return { userId: null, result: "not_orbit" };
+    await db2.sql`
+      insert into orbit.stripe_payments (payment_intent, customer, paid_at, refunded)
+      values (${pi}, ${customer}, ${at2(o.created)}::timestamptz, true)
+      on conflict (payment_intent) do update set refunded = true`;
+    return settle(db2, customer);
   }
   if (event.type === "charge.dispute.created") {
     const rows2 = await db2.sql`
-      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = 'disputed'
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()),
+             revoked_reason = case when revoked_reason = 'refunded' then 'refunded' else 'disputed' end
        where stripe_payment_intent = ${pi} returning user_id::text`;
-    return rows2[0] ? { userId: rows2[0].user_id, result: "revoked" } : { userId: null, result: "not_orbit" };
+    if (rows2[0]) return { userId: rows2[0].user_id, result: "revoked" };
+    const known2 = await db2.sql`
+      update orbit.stripe_payments set dispute = coalesce(dispute, 'open')
+       where payment_intent = ${pi} returning customer`;
+    return known2[0] ? settle(db2, known2[0].customer) : { userId: null, result: "not_orbit" };
   }
-  if (o.status !== "won") return { userId: null, result: "dispute_closed" };
+  if (o.status !== "won" && o.status !== "warning_closed") return { userId: null, result: "dispute_closed" };
   const rows = await db2.sql`
     update orbit.memberships set revoked_at = null, revoked_reason = null
      where stripe_payment_intent = ${pi} and revoked_reason = 'disputed' returning user_id::text`;
-  if (!rows[0]) return { userId: null, result: "unchanged" };
-  await queueFirstImport(db2, rows[0].user_id);
-  return { userId: rows[0].user_id, result: "restored" };
+  if (rows[0]) {
+    await queueFirstImport(db2, rows[0].user_id);
+    return { userId: rows[0].user_id, result: "restored" };
+  }
+  const known = await db2.sql`
+    update orbit.stripe_payments set dispute = 'over' where payment_intent = ${pi} returning customer`;
+  return settle(db2, known[0]?.customer ?? null);
 }
 async function subscriptionEvent(db2, event) {
   const { id, status } = event.data?.object ?? {};
   if (!id) return { userId: null, result: "not_orbit" };
-  const over = event.type === "customer.subscription.deleted" || status === "canceled";
-  if (over || status === "unpaid" || status === "incomplete_expired" || status === "paused") {
+  const over = event.type === "customer.subscription.deleted" || status === "canceled" || status === "incomplete_expired";
+  if (over || status === "unpaid" || status === "paused") {
     const reason = over ? "ended" : "unpaid";
     const rows2 = await db2.sql`
       update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = ${reason}
-       where stripe_subscription = ${id} and (revoked_at is null or revoked_reason = 'unpaid')
+       where stripe_subscription = ${id} and revoked_reason is distinct from 'ended'
       returning user_id::text`;
     return rows2[0] ? { userId: rows2[0].user_id, result: "revoked" } : { userId: null, result: "unchanged" };
   }
   if (status !== "active" && status !== "trialing") return { userId: null, result: "unchanged" };
   const rows = await db2.sql`
     update orbit.memberships set revoked_at = null, revoked_reason = null
-     where stripe_subscription = ${id} and revoked_reason = 'unpaid' returning user_id::text`;
+     where stripe_subscription = ${id} and revoked_reason = 'unpaid'
+    returning user_id::text, stripe_customer as customer`;
   if (!rows[0]) return { userId: null, result: "unchanged" };
+  if ((await settle(db2, rows[0].customer)).result === "revoked")
+    return { userId: rows[0].user_id, result: "unchanged" };
   await queueFirstImport(db2, rows[0].user_id);
   return { userId: rows[0].user_id, result: "restored" };
 }
 async function stripeEvent(db2, event) {
+  if (event.type === "payment_intent.succeeded") return paid(db2, event);
   if (event.type === "charge.refunded" || event.type === "charge.dispute.created" || event.type === "charge.dispute.closed")
     return paymentEvent(db2, event);
   if (event.type === "customer.subscription.updated" || event.type === "customer.subscription.deleted")
@@ -11029,17 +11091,20 @@ async function stripeEvent(db2, event) {
   const subscription = (typeof s.subscription === "string" ? s.subscription : s.subscription?.id) || null;
   await db2.sql`
     insert into orbit.memberships
-      (user_id, status, stripe_session, stripe_payment_intent, amount_cents, stripe_subscription, plan)
+      (user_id, status, stripe_session, stripe_payment_intent, amount_cents, stripe_subscription, stripe_customer, plan)
     values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null},
-            ${subscription}, ${plan?.id ?? null})
+            ${subscription}, ${subscription ? text2(s.customer) : null}, ${plan?.id ?? null})
     on conflict (user_id) do update
       set status = 'paid', stripe_session = excluded.stripe_session,
           stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
-          stripe_subscription = excluded.stripe_subscription, plan = excluded.plan,
+          stripe_subscription = excluded.stripe_subscription, stripe_customer = excluded.stripe_customer,
+          plan = excluded.plan,
           revoked_at = null, revoked_reason = null
       where orbit.memberships.stripe_session is distinct from excluded.stripe_session
         and (orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null
              or excluded.stripe_subscription is not null)`;
+  if (subscription && (await settle(db2, text2(s.customer))).result === "revoked")
+    return { userId, result: "revoked" };
   await queueFirstImport(db2, userId);
   return { userId, result: "member" };
 }
@@ -11146,8 +11211,8 @@ function decodePubSub(body2) {
   if (!message || typeof message.data !== "string") return void 0;
   try {
     const bin = atob(message.data.replace(/-/g, "+").replace(/_/g, "/"));
-    const text2 = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
-    const data = JSON.parse(text2);
+    const text3 = new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+    const data = JSON.parse(text3);
     if (typeof data.emailAddress !== "string" || typeof data.historyId !== "string" && typeof data.historyId !== "number")
       return void 0;
     const historyId = String(data.historyId);
@@ -11289,16 +11354,16 @@ async function storeInstagramMessage(db2, queue, owner, body2, chatId, messageId
     if (id === me || others.some((o) => o.accountId === id)) continue;
     others.push({ accountId: id, name: str(a.attendee_name) });
   }
-  const text2 = (str(body2.message) ?? "").trim();
-  const at2 = str(body2.timestamp);
+  const text3 = (str(body2.message) ?? "").trim();
+  const at3 = str(body2.timestamp);
   const m = {
     messageId: external,
     chatId,
-    at: at2 && !Number.isNaN(Date.parse(at2)) ? new Date(at2).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
+    at: at3 && !Number.isNaN(Date.parse(at3)) ? new Date(at3).toISOString() : (/* @__PURE__ */ new Date()).toISOString(),
     fromStudent,
     senderAccountId: senderId,
-    text: text2,
-    hasWords: !!text2
+    text: text3,
+    hasWords: !!text3
   };
   const now = /* @__PURE__ */ new Date();
   const stored = await storeSocialChat(
@@ -11367,11 +11432,11 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
     });
     if (result === "queued") {
       const sender = body2.sender ?? {};
-      const at2 = Date.parse(str(body2.timestamp) ?? "");
+      const at3 = Date.parse(str(body2.timestamp) ?? "");
       await afterComment(db2, userId, {
         providerIds: [str(sender.attendee_provider_id) ?? ""],
         profileUrls: [str(sender.attendee_profile_url)],
-        at: Number.isFinite(at2) ? new Date(at2) : /* @__PURE__ */ new Date()
+        at: Number.isFinite(at3) ? new Date(at3) : /* @__PURE__ */ new Date()
       });
     }
     return { result, userId };

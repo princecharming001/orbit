@@ -21,19 +21,14 @@ function toParam(v) {
   if (v instanceof Date) return v.toISOString();
   if (Array.isArray(v)) return arrayLiteral(v);
   if (typeof v === "bigint") return v.toString();
-  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array))
-    return JSON.stringify(v);
+  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(
-      text,
-      params.map(toParam),
-      {
-        prepare: true
-      }
-    );
+    const rows = await sql.unsafe(text, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -44,9 +39,7 @@ function wrapPostgres(sql, inTx) {
         return await sql.savepoint(
           (tx) => fn(wrapPostgres(tx, true))
         );
-      return await sql.begin(
-        (tx) => fn(wrapPostgres(tx, true))
-      );
+      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
     }
   };
 }
@@ -139,8 +132,7 @@ function dbRoute(url) {
 }
 function pooledUrl(url) {
   const u = new URL(url);
-  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || "5432") !== "5432")
-    return url;
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || "5432") !== "5432") return url;
   u.port = "6543";
   return u.href;
 }
@@ -3001,10 +2993,7 @@ function worstGoogle(rows) {
     const phase = typeof bf?.phase === "string" ? bf.phase : r.status === "active" ? "recent" : null;
     return PHASE_RANK[phase ?? "recent"] ?? 0;
   };
-  return pool.reduce(
-    (w, r) => !w || rank(r) < rank(w) ? r : w,
-    void 0
-  );
+  return pool.reduce((w, r) => !w || rank(r) < rank(w) ? r : w, void 0);
 }
 async function readinessInput(db2, userId, { kept = false } = {}) {
   const [accounts, counts, pending] = await Promise.all([
@@ -3056,11 +3045,7 @@ async function readinessInput(db2, userId, { kept = false } = {}) {
       total: bf?.total == null ? null : Number(bf.total),
       stopped: backfillStopped(g.sync_state?.gmail)
     } : void 0,
-    linkedin: li ? {
-      status: li.status,
-      stage: str(ls?.stage),
-      syncedAt: str(ls?.syncedAt)
-    } : void 0,
+    linkedin: li ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) } : void 0,
     pending: pending[0]?.n ?? 0,
     counts: counts[0]
   };

@@ -80,19 +80,14 @@ function toParam(v) {
   if (v instanceof Date) return v.toISOString();
   if (Array.isArray(v)) return arrayLiteral(v);
   if (typeof v === "bigint") return v.toString();
-  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array))
-    return JSON.stringify(v);
+  if (v !== null && typeof v === "object" && !(v instanceof Uint8Array)) return JSON.stringify(v);
   return v;
 }
 function wrapPostgres(sql, inTx) {
   const run = async (text, params) => {
-    const rows = await sql.unsafe(
-      text,
-      params.map(toParam),
-      {
-        prepare: true
-      }
-    );
+    const rows = await sql.unsafe(text, params.map(toParam), {
+      prepare: true
+    });
     return Array.from(rows);
   };
   return {
@@ -103,9 +98,7 @@ function wrapPostgres(sql, inTx) {
         return await sql.savepoint(
           (tx) => fn(wrapPostgres(tx, true))
         );
-      return await sql.begin(
-        (tx) => fn(wrapPostgres(tx, true))
-      );
+      return await sql.begin((tx) => fn(wrapPostgres(tx, true)));
     }
   };
 }
@@ -198,8 +191,7 @@ function dbRoute(url2) {
 }
 function pooledUrl(url2) {
   const u = new URL(url2);
-  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || "5432") !== "5432")
-    return url2;
+  if (!/^db\.[a-z0-9]+\.supabase\.co$/i.test(u.hostname) || (u.port || "5432") !== "5432") return url2;
   u.port = "6543";
   return u.href;
 }

@@ -10,7 +10,8 @@
  *        again: something changed in the last moments, so ask once more in a few seconds
  *        cursor = base64url JSON {table: {t: last cursor time, k: last key}, _audit: last audit_log id}
  *   POST /sync/push {changes: [{table, op: 'upsert'|'delete', id, row?}]}
- *        → {results: [{table, id, ok, row?, error?}]}; user-authored tables only, every change audited
+ *        → {results: [{table, id, ok, row?, error?}]}; user-authored tables only, every change audited. The row's id
+ *        may be another one than was sent: the same company, reminder, card or brief was there from another device
  *
  * People made in the browser are inserted with what the student typed (name, email, title, organization, LinkedIn,
  * location); the server derives name_norm and sources and adds the email and LinkedIn identities, so imports later
@@ -28,6 +29,8 @@ import { QUEUES } from '../_shared/queue.ts';
 import { NO_SOURCES, type SourcesInUse, sourcesFor } from '../_shared/sources/states.ts';
 import { pushDraftEdit, recordDraftEdit } from '../_shared/voice/voice.ts';
 import type { Ctx } from './api.ts';
+import { ChangeError, type ColType, dateS, obj, tsS, uuidS } from './change.ts';
+import { isOwnTable, ownTableJoins, pushOwn } from './ownRecords.ts';
 import { PULL_BY_NAME, PULL_TABLES, type PullTable, shapeRow } from './tables.ts';
 
 // ---- status -------------------------------------------------------------------------------------------------------
@@ -373,6 +376,8 @@ export async function pull(
   const settled: Record<string, string> = { ...seen };
   const asked = o.tables.filter((t) => !marks || !seen[t.table] || seen[t.table] !== marks.of(t));
 
+  const limitOf = (t: PullTable) => Math.min(o.limit, t.page ?? o.limit);
+
   // every table's page and the audit log go out together (the pool runs a few at a time), not one after another
   const names = o.tables.map((t) => t.table);
   const [pages, audits] = await Promise.all([
@@ -388,7 +393,7 @@ export async function pull(
         // by postgres.js first, which keeps milliseconds only, so a page of rows sharing one microsecond (a score
         // run writes thousands in one statement) came back again and again and the pull never got past it. A
         // table never pulled starts from a real date ('-infinity' is not one; every pull failed on it once).
-        const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', o.limit];
+        const params: unknown[] = [userId, pos?.t ?? PULL_FROM, pos?.k ?? '', limitOf(t)];
         const off = sourceFilter(t, src, params);
         return db.query<{ row: Row; _ts: string; _k: string; _del: boolean }>(
           `select ${row} as row,
@@ -419,10 +424,10 @@ export async function pull(
   asked.forEach((t, i) => {
     const rows = pages[i]!;
     const old = rows.filter((r) => r._ts <= settledTo);
-    if (rows.length === o.limit && old.length) hasMore = true;
+    if (rows.length === limitOf(t) && old.length) hasMore = true;
     // read to its end, unless its last change is newer than what this pull may return yet (upTo)
     const mark = marks?.of(t);
-    if (mark && rows.length < o.limit && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
+    if (mark && rows.length < limitOf(t) && marks!.latest(t) < o.upTo.getTime()) settled[t.table] = mark;
     else {
       delete settled[t.table];
       if (mark) again = true;
@@ -444,18 +449,6 @@ export async function pull(
 }
 
 // ---- push ---------------------------------------------------------------------------------------------------------
-
-type ColType =
-  | 'text'
-  | 'int'
-  | 'real'
-  | 'boolean'
-  | 'uuid'
-  | 'timestamptz'
-  | 'date'
-  | 'jsonb'
-  | 'text[]'
-  | 'uuid[]';
 
 interface Field {
   col: string;
@@ -496,13 +489,6 @@ interface PushSpec {
   afterInsert?: (db: Db, userId: string, id: string, v: Record<string, unknown>) => Promise<void>;
 }
 
-const uuidS = z.string().refine(isUuid, 'must be a uuid');
-const tsS = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'must be a date-time');
-const dateS = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be YYYY-MM-DD');
-const obj = (maxBytes: number) =>
-  z
-    .record(z.string(), z.unknown())
-    .refine((v) => JSON.stringify(v).length <= maxBytes, `must be under ${maxBytes} bytes`);
 const f = (col: string, type: ColType, schema: z.ZodType, owned?: Field['owned']): Field => ({
   col,
   type,
@@ -792,15 +778,6 @@ export const PUSH: Record<string, PushSpec> = {
   },
 };
 
-class ChangeError extends Error {
-  constructor(
-    readonly code: 'invalid' | 'not_found' | 'conflict' | 'not_allowed' | 'missing_ref',
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 const ChangeS = z.object({
   table: z.string(),
   op: z.enum(['upsert', 'delete']),
@@ -888,7 +865,10 @@ async function applyTogether(db: Db, userId: string, raws: unknown[]) {
   const runs: { c: Change; i: number }[][] = [];
   changes.forEach((c, i) => {
     const run = runs.at(-1);
-    const alone = !!PUSH[c.table]?.beforeInsert || ONE_AT_A_TIME.has(c.table);
+    const alone =
+      !!PUSH[c.table]?.beforeInsert ||
+      ONE_AT_A_TIME.has(c.table) ||
+      (isOwnTable(c.table) && !ownTableJoins(c.table));
     const joins =
       !alone &&
       run &&
@@ -956,6 +936,12 @@ export async function applyChange(db: Db, userId: string, raw: unknown) {
 
 /** One change, inside a transaction. Throws when it is refused. */
 async function applyIn(tx: Db, userId: string, c: Change, dropped: string[]) {
+  // reminders, target companies, batches, cards, briefs and conversations: joined, not only written (ownRecords.ts)
+  if (isOwnTable(c.table)) {
+    const done = await pushOwn(tx, userId, c, dropped);
+    if (done.audit) await audit(tx, userId, done.audit.action, c.table, done.audit.id, done.audit.fields);
+    return shape(c.table, done.row);
+  }
   const spec = PUSH[c.table];
   if (!spec) throw new ChangeError('not_allowed', `${c.table} cannot be changed from the app`);
   // plan 43 §6: a person may carry phone numbers (a friend known from texts); they become phone identities

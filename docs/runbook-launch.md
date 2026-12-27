@@ -125,6 +125,47 @@ Settings of the box alone: `ORBIT_BOX_DB_CONNECTIONS` (18: its database connecti
 `ORBIT_BOX_DRAIN_SECONDS` (100: how long a stopping box waits for its jobs), `PORT` (answers `ok`, for an uptime
 check). Alert when `orbit.worker_box_alive()` turns false: the Edge worker has taken over and is slower.
 
+## 2b. The connector (Orbit inside Claude)
+
+`apps/mcp` is a small server of its own on Render (`render.yaml`, service `orbit-connector`) at `mcp.tryorbit.today`.
+It uses the same database, checks and limits as the app, and it holds no key of an AI or search provider: a call to
+one is refused and logged as `spend_refused`, which should never appear.
+
+Students can connect only while "Orbit in Claude" is on (Settings, Stop buttons). Turning it off stops new
+connections; what is connected keeps working. To stop what is connected, use these (they hold within 15 seconds):
+
+```sql
+-- names: all, sending, reading_email, linkedin, or tool:<name>, app:<client id>, user:<user id>
+update orbit_private.connect_switches set enabled = false, note = 'incident' where name = 'sending';
+insert into orbit_private.connect_switches (name, enabled) values ('tool:search_linkedin', false)
+  on conflict (name) do update set enabled = excluded.enabled;
+-- how it is doing: calls, failures and speed by tool, the last day
+select tool, count(*) as calls, count(*) filter (where not ok) as refused_or_failed,
+       percentile_cont(0.5) within group (order by ms)::int as typical_ms,
+       percentile_cont(0.95) within group (order by ms)::int as slow_ms
+  from orbit_private.connect_calls where at > now() - interval '1 day' group by 1 order by 2 desc;
+```
+
+In Render's log, look for the step `alert` (more than 2 in 100 calls failing over 15 minutes), `spend_refused`,
+`tool_error` and `http_error`. Set a log alert on `"step":"alert"` and on `spend_refused`. To go back a version: Render,
+the service, Events, Rollback.
+
+First start (owner, once): apply the migrations `20270210` to `20270216`, deploy the functions, then Render, New,
+Blueprint, this repository, and give each value it asks for. `ORBIT_LOG_SALT` must be the value `orbit-api` has; if
+`orbit-api` has none, leave it out of both. Point `mcp.tryorbit.today` at the address Render shows.
+
+Check on the running server, before anyone but the owner can connect:
+
+- [ ] In Claude, ask which Orbit tools it has. `approve_send`, `edit_draft` and `cancel_send` must not be among them, and
+      after a Send box opens it must not be able to say the box's code.
+- [ ] Visitors are counted apart: make many quick failed sign-ins on one network until it is told to wait, then sign in
+      from another. If the second is told to wait too, Render is not passing the visitor's address on.
+- [ ] A batch of three to your own addresses: restart the service after the first goes. The rest go within three
+      minutes, once each.
+
+The `sends` switch in Settings, Launch stops sending everywhere at once, the app and here. The `sending` switch above
+stops it here alone.
+
 ## 3. Roll back a function
 
 Supabase has no undo button for a function. Rolling back means deploying the bundle from an earlier commit.
@@ -184,6 +225,7 @@ Use any uptime service (Better Stack, UptimeRobot, Checkly). Check every minute 
 | `GET https://<ref>.supabase.co/functions/v1/orbit-api/auth/me` | 401 (the API is up and refusing a missing session) |
 | `OPTIONS https://<ref>.supabase.co/functions/v1/orbit-claude/v1/messages` with header `Origin: https://tryorbit.today` | 204 |
 | `GET https://tryorbit.today/privacy/` | 200 |
+| `GET https://mcp.tryorbit.today/healthz` | 200 |
 
 Also alert when the daily cost digest email does not arrive, and when `orbit.health()` shows dead letters growing.
 There is no status page yet. Set one up with the same uptime service and link it from the app.

@@ -9,3 +9,4 @@ test-results/
 # Edge Function bundles are committed (scripts/build-functions.mjs)
 !supabase/functions/*/dist/
 supabase/tests/.bundles/
+apps/mcp/evals/out/

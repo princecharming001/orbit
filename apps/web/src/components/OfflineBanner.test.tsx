@@ -101,6 +101,20 @@ describe('the offline line', () => {
       });
       await settle();
       expect($('offline-waiting')!.textContent).toBe('1 change waiting.');
+      // a conversation, a card, or another student's change left in this browser is not theirs to hear about
+      const row = { op: 'upsert' as const, attempts: 0, createdAt: at, updatedAt: at };
+      await act(async () => {
+        await db.outbox.bulkPut([
+          { ...row, key: 'chat_messages:x', table: 'chat_messages', id: 'x', userId: user.id },
+          { ...row, key: 'action_items:y', table: 'action_items', id: 'y', userId: 'someone-else' },
+          { ...row, key: 'action_items:z', table: 'action_items', id: 'z', userId: user.id },
+        ]);
+      });
+      await settle();
+      expect($('offline-waiting')!.textContent).toBe('2 changes waiting.');
+      await db.outbox.clear();
+      await db.outbox.put({ ...row, key: 'people:p', table: 'people', id: 'p' });
+      await settle();
       expect($('offline-banner')!.textContent).toMatch(/when you're back\. 1 change waiting\.$/);
     });
 

@@ -4,6 +4,8 @@ import type { ChatEngine } from './chat/types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { MembershipRedirect } from './components/MembershipRedirect';
 import { StorageNotice } from './components/StorageNotice';
+import { isBrowserOnly } from './engine/ownProfile';
+import { isAccountMode } from './integrations/orbitApi';
 import { LegacyRedirect } from './legacyRoutes';
 import {
   AccountSync,
@@ -14,6 +16,8 @@ import {
   ChatWithPanel,
   CommentsPage,
   CompanyPage,
+  ConnectPage,
+  ConnectSendPage,
   Discover,
   FriendsPage,
   InboxPage,
@@ -31,6 +35,7 @@ import {
 } from './pages/lazyPages';
 import { InShellNotFound, NotFoundPage, STATIC_PAGES, StaticPageRedirect } from './pages/NotFound';
 import { onboardingPath } from './pages/onboardingPath';
+import { STEP } from './pages/onboardingSteps';
 import { RouteTitle } from './RouteTitle';
 import { SessionProvider, useSession } from './state/session';
 import { useAccount } from './state/useAccount';
@@ -46,6 +51,10 @@ function Gate({ children }: { children: React.ReactNode }) {
       </div>
     );
   if (!userId) return <Navigate to="/" replace state={{ from: loc.pathname }} />;
+  // with Orbit accounts, a profile that never signed in goes to the Welcome step, where Google is the way on. Not from
+  // Settings: what this browser holds can still be downloaded or deleted there
+  if (isAccountMode() && isBrowserOnly(userId) && !/^\/(onboarding|settings)/.test(loc.pathname))
+    return <Navigate to={onboardingPath(STEP.welcome)} replace />;
   if (user && !user.onboardingCompletedAt && !loc.pathname.startsWith('/onboarding'))
     return <Navigate to={onboardingPath(user.onboardingStep)} replace />;
   return <>{children}</>;
@@ -129,6 +138,9 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                 ))}
                 {/* public: anyone can ask Orbit never to research them (docs/plan/20 §5) */}
                 <Route path="/remove-me" element={<RemoveMePage />} />
+                {/* an assistant asks to use this student's Orbit, and messages it wrote wait for a press */}
+                <Route path="/connect" element={<ConnectPage />} />
+                <Route path="/connect/send/:id" element={<ConnectSendPage />} />
                 {/* Google sign-in comes back here in account mode (orbit-api redirects with #code or #error) */}
                 <Route path="/auth/done" element={<AuthDone />} />
                 <Route path="/auth/app" element={<AuthApp />} />

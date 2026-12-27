@@ -48,7 +48,7 @@ export function defaultOrigins(origin: string): boolean {
  * The caller's address for rate limits: the headers the platform sets itself come first. The first
  * x-forwarded-for entry is whatever the caller sent, so it is only a last resort (the last hop, added by a proxy).
  */
-export function clientIp(req: Request): string {
+export function clientIp(req: Pick<Request, 'headers'>): string {
   const set = req.headers.get('cf-connecting-ip') ?? req.headers.get('x-real-ip');
   if (set) return set.trim();
   const xff = req.headers.get('x-forwarded-for');

@@ -80,6 +80,7 @@ export * from './roles/index';
 export * from './safety/linkedinPace';
 export * from './safety/pacing';
 export * from './safety/rules';
+export * from './safety/sendWords';
 export * from './scoring/contact';
 export * from './scoring/known';
 export * from './scoring/rapport';

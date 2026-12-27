@@ -102,8 +102,10 @@ describe('sign-in', () => {
   it('explains errors in plain words: access_denied says invite-only, an expired code says sign in again', async () => {
     const denied = await completeSignIn('#error=access_denied');
     expect(denied).toMatchObject({ ok: false, error: 'access_denied' });
-    expect(denied.ok ? '' : denied.message).toMatch(/invite-only during the pilot/);
-    expect(denied.ok ? '' : denied.message).toMatch(/without Google/);
+    expect(denied.ok ? '' : denied.message).toMatch(/invite-only/);
+    // there is no way in without an account, so none is offered
+    for (const code of ['access_denied', 'account_deleted', 'unconfigured'])
+      expect(signInErrorText(code)).not.toMatch(/without Google/);
     const expired = await completeSignIn('#code=stale');
     expect(expired).toMatchObject({ ok: false, error: 'expired' });
     expect(isSignedIn()).toBe(false);

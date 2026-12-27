@@ -127,6 +127,9 @@ export function Onboarding() {
       [STEP.phone]: !!(await db.kv.get(phoneGivenKey(user.id)))?.value,
     } as Record<number, boolean>;
   }, [user?.id]);
+  // Orbit has accounts and this student is not in theirs: Welcome, with Google, is the only step there is. Setup never
+  // goes on without an account, because the membership belongs to one.
+  const mustSignIn = account.mode && !signedIn && user?.id !== DEMO_USER_ID;
   const STEPS = visibleSteps(signedIn);
   // a step is left once: a second press of the same button, before the next step is on the screen, does nothing
   const leaving = useRef(false);
@@ -148,8 +151,10 @@ export function Onboarding() {
   const idx = STEPS.indexOf(step);
   const done = !!user.onboardingCompletedAt;
   // An unknown step (an old link, a typo) goes back to where the user actually is; after setup, to the chat.
-  if (done && idx === -1) return <Navigate to="/" replace />;
-  if (!done) {
+  if (mustSignIn) {
+    if (step !== STEP.welcome) return <Navigate to={`/onboarding/${stepAddress(STEP.welcome)}`} replace />;
+  } else if (done && idx === -1) return <Navigate to="/" replace />;
+  if (!done && !mustSignIn) {
     // a step of the older setup moves forward to the next one shown, but never past the furthest step reached: setup
     // is not skipped by typing an address. A step change made here carries `fromStep`, and the stored step is
     // written before it, so only addresses from outside are checked.
@@ -309,7 +314,7 @@ function StepWelcome({
   signedIn,
 }: {
   onNext: () => void;
-  /** this build has an Orbit server: Google sign-in is offered first */
+  /** this build has an Orbit server: Google sign-in is the way on */
   accountMode?: boolean;
   signedIn?: boolean;
 }) {
@@ -320,31 +325,18 @@ function StepWelcome({
       <ObHeader title="Welcome to Orbit" />
       {terms.box && <div className="mb-4 flex justify-center">{terms.box}</div>}
       {offerGoogle ? (
-        <>
-          <ObPrimary
-            waiting={terms.waiting}
-            disabled={terms.reading}
-            onClick={async () => {
-              // signing in makes them the account's profile in this browser: the tick goes with them
-              await terms.confirm({ carry: true });
-              startGoogleSignIn();
-            }}
-            data-testid="ob-google-signin"
-          >
-            <GoogleMark /> Continue with Google
-          </ObPrimary>
-          <ObQuiet
-            onClick={async () => {
-              if (!terms.ok) return;
-              await terms.confirm();
-              onNext();
-            }}
-            disabled={!terms.ok}
-            data-testid="ob-without-google"
-          >
-            Get started without Google
-          </ObQuiet>
-        </>
+        <ObPrimary
+          waiting={terms.waiting}
+          disabled={terms.reading}
+          onClick={async () => {
+            // signing in makes them the account's profile in this browser: the tick goes with them
+            await terms.confirm({ carry: true });
+            startGoogleSignIn();
+          }}
+          data-testid="ob-google-signin"
+        >
+          <GoogleMark /> Continue with Google
+        </ObPrimary>
       ) : (
         <ObPrimary
           waiting={terms.waiting}

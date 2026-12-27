@@ -16,6 +16,7 @@ import {
   signOutAccount,
 } from '../integrations/orbitApi';
 import { createLocalUser, deleteAllData, ONBOARDING_DONE_STEP } from './account';
+import { isBrowserOnly } from './ownProfile';
 import { resetSyncState } from './serverSync';
 import { saveGoals } from './settings';
 
@@ -24,12 +25,15 @@ export const AFTER_GOOGLE_STEP = 2;
 
 /**
  * Make the signed-in account the current local user. A fresh profile made by "Get started" (no people, setup not
- * finished) is replaced; a returning student on this device keeps their row and their setup progress.
+ * finished) is replaced; a returning student on this device keeps their row and their setup progress. A new account
+ * always goes through setup, whatever this browser held before: the pay step is part of it, and another person's
+ * account on a shared computer says nothing about this one.
  */
 export async function adoptAccountUser(a: AccountUser, now = new Date()): Promise<User> {
   const previousId = await getCurrentUserId();
-  // the demo's sample student is nobody's own profile: nothing of it carries over to the account
-  const previous = previousId && previousId !== 'demo-user' ? await db.users.get(previousId) : undefined;
+  // only a profile made here before signing in is the same person: the demo's sample student is nobody, and another
+  // account in this browser is someone else
+  const previous = previousId && isBrowserOnly(previousId) ? await db.users.get(previousId) : undefined;
   const existing = await db.users.get(a.id);
   // setup finished on another device (or before): this one skips it
   const doneAt = typeof a.onboarding?.completed_at === 'string' ? a.onboarding.completed_at : undefined;
@@ -62,10 +66,8 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
       graduationYear: a.gradYear ?? previous?.graduationYear,
       timezone: a.timezone || previous?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       avatarUrl: a.avatarUrl ?? undefined,
-      onboardingStep: doneAt
-        ? ONBOARDING_DONE_STEP
-        : Math.max(previous?.onboardingStep ?? 1, AFTER_GOOGLE_STEP),
-      onboardingCompletedAt: previous?.onboardingCompletedAt ?? doneAt,
+      onboardingStep: doneAt ? ONBOARDING_DONE_STEP : AFTER_GOOGLE_STEP,
+      onboardingCompletedAt: doneAt,
       createdAt: now.toISOString(),
     });
   }

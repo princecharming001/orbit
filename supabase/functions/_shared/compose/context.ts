@@ -296,7 +296,8 @@ interface DossierContent {
   recently?: { date?: string | null; text: string; source_ids?: string[] }[];
   in_common?: { text: string; kind?: string; source_ids?: string[] }[];
   openers?: { text: string; source_ids?: string[] }[];
-  careful?: string[];
+  /** plain text before research v2, cited items since */
+  careful?: (string | { text: string; source_ids?: string[] })[];
 }
 
 /** The dossier (ready or partial) and the person's facts as numbered research for the prompt. */
@@ -331,7 +332,8 @@ export async function loadResearch(db: Db, userId: string, personId: string): Pr
     lines.push(`opener: ${o.text}${cite(o.source_ids)}`);
     if (o.source_ids?.[0]) openers.push({ id: o.source_ids[0], text: o.text, kind: 'opener' });
   }
-  for (const x of c.careful ?? []) lines.push(`careful: ${x}`);
+  for (const x of c.careful ?? [])
+    lines.push(`careful: ${typeof x === 'string' ? x : `${x.text}${cite(x.source_ids)}`}`);
   facts.forEach((f, i) => {
     const id = `F${i + 1}`;
     ids.add(id);

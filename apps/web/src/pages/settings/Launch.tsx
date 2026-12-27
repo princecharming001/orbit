@@ -74,6 +74,10 @@ const FEATURE_NAMES: Record<string, { name: string; line: string; icon?: 'commen
     line: 'Hiring posts on LinkedIn with a comment written for each, posted from the student’s own account',
     icon: 'comments',
   },
+  assistants: {
+    name: 'Orbit in Claude',
+    line: 'Students can connect Orbit to Claude and other assistants',
+  },
 };
 
 /**

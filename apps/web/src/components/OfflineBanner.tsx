@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { db } from '../db/schema';
+import { db, QUIET_TABLES } from '../db/schema';
 import { useAccount } from '../state/account';
 import { useOnline } from '../state/useOnline';
 
@@ -22,7 +22,15 @@ export function OfflineBanner() {
   const online = useOnline();
   const account = useAccount();
   const synced = account.mode && account.signedIn;
-  const waiting = useLiveQuery(() => (synced ? db.outbox.count() : 0), [synced]) ?? 0;
+  const me = account.user?.id;
+  const waiting =
+    useLiveQuery(
+      () =>
+        synced
+          ? db.outbox.filter((e) => !QUIET_TABLES.includes(e.table) && (!e.userId || e.userId === me)).count()
+          : 0,
+      [synced, me],
+    ) ?? 0;
   const [back, setBack] = useState(false);
   const wasOnline = useRef(online);
   useEffect(() => {
