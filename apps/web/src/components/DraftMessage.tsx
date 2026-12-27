@@ -4,7 +4,6 @@ import { ChevronDown } from 'lucide-react';
 import { type KeyboardEvent, type MouseEvent, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { inTouchAt } from '../engine/contact';
-import { discardDraft, restoreDraft } from '../engine/drafts';
 import { lastTouch } from '../engine/search';
 import { useSession } from '../state/session';
 import { Avatar, ChannelMark, Chip, cx, relDate, useToast } from '../ui';
@@ -12,6 +11,7 @@ import { runApproval } from './approve';
 import { PersonCompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
 import { PickFace, StarMark } from './DraftPicks';
+import { useDiscardDraft } from './useDiscardDraft';
 import type { RowPick } from './useDraftPicks';
 
 /**
@@ -63,15 +63,9 @@ function Chips({ o, person }: { o: OutboundMessage; person?: Person }) {
 
 /** Drop a draft, with Undo in the toast. */
 function useDiscard(o: OutboundMessage) {
-  const toast = useToast();
-  return async () => {
-    await discardDraft(o.id);
-    toast.push({
-      text: 'Draft discarded.',
-      action: { label: 'Undo', onClick: () => restoreDraft(o.id) },
-      ttl: 7000,
-    });
-  };
+  const { user } = useSession();
+  const discard = useDiscardDraft(user);
+  return () => discard(o);
 }
 
 /** The open message: the editor, with Send and the rest (a message waiting for I sent it shows that step instead). */

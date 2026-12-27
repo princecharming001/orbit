@@ -182,8 +182,8 @@ describe('the ask box', () => {
         return true;
       },
     });
-    await until(() => !!q('friend-ask-picked'));
-    expect(q('friend-ask-picked')!.textContent).toContain(late.displayName);
+    // the line is there at once, grey until the person is read
+    await until(() => !!q('friend-ask-picked')?.textContent?.includes(late.displayName));
     // and says how well Ana knows them, as a sentence ("Ana close to them" was what it said of her closest people)
     expect(q('friend-ask-through')!.textContent).toMatch(/^Ana (is close to \S+|knows \S+( well)?)$/);
     expect(q('friend-ask-box')!.dataset.step).toBe('note');

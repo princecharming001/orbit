@@ -413,7 +413,13 @@ export function makeHandler(deps: ResearchDeps): (req: Request) => Promise<Respo
         { ...h, 'x-orbit-connector': 'unconfigured' },
       );
     const t = now();
-    const visitor = (await sha256(`${salt}:${clientIp(req)}`)).slice(0, 32);
+    // a signed-in member is counted as themselves wherever they are (a whole campus can share one address); everyone
+    // else, and "remove me", by address
+    const member = deps.members && path !== '/remove' ? await requestMember(req, deps.members, t) : undefined;
+    const visitor = (await sha256(`${salt}:${member?.ok ? `user:${member.userId}` : clientIp(req)}`)).slice(
+      0,
+      32,
+    );
 
     // a visitor's own counters first, so nobody can hammer the routes
     try {
@@ -449,8 +455,8 @@ export function makeHandler(deps: ResearchDeps): (req: Request) => Promise<Respo
     if (path === '/remove') return removeRoute(deps, body, h);
 
     // a signed-in member only: someone who has not paid gets no research
-    if (deps.members) {
-      const v = await requestMember(req, deps.members, t);
+    if (member) {
+      const v = member;
       if (!v.ok)
         return json(
           v.status,

@@ -1103,17 +1103,22 @@ export function makeHandler(deps: ConnectorDeps): (req: Request) => Promise<Resp
       return json(404, { error: 'no such route' }, h);
     if (path === '/providers') return json(200, providerStatus(deps), h);
     // a signed-in member only: someone who has not paid gets no LinkedIn, no lookups and no warm paths
+    let userId: string | undefined;
     if (deps.members) {
       const v = await requestMember(req, deps.members, now());
       if (!v.ok) return json(v.status, { error: MEMBER_WORDS[v.code], code: v.code }, h);
+      userId = v.userId;
     }
     if (isVillage && (!deps.villageKey || !deps.villageBase || !deps.villageUser?.email))
       return unconfigured(h);
     if (!isVillage && !isEnrich && !isPosting && (!deps.unipileKey || !deps.unipileBase))
       return unconfigured(h);
 
-    // only calls that would reach a provider count against the visitor's limits
-    const visitor = (await sha256(`${deps.salt ?? 'orbit'}:${clientIp(req)}`)).slice(0, 32);
+    // only calls that would reach a provider count against the visitor's limits. A signed-in student is their own
+    // visitor wherever they are: a whole campus can share one address
+    const visitor = (
+      await sha256(`${deps.salt ?? 'orbit'}:${userId ? `user:${userId}` : clientIp(req)}`)
+    ).slice(0, 32);
     let verdict: { allowed: boolean; over?: string };
     try {
       verdict = await take(buckets(visitor, now(), limits));

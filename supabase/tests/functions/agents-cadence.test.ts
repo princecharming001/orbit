@@ -364,4 +364,33 @@ describe("plan 38 §G: a group's follow-up words", () => {
     await outreachChat(userId, p, 12);
     expect((await runCadence(s, userId)).drafted).toBe(1);
   });
+
+  it("the group's words are only for someone who never answered", async () => {
+    const s = makeServices(agentConfig(fakeNet(), {}), { db: t.db, now: () => NOW });
+    const { userId } = await signedInUser(t);
+    const p = await addPerson(t, userId, { name: 'Gina Group', email: 'gina2@example.com', org: 'Figma' });
+    await t.db.sql`
+      update orbit.users set settings = settings || ${{
+        reply_funnels: [
+          {
+            id: 'g1',
+            name: 'Recruiters',
+            personIds: [p],
+            interested: 'slots',
+            followUp: 'Hi {first}, floating this back up in case it got buried.',
+            createdAt: '2026-10-01T00:00:00.000Z',
+          },
+        ],
+      }}::jsonb where id = ${userId}::uuid`;
+    await addThread(t, userId, p, [
+      { direction: 'out', at: ago(30 * DAY), body: 'Hi Gina, could we talk?' },
+      { direction: 'in', at: ago(28 * DAY), body: 'Sure, send me a few times.' },
+      { direction: 'out', at: ago(12 * DAY), body: 'Tuesday or Wednesday at 3?' },
+    ]);
+    await outreachChat(userId, p, 12);
+    await runCadence(s, userId);
+    const rows = await t.db.sql<{ body: string }>`
+      select body from orbit.drafts where user_id = ${userId}::uuid`;
+    for (const d of rows) expect(d.body).not.toContain('floating this back up');
+  });
 });

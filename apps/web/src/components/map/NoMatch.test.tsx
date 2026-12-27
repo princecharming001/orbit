@@ -10,7 +10,10 @@ const h = vi.hoisted(() => ({
   ready: true,
   server: false,
 }));
-vi.mock('../../integrations/orbitApi', () => ({ isServerUser: () => h.server }));
+vi.mock('../../integrations/orbitApi', async (orig) => ({
+  ...(await orig<typeof import('../../integrations/orbitApi')>()),
+  isServerUser: () => h.server,
+}));
 vi.mock('../../engine/targets', () => ({ addTargetCompanies: h.add }));
 vi.mock('../../engine/linkedinSearch', () => ({ linkedInLookupReady: async () => h.ready }));
 vi.mock('../CompanyPeopleFound', async () => {

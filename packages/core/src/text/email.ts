@@ -751,6 +751,28 @@ export function parseTitleCompany(lines: string[], name?: string): { title?: str
   return {};
 }
 
+/**
+ * Plain-text mail is cut into lines of 72 to 78 characters wherever a word would not fit. This joins those lines
+ * again, so a sentence reads whole; a line break the writer made themselves stays.
+ */
+export function unwrap(text: string): string {
+  const lines = text.split('\n');
+  let out = lines[0] ?? '';
+  for (let i = 1; i < lines.length; i++) {
+    const before = lines[i - 1]!.trimEnd();
+    const line = lines[i]!;
+    const word = line.match(/^\S+/)?.[0] ?? '';
+    const cut =
+      !!word &&
+      before.length >= 40 &&
+      before.length <= 80 &&
+      before.length + 1 + word.length > 70 &&
+      !/^(?:[-*•>]|\d+[.)])$/.test(word);
+    out = cut ? `${out.trimEnd()} ${line}` : `${out}\n${line}`;
+  }
+  return out;
+}
+
 export function wordCount(s: string): number {
   return s.trim() ? s.trim().split(/\s+/).length : 0;
 }

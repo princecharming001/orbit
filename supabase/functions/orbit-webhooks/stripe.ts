@@ -3,7 +3,10 @@
  * student's id rides in `client_reference_id` (the app puts it on the link). A payment refunded in full
  * (`charge.refunded`) or disputed (`charge.dispute.created`) takes the membership back; a dispute closed as won
  * (`charge.dispute.closed`, status `won`) gives it back. Those events name the payment (its PaymentIntent), which the
- * completed checkout stored with the membership. The signature is checked the way Stripe
+ * completed checkout stored with the membership. A checkout on one of the plans' links (orbit.membership_plans) starts a
+ * subscription, stored the same way: the membership lasts until Stripe says it is over (`customer.subscription.deleted`)
+ * or that it stopped trying to charge for it (`customer.subscription.updated`, `unpaid`), and comes back if that is paid
+ * after all. While Stripe is still retrying a card (`past_due`) nothing changes. The signature is checked the way Stripe
  * documents it: HMAC-SHA256 of "<t>.<raw body>" with the endpoint's secret, compared with each v1 value, and a
  * timestamp no more than five minutes off.
  */
@@ -57,6 +60,8 @@ interface CheckoutSession {
   payment_link?: string | null;
   payment_status?: string;
   payment_intent?: string | null;
+  /** the subscription a checkout on a plan's link started */
+  subscription?: string | { id?: string } | null;
   amount_total?: number | null;
   metadata?: Record<string, string>;
 }
@@ -68,7 +73,7 @@ interface ChargeOrDispute {
   payment_intent?: string | null;
   /** a Charge: refunded in full */
   refunded?: boolean;
-  /** a Dispute: needs_response, under_review, won, lost, ... */
+  /** a Dispute: needs_response, under_review, won, lost, ...; a Subscription: active, past_due, unpaid, canceled, ... */
   status?: string;
 }
 
@@ -108,7 +113,36 @@ async function paymentEvent(db: Db, event: StripeEvent): Promise<{ userId: strin
 }
 
 /**
- * A completed checkout makes its student a member; a refund or a dispute on that payment takes it back (above).
+ * A subscription changed or ended: its membership ends with it. One that was only unpaid comes back when it is paid; one
+ * that ended does not (an older event may still arrive after the end), a new checkout starts it again.
+ */
+async function subscriptionEvent(
+  db: Db,
+  event: StripeEvent,
+): Promise<{ userId: string | null; result: string }> {
+  const { id, status } = event.data?.object ?? {};
+  if (!id) return { userId: null, result: 'not_orbit' };
+  const over = event.type === 'customer.subscription.deleted' || status === 'canceled';
+  if (over || status === 'unpaid' || status === 'incomplete_expired' || status === 'paused') {
+    const reason = over ? 'ended' : 'unpaid';
+    const rows = await db.sql<{ user_id: string }>`
+      update orbit.memberships set revoked_at = coalesce(revoked_at, now()), revoked_reason = ${reason}
+       where stripe_subscription = ${id} and (revoked_at is null or revoked_reason = 'unpaid')
+      returning user_id::text`;
+    return rows[0] ? { userId: rows[0].user_id, result: 'revoked' } : { userId: null, result: 'unchanged' };
+  }
+  if (status !== 'active' && status !== 'trialing') return { userId: null, result: 'unchanged' };
+  const rows = await db.sql<{ user_id: string }>`
+    update orbit.memberships set revoked_at = null, revoked_reason = null
+     where stripe_subscription = ${id} and revoked_reason = 'unpaid' returning user_id::text`;
+  if (!rows[0]) return { userId: null, result: 'unchanged' };
+  await queueFirstImport(db, rows[0].user_id);
+  return { userId: rows[0].user_id, result: 'restored' };
+}
+
+/**
+ * A completed checkout makes its student a member; a refund or a dispute on that payment takes it back (above), and so
+ * does the end of the subscription it started.
  * Anything else is acknowledged and left alone.
  */
 export async function stripeEvent(
@@ -121,13 +155,20 @@ export async function stripeEvent(
     event.type === 'charge.dispute.closed'
   )
     return paymentEvent(db, event);
+  if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted')
+    return subscriptionEvent(db, event);
   if (
     event.type !== 'checkout.session.completed' &&
     event.type !== 'checkout.session.async_payment_succeeded'
   )
     return { userId: null, result: 'ignored' };
   const s = event.data?.object ?? {};
-  if (s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: 'not_orbit' };
+  const [plan] = s.payment_link
+    ? await db.sql<{
+        id: string;
+      }>`select id from orbit.membership_plans where payment_link = ${s.payment_link}`
+    : [];
+  if (!plan && s.payment_link !== MEMBERSHIP_LINK) return { userId: null, result: 'not_orbit' };
   const userId = s.client_reference_id && UUID.test(s.client_reference_id) ? s.client_reference_id : null;
   if (!userId) return { userId: null, result: 'no_user' };
   // 'no_payment_required' is a checkout the free code brought to $0
@@ -135,15 +176,22 @@ export async function stripeEvent(
     return { userId, result: 'unpaid' };
   const known = await db.sql<{ id: string }>`select id from orbit.users where id = ${userId}::uuid`;
   if (!known.length) return { userId: null, result: 'unknown_user' };
-  // a membership a refund or a dispute took back is bought again by a new payment
+  const subscription = (typeof s.subscription === 'string' ? s.subscription : s.subscription?.id) || null;
+  // a membership that was taken back or ended is bought again by a new payment; a new subscription replaces the one
+  // before it. The same checkout told twice changes nothing, so an old one cannot bring back what has ended since.
   await db.sql`
-    insert into orbit.memberships (user_id, status, stripe_session, stripe_payment_intent, amount_cents)
-    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null})
+    insert into orbit.memberships
+      (user_id, status, stripe_session, stripe_payment_intent, amount_cents, stripe_subscription, plan)
+    values (${userId}::uuid, 'paid', ${s.id ?? null}, ${s.payment_intent ?? null}, ${s.amount_total ?? null},
+            ${subscription}, ${plan?.id ?? null})
     on conflict (user_id) do update
       set status = 'paid', stripe_session = excluded.stripe_session,
           stripe_payment_intent = excluded.stripe_payment_intent, amount_cents = excluded.amount_cents,
+          stripe_subscription = excluded.stripe_subscription, plan = excluded.plan,
           revoked_at = null, revoked_reason = null
-      where orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null`;
+      where orbit.memberships.stripe_session is distinct from excluded.stripe_session
+        and (orbit.memberships.status <> 'paid' or orbit.memberships.revoked_at is not null
+             or excluded.stripe_subscription is not null)`;
   // the first import of their mail starts now that they are a member, not when they signed in
   await queueFirstImport(db, userId);
   return { userId, result: 'member' };

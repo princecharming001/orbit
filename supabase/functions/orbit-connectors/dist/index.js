@@ -2324,15 +2324,17 @@ function makeHandler(deps) {
     if (!isVillage && !isEnrich && !isPosting && !UNIPILE_ROUTES.has(path))
       return json(404, { error: "no such route" }, h);
     if (path === "/providers") return json(200, providerStatus(deps), h);
+    let userId;
     if (deps.members) {
       const v = await requestMember(req, deps.members, now());
       if (!v.ok) return json(v.status, { error: MEMBER_WORDS[v.code], code: v.code }, h);
+      userId = v.userId;
     }
     if (isVillage && (!deps.villageKey || !deps.villageBase || !deps.villageUser?.email))
       return unconfigured2(h);
     if (!isVillage && !isEnrich && !isPosting && (!deps.unipileKey || !deps.unipileBase))
       return unconfigured2(h);
-    const visitor = (await sha2562(`${deps.salt ?? "orbit"}:${clientIp(req)}`)).slice(0, 32);
+    const visitor = (await sha2562(`${deps.salt ?? "orbit"}:${userId ? `user:${userId}` : clientIp(req)}`)).slice(0, 32);
     let verdict;
     try {
       verdict = await take(buckets(visitor, now(), limits));

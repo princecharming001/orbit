@@ -18,12 +18,15 @@ import {
   focusFromProfile,
   focusProblem,
   focusProblemWords,
+  linkedInSlug,
   type RecruitingGoals,
   type TargetCompany,
   type User,
 } from '@orbit/core';
+import { db } from '../db/schema';
 import { type ApiResult, callApi } from '../integrations/orbitApi';
 import type { Suggestion } from '../ui/Suggest';
+import { talkedAlready } from './relationship';
 
 /** A page of the feed, after `cursor` (the last page's nextCursor) when there is one. */
 export const commentsFeed = (cursor?: string, limit = 10) =>
@@ -174,10 +177,21 @@ export function dmBlockingProblem(text: string): string | undefined {
  * A plain message when the writer gave none: who they are by first name and what the post is about, nothing made up.
  * The student reads it before it goes, like every message.
  */
-export function dmFallback(card: CommentCard): string {
+export function dmFallback(card: CommentCard, known = false): string {
   const first = firstName(card.author.name);
   const hi = first && first !== 'Someone' ? `Hi ${first}, ` : 'Hi, ';
+  // someone the student already talks to is written to as that
+  if (known)
+    return `${hi}just saw your post about the opening on your team. Would love to hear more about it.`;
   return `${hi}I saw your post about the opening on your team. I would like to learn more about it. Would you be open to a short chat?`;
+}
+
+/** Whether the student already talks to the author of a post, from what this browser holds. */
+export async function knowsAuthor(card: CommentCard): Promise<boolean> {
+  const slug = linkedInSlug(card.author.url);
+  if (!slug) return false;
+  const person = await db.people.where('linkedinSlug').equals(slug).first();
+  return !!person && talkedAlready(person.userId, person);
 }
 
 /** A quiet note under the box about what a reader would not like in a comment. Never stops a send. */

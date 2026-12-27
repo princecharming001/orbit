@@ -101,6 +101,7 @@ import { useSteady } from '../ui/useSteady';
 import { copyText, openHandoff, runApproval, sentLine } from './approve';
 import { ConnectFields } from './ConnectComposer';
 import { DraftFiles } from './DraftFiles';
+import { DraftNotes } from './DraftNotes';
 import { ForwardNote } from './ForwardNote';
 import { previewText } from './previewText';
 import { RecipientCard } from './RecipientCard';
@@ -1014,6 +1015,18 @@ export function DraftEditor({
       testId="draft-schedule"
     />
   );
+  const notes = (className: string) =>
+    user && (
+      <DraftNotes
+        draft={draft}
+        user={user}
+        first={first}
+        body={body}
+        setBody={typeBody}
+        disabled={busy}
+        className={className}
+      />
+    );
   if (compact) {
     // one status line: the most urgent of what the full editor lists one under another
     const lines: { key: string; tone: 'bad' | 'warn' | 'muted'; node: ReactNode; testId?: string }[] = [];
@@ -1277,6 +1290,7 @@ export function DraftEditor({
             className="mt-2.5"
           />
         )}
+        {notes('mt-2.5')}
         <div className="mt-3 flex items-center gap-x-2 gap-y-1.5 flex-wrap text-[12px] text-ink-3">
           <span className="flex items-center gap-2 min-w-0 mr-auto">
             {note && (
@@ -1589,6 +1603,7 @@ export function DraftEditor({
           )}
         </div>
         {waitChoice}
+        {notes(card ? 'pb-2.5' : 'mt-2.5')}
       </div>
       {/* on a phone the row stays at the foot of the screen while a long draft is read, so Send is never below the
           fold (CA-23); it settles back into place when the draft ends */}

@@ -339,6 +339,58 @@ describe('logos.user', () => {
     expect(f.asked.filter((x) => x.includes('Nova'))).toEqual([]);
   });
 
+  it('settles a company from the same person’s profile read for another student, and reads nobody twice', async () => {
+    const a = await connectedUser(t.db, { linkedinAccount: 'acc-shared' });
+    const jobs: Record<string, unknown[]> = {
+      // the same person, at the company the row names
+      ACoSAME: [{ company: 'Triumph', companyId: '74900938', current: true }],
+      // moved on: their profile names another company, so the row stays unsettled and their page is not read again
+      ACoMOVED: [
+        { company: 'OpenAI', companyId: '11130470', current: true },
+        { company: 'Orbital', companyId: '555', current: false },
+      ],
+    };
+    for (const [member, org] of [
+      ['ACoSAME', 'Triumph'],
+      ['ACoMOVED', 'Orbital'],
+      ['ACoNEW', 'Halcyon'],
+    ] as const) {
+      const p = await person(a, org);
+      await t.db.sql`update orbit.people set linkedin_member_id = ${member} where id = ${p}::uuid`;
+      if (jobs[member])
+        await t.db.sql`insert into orbit_private.profile_pages (member_id, experience, status, read_at)
+          values (${member}, ${JSON.stringify(jobs[member])}::jsonb, 'ok', ${NOW.toISOString()}::timestamptz)
+          on conflict (member_id) do update set experience = excluded.experience, read_at = excluded.read_at`;
+    }
+    // another student's own match for a name is theirs: never taken by the name
+    await t.db
+      .sql`insert into orbit_private.linkedin_company_picks (account_id, key, company_id, name, logo_url)
+      values ('acc-else', 'halcyon', '999', 'Halcyon', 'https://store.test/999.png'),
+             ('acc-else', 'triumph', '74900938', 'Triumph', 'https://store.test/triumph.png')
+      on conflict do nothing`;
+    const read: string[] = [];
+    const doFetch = (async (url: string) => {
+      const u = new URL(url);
+      if (u.pathname === '/api/v1/linkedin/search') return Response.json({ items: [] });
+      if (u.pathname.startsWith('/api/v1/users/')) {
+        read.push(u.pathname.split('/').pop()!);
+        return Response.json({ provider_id: 'ACoNEW', work_experience: [] });
+      }
+      return new Response('', { status: 404 });
+    }) as typeof fetch;
+    const r = await runUserLogos(t.db, a, { ...deps({ fetch: doFetch, asked: [] }), fetch: doFetch }, NOW);
+    expect(r).toMatchObject({ fromShared: 1, fromReads: 0, peopleRead: 1 });
+    expect(read).toEqual(['ACoNEW']);
+    const picks = await t.db.sql<{ key: string; company_id: string; logo_url: string }>`
+      select key, company_id, logo_url from orbit_private.linkedin_company_picks where account_id = 'acc-shared'`;
+    // the logo comes from what is already kept for that company's id
+    expect(picks).toEqual([
+      { key: 'triumph', company_id: '74900938', logo_url: 'https://store.test/triumph.png' },
+    ]);
+    await t.db.sql`delete from orbit_private.linkedin_company_picks where account_id = 'acc-else'`;
+    await t.db.sql`delete from orbit_private.profile_pages where member_id in ('ACoSAME', 'ACoMOVED')`;
+  });
+
   it('a name LinkedIn cannot settle is read from one of the student’s own people who works there', async () => {
     const a = await connectedUser(t.db, { linkedinAccount: 'acc-n' });
     const p = await person(a, 'Triumph');

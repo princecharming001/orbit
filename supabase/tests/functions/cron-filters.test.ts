@@ -160,7 +160,7 @@ describe('orbit.enqueue_incremental_syncs (plan 35 B5)', () => {
       )
     ).map((r) => r);
 
-  it('polls Google only for students seen in 14 days or with something going out, Gmail only without a watch', async () => {
+  it('polls Google only for students seen in 14 days or with something going out or awaited; hourly when it can wait', async () => {
     const seen = await connectedUser(t.db);
     await t.db.sql`update orbit.users set last_seen_at = now() - interval '3 days' where id = ${seen}::uuid`;
     const away = await connectedUser(t.db);
@@ -173,6 +173,8 @@ describe('orbit.enqueue_incremental_syncs (plan 35 B5)', () => {
     await t.db
       .sql`insert into orbit.threads (user_id, provider, external_id, last_at, last_direction, is_networking)
       values (${awaitingReply}::uuid, 'gmail', 'out-1', now() - interval '2 days', 'out', true)`;
+    await t.db
+      .sql`update orbit.users set last_seen_at = now() - interval '30 days' where id in (${awaySending}::uuid, ${awaitingReply}::uuid)`;
     const watched = await connectedUser(t.db);
     await t.db.sql`update orbit.users set last_seen_at = now() where id = ${watched}::uuid`;
     await t.db.sql`update orbit.integration_accounts set watch_expires_at = now() + interval '3 days'
@@ -187,9 +189,31 @@ describe('orbit.enqueue_incremental_syncs (plan 35 B5)', () => {
       .filter((r) => r.kind === 'sync.calendar')
       .map((r) => r.user_id)
       .sort();
-    expect(gmail).toEqual([seen, awaySending, awaitingReply].sort());
+    expect(gmail).toEqual([seen, awaySending, awaitingReply, watched].sort());
     expect(cal).toEqual([seen, awaySending, awaitingReply, watched].sort());
     expect(q.map((r) => r.user_id)).not.toContain(away);
+    // every 10 minutes for a student who is here or has a send planned; once an hour while Google pushes the mail, or
+    // for one who is away and only waits for a reply (plan 56)
+    const slot = (u: string) =>
+      q
+        .find((r) => r.kind === 'sync.gmail.incremental' && r.user_id === u)!
+        .key.split(':')
+        .at(-1)!;
+    for (const u of [seen, awaySending]) expect(slot(u)).toMatch(/^\d{4}-\d{2}-\d{2}-\d{2}-\d0$/);
+    for (const u of [awaitingReply, watched]) expect(slot(u)).toMatch(/^\d{4}-\d{2}-\d{2}-\d{2}$/);
+  });
+
+  it('the nightly run reads everyone and renews the Gmail watch only for students Orbit still follows', async () => {
+    const here = await connectedUser(t.db);
+    await t.db.sql`update orbit.users set last_seen_at = now() - interval '3 days' where id = ${here}::uuid`;
+    const gone = await connectedUser(t.db);
+    await t.db.sql`update orbit.users set last_seen_at = now() - interval '30 days' where id = ${gone}::uuid`;
+    await t.db.sql`select orbit.enqueue_nightly()`;
+    const rows = await t.db.query<{ u: string; renew: boolean }>(
+      `select message->>'userId' as u, (message->'payload'->>'renewWatch')::boolean as renew
+         from pgmq.q_orbit_sync where message->>'kind' = 'sync.gmail.incremental'`,
+    );
+    expect(Object.fromEntries(rows.map((r) => [r.u, r.renew]))).toEqual({ [here]: true, [gone]: false });
   });
 
   it('the calendar once a half hour for a student seen today and once an hour for the rest', async () => {

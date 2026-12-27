@@ -580,6 +580,58 @@ export interface DraftComposeRequest {
   /** the words as they are written, as server-sent events (DraftStreamEvent), instead of one JSON answer */
   stream?: boolean;
 }
+/**
+ * POST /drafts/words: the same writer for a draft the browser keeps. Nothing is stored; the answer is the words. A
+ * draft Orbit started on its own (`orbitStarted`) that should wait answers 409 `draft_hold` or `draft_skip`, or
+ * `draft_ask_student` when only the student can answer what they asked, with the one line that says why.
+ */
+export interface DraftWordsRequest {
+  personId: string;
+  kind: MessageKind;
+  channel: ApiChannel;
+  goalId?: string;
+  replyToMessageId?: string;
+  /** an introduction: who to, when they are on the account */
+  targetPersonId?: string;
+  /** what only the card knows and the message may say (proposed times, the student's typed line); at most 2,500 */
+  facts?: string;
+  /** an intro request: the note to forward that goes under the ask when the ask points to one */
+  forwardNote?: string;
+  /** Orbit's own card, not a message the student asked for */
+  orbitStarted?: boolean;
+  /** the newest messages of a conversation only the browser holds, at most 12 */
+  conversation?: { id: string; at: string; out: boolean; channel: string; text: string }[];
+  /** messages of theirs the student chose to leave out of this one */
+  leaveOut?: string[];
+  /** what the student asked to change, in their words */
+  changes?: string[];
+  /** the draft as it stands, when `changes` are asked for: kept except for what they ask */
+  current?: string;
+  stream?: boolean;
+}
+/** The words of a draft and why they say what they say. */
+export interface DraftWords {
+  /** the kind it was written as: a check-in to someone waiting on an answer is a reply */
+  kind: MessageKind;
+  askedKind: MessageKind;
+  subject: string | null;
+  body: string;
+  generatedBy: 'llm' | 'template';
+  /** the state between them it was written from (relationship/brief.ts) */
+  briefVersion: string;
+  /** one line for the student ("Answers Maya's question from Tuesday first"); empty when there is nothing to say */
+  reason: string;
+  note?: string;
+  /** what only the student can fill in */
+  needsInput: string[];
+  /** where the two stood and what it was written from, kept with the student's edit of it */
+  stage?: string;
+  move?: string;
+  basis?: string;
+}
+export interface DraftWordsResponse {
+  draft: DraftWords;
+}
 export interface DraftResponse {
   draft: ServerDraft;
   /** POST /drafts/approve with `background`: the send is running behind this answer; how it went is on the draft */
@@ -589,11 +641,11 @@ export interface DraftResponse {
  * One event of a streamed draft (`stream: true` on /drafts/compose and /replies/draft), each a `data: <json>` line. The
  * text that streams is a preview: only the draft in `done` has been checked and saved.
  */
-export type DraftStreamEvent =
+export type DraftStreamEvent<D = ServerDraft> =
   | { type: 'delta'; field: 'subject' | 'body'; text: string }
   /** the first try failed the checks: both texts start again */
   | { type: 'reset' }
-  | { type: 'done'; draft: ServerDraft }
+  | { type: 'done'; draft: D }
   | { type: 'error'; status: number; error: { code: string; message: string } };
 /**
  * POST /drafts/approve: `sendAt` absent = next send window (§7.3); LinkedIn needs `confirm: true` from a tap, and goes
@@ -1782,6 +1834,17 @@ export interface ReplyAnswerResponse {
 }
 
 /** One thing Orbit learned from the student's edits (plan 29 B2.4), kept or forgotten in Settings → Voice. */
+export type WritingTone = 'casual' | 'neutral' | 'formal';
+export type WritingLength = 'shorter' | 'longer';
+/** Where a note holds. Everything named has to match. */
+export interface NoteScope {
+  channel?: string;
+  /** core relationship/brief.ts Stage */
+  stage?: string;
+  personId?: string;
+  /** their first name, to say who it is about */
+  name?: string;
+}
 export interface VoiceNote {
   id: string;
   /** one line in the student's words: "You cut 'Thanks either way' every time" */
@@ -1790,6 +1853,11 @@ export interface VoiceNote {
   evidence: string[];
   /** the phrase the note says the student never uses, exactly as Orbit wrote it; drafting avoids it */
   avoid?: string | null;
+  /** where it holds: one channel, people at one stage, or one person; missing: everywhere */
+  scope?: NoteScope | null;
+  /** how the student wants to sound there: their own press, or what they keep asking for */
+  tone?: WritingTone | null;
+  length?: WritingLength | null;
   createdAt: string;
   keptAt: string | null;
   /** a forgotten note is never re-learned */
@@ -1812,6 +1880,15 @@ export interface VoiceNoteRequest {
 }
 export interface VoiceNoteResponse {
   note: VoiceNote;
+}
+/** POST /voice/tone { personId, tone?, length? }: how the student writes to one person; tone null goes back to what Orbit reads */
+export interface VoiceToneRequest {
+  personId: string;
+  tone?: WritingTone | null;
+  length?: WritingLength;
+}
+export interface VoiceToneResponse {
+  notes: VoiceNote[];
 }
 /** POST /voice/relearn: rebuilds the card from sent mail; the job runs in the background */
 export interface VoiceRelearnResponse {
@@ -1893,6 +1970,7 @@ export const API_ROUTES = [
   '/paths/close-to',
   '/intros/ask',
   '/drafts/compose',
+  '/drafts/words',
   '/drafts/approve',
   '/drafts/cancel',
   '/drafts/discard',
@@ -1966,6 +2044,7 @@ export const API_ROUTES = [
   '/replies/answer',
   '/voice',
   '/voice/notes',
+  '/voice/tone',
   '/voice/relearn',
   // the thumbs under a chat answer
   '/chat/feedback',

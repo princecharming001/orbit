@@ -154,6 +154,29 @@ export async function verifyIdToken(cfg: GoogleConfig, idToken: string): Promise
   };
 }
 
+/**
+ * Whether a request is Google's Pub/Sub for one subscription: the token it signs each push with (`Authorization:
+ * Bearer`) is Google's, was made for this address and names the service account the subscription was given.
+ */
+export async function isPubSubPush(
+  authorization: string | null,
+  want: { audience: string; email: string; jwks?: JWTVerifyGetKey; now?: () => Date },
+): Promise<boolean> {
+  const token = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
+  if (!token) return false;
+  try {
+    const keys = want.jwks ?? (googleJwks ??= createRemoteJWKSet(new URL(GOOGLE_JWKS_URL)));
+    const { payload } = await jwtVerify(token, keys, {
+      issuer: GOOGLE_ISSUERS,
+      audience: want.audience,
+      currentDate: (want.now ?? (() => new Date()))(),
+    });
+    return payload.email === want.email && payload.email_verified === true;
+  } catch {
+    return false;
+  }
+}
+
 /** A fresh access token from a refresh token; `invalid_grant` → NeedsReauth. */
 export async function refreshAccessToken(cfg: GoogleConfig, refreshToken: string): Promise<TokenResponse> {
   try {

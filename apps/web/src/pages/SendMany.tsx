@@ -23,7 +23,7 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Check, ChevronRight, X } from 'lucide-react';
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { usePlaceBefore } from '../components/BackLink';
@@ -288,6 +288,9 @@ function SendManyNow() {
   }, [userId]);
 
   const ready = rows?.filter((r) => r.state.state === 'ready') ?? [];
+  // the people the student already talks to come after the ones a first message goes to, under a line that says so
+  const strangers = ready.filter((r) => r.person.contact?.state !== 'talked');
+  const inOrder = [...strangers, ...ready.filter((r) => r.person.contact?.state === 'talked')];
   const aside = rows?.filter((r) => r.state.state !== 'ready') ?? [];
   const draftIds = ready.map((r) => r.draftId).filter((x): x is string => !!x);
   const drafts = useLiveQuery(
@@ -755,6 +758,13 @@ function SendManyNow() {
             <>
               <TemplateEditor template={template} onChange={setTemplate} school={user.school} />
               <OwnPreview rows={ready} byId={byId} keptIds={keptIds} />
+              {strangers.length > 0 && inOrder.length > strangers.length && (
+                <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-many-own-talked">
+                  You already talk to{' '}
+                  {namesOf(inOrder.slice(strangers.length).map((r) => r.person.firstName))}. This one message
+                  goes to {inOrder.length - strangers.length === 1 ? 'them' : 'each of them'} too.
+                </p>
+              )}
               {keepsOwn.length > 0 && (
                 <p className="mt-2 text-[12.5px] text-ink-3" data-testid="send-many-keeps-own">
                   {namesOf(keepsOwn.map((r) => r.person.firstName))}{' '}
@@ -764,35 +774,43 @@ function SendManyNow() {
             </>
           ) : (
             <ul className="divide-y divide-line-2 border-y border-line-2" data-testid="send-many-messages">
-              {ready.map((r) => (
-                <MessageRow
-                  key={r.person.id}
-                  row={r}
-                  draft={r.draftId ? byId.get(r.draftId) : undefined}
-                  editing={editing === r.person.id}
-                  onEdit={() => setEditing(r.person.id)}
-                  onDone={() => setEditing((e) => (e === r.person.id ? undefined : e))}
-                  onEdited={() => patch(r.person.id, { edited: true })}
-                  onRemove={() => setRows((rs) => rs?.filter((x) => x.person.id !== r.person.id))}
-                  went={
-                    hasGone(r)
-                      ? (wentWords(r.draftId ? byId.get(r.draftId) : undefined) ?? 'Sent')
-                      : undefined
-                  }
-                  one={r.draftId ? one[r.draftId] : undefined}
-                  onSend={() => void sendOne(r)}
-                  // why Send is not there yet: the same words the press uses
-                  blocked={
-                    sending
-                      ? 'One moment'
-                      : (r.channel === 'gmail' || (r.draftId && byId.get(r.draftId)?.channel === 'gmail')) &&
-                          canSend === false
-                        ? 'The email waits until Gmail can send for you.'
-                        : !batch
-                          ? 'One moment'
-                          : undefined
-                  }
-                />
+              {inOrder.map((r, i) => (
+                <Fragment key={r.person.id}>
+                  {i === strangers.length && strangers.length > 0 && (
+                    <li className="pt-4 pb-1.5 text-[12.5px] text-ink-3" data-testid="send-many-talked">
+                      You already talk to{' '}
+                      {inOrder.length - i === 1 ? 'this person' : `these ${inOrder.length - i}`}
+                    </li>
+                  )}
+                  <MessageRow
+                    row={r}
+                    draft={r.draftId ? byId.get(r.draftId) : undefined}
+                    editing={editing === r.person.id}
+                    onEdit={() => setEditing(r.person.id)}
+                    onDone={() => setEditing((e) => (e === r.person.id ? undefined : e))}
+                    onEdited={() => patch(r.person.id, { edited: true })}
+                    onRemove={() => setRows((rs) => rs?.filter((x) => x.person.id !== r.person.id))}
+                    went={
+                      hasGone(r)
+                        ? (wentWords(r.draftId ? byId.get(r.draftId) : undefined) ?? 'Sent')
+                        : undefined
+                    }
+                    one={r.draftId ? one[r.draftId] : undefined}
+                    onSend={() => void sendOne(r)}
+                    // why Send is not there yet: the same words the press uses
+                    blocked={
+                      sending
+                        ? 'One moment'
+                        : (r.channel === 'gmail' ||
+                              (r.draftId && byId.get(r.draftId)?.channel === 'gmail')) &&
+                            canSend === false
+                          ? 'The email waits until Gmail can send for you.'
+                          : !batch
+                            ? 'One moment'
+                            : undefined
+                    }
+                  />
+                </Fragment>
               ))}
             </ul>
           )}
