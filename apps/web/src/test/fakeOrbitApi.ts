@@ -142,6 +142,10 @@ export interface FakeCall {
   route: string;
   body: Record<string, unknown>;
   auth?: string;
+  /** answered inside the app's one opening request (POST /open), not asked by itself */
+  opening?: boolean;
+  /** a page of changes that came with the status, not asked for by itself */
+  withStatus?: boolean;
 }
 
 export interface FakeState {
@@ -153,6 +157,10 @@ export interface FakeState {
   /** /sync/pull pages, served in order; the cursor is the index of the next page */
   pages: { changes: Record<string, Record<string, unknown>[]>; deleted?: Record<string, string[]> }[];
   pushed: { table: string; op: string; id: string; row?: Record<string, unknown> }[];
+  /** how many opening requests came (POST /open) */
+  opens: number;
+  /** a server from before POST /open */
+  noOpen?: boolean;
   /** push ids the server refuses, with the code */
   rejectPush: Map<string, string>;
   /**
@@ -512,6 +520,7 @@ export function createFakeOrbitApi(
     refresh: undefined,
     pages: [],
     pushed: [],
+    opens: 0,
     rejectPush: new Map(),
     clientErrors: [],
     warmups: {
@@ -1536,6 +1545,15 @@ export function createFakeOrbitApi(
           ],
           jobs: { pending: 0 },
           ...(state.status.marks ? { marks: state.status.marks } : {}),
+          ...(await (async () => {
+            // the first page of what changed comes along when it was asked for and something did
+            const ask = body.pull as { cursor?: string; key?: string; tag?: string } | undefined;
+            const changed = state.status.marks?.changed;
+            if (!ask?.cursor || !changed || ask.key === `m:${changed}`) return {};
+            calls.push({ route: '/sync/pull', body: { cursor: ask.cursor }, withStatus: true });
+            const page = (await (await handle('/sync/pull', { cursor: ask.cursor }, req)).json()) as object;
+            return { pull: { ...page, tag: ask.tag } };
+          })()),
         });
       // membership: a test account is a member unless the test says otherwise (state.member = false)
       case '/membership':
@@ -2496,7 +2514,21 @@ export function createFakeOrbitApi(
       state.clientErrors.push(body);
       return new Response(null, { status: 204 });
     }
-    calls.push({ route, body, auth: req.headers.get('authorization') ?? undefined });
+    const auth = req.headers.get('authorization') ?? undefined;
+    // the reads of an opening in one request: each is answered, and listed, as if it had been asked by itself
+    if (route === '/open') {
+      if (state.noOpen) return error(404, 'not_found', 'no such route');
+      if (!auth) return error(401, 'unauthorized', 'sign in again');
+      state.opens++;
+      const answers: Record<string, { status: number; body: unknown }> = {};
+      for (const [r, b] of Object.entries((body.asks ?? {}) as Record<string, Record<string, unknown>>)) {
+        calls.push({ route: r, body: b, auth, opening: true });
+        const res = await handle(r, b, req);
+        answers[r] = { status: res.status, body: await res.json() };
+      }
+      return json(200, { answers });
+    }
+    calls.push({ route, body, auth });
     return handle(route, body, req);
   };
 

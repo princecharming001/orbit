@@ -88,6 +88,7 @@ Deno.serve(
       ]);
       return { unipileKey, unipileBase };
     },
+    secret: (name) => providerSecret(env, db, name),
     log: makeLogger(salt),
     salt,
     limits: {

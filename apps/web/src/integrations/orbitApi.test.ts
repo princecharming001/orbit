@@ -363,9 +363,84 @@ describe('a press whose page goes away right after', () => {
   });
 });
 
+describe('the opening (plan 56)', () => {
+  const alone = () => api.calls.filter((c) => !c.opening).map((c) => c.route);
+  beforeEach(async () => {
+    await completeSignIn(`#code=${api.code}`);
+    api.calls.length = 0;
+  });
+
+  it('answers everything the app asks as it opens with one request, whoever asks first', async () => {
+    const [me, status] = await Promise.all([callApi('/auth/me', {}), callApi('/sync/status', {})]);
+    const rest = await Promise.all([
+      callApi('/notify/status', {}),
+      callApi('/replies/list', {}),
+      callApi('/linkedin/status', {}),
+      callApi('/zoom/status', {}),
+      callApi('/meet/status', {}),
+    ]);
+    for (const r of [me, status, ...rest]) expect(r.ok).toBe(true);
+    expect(me.ok && me.value.user.id).toBe(api.state.user.id);
+    expect(api.state.opens).toBe(1);
+    expect(alone()).toEqual([]);
+  });
+
+  it('gives each answer once, and none that is out of date', async () => {
+    await callApi('/auth/me', {});
+    await callApi('/auth/me', {});
+    expect(alone()).toEqual(['/auth/me']);
+    // what changed since is not a question for an old answer
+    tick(6_000);
+    await callApi('/sync/status', {});
+    expect(alone()).toEqual(['/auth/me', '/sync/status']);
+    tick(30_000);
+    await callApi('/replies/list', {});
+    expect(alone()).toEqual(['/auth/me', '/sync/status', '/replies/list']);
+    expect(api.state.opens).toBe(1);
+  });
+
+  it('a change drops the part it is about, also while the opening is on its way', async () => {
+    const me = callApi('/auth/me', {});
+    const before = callApi('/linkedin/status', {});
+    await callApi('/linkedin/sync', {});
+    await Promise.all([me, before, callApi('/linkedin/status', {}), callApi('/zoom/status', {})]);
+    expect(alone().filter((r) => r === '/linkedin/status').length).toBeGreaterThan(0);
+    expect(alone()).not.toContain('/zoom/status');
+  });
+
+  it('one part that failed is asked by itself, and says what is wrong', async () => {
+    api.state.unconfigured.add('/zoom/status');
+    const zoom = await callApi('/zoom/status', {});
+    expect(zoom).toMatchObject({ ok: false, reason: 'unconfigured' });
+    expect(alone()).toEqual(['/zoom/status']);
+  });
+
+  it('a server from before it is asked the way it always was', async () => {
+    api.state.noOpen = true;
+    const [me, status] = await Promise.all([callApi('/auth/me', {}), callApi('/sync/status', {})]);
+    expect(me.ok && status.ok).toBe(true);
+    expect(alone().sort()).toEqual(['/auth/me', '/sync/status']);
+  });
+
+  it('LinkedIn, Zoom and Meet asked again within seconds are one request, and a change asks again', async () => {
+    api.state.noOpen = true;
+    for (let i = 0; i < 3; i++)
+      for (const r of ['/linkedin/status', '/zoom/status'] as const) await callApi(r, {});
+    expect(alone()).toEqual(['/linkedin/status', '/zoom/status']);
+    await callApi('/linkedin/sync', {});
+    await callApi('/linkedin/status', {});
+    expect(alone()).toEqual(['/linkedin/status', '/zoom/status', '/linkedin/sync', '/linkedin/status']);
+    tick(11_000);
+    await callApi('/zoom/status', {});
+    expect(alone().filter((r) => r === '/zoom/status')).toHaveLength(2);
+  });
+});
+
 describe('the same read asked twice', () => {
   beforeEach(async () => {
     await completeSignIn(`#code=${api.code}`);
+    // each read by itself, as from a server without the opening
+    api.state.noOpen = true;
     api.calls.length = 0;
   });
 
