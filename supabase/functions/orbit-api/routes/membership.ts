@@ -145,11 +145,12 @@ async function redeem(ctx: Ctx): Promise<Response> {
   if (!verdict.allowed)
     throw new HttpError(429, 'too_many_tries', 'Too many tries at a code. Wait an hour, then try again.');
   if (!(await codeAccepted(ctx, code))) throw bad;
-  // a membership a refund took back comes back with a code; one that is already good stays as it is
+  // a membership a refund took back comes back with a code; one that is already good stays as it is. It has nothing to
+  // do with the old payment any more, so that refund told again does not end it
   await ctx.db.sql`
     insert into orbit.memberships (user_id, status) values (${userId}::uuid, 'code')
     on conflict (user_id) do update set status = 'code', revoked_at = null, revoked_reason = null,
-        stripe_subscription = null, plan = null
+        stripe_subscription = null, stripe_customer = null, stripe_payment_intent = null, plan = null
       where orbit.memberships.revoked_at is not null`;
   // the first import of their mail starts now that they are a member, not when they signed in
   await queueFirstImport(ctx.db, userId).catch(() => false);

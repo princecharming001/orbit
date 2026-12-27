@@ -1569,11 +1569,11 @@ export function startGoogleSignIn(opts: { backTo?: string } = {}): void {
 export function signInErrorText(error: string): string {
   switch (error) {
     case 'access_denied':
-      return "Google didn't let you in. Access is invite-only during the pilot, so if you're not on the list yet, you can use Orbit without Google for now.";
+      return "Google didn't let you in. Orbit is invite-only for now, so ask us to add your email address, then try again.";
     case 'email_unverified':
       return "Google says that email address isn't verified yet. Verify it with Google, then try again.";
     case 'account_deleted':
-      return 'That Orbit account is being deleted. You can use Orbit without Google for now.';
+      return 'That Orbit account is being deleted. To start again, use another Google account.';
     case 'signups_closed':
       return 'Orbit is not taking new sign-ups right now. If you already have an account, sign in with the Google account you used before.';
     case 'invalid_state':
@@ -1582,7 +1582,7 @@ export function signInErrorText(error: string): string {
     case 'expired':
       return 'That sign-in took too long or was interrupted. Try again.';
     case 'unconfigured':
-      return "Google sign-in isn't set up on Orbit's server yet. You can use Orbit without Google for now.";
+      return "Google sign-in isn't set up on Orbit's server yet. Try again later.";
     case 'network':
       return "Orbit's server could not be reached. Check your connection and try again.";
     default:

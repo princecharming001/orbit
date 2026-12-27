@@ -101,3 +101,84 @@ test.describe('the pay step', () => {
     await page.screenshot({ path: test.info().outputPath('pay-once.png') });
   });
 });
+
+/** A finished profile made in this browser before Orbit asked everyone to sign in, as an earlier visit left it. */
+async function finishedBrowserProfile(page: Page) {
+  await page.evaluate(async () => {
+    type Table = { toCollection(): { modify(changes: Record<string, unknown>): Promise<number> } };
+    await (window as unknown as { __orbitDb: { users: Table } }).__orbitDb.users.toCollection().modify({
+      fullName: 'Sam Lee',
+      school: 'University of Michigan',
+      onboardingStep: 99,
+      onboardingCompletedAt: '2026-10-01T00:00:00.000Z',
+    });
+  });
+}
+
+/** From the Welcome step, through Google and the answers before it, to the pay step, pressing only what is there. */
+async function toPay(page: Page) {
+  await page.getByTestId('ob-age-terms').check();
+  await page.getByTestId('ob-google-signin').click();
+  await expect(page).toHaveURL(/\/onboarding\/1$/, { timeout: 20_000 });
+  await page.getByTestId('ob-year').selectOption('2027');
+  await page.getByRole('button', { name: /^continue$/i }).click();
+  await page.getByTestId('ob-fn-pm').click();
+  await page.getByRole('button', { name: /^continue$/i }).click();
+  await expect(page).toHaveURL(/\/onboarding\/companies$/);
+  await page.getByRole('button', { name: /^continue$/i }).click();
+  await expect(page.getByTestId('ob-pay')).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(/\/onboarding\/pay$/);
+}
+
+test.describe('everyone new reaches the pay step', () => {
+  for (const [name, width, height] of [
+    ['phone', 390, 844],
+    ['laptop', 1440, 900],
+  ] as const)
+    test(`Sign up on a ${name} goes to Google, and then to paying`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const api = await withFakeApi(page);
+      Object.assign(api.state, { member: false, plans: PLANS });
+      await page.goto('');
+      await page
+        .getByRole('button', { name: /^(sign up|get started)/i })
+        .locator('visible=true')
+        .first()
+        .click();
+      await expect(page.getByTestId('ob-welcome')).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByTestId('ob-google-signin')).toBeVisible();
+      await expect(page.getByText(/without Google/i)).toHaveCount(0);
+      // no address goes round it
+      for (const path of ['onboarding/1', 'onboarding/companies', 'onboarding/pay', 'people', '']) {
+        await page.goto(path);
+        await expect(page.getByTestId('ob-google-signin')).toBeVisible({ timeout: 20_000 });
+      }
+      await toPay(page);
+      await page.screenshot({ path: test.info().outputPath(`new-visitor-${width}.png`) });
+      // and the step after it waits for a membership
+      await page.goto('onboarding/3');
+      await expect(page.getByTestId('ob-pay')).toBeVisible({ timeout: 20_000 });
+    });
+
+  test('someone who set up in this browser before, without an account, is asked to sign in and pay too', async ({
+    page,
+  }) => {
+    const api = await withFakeApi(page);
+    Object.assign(api.state, { member: false, plans: PLANS });
+    await page.goto('');
+    await page
+      .getByRole('button', { name: /^get started/i })
+      .first()
+      .click();
+    await expect(page.getByTestId('ob-welcome')).toBeVisible({ timeout: 20_000 });
+    await finishedBrowserProfile(page);
+    await page.goto('');
+    await expect(page.getByTestId('ob-google-signin')).toBeVisible({ timeout: 20_000 });
+    // what this browser holds can still be downloaded or deleted
+    await page.goto('settings');
+    await expect(page).toHaveURL(/\/settings/);
+    await page.goto('');
+    await expect(page.getByTestId('ob-google-signin')).toBeVisible({ timeout: 20_000 });
+    await toPay(page);
+  });
+});
