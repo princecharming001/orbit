@@ -8,6 +8,7 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  answerCost,
   type Bucket,
   buckets,
   CALL_LIMITS,
@@ -341,6 +342,59 @@ describe('the app on shared access: memory and resume reads', () => {
     );
     expect(err?.reason).toBe('shared_limit');
     expect(sharedClaudePause()).toBeUndefined();
+  });
+});
+
+describe('the proxy: how web search may be called', () => {
+  const body = (search: Record<string, unknown>) => ({
+    model: 'claude-sonnet-5-6',
+    max_tokens: 1000,
+    messages: [{ role: 'user', content: 'hi' }],
+    tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 2, ...search }],
+  });
+
+  it('takes the search as the app sends it, called directly, and as older copies of the app send it', () => {
+    expect(rejectBody(body({ allowed_callers: ['direct'] }))).toBeUndefined();
+    expect(rejectBody(body({}))).toBeUndefined();
+  });
+
+  it('refuses a search that asks to run from code, and still refuses a container', () => {
+    for (const callers of [['code_execution_20260120'], ['direct', 'code_execution_20260120'], [], 'direct'])
+      expect(rejectBody(body({ allowed_callers: callers }))).toBe(
+        'Web search may only be called directly here.',
+      );
+    expect(rejectBody({ ...body({ allowed_callers: ['direct'] }), container: 'container_1' })).toBe(
+      'container is not available here.',
+    );
+  });
+});
+
+describe('the proxy: what a cache write kept for an hour costs', () => {
+  const usage = (hour: number) => ({
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_creation_input_tokens: 30_000,
+    cache_creation: { ephemeral_1h_input_tokens: hour },
+  });
+
+  it('books the hour-long part at twice the input price and the rest at the five-minute price', () => {
+    // Sonnet 5.6: $2 input, so $4 a million for an hour and $2.50 for five minutes
+    expect(answerCost('claude-sonnet-5-6', usage(0))).toBeCloseTo(0.075, 6);
+    expect(answerCost('claude-sonnet-5-6', usage(30_000))).toBeCloseTo(0.12, 6);
+    expect(answerCost('claude-sonnet-5-6', usage(20_000))).toBeCloseTo(0.105, 6);
+    // Opus 5.5: $4 input, so $8 and $5
+    expect(answerCost('claude-opus-5-5', usage(30_000))).toBeCloseTo(0.24, 6);
+  });
+
+  it('never counts more hour-long tokens than were written, and takes usage with no split as before', () => {
+    expect(answerCost('claude-sonnet-5-6', usage(90_000))).toBeCloseTo(0.12, 6);
+    expect(
+      answerCost('claude-sonnet-5-6', {
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_creation_input_tokens: 30_000,
+      }),
+    ).toBeCloseTo(0.075, 6);
   });
 });
 
