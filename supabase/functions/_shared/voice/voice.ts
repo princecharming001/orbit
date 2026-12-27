@@ -3,9 +3,8 @@
  *
  * The card: the browser learns it from what the student wrote and sends it through /settings/profile
  * (`users.settings.style_card`, shape checked here); `voice.card` rebuilds it from the sent mail the server holds when
- * the student asks to relearn. Exemplars: every sent Gmail message of 25 words or more gets an embedding through the
- * same gte-small adapter the memories use, as it is ingested (never blocking the ingest) and, for mail stored before
- * that, through `voice.embed_sent`, which embeds the last 200 for one user on demand. Edits: a server draft keeps the
+ * the student asks to relearn. The examples a draft is written after are picked from sent mail by who it was to and
+ * what kind of message it was (core relationship/register.ts), so nothing is embedded. Edits: a server draft keeps the
  * words Orbit wrote (`body_original`), so an edited approve or an edit pushed from a browser writes one
  * orbit.draft_edits row per draft, the distillation's evidence. Notes: `voice.distill` reads the last thirty edits
  * into at most eight notes (users.settings.voice_notes) the student keeps or forgets; drafting reads the ones in force
@@ -32,22 +31,16 @@ import {
   voiceScore,
   wordEditDistance,
 } from '@orbit/core/style/voice';
-import { stripQuotedReply, wordCount } from '@orbit/core/text/email';
+import { stripQuotedReply } from '@orbit/core/text/email';
 import type { StyleCard } from '@orbit/core/types';
 import { z } from 'zod/v4';
 import type { ClaudeResult } from '../claude.ts';
 import type { Db } from '../db.ts';
-import { embeddable } from '../memory/memory.ts';
 import type { Queue } from '../queue.ts';
 import { loadBrief } from '../relationship/load.ts';
-import { vec } from '../rows.ts';
-import type { Embed, Services } from '../services.ts';
+import type { Services } from '../services.ts';
 import { NO_SOURCES } from '../sources/states.ts';
 
-/** Sent mail shorter than this is not an example of how the student writes (the exemplars' own floor). */
-export const EXEMPLAR_MIN_WORDS = 25;
-/** `voice.embed_sent` embeds this many of the newest sent messages. */
-export const EMBED_SENT_LIMIT = 200;
 /**
  * The card is learned from a sample, not from everything the student ever sent: the newest of each kind is enough to
  * hear a voice, and keeps a student with thousands of LinkedIn messages from drowning out their emails.
@@ -96,77 +89,6 @@ export function parseStyleCard(v: unknown): StyleCard | null | undefined | { err
 }
 
 // ---- sent mail into embeddings ---------------------------------------------------------------------------------
-
-/** One embedding, or null for text gte-small cannot read (mostly non-Latin), a missing model, or any failure. */
-export async function embedSafely(embed: Embed, raw: string): Promise<number[] | null> {
-  const t = raw.trim().slice(0, 2000);
-  if (!t || !embeddable(t)) return null;
-  try {
-    const e = await embed(t);
-    return e?.length ? e : null;
-  } catch {
-    return null;
-  }
-}
-
-/** What a sent message is embedded as: its own words, the quoted thread below them left out. */
-export function exemplarText(body: string | null): string | null {
-  if (!body) return null;
-  const t = stripQuotedReply(body).trim();
-  return wordCount(t) >= EXEMPLAR_MIN_WORDS ? t : null;
-}
-
-/**
- * Embeds the given sent messages one after another and stores each vector. The first null answer for a readable
- * text means the model is not there: the rest are left for `voice.embed_sent`. Never throws.
- */
-export async function embedMessages(
-  db: Db,
-  embed: Embed | undefined,
-  rows: { id: string; body: string | null }[],
-): Promise<number> {
-  if (!embed) return 0;
-  let n = 0;
-  for (const r of rows) {
-    const t = exemplarText(r.body);
-    if (!t) continue;
-    const e = await embedSafely(embed, t);
-    if (!e) {
-      if (embeddable(t)) break;
-      continue;
-    }
-    try {
-      await db.sql`update orbit.messages set embedding = ${vec(e)}::vector where id = ${r.id}::uuid`;
-      n++;
-    } catch {
-      // a failed write leaves this one for the backfill
-    }
-  }
-  return n;
-}
-
-/** `voice.embed_sent`: the newest sent messages without an embedding, up to `limit`, embedded now. */
-export async function embedSent(
-  db: Db,
-  embed: Embed,
-  userId: string,
-  limit = EMBED_SENT_LIMIT,
-): Promise<{ embedded: number; looked: number }> {
-  const rows = await db.sql<{ id: string; body_text: string | null }>`
-    select id, body_text from orbit.messages
-     where user_id = ${userId}::uuid and direction = 'out' and body_text is not null and not is_automated
-     order by sent_at desc limit ${limit}::int`;
-  const todo = rows.filter((r) => r.body_text);
-  const missing = await db.sql<{ id: string }>`
-    select id from orbit.messages where id = any(${todo.map((r) => r.id)}::uuid[]) and embedding is null`;
-  const want = new Set(missing.map((r) => r.id));
-  const embedded = await embedMessages(
-    db,
-    embed,
-    todo.filter((r) => want.has(r.id)).map((r) => ({ id: r.id, body: r.body_text })),
-  );
-  return { embedded, looked: rows.length };
-}
 
 // ---- the card from sent mail ----------------------------------------------------------------------------------
 
@@ -603,7 +525,7 @@ const SCORE_DRAFTS = 20;
 
 /**
  * GET /voice: the card and its sentences, the notes in force, and how much the recent drafts sound like the
- * student (0 to 3: the judge's scores where it ran, the voice check's elsewhere; null with no recent drafts).
+ * student (0 to 3, from the voice check; null with no recent drafts).
  */
 export async function voiceStatus(db: Db, userId: string, now: Date): Promise<VoiceResponse> {
   const [u] = await db.sql<{ settings: Record<string, unknown>; first_name: string | null }>`
@@ -618,16 +540,7 @@ export async function voiceStatus(db: Db, userId: string, now: Date): Promise<Vo
      where user_id = ${userId}::uuid and created_at >= ${since}::timestamptz and channel = 'gmail'
        and status in ('draft', 'approved', 'scheduled', 'sending', 'sent')
      order by created_at desc limit ${SCORE_DRAFTS}::int`;
-  const judged = new Map(
-    (
-      await db.sql<{ target_id: string; score: number }>`
-        select target_id, (details->>'score')::int as score from orbit.audit_log
-         where user_id = ${userId}::uuid and action = 'draft.voice_judge' and created_at >= ${since}::timestamptz`
-    ).map((r) => [r.target_id, Number(r.score)]),
-  );
-  const scores = drafts.map((d) =>
-    judged.has(d.id) ? judged.get(d.id)! : voiceScore(voiceCheck(d, { card, notes })),
-  );
+  const scores = drafts.map((d) => voiceScore(voiceCheck(d, { card, notes })));
   const relearned = settings.voice_relearned_at;
   return {
     card: stored.success ? (stored.data as StyleCard) : null,
@@ -639,18 +552,12 @@ export async function voiceStatus(db: Db, userId: string, now: Date): Promise<Vo
 }
 
 /**
- * POST /voice/relearn: the sent mail embedded (the exemplars), the card learned again from it, and the edits read
- * into notes, as three background jobs, at most once a minute.
+ * POST /voice/relearn: the card learned again from the sent mail and the edits read into notes, as two background
+ * jobs, at most once a minute.
  */
 export async function queueRelearn(queue: Queue, userId: string, now: Date): Promise<boolean> {
   const minute = now.toISOString().slice(0, 16);
   const a = await queue.enqueue({
-    kind: 'voice.embed_sent',
-    userId,
-    payload: { limit: EMBED_SENT_LIMIT },
-    dedupeKey: `voice.embed_sent:${userId}:${minute}`,
-  });
-  await queue.enqueue({
     kind: 'voice.card',
     userId,
     payload: {},

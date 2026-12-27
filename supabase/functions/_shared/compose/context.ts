@@ -1,18 +1,15 @@
 /**
  * The inputs compose (§7.3), research (§5.6) and replies (§8.3) share: the user context (≤ 1,200 tokens, from the
  * user row, active goals, the current resume facets and the top memories), the recipient, the dossier as numbered
- * research, and the voice: the style card plus three of the user's own sent messages most like the situation
- * (pgvector cosine on messages.embedding; outbound, ≥ 25 words, never to the same recipient, names replaced by
- * [name]).
+ * research, and the style card. The conversation and the student's own messages come from relationship/load.ts.
  */
 import { type OwnWords, ownWordsLines } from '@orbit/core/ownWords';
 import { defaultStyleCard } from '@orbit/core/style/card';
 import { withVoiceNotes } from '@orbit/core/style/voice';
-import { stripQuotedReply } from '@orbit/core/text/email';
 import type { StyleCard } from '@orbit/core/types';
 import type { Db } from '../db.ts';
 import { HttpError } from '../http.ts';
-import { firstNameOf, iso, vec } from '../rows.ts';
+import { firstNameOf, iso } from '../rows.ts';
 import { NO_SOURCES } from '../sources/states.ts';
 import { notesOf } from '../voice/voice.ts';
 
@@ -254,7 +251,6 @@ export function styleCardOf(u: UserRow): StyleCard {
 export function voiceText(c: StyleCard, o: { registered?: boolean } = {}): string {
   if (o.registered)
     return [
-      `contractions: ${c.contractions ? 'yes' : 'no'}`,
       c.characteristicPhrases.length ? `phrases they use: ${c.characteristicPhrases.join(' | ')}` : '',
       c.avoid.length ? `never: ${c.avoid.join(' | ')}` : '',
       c.notes ? `notes: ${c.notes}` : '',

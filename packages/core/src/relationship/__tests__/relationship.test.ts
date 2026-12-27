@@ -63,6 +63,13 @@ describe('what counts as a question', () => {
 });
 
 describe('open items', () => {
+  it('reads a sentence that plain-text mail cut into two lines as one', () => {
+    const cut = 'Hi Alex, could you please send $20 to 5550100 on Venmo whenever you\ncan? Thanks!';
+    expect(leavesOpen(cut)).toEqual([
+      { kind: 'request', text: 'Hi Alex, could you please send $20 to 5550100 on Venmo whenever you can?' },
+    ]);
+    expect(leavesOpen('hey!\nare you around tomorrow?\n\nSam')[0]!.text).toBe('are you around tomorrow?');
+  });
   it('names what each message leaves for the student', () => {
     expect(leavesOpen('can you send me your resume?')[0]?.kind).toBe('request');
     expect(leavesOpen('Please send over the deck when you get a chance')[0]?.kind).toBe('request');
@@ -262,6 +269,23 @@ describe('the register', () => {
       }),
     );
     expect(buildRegister(mass, { move: 'first', firstName: 'Alex' }).basis).toBe('preset');
+  });
+  it('never holds anyone to the length of one message, nor to an exact one', () => {
+    const long = Array(238).fill('word').join(' ');
+    const one = buildRegister([sent(3, long, { toThem: true, move: 'reply' })], {
+      move: 'reply',
+      firstName: 'Alex',
+    });
+    expect(one.words).toBeUndefined();
+    const same = Array.from({ length: 6 }, (_, i) =>
+      sent(i + 1, Array.from({ length: 47 }, (_, k) => `w${i}x${k}`).join(' '), { move: 'first' }),
+    );
+    expect(buildRegister(same, { move: 'first', firstName: 'Alex' }).words).toEqual({
+      p25: 33,
+      p50: 47,
+      p75: 61,
+      p90: 71,
+    });
   });
   it('says nothing with nothing to go on', () => {
     const r = buildRegister([], { move: 'first', firstName: 'Alex' });

@@ -7,7 +7,7 @@
 
 import { handoffIn, laterIn } from '../drafts/thread';
 import { asksSomething, questionsIn } from '../email/nextAction';
-import { splitSignature, stripQuotedReply } from '../text/email';
+import { splitSignature, stripQuotedReply, unwrap } from '../text/email';
 
 const DAY = 86_400_000;
 /** A question older than this is still theirs to hear about, but nothing is held for it (thread.ts uses the same). */
@@ -51,12 +51,13 @@ const ITEMS_MAX = 5;
 export function writtenWords(text: string | null | undefined): string {
   if (!text) return '';
   const stripped = stripQuotedReply(text);
-  return (splitSignature(stripped).body || stripped).trim();
+  return unwrap((splitSignature(stripped).body || stripped).trim());
 }
 
 const SEND =
   /\b(?:send|share|shoot|forward|email|drop|attach|resend|text|dm)\b[^.?!\n]{0,60}\b(?:me|us|over|your|a copy|the (?:deck|link|resume|cv|doc|file|details?|plan|slides?|invite))\b/i;
 const REQUEST = [
+  /\b(?:can|could|would|will) (?:you|u) (?:please |pls |plz )?(?:send|share|forward|resend|pay|venmo|zelle)\b/i,
   new RegExp(`\\b(?:can|could|would|will) (?:you|u)\\b[^.?!\\n]{0,40}(?:${SEND.source})`, 'i'),
   new RegExp(`(?:^|\\bplease |\\bpls |\\bplz |\\band |\\bjust |\\bfeel free to )(?:${SEND.source})`, 'i'),
   /\b(?:can|could) (?:you|u) (?:please )?(?:book|fill|confirm|pick|add|introduce|intro|connect|check|review|look)\b/i,
@@ -69,6 +70,7 @@ const TIME = [
   /\b(?:let'?s|lets) (?:do|say|talk|chat|meet|call|hop)\b[^.?!\n]{0,40}\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|tonight|today|next week|this week|\d{1,2}(?::\d{2})? ?(?:am|pm))\b/i,
   /\b(?:what|which) (?:times?|days?)\b[^.?!\n]{0,30}\b(?:work|works|good|best|suits?)\b/i,
   /\bwhen (?:are|r) (?:you|u) (?:free|around|available)\b/i,
+  /\b(?:wanna|want to|down (?:to|for)|up for|open to|can we|could we|should we)\b[^.?!\n]{0,20}\b(?:call|chat|coffee|meet(?: up)?|zoom)\b[^.!\n]{0,80}\?/i,
   /\b(?:book|grab|pick) (?:a|some) (?:time|slot)\b/i,
 ];
 const OFFER = [
@@ -86,7 +88,7 @@ const EMPTY_PROMISE =
   /\b(?:i'?ll|will) (?:get (?:there|going|some|it)|check it out|look forward|be|let you know|keep you (?:posted|updated))\b/i;
 
 const sentencesOf = (text: string) =>
-  text
+  unwrap(text)
     .split(/\n+|(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);

@@ -41,7 +41,7 @@ import {
   resetIdfForTests,
 } from '../../functions/_shared/roles/features.ts';
 import { LINKEDIN_ONLY_NOTE } from '../../functions/_shared/roles/profile.ts';
-import { LIMIT_NOTE, NOT_READ_NOTE, READS_PER_DAY } from '../../functions/_shared/roles/score.ts';
+import { NOT_READ_NOTE, READS_PER_DAY } from '../../functions/_shared/roles/score.ts';
 import { SEARCH_REPLACED, SEARCHES_USED_NOTE } from '../../functions/_shared/roles/search.ts';
 import type { AgentEnv } from '../../functions/_shared/services.ts';
 import { createLoginCode, createSession } from '../../functions/_shared/session.ts';

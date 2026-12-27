@@ -88,6 +88,7 @@ import {
   composeSchema,
   composeSystem,
   composeUser,
+  firstAttempt,
   groupRules,
   PROMPT_VERSION,
   retryNote,
@@ -318,7 +319,7 @@ export async function runComposeModel(
     const all = i === 0 ? [...issues, ...p.fit(r.data)] : issues;
     if (!all.length) break;
     run.lastIssues = all;
-    turn = p.user + retryNote(all);
+    turn = p.user + retryNote(all, r.data);
   }
   return run;
 }
@@ -429,7 +430,8 @@ export async function composeIntroPair(
       }
     }
     if (!notes.length) break;
-    turn = `${user}\n<issues>\n${notes.join('\n')}\n</issues>\nRewrite the messages so each passes every rule. Keep what was true and fix only these issues; a message with no issues listed stays as it was.`;
+    const wrote = (['request', 'blurb'] as const).map((k) => `${k}:\n${firstAttempt(r.data[k])}`).join('\n');
+    turn = `${user}\n${wrote}\n<issues>\n${notes.join('\n')}\n</issues>\nRewrite the messages so each passes every rule. Fix only these issues and keep the rest as it was; a message with no issues listed stays as it was.`;
   }
   return introPair(a, b, runs);
 }
@@ -604,6 +606,11 @@ export async function prepareCompose(
   const goal = await soon.goal;
   const goalKind: GoalKind = (goal?.kind as GoalKind) ?? 'advice';
   const chatId = req.chatId ?? (await chatSoon!);
+  // they said yes to talking, or named or asked for a time
+  const aboutTimes =
+    replyTo?.reply_class === 'interested' ||
+    replyTo?.reply_class === 'scheduling' ||
+    plan.addresses.some((x) => x.kind === 'time');
   // the niche playbook this message follows (plan 30): one resolver shared with the browser's drafts
   const goalTargets = (goal?.targets ?? {}) as Record<string, string[]>;
   const goalCriteria = (goal?.criteria ?? {}) as Record<string, unknown>;
@@ -619,6 +626,8 @@ export async function prepareCompose(
     degree: user.degree ?? undefined,
     kind: req.kind,
     goalBrief: typeof goalCriteria.playbook === 'string' ? goalCriteria.playbook : undefined,
+    known,
+    noCall: !aboutTimes,
   });
 
   const history = await soon.history;
@@ -693,7 +702,7 @@ export async function prepareCompose(
   // the student's answer to a question the reply asked (plan 29 §B2.3), and a booked time to confirm
   const answer = replyTo?.answer?.trim() || undefined;
   const confirms = req.kind === 'reply' ? req.confirmSlot : undefined;
-  const wantsTimes = !confirms && (replyClass === 'interested' || replyClass === 'scheduling');
+  const wantsTimes = !confirms && aboutTimes;
   // Google is asked for the student's free hours while the examples below are found
   const freeSoon =
     req.kind === 'reply' && wantsTimes && !frozen
@@ -723,14 +732,20 @@ export async function prepareCompose(
   const sampleWords = sample ? `about ${wordsIn(sample.body)}` : '';
   // what the student asked to change comes before any length ("shorter", "add more detail")
   const changed = !!req.changes?.length;
+  // the student said what this one message says: it is as long as that takes, never filled out to a norm
+  const told = !!req.brief && !req.register && !req.outreach && !sample && !third;
   const orAsked = (length: string) =>
-    changed ? `as many as the changes asked for below need, else ${length}` : length;
+    changed
+      ? `as many as the changes asked for below need, else ${length}`
+      : told
+        ? `as many as what is asked for below needs, usually ${length}`
+        : length;
   // to someone they know the length is their own; to a stranger by email the niche's norm holds
   const own =
-    !sample && !third && (known || req.channel === 'linkedin') ? lengthOf(register, plan) : undefined;
+    !sample && !third && (known || told || req.channel === 'linkedin') ? lengthOf(register, plan) : undefined;
   const limits = {
     ...(sample ? { like: sample.body } : {}),
-    ...(changed ? { changed } : {}),
+    ...(changed || told ? { changed: true } : {}),
     ...(known || brief.otherLanguage || plan.addresses.length
       ? {
           between: {
@@ -858,6 +873,7 @@ export async function prepareCompose(
     known,
     open: plan.addresses.length > 0,
     noAsk: plan.noAsk,
+    told,
     registered: register.basis !== 'preset',
     mayAsk,
   })}${[
@@ -865,6 +881,7 @@ export async function prepareCompose(
     ...groupRules({
       userFirstName: meFirst,
       brief: req.brief,
+      group: !told,
       outreach: req.outreach,
       sample: !!sample,
       changes: req.changes,
@@ -1251,7 +1268,7 @@ const ASK_ROOM: Partial<Record<MessageKind, number>> = {
 function lengthOf(r: WritingRegister, plan: DraftPlan): string | undefined {
   if (!r.words || r.basis === 'preset') return undefined;
   // what it has to answer comes on top of what it is for
-  const more = Math.min(3, plan.addresses.length) * Math.max(6, r.words.p50);
+  const more = Math.min(3, plan.addresses.length) * Math.min(25, Math.max(6, r.words.p50));
   const low = Math.max(2, r.words.p25);
   const high = Math.max(r.words.p75 + more, (ASK_ROOM[plan.kind] ?? 0) + more, low + 4);
   return `${low}–${high}`;

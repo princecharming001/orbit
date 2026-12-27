@@ -1,4 +1,4 @@
-import { splitSignature, stripQuotedReply } from '../text/email';
+import { splitSignature, stripQuotedReply, unwrap } from '../text/email';
 import type { ReplyClass } from './replyClass';
 
 /**
@@ -208,7 +208,7 @@ function askable(text: string): string {
 }
 
 const sentencesOf = (text: string) =>
-  text
+  unwrap(text)
     .split(/\n+|(?<=[.!?])\s+/)
     .map((s) => s.trim())
     .filter(Boolean);

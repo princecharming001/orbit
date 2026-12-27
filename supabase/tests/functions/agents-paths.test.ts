@@ -5,7 +5,6 @@ import villageCompany from '../../functions/_shared/__fixtures__/village-company
 import villagePerson from '../../functions/_shared/__fixtures__/village-person-paths.json';
 import villageToken from '../../functions/_shared/__fixtures__/village-token.json';
 import {
-  type AnthropicRequest,
   addPerson,
   addThread,
   addTie,

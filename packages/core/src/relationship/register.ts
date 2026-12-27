@@ -174,6 +174,21 @@ function habitsOf(texts: { text: string; raw: string }[], lengths: string[], fir
   };
 }
 
+/** A few messages of nearly one length would ask for exactly that length; nobody writes to the word. */
+function lengthRange(
+  p25: number,
+  p50: number,
+  p75: number,
+  p90: number,
+): NonNullable<WritingRegister['words']> {
+  return {
+    p25: Math.round(Math.min(p25, p50 * 0.7)),
+    p50: Math.round(p50),
+    p75: Math.round(Math.max(p75, p50 * 1.3)),
+    p90: Math.round(Math.max(p90, p50 * 1.5)),
+  };
+}
+
 function common(xs: (string | undefined)[]): string | undefined {
   const n = new Map<string, number>();
   for (const x of xs) if (x) n.set(x, (n.get(x) ?? 0) + 1);
@@ -225,7 +240,7 @@ export function buildRegister(
   const mix = (a: number, b: number) => a * w + b * (1 - w);
   // the length is the kind of message first: this person's own lengths count only over the same kind
   const wl = theirMove.length ? theirMove.length / (theirMove.length + 4) : 0;
-  const len = (i: number) => Math.round(person.words[i]! * wl + channel.words[i]! * (1 - wl));
+  const len = (i: number) => person.words[i]! * wl + channel.words[i]! * (1 - wl);
   const lower = mix(person.lower, channel.lower);
   const casing = lower > 0.7 ? 'lower' : lower < 0.3 ? 'proper' : 'mixed';
   const greets = mix(person.greets, channel.greets);
@@ -234,8 +249,8 @@ export function buildRegister(
   const voices = [...theirs, ...base];
   const basis: WritingRegister['basis'] =
     n >= 3 ? 'person' : onPeers ? 'peers' : enough ? 'channel' : n ? 'person' : 'preset';
-  const lengths =
-    !enough && !theirMove.length ? undefined : { p25: len(0), p50: len(1), p75: len(2), p90: len(3) };
+  // one or two messages are not a length to hold anyone to
+  const lengths = !enough && theirMove.length < 3 ? undefined : lengthRange(len(0), len(1), len(2), len(3));
   const forms = new Map<string, number>();
   for (const m of all)
     for (const f of new Set([...m.text.matchAll(SHORT_FORMS)].map((x) => x[0].toLowerCase())))

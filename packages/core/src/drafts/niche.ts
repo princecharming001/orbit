@@ -366,9 +366,28 @@ export interface DraftPlaybook {
  * step (plus what to ask this kind of firm on a first message, and the greeting the niche fixes). The one entry point
  * the server's composeDraft and the browser's LLM draft share, so both resolve the niche the same way.
  */
-export function draftPlaybook(i: NicheInput & { kind: MessageKind; goalBrief?: string }): DraftPlaybook {
+export function draftPlaybook(
+  i: NicheInput & {
+    kind: MessageKind;
+    goalBrief?: string;
+    /** the two have dealt with each other: how to write to a stranger is no guide to the next message between them */
+    known?: boolean;
+    /** a reply where no call is being set up: nobody said yes to one, and nothing offers a time */
+    noCall?: boolean;
+  },
+): DraftPlaybook {
   const niche = nicheFor(i);
   const form = NICHE_FORM[niche];
+  const on = stepOf(i.kind);
+  // a professor who asked about hours or a paper is answered the same way whether or not a meeting comes of it
+  const quietReply = on === 'reply' && !!i.noCall && niche !== 'research_position';
+  if ((i.known && (on === 'first' || on === 'follow_up')) || quietReply)
+    return {
+      niche,
+      label: NICHE_PLAYBOOKS[niche].label,
+      form,
+      lines: nicheRules(niche, 'nurture', i.goalBrief),
+    };
   const lines = nicheRules(niche, i.kind, i.goalBrief);
   const step = stepOf(i.kind);
   if (step === 'first' && FIRM_ASK_NICHES.has(niche)) {

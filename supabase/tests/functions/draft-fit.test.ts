@@ -179,6 +179,42 @@ describe('a draft to someone the student already talks to', () => {
     expect(r.plan.do).toBe('answer_first');
   });
 
+  it('gives a reply the rules for setting up a call only when a call is being set up', async () => {
+    const { s, claude, userId } = await setup(() =>
+      said('yeah of course', { ask: { kind: 'none', text: '' } }),
+    );
+    const rules = async (name: string, text: string) => {
+      const who = await addPerson(t, userId, { name, score: 60 });
+      await thread(userId, who, [...CASUAL, [1, 'in', text]]);
+      await composeDraft(s, { userId, personId: who, kind: 'reply', channel: 'linkedin' });
+      return systemText(claude.requests.at(-1)!);
+    };
+    const plain = await rules('Ada Moss', 'what did you think of the talk?');
+    expect(plain).not.toContain('They said yes');
+    expect(plain).not.toContain('offer two or three');
+    expect(await rules('Ben Moss', 'wanna get on a call this week?')).toContain('offer two or three');
+  });
+
+  it('says what the student asked for and adds nothing: no call, no question, no length to fill', async () => {
+    const { s, claude, userId } = await setup(() =>
+      said('are you in sf rn', { ask: { kind: 'question', text: '' } }),
+    );
+    const cy = await addPerson(t, userId, { name: 'Cy Moss', score: 60 });
+    await thread(userId, cy, CASUAL);
+    await composeDraft(s, {
+      userId,
+      personId: cy,
+      kind: 'reengage',
+      channel: 'linkedin',
+      brief: 'ask if they are in SF',
+    });
+    const sys = systemText(claude.requests[0]!);
+    expect(sys).toContain('"ask if they are in SF". This decides what the message is about');
+    expect(sys).not.toContain('no ask of any kind');
+    expect(sys).not.toContain('Ask for nothing');
+    expect(sys).not.toContain('No update paragraph, no ask');
+  });
+
   it('never writes on its own what only the student can answer', async () => {
     const { s, claude, userId } = await setup(() => said('x'));
     const maya = await addPerson(t, userId, { name: 'Maya Lin', score: 60 });
@@ -394,7 +430,13 @@ describe('POST /drafts/words: the words of a draft the browser keeps', () => {
       kind: 'outreach',
       channel: 'linkedin',
       conversation: [
-        { id: 'i1', at: iso(3 * DAY), out: false, channel: 'instagram', text: 'that ramen place was so good' },
+        {
+          id: 'i1',
+          at: iso(3 * DAY),
+          out: false,
+          channel: 'instagram',
+          text: 'that ramen place was so good',
+        },
         { id: 'i2', at: iso(2 * DAY), out: true, channel: 'instagram', text: 'fr we need to go back' },
       ],
     });

@@ -3,7 +3,6 @@ import { recordUsage } from '../../functions/_shared/budget.ts';
 import { composeDraft } from '../../functions/_shared/compose/compose.ts';
 import { PROMPT_VERSION } from '../../functions/_shared/compose/prompts.ts';
 import { nextSendWindow, sendDayAllowed } from '../../functions/_shared/compose/window.ts';
-import { vec } from '../../functions/_shared/rows.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
 import {
   type AnthropicRequest,
@@ -13,7 +12,6 @@ import {
   anthropic,
   api,
   DAY,
-  fakeEmbed,
   fakeNet,
   iso,
   signedInUser,
@@ -75,12 +73,9 @@ async function janeWithDossier(userId: string, email = 'jane@northwind.example')
   return jane;
 }
 
-/** An outbound message of ≥ 25 words with its embedding, for the voice exemplars. */
-async function sentMessage(userId: string, to: string, body: string) {
-  const { messageIds } = await addThread(t, userId, to, [{ direction: 'out', at: iso(40 * DAY), body }]);
-  await t.db
-    .sql`update orbit.messages set embedding = ${vec(await fakeEmbed(body))}::vector where id = ${messageIds[0]!}::uuid`;
-}
+/** A message the student really sent, for the examples. */
+const sentMessage = (userId: string, to: string, body: string) =>
+  addThread(t, userId, to, [{ direction: 'out', at: iso(40 * DAY), body }]);
 
 describe('compose (§7)', () => {
   it('writes in the user’s voice with Opus 5.5: the rules every draft shares cached, research ids, their own messages as examples, validated', async () => {
@@ -180,6 +175,10 @@ describe('compose (§7)', () => {
     expect(r.status).toBe(200);
     expect(claude.requests).toHaveLength(2);
     expect(userText(claude.requests[1]!)).toContain('<issues>');
+    // "fix only these" means nothing to a writer who cannot see what it wrote
+    expect(userText(claude.requests[1]!)).toMatch(
+      /<first_attempt>[\s\S]*Priya Ahmed[\s\S]*<\/first_attempt>/,
+    );
     expect(userText(claude.requests[1]!)).toContain('unknown_detail: Priya Ahmed is not in the inputs');
     expect(r.body.draft.generatedBy).toBe('template');
     expect(r.body.draft.body).not.toContain('Priya');

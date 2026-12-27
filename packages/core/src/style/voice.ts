@@ -8,8 +8,7 @@
  *   3. `voiceCheck`, run before anything Orbit sends on its own: the sentence length band from the card, the greeting
  *      and sign-off, the phrases the student never says, the notes a word search can check, and contractions.
  *
- * The prompts for the two model calls (distilling edits into notes, and the judge for first messages) live here too,
- * so the server and the browser ask the same question.
+ * The prompt for distilling edits into notes lives here too, so the server and the browser ask the same question.
  */
 import type { NoteScope, VoiceNote, WritingLength, WritingTone } from '../server/api';
 import { wordCount } from '../text/email';
@@ -22,10 +21,6 @@ export const VOICE_NOTES_MAX = 8;
 export const VOICE_EDITS_FOR_DISTILL = 30;
 /** The card is learned again after this many sends. */
 export const VOICE_LEARN_EVERY = 10;
-/** A judge score under this holds an auto first message for approval (0 to 3, "written by the same person?"). */
-export const VOICE_JUDGE_MIN = 2;
-/** The reason a held draft carries, in the student's words. */
-export const VOICE_HOLD_REASON = "didn't sound like you";
 /** Forgotten notes remembered so they are never learned again; the oldest go past this. */
 const FORGOTTEN_KEEP = 100;
 
@@ -930,23 +925,4 @@ export function voiceDistillUser(input: {
   ]
     .filter(Boolean)
     .join('\n');
-}
-
-/** The judge's instructions (plan 29 §B2.4c), for auto first messages only. */
-export const VOICE_JUDGE_SYSTEM = [
-  'You compare one draft email against a few emails a college student really sent, and judge whether the same person wrote all of them.',
-  'Read the voice, not the topic: greeting and sign-off, sentence length and rhythm, contractions, how direct the ask is, warmth, punctuation, the words they reach for.',
-  'Score 0 to 3: 3, clearly the same person; 2, plausibly the same person; 1, probably someone else; 0, clearly someone else. Give the reason in one plain sentence, with no dashes and no exclamation marks.',
-].join('\n');
-
-export function voiceJudgeUser(
-  draft: { subject?: string | null; body: string },
-  exemplars: string[],
-): string {
-  return [
-    '<sent_by_the_student>',
-    ...exemplars.map((e, i) => `<email n="${i + 1}">\n${e.slice(0, 1500)}\n</email>`),
-    '</sent_by_the_student>',
-    `<draft>\n${draft.subject ? `Subject: ${draft.subject}\n` : ''}${draft.body.slice(0, 3000)}\n</draft>`,
-  ].join('\n');
 }

@@ -42,7 +42,6 @@ export type Task =
   /** plan 29 §B2.4: the student's edits read into notes on how they write */
   | 'voice_distill'
   /** plan 29 §B2.4c: was an auto first message written by the same person as their sent mail */
-  | 'voice_judge'
   /** plan 33: LinkedIn About sections and company pages read into stated stage, size, focus and signals */
   | 'reading'
   /** plan 27: how warm a reply reads toward the student, when the reply classifier did not read it in its own call */
@@ -110,7 +109,6 @@ export const TASKS: Record<Task, TaskSetting> = {
   // the drafting model reads the edits, once a night per student with new ones
   voice_distill: { model: 'claude-opus-5-5', effort: 'low', maxTokens: 2000 },
   // the judge's model, for the few first messages autopilot would send on its own
-  voice_judge: { model: 'claude-sonnet-5-5', maxTokens: 600 },
   // high effort: against the writing model as the reference it agreed on 14 of 16 claims (low effort: 8 of 16), for $0.003
   support: { model: 'claude-haiku-5-5', effort: 'high', maxTokens: 4000 },
   research_extract: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 2000 },

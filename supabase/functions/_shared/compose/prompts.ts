@@ -91,6 +91,8 @@ export interface SystemParams {
   noAsk?: boolean;
   /** <register> says how the user writes to them */
   registered?: boolean;
+  /** the user said what this message says and asks (the last rule below) */
+  told?: boolean;
   /** what the user asked for in this draft may need an answer only they have */
   mayAsk?: boolean;
 }
@@ -221,7 +223,13 @@ export function composeSystem(p: SystemParams): string {
   const lines = [
     `You write one message that ${me} will send as themselves.`,
     'Hard rules for this one:',
-    `- ${p.wordRange} words; ${p.noAsk ? 'no ask of any kind' : `one ask: ${p.askKind}`}; subject 2–6 words.`,
+    `- ${p.wordRange} words; ${
+      p.told
+        ? `ask only what ${me} wants to ask, given below`
+        : p.noAsk
+          ? 'no ask of any kind'
+          : `one ask: ${p.askKind}`
+    }${p.channel === 'linkedin' || p.kind === 'reply' ? '; no subject' : '; subject 2–6 words'}.`,
   ];
   const third = p.kind === 'forwardable_blurb';
   if (p.known && !third)
@@ -240,7 +248,15 @@ export function composeSystem(p: SystemParams): string {
       `- Plain words, short sentences (reading grade ≤ ${p.gradeMax ?? 7}).`,
       '- They do not know the user and owe them nothing. Casual and warm, never formal or corporate: contractions, "Hey" or "Hi" and their first name, the way the user would write to a TA they like. <register>, <voice> or a numbered rule below can ask for something else (a professor, an investor); follow it.',
       '- Specific beats general. Name at least one concrete fact about them from <recipient>, <research> or <via> (their role and company, a post, a move from one place to another, the school they share with the user, the mutual) and one about the user from <user_context> (their year, school, what they are going for). A line that could go to anyone ("tell me about your work") is a failure.',
-      '- The ask is one specific question the user actually wants answered (how they made the jump from one place to the other, what they would do in the user\'s shoes) and a small, bounded time ask, with an easy out ("no worries if not").',
+      ...(p.told
+        ? []
+        : p.asNote
+          ? [
+              '- The ask is one specific question the user actually wants answered, or a small, bounded time ask. There is no room for both, nor for an easy out.',
+            ]
+          : [
+              '- The ask is one specific question the user actually wants answered (how they made the jump from one place to the other, what they would do in the user\'s shoes) and a small, bounded time ask, with an easy out ("no worries if not").',
+            ]),
     );
   if (p.open)
     lines.push(
@@ -248,7 +264,7 @@ export function composeSystem(p: SystemParams): string {
         ? `- Something in <open> may need a fact only ${me} has (what they are working on, whether a time works for them, what they decided). Look for it in <user_context>, <conversation> and <task> first. If it is not there, write [ASK USER: what you need, in a few words] exactly where the answer goes, once, and write the rest of the message around it. Never invent the answer and never fill the gap with a vague line.`
         : `- If something in <open> cannot be answered from the inputs, say so plainly in ${me}'s way instead of guessing.`,
     );
-  if (p.noAsk && !third)
+  if (p.noAsk && !third && !p.told)
     lines.push(
       '- Ask for nothing in this message, whatever its kind says: no call, no favor, no question that needs work.',
     );
@@ -256,10 +272,17 @@ export function composeSystem(p: SystemParams): string {
     "- The numbered rules below are this niche's norms for this step; follow them over any general habit, but not over the conversation or <register>.",
     '- <user_context> may carry the user\'s own words: a "Never" line is their rule and always wins; "Their story" is how they introduce themselves, for when an introduction is called for.',
   );
+  if (p.asNote)
+    lines.push(
+      '- A numbered rule about length, sentences or a closing is for a full message, not for this note.',
+    );
+  // a message the user told Orbit what to say has the shape of what they said, not of a cold email for advice
   const shape =
-    p.known && !p.asNote && p.kind !== 'reply' && !third
-      ? knownShape(p.kind, p.introNote)
-      : kindShape(p.kind, p.channel, p.asNote, p.introNote);
+    p.told && !p.asNote && !third
+      ? `Shape: say what ${me} wants to say, in ${me}'s own way, and stop. Nothing is added to fill it out: no ask, no reason for writing and no introduction ${me} did not give, unless they have never written to each other and it would make no sense without a word on who ${me} is.`
+      : p.known && !p.asNote && p.kind !== 'reply' && !third
+        ? knownShape(p.kind, p.introNote)
+        : kindShape(p.kind, p.channel, p.asNote, p.introNote);
   if (shape) lines.push(shape);
   if (p.kind === 'forwardable_blurb' && p.blurb)
     lines.push(
@@ -286,6 +309,8 @@ export function composeSystem(p: SystemParams): string {
 export function groupRules(p: {
   userFirstName: string;
   brief?: string;
+  /** one of a group's messages */
+  group?: boolean;
   outreach?: boolean;
   /** <approved_sample> is in the inputs */
   sample?: boolean;
@@ -298,7 +323,7 @@ export function groupRules(p: {
   const out: string[] = [];
   if (p.brief)
     out.push(
-      `What ${me} wants to tell or ask this group, in ${me}'s own words: "${untag(p.brief)}" This decides what the message is about and what it asks, over any rule above. Say it in ${me}'s voice and claim nothing it does not say.`,
+      `What ${me} wants to tell or ask ${p.group ? 'this group' : 'them'}, in ${me}'s own words: "${untag(p.brief).replace(/[.]$/, '')}". This decides what the message is about and what it asks, over any rule above. Say it in ${me}'s voice and claim nothing it does not say.`,
     );
   if (p.outreach)
     out.push(
@@ -373,9 +398,14 @@ export function composeUser(b: UserBlocks): string {
   ].join('\n');
 }
 
-/** The retry turn (§7.3 step 3): the same inputs plus the issues to fix. */
-export function retryNote(issues: string[]): string {
-  return `\n<issues>\n${issues.map((i) => `- ${i}`).join('\n')}\n</issues>\nRewrite the message so it passes every rule. Keep what was true and fix only these issues.`;
+/** What the writer wrote the first time, shown again: "fix only these" means nothing without it. */
+export function firstAttempt(o: { subject?: string | null; body: string }): string {
+  return block('first_attempt', `${o.subject ? `Subject: ${o.subject}\n\n` : ''}${o.body}`);
+}
+
+/** The retry turn (§7.3 step 3): the same inputs, the first attempt and the issues to fix in it. */
+export function retryNote(issues: string[], first: { subject?: string | null; body: string }): string {
+  return `\n${firstAttempt(first)}\n<issues>\n${issues.map((i) => `- ${i}`).join('\n')}\n</issues>\nRewrite <first_attempt> so it passes every rule. Fix only these issues and keep the rest as it was.`;
 }
 
 /** `[ASK USER: …]` markers: facts only the user can give (§8.6). A draft with one is never sent. */
