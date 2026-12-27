@@ -54,6 +54,8 @@ type Candidate = {
   in_contacts: number | null;
   /** the student's own record of them, when they are in the student's people, so the name opens it */
   person_id?: string | null;
+  /** the student's record of them came from LinkedIn as a connection */
+  on_linkedin?: boolean | null;
   /** their LinkedIn, from the student's record of them or their own */
   linkedin_url?: string | null;
   knows_me: boolean;
@@ -71,7 +73,7 @@ type Candidate = {
  * Everyone on Orbit except the student and their friends, with every tie to the student read in one statement. `tied`
  * keeps only those with at least one tie; `q` narrows by name, `email` to one exact address (which skips the tie test).
  *
- * The strongest `limit * 4` come back, by the same score the screen ranks with (tieScore): a campus has hundreds of
+ * The first `limit * 4` come back, in the order the screen shows (byCloseness): a campus has hundreds of
  * students at one school, and the ones the student knows must not depend on who the database happens to read first.
  * How many people each has is looked up for those alone: counting it reads somebody's whole network.
  */
@@ -107,17 +109,31 @@ async function candidates(
           union all
           select a as other from orbit.friendships where b = mf.other and status = 'active') o on true
        group by 1),
-    -- the student's contacts who are on Orbit, by address; worked out once, not again for each student below
+    -- how each student on Orbit can appear in somebody's people: their address, and once they connected LinkedIn,
+    -- their own member id and slug (a LinkedIn connection rarely comes with an address)
+    keys as materialized (
+      select u.id as other_id, 'email' as kind, lower(u.email) as value from orbit.users u where u.deleted_at is null
+      union all
+      select s.user_id, 'linkedin_member', s.linkedin_member_id from orbit.people s
+       where s.is_self and s.linkedin_member_id is not null
+      union all
+      select s.user_id, 'linkedin_slug', lower(s.linkedin_slug) from orbit.people s
+       where s.is_self and s.linkedin_slug is not null),
+    my_keys as materialized (select kind, value from keys where other_id = ${me}::uuid),
+    -- the student's contacts who are on Orbit; worked out once, not again for each student below
     mine as materialized (
       select u.id as other_id,
              max(coalesce(ts.score, round(coalesce(p.strength, 0) * 100)))::int as closeness,
              (array_agg(p.id::text order by p.updated_at desc))[1] as person_id,
+             bool_or(p.linkedin_connected_on is not null or pi.source = 'linkedin_relation') as on_linkedin,
              (array_agg(p.linkedin_url order by p.updated_at desc) filter (where p.linkedin_url is not null))[1]
                as linkedin_url
         from orbit.users u
+        join keys k on k.other_id = u.id
         join orbit.person_identities pi
-          on pi.user_id = ${me}::uuid and pi.kind = 'email' and pi.value_norm = lower(u.email)
+          on pi.user_id = ${me}::uuid and pi.kind = k.kind and pi.value_norm = k.value
         join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
+         and not coalesce(p.is_self, false)
          and orbit.person_in_use(p.sources, p.source_account, ${hidden}::text[])
         left join orbit.tie_scores ts on ts.person_id = p.id and ts.user_id = p.user_id
        where u.deleted_at is null
@@ -125,11 +141,14 @@ async function candidates(
     c as (
       select u.id, u.full_name, u.first_name, u.last_name, u.email, u.avatar_url, u.school, u.grad_year,
              u.current_title, u.current_org, u.last_seen_at, mine.closeness as in_contacts, mine.person_id,
+             mine.on_linkedin,
              mine.linkedin_url as contact_url,
              exists (
-               select 1 from orbit.person_identities pi2
+               select 1 from my_keys mk
+                 join orbit.person_identities pi2
+                   on pi2.user_id = u.id and pi2.kind = mk.kind and pi2.value_norm = mk.value
                  join orbit.people p2 on p2.id = pi2.person_id and p2.deleted_at is null
-                where pi2.user_id = u.id and pi2.kind = 'email' and pi2.value_norm = (select email from me)
+                  and not coalesce(p2.is_self, false)
              ) as knows_me,
              coalesce(mutuals.n, 0) as mutual,
              ((select school_domain from me) is not null and u.school_domain = (select school_domain from me))
@@ -160,10 +179,10 @@ async function candidates(
         from c
        where not ${opts.tied}::boolean
              or in_contacts is not null or knows_me or mutual > 0 or same_school or same_org
-       order by strength desc, id
+       order by in_contacts desc nulls last, strength desc, id
        limit ${opts.limit * 4})
     select best.id, full_name, first_name, last_name, email, avatar_url, school, grad_year, current_title, current_org,
-           last_seen_at, in_contacts, person_id, knows_me, mutual, same_school, near_year, same_org, rel_status,
+           last_seen_at, in_contacts, person_id, on_linkedin, knows_me, mutual, same_school, near_year, same_org, rel_status,
            requested_by, friendship_id,
            coalesce(
              contact_url,
@@ -177,7 +196,7 @@ async function candidates(
                where p3.user_id = best.id and p3.deleted_at is null and p3.merged_into is null
                  and not coalesce(p3.is_self, false))::int) as connections
       from best
-     order by strength desc, best.id`;
+     order by in_contacts desc nulls last, strength desc, best.id`;
 }
 
 /** How strongly the student is likely to know them, from the ties, plus a little for being active lately. */
@@ -193,11 +212,23 @@ export function tieScore(c: Candidate, now: Date): number {
   return s;
 }
 
+/** Closest first: the people the student knows by how close they are, then everyone else by their ties. */
+export function byCloseness(now: Date) {
+  return (a: Candidate, b: Candidate): number =>
+    (b.in_contacts ?? -1) - (a.in_contacts ?? -1) ||
+    tieScore(b, now) - tieScore(a, now) ||
+    b.connections - a.connections ||
+    a.id.localeCompare(b.id);
+}
+
 const yy = (y: number | null) => (y ? ` '${String(y).slice(-2)}` : '');
 
 /** The one reason the card shows, the strongest tie first. */
 export function reasonFor(c: Candidate): string {
-  if (c.in_contacts !== null) return c.in_contacts >= 60 ? 'You know them well' : 'In your contacts';
+  if (c.in_contacts !== null) {
+    if (c.in_contacts >= 60) return 'You know them well';
+    return c.on_linkedin ? 'Connected on LinkedIn' : 'In your contacts';
+  }
   if (c.mutual > 0) return c.mutual === 1 ? '1 mutual friend' : `${c.mutual} mutual friends`;
   if (c.knows_me) return 'Has you in their network';
   if (c.same_school && c.school) return `${c.school}${yy(c.grad_year)}`;
@@ -355,9 +386,8 @@ async function suggest(ctx: Ctx): Promise<Response> {
   // someone who already asked the student is under Requests, not suggested again beside it
   const ranked = found
     .filter((c) => !(c.rel_status === 'pending' && c.requested_by !== me))
-    .map((c) => ({ c, s: tieScore(c, now) }))
-    .sort((a, b) => b.s - a.s || b.c.connections - a.c.connections || a.c.id.localeCompare(b.c.id));
-  const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map(({ c }) => view(c, me));
+    .sort(byCloseness(now));
+  const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map((c) => view(c, me));
   const invite = await toInvite(ctx.db, me, u.school, now, skipInvite, hidden);
   const out: FriendsSuggestResponse = {
     onOrbit,
@@ -392,10 +422,9 @@ async function search(ctx: Ctx): Promise<Response> {
         now,
       });
   const results = found
-    .map((c) => ({ c, s: tieScore(c, now) }))
-    .sort((a, b) => b.s - a.s || nameOf(a.c).localeCompare(nameOf(b.c)))
+    .sort(byCloseness(now))
     .slice(0, SEARCH_RESULTS)
-    .map(({ c }) => view(c, me));
+    .map((c) => view(c, me));
   const out: FriendsSearchResponse = { results };
   return json(200, out);
 }
