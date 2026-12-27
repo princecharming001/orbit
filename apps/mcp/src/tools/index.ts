@@ -6,8 +6,10 @@ import { getGoals } from './goals.ts';
 import { readMessages } from './readMessages.ts';
 import { searchLinkedin } from './searchLinkedin.ts';
 import { searchPeople } from './searchPeople.ts';
+import { getToday } from './today.ts';
 
 export const TOOLS: Tool[] = [
+  getToday,
   searchPeople,
   getPerson,
   readMessages,
