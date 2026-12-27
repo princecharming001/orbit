@@ -910,6 +910,8 @@ export function methodOf(route: string): HttpMethod {
 const REQUEST_TIMEOUT_MS = 25_000;
 /** routes that read the web and look up emails take longer than a normal call (seen live: a 47-second search) */
 const SLOW_ROUTES: Record<string, number> = {
+  // the words are written from their conversation before it goes out (server friends/inviteWords.ts)
+  '/friends/invite': 60_000,
   '/source/search': 75_000,
   // reads the person's posts on LinkedIn and drafts the comment before it answers
   '/warmups/preview': 60_000,

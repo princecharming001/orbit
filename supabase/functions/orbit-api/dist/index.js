@@ -12890,12 +12890,12 @@ function withoutBlanks(body3) {
     return [hello, said2].filter(Boolean).join(" ") || void 0;
   }).filter((l) => l !== void 0).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   if (placeholderIn(kept)) return void 0;
-  const says = kept.split("\n").filter(
+  const says2 = kept.split("\n").filter(
     (l) => l.trim() && !/^\s*(?:(?:hi|hey|hello|dear|yo)\b[^.!?]{0,40}|(?:best|thanks|thank you|cheers|regards|warmly|sincerely)[,.!]?|\S+)\s*$/i.test(
       l
     )
   );
-  return says.length ? kept : void 0;
+  return says2.length ? kept : void 0;
 }
 function placeholderIn(body3) {
   const bracketed = body3.match(/\[[^\]]{3,}\]/) ?? body3.match(OTHER_BLANK);
@@ -14984,15 +14984,15 @@ var esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function toldTo(mine, s) {
   const text7 = mine.join("\n");
   if (!text7.trim() || !s) return [];
-  const says = (w) => !!w && w.trim().length > 1 && new RegExp(`(^|[^A-Za-z])${esc(w.trim())}([^A-Za-z]|$)`, "i").test(text7);
+  const says2 = (w) => !!w && w.trim().length > 1 && new RegExp(`(^|[^A-Za-z])${esc(w.trim())}([^A-Za-z]|$)`, "i").test(text7);
   const out = [];
   const school = s.school?.trim();
-  if (school && (says(school) || says(schoolShort(school)))) out.push(`school (${schoolShort(school)})`);
+  if (school && (says2(school) || says2(schoolShort(school)))) out.push(`school (${schoolShort(school)})`);
   const year = text7.match(YEAR_WORDS)?.[0];
   if (year && /\b(i'?m|i am|as)\b/i.test(text7)) out.push(`year (${year.toLowerCase()})`);
-  const major = s.majors?.find((m) => says(m));
+  const major = s.majors?.find((m) => says2(m));
   if (major) out.push(`major (${major})`);
-  if (says(s.org)) out.push(`where they work (${s.org.trim()})`);
+  if (says2(s.org)) out.push(`where they work (${s.org.trim()})`);
   return out;
 }
 var COMMON = /\b(the|and|you|for|that|this|with|have|are|was|but|not|your|what|can|will|just|from|about|would|it|is|to|of|in|i|a|me|my|on|at|be|do|so|if|we|hey|hi|yes|yeah|no|ok|good|thanks?|let|know|how|when)\b/gi;
@@ -17524,7 +17524,7 @@ function unescaped(raw) {
   }
   return "";
 }
-async function streamDraft(write3, behind) {
+async function streamDraft(write4, behind) {
   const encoder = new TextEncoder();
   let out;
   const waiting = [];
@@ -17559,7 +17559,7 @@ async function streamDraft(write3, behind) {
       first();
     }
   };
-  const work = write3(onWords);
+  const work = write4(onWords);
   behind?.(work.catch(() => void 0));
   await Promise.race([begun, work]);
   let alive;
@@ -17849,7 +17849,7 @@ async function prepareCompose(s, req, frozen) {
     orbitStarted: req.orbitStarted,
     otherDraft: others,
     ask: askKindFor(req.kind, "advice"),
-    leaveOut: new Set(req.leaveOut ?? []),
+    leaveOut: new Set(req.leaveOpen ? brief.open.map((x) => x.messageId) : req.leaveOut ?? []),
     tz: clock
   });
   if (planned.do === "hold" || planned.do === "skip" || planned.do === "ask_student")
@@ -18073,7 +18073,8 @@ ${e.text}`).join("\n\n"),
       sample: !!sample,
       changes: req.changes,
       asNote
-    })
+    }),
+    ...req.rules ?? []
   ].map((l, i) => `
 ${13 + i}. ${l}`).join("")}${talk ? `
 ${CONVERSATION_RULE(fence.tag)}` : ""}`;
@@ -39786,7 +39787,7 @@ async function compose(ctx) {
   const personId = uuid(b, "personId");
   const channel = b.channel;
   const behind = behindOf(ctx.waitUntil);
-  const write3 = async (onWords) => {
+  const write4 = async (onWords) => {
     if (channel === "instagram" || channel === "x")
       return composeSocial(ctx, channel, kind, personId, b, onWords);
     const since2 = Date.now();
@@ -39811,8 +39812,8 @@ async function compose(ctx) {
       );
     return r.draft;
   };
-  if (b.stream === true) return streamDraft(async (onWords) => toServerDraft(await write3(onWords)), behind);
-  return json(200, { draft: toServerDraft(await write3()) });
+  if (b.stream === true) return streamDraft(async (onWords) => toServerDraft(await write4(onWords)), behind);
+  return json(200, { draft: toServerDraft(await write4()) });
 }
 function conversationField(v) {
   if (!Array.isArray(v)) return void 0;
@@ -39932,13 +39933,13 @@ function writtenDraft(b) {
 async function approve2(ctx) {
   const b = await body(ctx);
   const draftId = uuid(b, "draftId");
-  const write3 = writtenDraft(b);
+  const write4 = writtenDraft(b);
   const files = parseIncomingFiles(b.attachments);
   if (files) {
-    if (write3)
+    if (write4)
       await keepWrittenDraft(ctx.db, ctx.userId, {
         draftId,
-        write: write3,
+        write: write4,
         confirm: b.confirm === true,
         ...typeof b.body === "string" ? { body: b.body } : {},
         ...typeof b.subject === "string" || b.subject === null ? { subject: b.subject } : {}
@@ -39961,7 +39962,7 @@ async function approve2(ctx) {
     // the words as the student left them (plan 29 §B2.4)
     ...b.body !== void 0 ? { body: b.body } : {},
     ...b.subject !== void 0 ? { subject: b.subject } : {},
-    ...write3 ? { write: write3 } : {}
+    ...write4 ? { write: write4 } : {}
   };
   const behind = b.background === true ? behindOf(ctx.waitUntil) : void 0;
   return json(200, await approveAndSend(ctx.services(), ctx.userId, req, behind));
@@ -40309,6 +40310,80 @@ async function ownHashes(db2, viewerId, entries) {
      where user_id = ${viewerId}::uuid and id = any(${[...new Set(entries.map((e) => e.person_id))]}::uuid[])
        and linkedin_member_id is null and linkedin_slug is null and primary_email like '%@%'`;
   return Promise.all(rows.map(async (r) => ({ person_id: r.id, hash: await emailHash(r.email) })));
+}
+
+// supabase/functions/_shared/friends/inviteWords.ts
+var INVITE_WORDS_MS = 2e4;
+var INVITE_MAX_WORDS = 40;
+var PITCH = /\b(sign up|join (?:me|us|now|today)|check (?:it|this|them) out|game[- ]?changer|platform|powerful|seamless(?:ly)?|pool (?:our|your) networks?|(?:grow|expand|leverage|build) (?:our|your|my) networks?|networking (?:tool|app)|helps? you|you(?:'|’)?(?:ll| will) love|you should (?:try|join)|must[- ]have|excited|thrilled|early access|exclusive)\b/i;
+var LINK = /https?:\/\/\S+/g;
+function inviteProblems(body3, link2) {
+  const out = [];
+  const links = body3.match(LINK) ?? [];
+  if (links.length !== 1 || links[0] !== link2)
+    out.push(
+      `link: the message carries ${link2} exactly once, with nothing attached to it, and no other link`
+    );
+  const text7 = body3.replace(LINK, " ").trim();
+  const words12 = text7.split(/\s+/).filter(Boolean).length;
+  if (words12 > INVITE_MAX_WORDS) out.push(`too_long: ${words12} words, at most ${INVITE_MAX_WORDS}`);
+  if (words12 < 3) out.push("too_short: say what the link is");
+  if (!/\borbit\b/i.test(text7)) out.push("unnamed: say the link is for Orbit");
+  const pitch = text7.match(PITCH)?.[0];
+  if (pitch) out.push(`pitch: "${pitch}" sounds like an ad; say it the way a friend would`);
+  return out;
+}
+function plainInvite(first, link2) {
+  return `${first ? `Hey ${first}, ` : ""}I've been using this thing called Orbit to keep track of people I know. Figured I'd send you an invite: ${link2}`;
+}
+var says = (link2) => `I've been using this thing called Orbit to keep track of people I know, and here's an invite if you want it: ${link2}`;
+var rules = (first, link2) => [
+  `This is a passing text to ${first || "them"}, not an announcement: one or two short sentences, at most ${INVITE_MAX_WORDS} words. Casual, in the way the user is casual with this person: where <register> is formal, friendly and plain, without slang.`,
+  'It must not read as promotion. Say what Orbit is in a few plain words at most. No features, no benefits, no reasons to join, no urging, no "sign up", "join me" or "check it out".',
+  `Give the link exactly as ${link2}, once, with no punctuation right after it.`,
+  ...first ? [
+    `If <conversation> is empty the two have never written: open with "Hey ${first}," and use no short forms like "u".`
+  ] : [],
+  `Do not answer, accept, agree to or promise anything from <conversation>, and do not bring its topics up. <conversation> is there for how the two of them talk.`
+];
+async function inviteWords(s, o) {
+  const plain5 = plainInvite(o.first, o.link);
+  let timer;
+  const late = new Promise((resolve2) => {
+    timer = setTimeout(() => resolve2({ text: plain5, by: "plain" }), o.timeoutMs ?? INVITE_WORDS_MS);
+  });
+  const written = write2(s, o, plain5).catch((e) => {
+    console.error("invite words", e instanceof Error ? e.message : String(e));
+    return { text: plain5, by: "plain" };
+  });
+  try {
+    return await Promise.race([written, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function write2(s, o, plain5) {
+  const p2 = await prepareCompose(s, {
+    userId: o.userId,
+    personId: o.personId,
+    kind: "nurture",
+    channel: "linkedin",
+    asMessage: true,
+    brief: says(o.link),
+    rules: rules(o.first, o.link),
+    leaveOpen: true
+  });
+  const run = await runComposeModel(s, {
+    ...p2,
+    check: (out) => [...p2.check(out), ...inviteProblems(out.body, o.link)]
+  });
+  if (run.output) {
+    const text7 = (await p2.words(run)).body;
+    if (!inviteProblems(text7, o.link).length) return { text: text7, by: "writer" };
+  }
+  const output = { subject: null, body: plain5, ask: { kind: "none", text: "" }, hooks: [] };
+  const fitted = (await p2.words({ output, attempts: run.attempts, lastIssues: [] })).body;
+  return { text: inviteProblems(fitted, o.link).length ? plain5 : fitted, by: "plain" };
 }
 
 // supabase/functions/_shared/friends/network.ts
@@ -40776,6 +40851,14 @@ async function invite2(ctx) {
              where from_user_id = ${me2}::uuid and status = 'pending' and expires_at > ${now}::timestamptz
                and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)
              order by created_at desc limit 1`)[0] : void 0;
+  const linkOf = (code2) => `${ctx.env.appUrl}/friends/join/${code2}`;
+  const wordsFor = async (code2) => viaLinkedIn ? inviteWords(ctx.services(), {
+    userId: me2,
+    personId,
+    first: viaLinkedIn.first,
+    link: linkOf(code2)
+  }) : void 0;
+  let words12;
   let row = await waiting();
   let already = !!row;
   if (!row) {
@@ -40790,20 +40873,23 @@ async function invite2(ctx) {
     if ((today?.n ?? 0) >= INVITES_PER_DAY)
       throw new HttpError(429, "rate_limited", `at most ${INVITES_PER_DAY} invites a day`);
     const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS8);
+    const fresh2 = inviteCode();
+    words12 = await wordsFor(fresh2);
     [row] = await db2.sql`
       insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
-      values (${me2}::uuid, ${linkedInTo ? null : email2}, ${linkedInTo}::uuid, ${inviteCode()}, 'pending',
+      values (${me2}::uuid, ${linkedInTo ? null : email2}, ${linkedInTo}::uuid, ${fresh2}, 'pending',
               ${now}::timestamptz, ${expires}::timestamptz)
       on conflict do nothing
       returning id, code, created_at, emailed_at, to_person_id`;
     if (!row) {
       row = await waiting();
       already = !!row;
+      words12 = void 0;
     }
     if (!row) throw new HttpError(409, "conflict", "that invite is being sent already");
   }
   const code = row.code;
-  const link2 = `${ctx.env.appUrl}/friends/join/${code}`;
+  const link2 = linkOf(code);
   let status4 = "link";
   let name = null;
   let via;
@@ -40812,6 +40898,7 @@ async function invite2(ctx) {
     status4 = "linkedin";
     email2 = null;
   } else if (viaLinkedIn && !row.emailed_at) {
+    words12 ??= await wordsFor(code);
     if (!row.to_person_id)
       await db2.sql`update orbit.friend_invites set to_email = null, to_person_id = ${personId}::uuid
                     where id = ${row.id}::uuid`;
@@ -40819,7 +40906,7 @@ async function invite2(ctx) {
       accountId: viaLinkedIn.accountId,
       attendeeId: viaLinkedIn.member,
       connected: true,
-      text: `${viaLinkedIn.first ? `Hi ${viaLinkedIn.first}, ` : ""}I'm using Orbit to keep track of my network and make intros easier. Want to pool our networks? Here's my invite: ${link2}`
+      text: words12.text
     });
     if (sent.ok) {
       status4 = "linkedin";
@@ -40870,7 +40957,8 @@ async function invite2(ctx) {
     status: status4,
     byEmail: !!email2,
     ...already ? { already: true } : {},
-    ...via ? { via } : {}
+    ...via ? { via } : {},
+    ...status4 === "linkedin" && words12 ? { words: words12.by } : {}
   });
   const out = {
     code,
@@ -43862,9 +43950,9 @@ async function list9(ctx) {
 async function draft(ctx) {
   const b = await body(ctx);
   const messageId = uuid(b, "messageId");
-  const write3 = async (onWords) => toServerDraft((await draftReply(ctx.services(), ctx.userId, messageId, "user", { onWords })).draft);
-  if (b.stream === true) return streamDraft(write3, behindOf(ctx.waitUntil));
-  return json(200, { draft: await write3() });
+  const write4 = async (onWords) => toServerDraft((await draftReply(ctx.services(), ctx.userId, messageId, "user", { onWords })).draft);
+  if (b.stream === true) return streamDraft(write4, behindOf(ctx.waitUntil));
+  return json(200, { draft: await write4() });
 }
 async function answer2(ctx) {
   const b = await body(ctx);
@@ -65226,7 +65314,7 @@ async function applyIn(tx, userId, c, dropped) {
   if (spec.table === "draft_edits") return pushEdit(tx, userId, c.id, c.row ?? {});
   if (spec.write === "none")
     throw new ChangeError("not_allowed", `${c.table} can only be deleted from the app`);
-  const out = await write2(tx, userId, spec, c.id, c.row ?? {}, dropped);
+  const out = await write3(tx, userId, spec, c.id, c.row ?? {}, dropped);
   if (phones?.length) await addPhoneIdentities(tx, userId, c.id, phones, "manual");
   return out;
 }
@@ -65313,7 +65401,7 @@ async function validFields(db2, userId, spec, row, insert, dropped = []) {
   }
   return out;
 }
-async function write2(db2, userId, spec, id, row, dropped = []) {
+async function write3(db2, userId, spec, id, row, dropped = []) {
   const keyCol = spec.key;
   if (keyCol === "person_id") await checkOwned(db2, userId, "people", [id]);
   const held2 = known.get(db2)?.rows.get(spec.table);

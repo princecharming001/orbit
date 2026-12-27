@@ -68,6 +68,7 @@ import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
 import { GROUP_MAX, groupNetwork } from '../../_shared/friends/groupNetwork.ts';
+import { type InviteWords, inviteWords } from '../../_shared/friends/inviteWords.ts';
 import { type AccountSync, importStage, networkState } from '../../_shared/friends/network.ts';
 import {
   matchShares,
@@ -612,6 +613,18 @@ async function invite(ctx: Ctx): Promise<Response> {
              order by created_at desc limit 1`
         )[0]
       : undefined;
+  const linkOf = (code: string) => `${ctx.env.appUrl}/friends/join/${code}`;
+  // written before the invite is kept, so one cut short while its words are being written leaves nothing "sent"
+  const wordsFor = async (code: string) =>
+    viaLinkedIn
+      ? inviteWords(ctx.services(), {
+          userId: me,
+          personId: personId!,
+          first: viaLinkedIn.first,
+          link: linkOf(code),
+        })
+      : undefined;
+  let words: InviteWords | undefined;
   let row = await waiting();
   let already = !!row;
   if (!row) {
@@ -627,21 +640,25 @@ async function invite(ctx: Ctx): Promise<Response> {
     if ((today?.n ?? 0) >= INVITES_PER_DAY)
       throw new HttpError(429, 'rate_limited', `at most ${INVITES_PER_DAY} invites a day`);
     const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS);
+    const fresh = inviteCode();
+    words = await wordsFor(fresh);
     // two requests at the same moment: the index lets one in, and the other finds the row it made
     [row] = await db.sql<InviteRow>`
       insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
-      values (${me}::uuid, ${linkedInTo ? null : email}, ${linkedInTo}::uuid, ${inviteCode()}, 'pending',
+      values (${me}::uuid, ${linkedInTo ? null : email}, ${linkedInTo}::uuid, ${fresh}, 'pending',
               ${now}::timestamptz, ${expires}::timestamptz)
       on conflict do nothing
       returning id, code, created_at, emailed_at, to_person_id`;
     if (!row) {
       row = await waiting();
       already = !!row;
+      // those words carry the link of an invite that was not kept
+      words = undefined;
     }
     if (!row) throw new HttpError(409, 'conflict', 'that invite is being sent already');
   }
   const code = row.code;
-  const link = `${ctx.env.appUrl}/friends/join/${code}`;
+  const link = linkOf(code);
   let status: FriendsInviteResponse['status'] = 'link';
   let name: string | null = null;
   let via: FriendsInviteResponse['via'];
@@ -653,6 +670,7 @@ async function invite(ctx: Ctx): Promise<Response> {
   } else if (viaLinkedIn && !row.emailed_at) {
     // an invite kept for their address that never went out: it goes on LinkedIn now, open to whichever address they
     // sign in with
+    words ??= await wordsFor(code);
     if (!row.to_person_id)
       await db.sql`update orbit.friend_invites set to_email = null, to_person_id = ${personId!}::uuid
                     where id = ${row.id}::uuid`;
@@ -660,7 +678,7 @@ async function invite(ctx: Ctx): Promise<Response> {
       accountId: viaLinkedIn.accountId,
       attendeeId: viaLinkedIn.member,
       connected: true,
-      text: `${viaLinkedIn.first ? `Hi ${viaLinkedIn.first}, ` : ''}I'm using Orbit to keep track of my network and make intros easier. Want to pool our networks? Here's my invite: ${link}`,
+      text: words!.text,
     });
     if (sent.ok) {
       status = 'linkedin';
@@ -718,6 +736,7 @@ async function invite(ctx: Ctx): Promise<Response> {
     byEmail: !!email,
     ...(already ? { already: true } : {}),
     ...(via ? { via } : {}),
+    ...(status === 'linkedin' && words ? { words: words.by } : {}),
   });
   const out: FriendsInviteResponse = {
     code,

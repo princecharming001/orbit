@@ -308,8 +308,10 @@ describe('finding friends over orbit-api', () => {
     const sent = net.calls.find((c) => c.url.endsWith('/api/v1/chats'))!;
     expect(sent.body).toMatchObject({ account_id: 'acc-maya', attendees_ids: 'ACoNia' });
     expect(String((sent.body as { text: string }).text)).toContain(inv.body.link);
-    expect(String((sent.body as { text: string }).text)).toMatch(/^Hi Nia, /);
-    expect(String((sent.body as { text: string }).text)).not.toMatch(/[!—–]/);
+    expect(String((sent.body as { text: string }).text)).toMatch(/^Hey Nia, /);
+    expect(String((sent.body as { text: string }).text).replace(inv.body.link, '')).not.toMatch(
+      /[!—–]|pool|join|sign up/i,
+    );
     const again = await w.call<{ toInvite: Invitee[] }>('/friends/suggest', w.maya.token, {});
     expect(again.body.toInvite.map((s) => s.name)).not.toContain('Nia Noaddress');
   });
