@@ -623,10 +623,8 @@ describe('drafting against the demo data', () => {
     expect(composeKindFor(fresh, new Date())).toMatchObject({ wait: { since: fresh.lastOutboundAt } });
     const later = new Date(Date.now() + 20 * 86_400_000);
     expect(composeKindFor(fresh, later)).toEqual({ kind: 'nurture' });
-    const blocked = await checkSendAllowed(user.id, p.id, 'gmail', 'nurture');
-    expect(blocked.allowed).toBe(false);
-    expect(blocked.reason).toMatch(new RegExp(`You wrote to ${p.firstName} just now`));
-    expect(blocked.reason).not.toMatch(/\b0 hours/);
+    // the page suggests waiting; a message the student writes anyway goes
+    expect((await checkSendAllowed(user.id, p.id, 'gmail', 'nurture')).allowed).toBe(true);
   });
 
   it('a LinkedIn re-import records a job change only when there is one, and says it right (DQ-13)', {

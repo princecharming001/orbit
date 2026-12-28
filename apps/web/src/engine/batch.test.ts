@@ -324,14 +324,13 @@ describe('a limit is a later time (plan 38 §D)', () => {
     await db.outbound.delete(other.id);
     await db.settings.update(user.id, { dailySendCapGmail: settings?.dailySendCapGmail });
   });
-  it('the next time after a full day is the next working morning, after a wait its end', async () => {
+  it('the next time after a full day is the next working morning', async () => {
     const [p] = await emailed(1);
     const d = await freshDraft(p!);
     const now = new Date('2026-11-10T20:00:00Z');
-    const t = await laterTime(user, d, undefined, now);
-    expect(t!.getTime()).toBeGreaterThan(now.getTime());
-    const after = await laterTime(user, d, '2026-11-13T15:00:00Z', now);
-    expect(after!.getTime()).toBeGreaterThanOrEqual(Date.parse('2026-11-13T15:00:00Z'));
+    const t = await laterTime(user, d, now);
+    // in New York it is still the 10th: never again today
+    expect(t!.getTime()).toBeGreaterThan(Date.parse('2026-11-11T05:00:00Z'));
   });
 });
 

@@ -1517,13 +1517,6 @@ export const CAPABILITIES: readonly Capability[] = [
     utterances: ['set my weekly goal to 6 first messages', 'aim for 3 a week', 'raise my target'],
   },
   {
-    id: 'limits_cooldown',
-    area: 'Settings and account',
-    title: 'Set the hours between messages to the same person',
-    kind: 'risky',
-    utterances: ['wait 48 hours between messages', 'set the cooldown to 3 days', 'lower the cooldown'],
-  },
-  {
     id: 'limits_daily_caps',
     area: 'Settings and account',
     title: 'Set the daily email and LinkedIn limits',

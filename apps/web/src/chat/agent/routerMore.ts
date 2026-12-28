@@ -2209,14 +2209,6 @@ export function routeMore(
         'Your limits are here. Say the number, like: set my weekly target to 6.',
         'show your limits',
       );
-    const cool = lower.match(/^(?:wait|set the cooldown to) (\d+) (hours?|days?)(?: between messages)?$/);
-    if (cool)
-      return h.viaTool(
-        'update_limits',
-        { perPersonCooldownHours: Number(cool[1]) * (cool[2]!.startsWith('day') ? 24 : 1) },
-        undefined,
-        'change a limit',
-      );
     const cap = lower.match(/^(?:cap me at|allow) (\d+) (emails|linkedin messages|messages) a day$/);
     if (cap)
       return h.viaTool(
@@ -2237,7 +2229,7 @@ export function routeMore(
         undefined,
         'change a limit',
       );
-    if (/^(?:raise|lower) the (?:email|daily) limit$|^lower the cooldown$/.test(lower))
+    if (/^(?:raise|lower) the (?:email|daily) limit$/.test(lower))
       return h.viaTool(
         'get_settings',
         { section: 'limits' },

@@ -237,10 +237,10 @@ const SETTINGS_TOPICS: { re: RegExp; bare?: RegExp; section: string; text: strin
     text: 'Your writing style (tone, greeting, sign-off) is under Settings, Writing style.',
   },
   {
-    re: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|cooldown|quiet days?|bumps?|how many (emails|messages))\b/i,
-    bare: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|cooldown|quiet days?)\b|\bhow many (emails|messages|requests) (can|should|may|could) i send\b/i,
+    re: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|quiet days?|bumps?|how many (emails|messages))\b/i,
+    bare: /\b(daily (send(ing)?|request|token)? ?(limit|cap)s?|limits?|caps?|quiet days?)\b|\bhow many (emails|messages|requests) (can|should|may|could) i send\b/i,
     section: 'limits',
-    text: 'Sending limits, cooldowns and quiet days are under Settings, Sending limits. Your AI use and limits are under Settings, AI.',
+    text: 'Sending limits and quiet days are under Settings, Sending limits. Your AI use and limits are under Settings, AI.',
   },
   {
     re: /\b(export|delete|erase|wipe|privacy|my data|everything)\b/i,
@@ -1457,7 +1457,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
   // sending limits
   {
     const m = lower.match(
-      /^(?:set|change|make)(?: my)? (weekly (?:outreach )?(?:target|goal)|max(?:imum)? bumps|daily (?:gmail|email) (?:cap|limit)|daily linkedin (?:cap|limit)|cooldown(?: hours)?)(?: to| at)? (\d{1,3})$/,
+      /^(?:set|change|make)(?: my)? (weekly (?:outreach )?(?:target|goal)|max(?:imum)? bumps|daily (?:gmail|email) (?:cap|limit)|daily linkedin (?:cap|limit))(?: to| at)? (\d{1,3})$/,
     );
     if (m) {
       const what = m[1]!;
@@ -1468,9 +1468,7 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
           ? 'maxBumps'
           : what.includes('linkedin')
             ? 'dailySendCapLinkedin'
-            : what.startsWith('daily')
-              ? 'dailySendCapGmail'
-              : 'perPersonCooldownHours';
+            : 'dailySendCapGmail';
       return viaTool('update_limits', { [key]: n }, undefined, 'change a limit');
     }
   }

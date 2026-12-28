@@ -73,7 +73,7 @@ onboard ──> sync (Gmail, Calendar, LinkedIn CSV, resume) ──> resolve peo
 1. **Approval binds bytes.** A message is sent only if an `outbound_messages` row exists with `status = 'approved'`, the body hash at send time equals the hash approved, and the approving actor is the student. Edits create a new approval.
 2. **Every claim in a draft traces to a fact.** A draft may mention a person's role, company, past conversation, or advice only if a `person_facts` or `touchpoints` row supports it; the drafting prompt receives only those rows and the validator rejects drafts citing anything else (see `05-ai-ml-system.md` section 7).
 3. **Stages are inferred, never guessed silently.** A stage transition recorded by the system carries an evidence reference (message id, event id, note id) and a confidence; transitions under the confidence threshold become a one-tap confirmation card instead of a silent change.
-4. **Cadence caps are code, not prompts.** No more than one outbound message per person per 72 hours unless the person replied in between; at most 2 unanswered bumps per thread; daily send caps per channel. Enforced in the send path, not in the suggestion generator. [DEFAULT numbers]
+4. **Cadence caps are code, not prompts.** At most 2 unanswered bumps per thread; daily send caps per channel. Enforced in the send path, not in the suggestion generator. [DEFAULT numbers]
 5. **The student can always see why.** Every suggestion, recommendation and path carries a human-readable reason built from stored signals, shown in the UI.
 
 ---

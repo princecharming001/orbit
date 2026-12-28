@@ -116,7 +116,7 @@ describe('the list in a chat card', () => {
 
   it('keeps the match on the photo, not in a column, and shows no number beside the bars', async () => {
     await draw(true);
-    expect($$('[data-testid="find-match"]').map((m) => m.textContent)).toEqual(['100%', '82%']);
+    expect($$('[data-testid="find-match"]').map((m) => m.textContent)).toEqual(['100', '82']);
     expect($('[data-testid="find-match"]')!.className).toContain('opacity-0');
     expect($('button[aria-label="Ana Own: 100% match"]')).not.toBeNull();
     const cell = $('[data-testid="result-closeness"]')!;

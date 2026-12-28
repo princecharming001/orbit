@@ -27,7 +27,7 @@ beforeAll(async () => {
 
 const MIN = 60_000;
 
-/** Email drafts to people nobody wrote to lately, so no cooldown holds them. */
+/** Email drafts to people nobody wrote to lately. */
 async function freshEmailDrafts(n: number): Promise<OutboundMessage[]> {
   const recent = new Set(
     (

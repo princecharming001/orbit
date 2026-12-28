@@ -12,13 +12,12 @@ import type { useToast } from '../ui';
 type Toaster = ReturnType<typeof useToast>;
 
 /**
- * The next time a message the limits held back can go: the recipient's next working hours after the wait ends, or
- * from tomorrow when the day's limit is used up.
+ * The next time a message the limits held back can go: the recipient's next working hours from
+ * tomorrow, once the day's limit is used up.
  */
 export async function laterTime(
   user: User,
   draft: OutboundMessage,
-  retryAt?: string,
   now = new Date(),
 ): Promise<Date | undefined> {
   const [{ db }, { nextBatchOpen, seeded }, { personZone }] = await Promise.all([
@@ -28,13 +27,9 @@ export async function laterTime(
   ]);
   const person = await db.people.get(draft.personId);
   const zone = (person && personZone(person)) || user.timezone || 'America/New_York';
-  let from: Date;
-  if (retryAt) from = new Date(Math.max(Date.parse(retryAt), now.getTime()));
-  else {
-    from = new Date(now);
-    from.setDate(from.getDate() + 1);
-    from.setHours(0, 0, 0, 0);
-  }
+  const from = new Date(now);
+  from.setDate(from.getDate() + 1);
+  from.setHours(0, 0, 0, 0);
   return nextBatchOpen(from, zone, 'steady', seeded(draft.id.length * 13 + now.getUTCHours()));
 }
 
@@ -158,13 +153,8 @@ export async function runApproval(
   if (!r.ok) {
     // plan 38 §D (pacing, PACING_ENABLED in core): a limit that only means "not today" or "not yet" offers the next
     // time it can go. With pacing off a limit is said plainly and Orbit offers no time of its own.
-    if (
-      PACING_ENABLED &&
-      (r.code === 'daily_cap' || r.code === 'cooldown') &&
-      draft.channel === 'gmail' &&
-      !via
-    ) {
-      const at = await laterTime(user, draft, r.retryAt);
+    if (PACING_ENABLED && r.code === 'daily_cap' && draft.channel === 'gmail' && !via) {
+      const at = await laterTime(user, draft);
       if (at) {
         const when = at.toLocaleString('en-US', {
           weekday: 'short',
