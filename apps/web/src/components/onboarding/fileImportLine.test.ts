@@ -10,7 +10,7 @@ import {
 describe('LINKEDIN_EXPORT_STEPS', () => {
   it('are the three steps, in plain words', () => {
     expect(LINKEDIN_EXPORT_STEPS).toHaveLength(3);
-    expect(LINKEDIN_EXPORT_STEPS[0]).toMatch(/Settings, Data privacy, Get a copy of your data/);
+    expect(LINKEDIN_EXPORT_STEPS[0]).toMatch(/Settings, Data privacy, Download your data/);
     expect(LINKEDIN_EXPORT_STEPS[1]).toMatch(/Connections/);
     expect(LINKEDIN_EXPORT_STEPS[2]).toMatch(/ZIP/);
     expect(LINKEDIN_EXPORT_STEPS.join(' ')).not.toMatch(/[—–!]/);

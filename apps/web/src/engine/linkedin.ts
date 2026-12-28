@@ -23,10 +23,18 @@ export async function importConnectionsCsv(
   user: User,
   csvText: string,
   onProgress?: ImportProgress,
-): Promise<{ imported: number; updated: number; skipped: number; hidden: number }> {
+): Promise<{ imported: number; updated: number; skipped: number; hidden: number; noEmployers: boolean }> {
   const { rows, skipped } = parseConnectionsCsv(csvText);
   const { imported, updated, personIds } = await importConnectionRows(user, rows, onProgress);
-  return { imported, updated, skipped, hidden: await unnamedCount(personIds) };
+  return {
+    imported,
+    updated,
+    skipped,
+    hidden: await unnamedCount(personIds),
+    // Since 20 December 2026 LinkedIn's export has no Company or Position column (name, URL and date only): a file
+    // with people and not one employer is that file, and what the student is told next must not blame their goals
+    noEmployers: rows.length > 0 && rows.every((r) => !r.company),
+  };
 }
 
 /**
@@ -377,7 +385,14 @@ export async function importLinkedInExport(
   user: User,
   csvText: string,
   onProgress?: ImportProgress,
-): Promise<{ imported: number; updated: number; skipped: number; hidden: number; recommended: number }> {
+): Promise<{
+  imported: number;
+  updated: number;
+  skipped: number;
+  hidden: number;
+  recommended: number;
+  noEmployers: boolean;
+}> {
   const r = await importConnectionsCsv(user, csvText, onProgress);
   const existing = await db.integrations
     .where('userId')
