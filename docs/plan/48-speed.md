@@ -84,7 +84,7 @@ minutes, and never while something is typed or an answer is being worked out (`s
 
 ## Where to read the numbers
 
-- **Settings, Stop buttons, Speed** (the owner's account): presses, openings, page changes, freezes by the file that
+- **Settings, Admin, Controls, Speed** (the owner's account): presses, openings, page changes, freezes by the file that
   caused them, and server calls, over the last 7 days in that browser (`src/lib/speed.ts`). Times and counts only, kept
   in the browser and sent nowhere. Other people's numbers would need a small server route; there is none yet.
 - **The walk**: `playwright test --project=perf --no-deps e2e/speed.spec.ts` from `apps/web`. It walks a day's use at demo

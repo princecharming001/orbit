@@ -30,7 +30,7 @@ warm-up the student started (profile view, like, and its connection request) fro
 - **Limits that moved a send.** A daily cap or a cooldown offered "Send Tuesday 9:00 instead"; on the server an email
   over the day's cap moved to the next send window; the browser outbox moved missed planned sends to the next free
   slot; Drafts > Scheduled had "Move to the next day".
-- **The student's own daily caps** (Settings > Sending limits, Emails a day and LinkedIn messages a day), which fed the
+- **The student's own daily caps** (Settings > Goals, Emails a day and LinkedIn messages a day), which fed the
   plans above and lowered the cap table.
 
 ## Where it lives

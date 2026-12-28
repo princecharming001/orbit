@@ -23,7 +23,7 @@ export function SettingsHeader({
         <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-ink">{title}</h2>
         {description && <p className="mt-1 max-w-[60ch] text-[13.5px] text-ink-3">{description}</p>}
       </div>
-      {aside && <div className="shrink-0">{aside}</div>}
+      {aside && <div className="max-w-full shrink-0">{aside}</div>}
     </header>
   );
 }

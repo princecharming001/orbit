@@ -61,6 +61,7 @@ import { connectRoutes } from './routes/connect.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
+import { overviewRoutes } from './routes/overview.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
 import { goalRoutes } from './routes/goals.ts';
@@ -274,6 +275,7 @@ export const ROUTES: Record<string, Route> = {
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,
   ...feedbackRoutes,
+  ...overviewRoutes,
   ...adminRoutes,
   ...xRoutes,
   // Zoom and Google Meet: notes from the call, and Zoom meetings for booked calls

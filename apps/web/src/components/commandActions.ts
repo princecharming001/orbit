@@ -118,19 +118,8 @@ export function paletteActions({
       id: 'settings-goals',
       label: 'Settings: Goals',
       to: '/settings/goals',
-      words: 'goals roles companies industries locations morning brief',
-    },
-    {
-      id: 'settings-limits',
-      label: 'Settings: Sending limits',
-      to: '/settings/limits',
-      words: 'sending limits pace week emails day linkedin follow-ups cap how many',
-    },
-    {
-      id: 'settings-ai',
-      label: 'Settings: AI',
-      to: '/settings/ai',
-      words: 'ai claude openai gemini key usage monthly limit budget provider',
+      words:
+        'goals roles companies industries locations morning brief sending limits pace week follow-ups cap how many',
     },
     {
       id: 'settings-integrations',
