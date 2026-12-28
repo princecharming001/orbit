@@ -5,7 +5,7 @@ import { freshDb, type TestDb } from '../helpers/pglite.ts';
 
 /**
  * Finding friends (plan 37 follow-up): people on Orbit the student may know, ranked by their ties and never without
- * one; their LinkedIn connections worth inviting (by email, or a LinkedIn message when Orbit has no address), never
+ * one; their LinkedIn connections worth inviting (a LinkedIn message, or an email when no LinkedIn is linked), never
  * anyone on Orbit already, a recruiter, an address-book entry or a handle; a search by
  * name among people with a tie, and by exact address among everyone; a request by id; one standing link for a group
  * chat that more than one friend can use, and a reset that ends it. No address crosses.
@@ -291,7 +291,7 @@ describe('finding friends over orbit-api', () => {
     const r = await w.call<{ toInvite: Invitee[] }>('/friends/suggest', w.maya.token, {});
     const nia = r.body.toInvite.find((s) => s.name === 'Nia Noaddress');
     expect(nia).toMatchObject({ via: 'linkedin' });
-    expect(r.body.toInvite.find((s) => s.name === 'Gail Park')!.via).toBe('email');
+    expect(r.body.toInvite.find((s) => s.name === 'Gail Park')!.via).toBe('linkedin');
     const net = fakeNet((c) =>
       c.url.endsWith('/api/v1/chats') && c.method === 'POST'
         ? jsonRes(201, { chat_id: 'chat-nia', message_id: 'msg-1' })
@@ -308,10 +308,62 @@ describe('finding friends over orbit-api', () => {
     const sent = net.calls.find((c) => c.url.endsWith('/api/v1/chats'))!;
     expect(sent.body).toMatchObject({ account_id: 'acc-maya', attendees_ids: 'ACoNia' });
     expect(String((sent.body as { text: string }).text)).toContain(inv.body.link);
-    expect(String((sent.body as { text: string }).text)).toMatch(/^Hi Nia, /);
-    expect(String((sent.body as { text: string }).text)).not.toMatch(/[!—–]/);
+    expect(String((sent.body as { text: string }).text)).toMatch(/^Hey Nia, /);
+    expect(String((sent.body as { text: string }).text).replace(inv.body.link, '')).not.toMatch(
+      /[!—–]|pool|join|sign up/i,
+    );
     const again = await w.call<{ toInvite: Invitee[] }>('/friends/suggest', w.maya.token, {});
     expect(again.body.toInvite.map((s) => s.name)).not.toContain('Nia Noaddress');
+  });
+
+  it('someone Orbit has an address for is invited on LinkedIn too, waits by name, and closes when they accept', async () => {
+    const w = await world();
+    await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+      values (${w.maya.userId}::uuid, 'linkedin', 'acc-maya3', 'active')`;
+    const net = fakeNet((c) =>
+      c.url.endsWith('/api/v1/chats') && c.method === 'POST'
+        ? jsonRes(201, { chat_id: 'chat-gail', message_id: 'msg-2' })
+        : undefined,
+    );
+    const call = api(t, net, {
+      env: { unipileKey: 'unipile-placeholder', unipileBase: 'https://unipile.test' },
+    });
+    const inv = await call<{ status: string; code: string }>('/friends/invite', w.maya.token, {
+      personId: w.gail,
+    });
+    expect(inv.body.status).toBe('linkedin');
+    // a second tap sends nothing more
+    const twice = await call<{ status: string; code: string }>('/friends/invite', w.maya.token, {
+      personId: w.gail,
+    });
+    expect(twice.body).toMatchObject({ status: 'linkedin', code: inv.body.code, already: true });
+    expect(net.calls.filter((c) => c.url.endsWith('/api/v1/chats'))).toHaveLength(1);
+    type Pending = { pending: { name: string | null; email: string | null; direction: string }[] };
+    const waits = async () =>
+      (await call<Pending>('/friends', w.maya.token, {})).body.pending.filter((p) => p.name === 'Gail Park');
+    expect(await waits()).toMatchObject([{ email: null, direction: 'out', personId: w.gail }]);
+    // she signs in with an address Orbit never had for her: the invite still opens, and then it is done
+    const gail = await signedInUser(t, { firstName: 'Gail' });
+    const yes = await call('/friends/accept', gail.token, { code: inv.body.code, mode: 'none' });
+    expect(yes.status).toBe(200);
+    expect(await waits()).toEqual([]);
+  });
+
+  it('when LinkedIn refuses the message, the invite goes to the address Orbit has', async () => {
+    const w = await world();
+    await t.db.sql`insert into orbit.integration_accounts (user_id, provider, external_account_id, status)
+      values (${w.maya.userId}::uuid, 'linkedin', 'acc-maya4', 'active')`;
+    const call = api(
+      t,
+      fakeNet((c) => (c.url.endsWith('/api/v1/chats') ? jsonRes(422, {}) : undefined)),
+      { env: { unipileKey: 'unipile-placeholder', unipileBase: 'https://unipile.test' } },
+    );
+    const inv = await call<{ status: string }>('/friends/invite', w.maya.token, { personId: w.gail });
+    expect(inv.status).toBe(200);
+    expect(inv.body.status).not.toBe('linkedin');
+    const rows = await t.db.sql<{ to_email: string; to_person_id: string | null; status: string }>`
+      select to_email, to_person_id, status from orbit.friend_invites where from_user_id = ${w.maya.userId}::uuid`;
+    expect(rows).toEqual([{ to_email: 'gail@example.org', to_person_id: null, status: 'pending' }]);
   });
 
   it('a LinkedIn invite LinkedIn did not send is not left waiting, and says so', async () => {
