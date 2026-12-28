@@ -40,7 +40,7 @@ import { checkSession, type SessionConfig, sessionSecretUsable, verifyBearer } f
 import type { XConfig } from '../_shared/social/x/config.ts';
 import type { ZoomEnv } from '../_shared/zoom.ts';
 import { accountDelete, accountExport } from './account.ts';
-import { googleCallback, googleStart, logout, me, refresh, session } from './auth.ts';
+import { googleCallback, logout, me, refresh, session } from './auth.ts';
 import {
   CLIENT_ERROR_MAX_BYTES,
   CLIENT_ERROR_PER_DAY,
@@ -57,6 +57,7 @@ import { callRoutes } from './routes/calls.ts';
 import { chatFeedbackRoutes } from './routes/chatFeedback.ts';
 import { commentsRoutes } from './routes/comments.ts';
 import { communityRoutes } from './routes/community.ts';
+import { composioSignInRoutes } from './routes/composioSignIn.ts';
 import { connectRoutes } from './routes/connect.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
@@ -229,7 +230,7 @@ export interface Route {
 
 /** Every fixed route. The connector (apps/mcp) runs some of these for a student whose sign-in it has checked. */
 export const ROUTES: Record<string, Route> = {
-  '/auth/google/start': { method: 'GET', auth: false, google: true, run: googleStart },
+  ...composioSignInRoutes,
   '/auth/google/callback': { method: 'GET', auth: false, google: true, run: googleCallback },
   '/auth/session': { method: 'POST', auth: false, run: session },
   '/auth/refresh': { method: 'POST', auth: false, run: refresh },

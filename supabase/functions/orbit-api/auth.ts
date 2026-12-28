@@ -71,7 +71,7 @@ export function safeRedirect(raw: string | null, appUrl: string): string | undef
   return `${u.origin}${u.pathname}`.replace(/\/+$/, '');
 }
 
-function done(base: string, fragment: Record<string, string>): Response {
+export function done(base: string, fragment: Record<string, string>): Response {
   return redirect(`${base}/auth/done#${new URLSearchParams(fragment)}`);
 }
 
