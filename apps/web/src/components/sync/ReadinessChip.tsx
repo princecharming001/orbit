@@ -1,6 +1,6 @@
 /**
- * Plan 40: where Orbit stands, always one glance away. In the sidebar a quiet chip ("Syncing · 62%", then "Ready")
- * opens the checklist; at the top of the chat a slim line says what is still coming in while it does; and when it
+ * Plan 40: where Orbit stands, always one glance away. In the sidebar a quiet chip ("Syncing · 62%", gone once
+ * it is ready) opens the checklist; at the top of the chat a slim line says what is still coming in while it does; and when it
  * finishes in front of the student, a toast says so once. Contractbook keeps "Importing… (33%)" in its top bar the
  * same way; HubSpot and Clay say they will email when it is done.
  */
@@ -50,23 +50,21 @@ export function ReadinessChip({ compact, className }: { compact?: boolean; class
       document.removeEventListener('keydown', close);
     };
   }, [open]);
-  if (!v || v.readiness.state === 'nothing') return null;
+  // only while there is something to say: once it is ready it is gone
+  if (!v || v.readiness.state === 'nothing' || v.readiness.state === 'ready') return null;
   const r = v.readiness;
-  const ready = r.state === 'ready';
-  const label = ready
-    ? 'Ready'
-    : r.state === 'problem'
+  const label =
+    r.state === 'problem'
       ? 'Needs you'
       : r.state === 'usable'
         ? `Finishing · ${progressLabel(r)}`
         : `Syncing · ${progressLabel(r)}`;
-  const mark = ready ? (
-    <span className="inline-block h-2 w-2 rounded-full bg-good" aria-hidden />
-  ) : r.state === 'problem' ? (
-    <span className="inline-block h-2 w-2 rounded-full bg-warn" aria-hidden />
-  ) : (
-    <ProgressRing value={r.progress} className="text-accent" />
-  );
+  const mark =
+    r.state === 'problem' ? (
+      <span className="inline-block h-2 w-2 rounded-full bg-warn" aria-hidden />
+    ) : (
+      <ProgressRing value={r.progress} className="text-accent" />
+    );
   return (
     <div ref={box} className={cx('relative', className)}>
       <button

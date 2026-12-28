@@ -2,7 +2,15 @@ import type Anthropic from '@anthropic-ai/sdk';
 import type { User } from '@orbit/core';
 import { newId } from '@orbit/core';
 import { db } from '../../db/schema';
+import {
+  LIST as FEEDBACK_LIST,
+  feedbackList,
+  feedbackSaid,
+  ownerAsksFeedback,
+  ownsFeedback,
+} from '../../engine/appFeedback';
 import { rememberResolution } from '../../engine/companyRef';
+import { handOver, type Sent } from '../../engine/feedbackShots';
 import { activeGoals } from '../../engine/goals';
 import { MODEL, makeWrap } from '../../integrations/anthropic';
 import { keyRejected, ownKey, readPrefs, refreshPrefs } from '../../integrations/prefs';
@@ -198,6 +206,25 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
   };
 
   /**
+   * "/fb": the note is kept, or the owner's list is opened. The list is drawn by Orbi and never written into a
+   * conversation: it is other people's words, and what is in a conversation is read by the model.
+   */
+  const feedbackLine = async (words: string, sent?: Sent): Promise<string> => {
+    if (!sent && (ownerAsksFeedback(words) || (FEEDBACK_LIST.test(words) && ownsFeedback()))) {
+      feedbackList.ask();
+      return 'Here, I opened it for you in my corner.';
+    }
+    return (
+      await feedbackSaid(getUser(), words, {
+        page: 'the chat',
+        now: clock(),
+        shots: await sent?.shots,
+        tried: sent?.urls.length,
+      })
+    ).text;
+  };
+
+  /**
    * Run a command typed in the message box (docs/plan/47-outreach-commands.md §4.4). What is kept as the student's
    * turn, and as the conversation's name, is the command's own version of it: a pasted list of addresses is neither.
    */
@@ -218,6 +245,19 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
             clock(),
           );
           await runToolDirect(conversation, 'outreach', ask, 'router', onEvent);
+        },
+        leaveFeedback: async (words) => {
+          await nameFrom(conversation, 'Feedback about Orbit');
+          const row = await store.append(
+            conversation.id,
+            { role: 'user', content: [{ type: 'text', text: `/fb ${words}` }] },
+            clock(),
+          );
+          await sayText(
+            conversation,
+            { kind: 'text', text: await feedbackLine(words, handOver(row.id, words)) },
+            onEvent,
+          );
         },
       },
       args,
@@ -454,9 +494,24 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
       if (!conversation) return;
       const trimmed = text.trim();
       if (!trimmed) return emitError(onEvent, 'Type something first.');
+      // who they were nervous about, so Orbi can bring it back once it works out; a temporary chat keeps nothing
+      if (!store.isTemporary(conversation.id))
+        void Promise.all([import('../../engine/orbiMind'), import('../../components/mascot/readSearch')])
+          .then(([mind, read]) => mind.hearInChat(getUser().id, trimmed, read.mentioned, clock()))
+          .catch(() => undefined);
       // "/email 20 seed investors": the command is an exact request, so it runs as typed, with or without the model
       const slash = parseSlash(trimmed);
       if (slash?.args) return runSlash(conversation, slash, onEvent);
+      // the owner asking what students said about Orbit: the same list "/fb list" gives
+      if (ownerAsksFeedback(trimmed)) {
+        await nameFrom(conversation, trimmed);
+        await store.append(
+          conversation.id,
+          { role: 'user', content: [{ type: 'text', text: trimmed }] },
+          clock(),
+        );
+        return sayText(conversation, { kind: 'text', text: await feedbackLine('list') }, onEvent);
+      }
       await nameFrom(conversation, trimmed);
       // plan 37: a tap on a question back; what the student picked holds for the rest of this conversation
       const pick = parsePick(trimmed);

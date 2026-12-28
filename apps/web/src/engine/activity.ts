@@ -3,7 +3,7 @@
  * The readers (the reply check, the LinkedIn sync and enrichment, the photo and logo queues, the hop reads, the
  * notetakers, the account's server sync) call startActivity when they begin, progressActivity as they go and
  * endActivity when they stop. The line shows the newest of them, or "Up to date" with when replies were last checked,
- * or the first problem (LinkedIn signed out, today's reads used up). Today's counts are read from the same rows the
+ * or the first problem (LinkedIn signed out). Today's counts are read from the same rows the
  * readers already keep (the enrichment budget, the photo and logo day counters, the reply check), never counted here,
  * so they always agree with Settings.
  *
@@ -13,7 +13,7 @@ import type { User } from '@orbit/core';
 import { db } from '../db/schema';
 import type { ActivityItem } from './activityLog';
 import { enrichmentStatus } from './enrichment';
-import { DAILY, linkedInPaused, readBudget } from './enrichment/store';
+import { DAILY, readBudget } from './enrichment/store';
 import { linkedInLiveStatus } from './linkedinLive';
 
 export {
@@ -155,7 +155,10 @@ export async function activityCounts(user: Pick<User, 'id'>, now = new Date()): 
 
 // ---------- problems ----------
 
-/** What needs the student: LinkedIn signed out, LinkedIn's reads paused for the day, an account that needs signing in. */
+/**
+ * What needs the student: LinkedIn signed out, or an account that needs signing in. The day's LinkedIn reads being used
+ * up is not one: there is nothing to do about it, and it comes back by itself.
+ */
 export async function activityProblems(user: User, now = new Date()): Promise<ActivityProblem[]> {
   const out: ActivityProblem[] = [];
   const rows = await db.integrations.where('userId').equals(user.id).toArray();
@@ -165,14 +168,6 @@ export async function activityProblems(user: User, now = new Date()): Promise<Ac
       id: 'linkedin-signed-out',
       text: 'LinkedIn signed you out',
       fix: 'Sign in again',
-      link: '/settings/integrations',
-    });
-  const budget = await readBudget(user.id, now);
-  if (li?.connected && linkedInPaused(budget, now))
-    out.push({
-      id: 'linkedin-paused',
-      text: 'Daily LinkedIn reads used',
-      fix: 'More tomorrow',
       link: '/settings/integrations',
     });
   const NAMES: Record<string, string> = {

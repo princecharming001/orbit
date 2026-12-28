@@ -22,10 +22,11 @@ const VOICE_FIXTURE = [
 
 describe('stable system block', () => {
   it('is versioned and byte-identical for every conversation; the tag rule follows in its own small block', () => {
-    expect(STABLE_SYSTEM_VERSION).toBe(41);
+    expect(STABLE_SYSTEM_VERSION).toBe(43);
     // plan 35 A2 kept the fixed block under 24k characters; plan 39's three lines on reading with context, the one on settings and plan 40's on setup take it to 25.6k; the one on asks about who people are (v32) to 25.8k
     // v38's line on saying what was found, never how, to 26k
-    expect(text.length).toBeLessThan(26_000);
+    // v42 and v43, how Orbi talks and what it thinks, to 27.7k
+    expect(text.length).toBeLessThan(27_700);
     expect(stableSystemText()).toBe(text);
     const a = systemBlocks('0123456789abcdef');
     const b = systemBlocks('fedcba9876543210');
@@ -294,8 +295,8 @@ describe('stable system block', () => {
         expect(line.split(/\s+/).length, line).toBeLessThanOrEqual(40);
       }
       // the one-word openers get one-line answers
-      expect(VOICE_EXAMPLES[0]).toMatch(/^hey, not much\./);
-      expect(VOICE_EXAMPLES).toContain('anytime.');
+      expect(VOICE_EXAMPLES[0]).toMatch(/^yo, not much\./i);
+      expect(VOICE_EXAMPLES).toContain('Anytime, dude.');
     });
 
     it('never quotes a banned phrase outside the list of what not to say', () => {

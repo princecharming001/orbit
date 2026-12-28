@@ -17,6 +17,7 @@ import {
 import { type Notice, newsLine, quietHours } from './notices';
 import { elsewhere, matchesFor, readLocally, smallTalk } from './readLocally';
 import { listen, sentWords, short } from './reply';
+import { waysTo } from './voice';
 
 const actions = paletteActions({ roles: false, account: true });
 const person = (id: string, displayName: string) =>
@@ -180,15 +181,20 @@ describe('what the assistant said', () => {
 describe('after a yes', () => {
   const at = (ms: number) => new Date(1_000_000 + ms).toISOString();
   it.each([
-    [{ status: 'sent', channel: 'linkedin' }, 'sent', 'Sent to Priya.'],
-    [{ status: 'queued', channel: 'gmail', sendAt: at(10_000) }, 'waiting', 'Sent to Priya.'],
-    [{ status: 'approved', channel: 'gmail', sendAt: at(9e7) }, 'waiting', /^It goes to Priya on /],
-    [{ status: 'handed_off', channel: 'gmail', handoffVia: 'mailto' }, 'by_hand', /Send it there/],
-    [{ status: 'failed', channel: 'gmail' }, 'other', /not sent/],
-  ] as const)('says where the message really is: %o', (m, state, text) => {
+    [{ status: 'sent', channel: 'linkedin' }, 'sent', 'sent'],
+    [{ status: 'queued', channel: 'gmail', sendAt: at(10_000) }, 'waiting', 'sent'],
+    [{ status: 'approved', channel: 'gmail', sendAt: at(9e7) }, 'waiting', 'later'],
+    [{ status: 'handed_off', channel: 'gmail', handoffVia: 'mailto' }, 'by_hand', 'inMail'],
+    [{ status: 'failed', channel: 'gmail' }, 'other', 'notSent'],
+  ] as const)('says where the message really is: %o', (m, state, what) => {
     const told = sentWords(m as never, 'Priya', 1_000_000);
     expect(told.state).toBe(state);
-    expect(told.text).toMatch(text);
+    // any of the ways it may be put, up to the time it goes
+    const ways = waysTo(what, { who: 'Priya', when: '' }).map((w) => w.replace(/[ .]+$/, ''));
+    expect(
+      ways.some((w) => told.text.startsWith(w)),
+      told.text,
+    ).toBe(true);
   });
 });
 
@@ -203,9 +209,12 @@ describe('speaking up', () => {
     person: people[0],
   });
   it('names one, counts several', () => {
-    expect(newsLine([n('reply', 'a')])).toMatchObject({ text: 'Priya wrote back.', quote: 'Thursday works' });
-    expect(newsLine([n('reply', 'a'), n('reply', 'b')])?.text).toBe('2 people wrote back.');
-    expect(newsLine([n('reply', 'a'), n('failed', 'b')])?.text).toBe('2 things need you.');
+    expect(newsLine([n('reply', 'a')])).toMatchObject({
+      text: expect.stringContaining('Priya'),
+      quote: 'Thursday works',
+    });
+    expect(newsLine([n('reply', 'a'), n('reply', 'b')])?.text).toMatch(/2 people/);
+    expect(newsLine([n('reply', 'a'), n('failed', 'b')])?.text).toMatch(/2 things/);
     expect(newsLine([])).toBeUndefined();
   });
   it('is quiet at night', () => {

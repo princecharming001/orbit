@@ -77,15 +77,14 @@ test.describe('where setup stands (plan 40, fake orbit-api)', () => {
     await expect(chip).toContainText(/Finishing · \d{1,2}%/);
     await expect(banner).toContainText('Orbit is ready to use and still finishing');
 
-    // everything is in and mapped: ready, said once, and the chat line goes away
+    // everything is in and mapped: said once, and the chip and the chat line go away
     api.state.notify.linkedinStage = 'done';
     api.state.status.google.backfill = { phase: 'complete', done: 1000, total: 1000 };
     api.state.notify.pending = 0;
-    await expect(chip).toHaveAttribute('data-state', 'ready', { timeout: 15_000 });
-    await expect(chip).toHaveText(/Ready/);
     await expect(
       page.getByText('Orbit is ready. Your network is in and your first suggestions are waiting.'),
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(chip).toHaveCount(0);
     await expect(banner).toHaveCount(0);
   });
 

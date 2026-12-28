@@ -16,7 +16,7 @@ import {
   type PersonalElo,
 } from '@orbit/core/profile';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowDown, ArrowUp, ArrowUpRight, Check, Flame, Minus } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, Flame, Minus } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { db } from '../db/schema';
 import { composeDraft } from '../engine/drafts';
@@ -569,13 +569,6 @@ function ReplyRow({
           />
         </div>
       )}
-      {phase === 'sent' && (
-        <p className="mt-2 ml-8 flex justify-end" data-testid="morning-reply-sent">
-          <span className="mb-pop rounded-[14px] rounded-tr-[4px] bg-accent text-[#fdfcfc] px-3 h-8 inline-flex items-center gap-1.5 text-[12.5px]">
-            <Check size={13} aria-hidden /> Answered. Off your plate.
-          </span>
-        </p>
-      )}
       {phase === 'none' && (
         <div className="mt-2 flex justify-end">
           <Button size="sm" onClick={() => onLeave(`/people/${r.personId}`)} data-testid="morning-reply-open">
@@ -638,32 +631,9 @@ function comingText(c: MorningComing, p: { displayName: string; firstName: strin
   return `Follow up with ${p.firstName}`;
 }
 
-/** The check that draws itself, for a last step with nothing lined up after it. */
-function DoneCheck() {
-  return (
-    <span
-      className="check-pop w-[84px] h-[84px] rounded-full bg-accent text-[#fdfcfc] inline-flex items-center justify-center"
-      data-testid="morning-done-check"
-      aria-hidden
-    >
-      <svg viewBox="0 0 24 24" width={34} height={34} fill="none">
-        <path
-          className="check-draw"
-          d="M5 12.5l4.5 4.5L19 7.5"
-          stroke="currentColor"
-          strokeWidth={2.4}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          pathLength={1}
-        />
-      </svg>
-    </span>
-  );
-}
-
 /**
  * The last step: what is already lined up after today (calls on the calendar, messages set to go out), so the brief
- * ends on what comes next. With nothing lined up, the check in the middle.
+ * ends on what comes next. The sun is up behind it (MorningBrief's Sky), so the words start under the hills.
  */
 export function EndSlide({ comingUp, onClose }: { comingUp: MorningComing[]; onClose: () => void }) {
   const people = useLiveQuery(
@@ -687,16 +657,15 @@ export function EndSlide({ comingUp, onClose }: { comingUp: MorningComing[]; onC
   if (!rows.length)
     return (
       <div
-        className="flex-1 flex flex-col items-center justify-center text-center py-4"
+        className="flex-1 flex flex-col items-center justify-end text-center pt-[260px] pb-2"
         data-testid="morning-done"
       >
-        <DoneCheck />
-        <h2 className="text-[28px] font-normal tracking-[-0.03em] mt-5">That's your morning</h2>
+        <h2 className="text-[28px] font-normal tracking-[-0.03em]">That's your morning</h2>
         <div className="w-full mt-8">{finish}</div>
       </div>
     );
   return (
-    <div className="flex-1 flex flex-col justify-center py-2" data-testid="morning-done">
+    <div className="flex-1 flex flex-col justify-end pt-[232px] pb-2" data-testid="morning-done">
       <h2 className="text-[28px] font-normal tracking-[-0.03em]">That's your morning</h2>
       <div className="mt-6" data-testid="morning-coming">
         <div className="text-[12.5px] text-ink-3 mb-1">Coming up</div>

@@ -12,6 +12,7 @@ import { readWaiting } from '../../engine/waiting';
 import { onBecameReady } from '../../state/readiness';
 import { conversationHref } from '../ConversationPeek';
 import { type MorningLine, stepsWords, useMorningLine } from '../MorningDock';
+import { says } from './voice';
 
 export interface Notice {
   id: string;
@@ -42,7 +43,7 @@ const clip = (s: string, n = 70) => {
 /** when a failed message was meant to go */
 const triedAt = (o: OutboundMessage) => o.sendAt ?? o.createdAt;
 
-const inWords = (ms: number) => {
+export const inWords = (ms: number) => {
   const m = Math.round(ms / MIN);
   if (m < 1) return 'starting now';
   if (m < 60) return `in ${m} ${m === 1 ? 'minute' : 'minutes'}`;
@@ -224,17 +225,26 @@ export function newsLine(
   const replies = news.filter((n) => n.kind === 'reply');
   if (news.length > 1)
     return replies.length === news.length
-      ? { text: `${news.length} people wrote back.`, act: 'See them' }
-      : { text: `${news.length} things need you.`, act: 'See them' };
+      ? { text: says('manyWroteBack', { n: news.length }), act: 'See them' }
+      : { text: says('thingsNeedYou', { n: news.length }), act: 'See them' };
   const name = first.person?.firstName || first.person?.displayName || first.title;
   const one = first;
   switch (first.kind) {
     case 'reply':
-      return { text: `${name} wrote back.`, quote: first.sub, act: 'Reply', one };
+      return { text: says('wroteBack', { who: name }), quote: first.sub, act: 'Reply', one };
     case 'call':
-      return { text: `${first.sub.replace('Your call', `Your call with ${name}`)}.`, act: 'Prep', one };
+      return {
+        text: says('call', { who: name, when: first.sub.replace('Your call is ', '') }),
+        act: 'Prep',
+        one,
+      };
     case 'failed':
-      return { text: `${first.title}.`, quote: first.sub, act: 'Fix', one };
+      return {
+        text: first.person ? says('notSentTo', { who: name }) : says('notSentToSomeone'),
+        quote: first.sub,
+        act: 'Fix',
+        one,
+      };
     default:
       return { text: `${first.title}.`, act: first.act, one };
   }

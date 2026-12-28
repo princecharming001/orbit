@@ -60,6 +60,7 @@ import { communityRoutes } from './routes/community.ts';
 import { connectRoutes } from './routes/connect.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
+import { feedbackRoutes } from './routes/feedback.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
 import { goalRoutes } from './routes/goals.ts';
@@ -272,6 +273,7 @@ export const ROUTES: Record<string, Route> = {
   ...voiceRoutes,
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,
+  ...feedbackRoutes,
   ...adminRoutes,
   ...xRoutes,
   // Zoom and Google Meet: notes from the call, and Zoom meetings for booked calls
@@ -309,6 +311,8 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/membership',
   '/membership/checkout',
   '/membership/code',
+  // what they think of the app, said by anyone signed in
+  '/feedback',
   '/settings/profile',
   '/settings/pause',
   '/goals/list',

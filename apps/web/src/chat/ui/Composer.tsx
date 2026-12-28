@@ -21,6 +21,9 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { Link } from 'react-router-dom';
+import { AddShots, DropHere, ShotStrip } from '../../components/feedback/Shots';
+import { useShots } from '../../components/feedback/useShots';
+import { onlyShots, sendWith } from '../../engine/feedbackShots';
 import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
 import { inWalkFrame } from '../../walkFrame';
@@ -260,9 +263,21 @@ export function Composer({
     window.addEventListener('pointerdown', onDown);
     return () => window.removeEventListener('pointerdown', onDown);
   }, [listOpen]);
-  // a command that needs words waits for them
+  // "/fb" takes screenshots too: dropped anywhere on the page, pasted, or picked
+  const fb = command?.name === 'fb';
+  const [shotNote, setShotNote] = useState<string | undefined>();
+  const shots = useShots({ on: fb, of: draftKey, onProblem: setShotNote });
+  const { clear: clearShots } = shots;
+  useEffect(() => {
+    if (fb) return;
+    setShotNote(undefined);
+    // one key too many turns "/fb " back into typed text: they wait for it to be a command again
+    if (!text.startsWith('/')) clearShots();
+  }, [fb, text, clearShots]);
+  // a command that needs words waits for them; a screenshot says enough by itself
   const ready = (t: string) => {
     const slash = parseSlash(t);
+    if (slash?.command.name === 'fb' && shots.count) return true;
     return !!t && !(slash?.command.needsArgs && !slash.args);
   };
   const send = (what = text) => {
@@ -270,6 +285,14 @@ export function Composer({
     // offline: the message stays in the box (and is kept), instead of failing with an error after it is gone
     if (!ready(t) || running || waiting) return;
     recog.current?.stop();
+    const slash = parseSlash(t);
+    if (slash?.command.name === 'fb') {
+      const words = slash.args.trim() || onlyShots(shots.count);
+      sendWith(words, shots.take());
+      setText('');
+      return onSend(`/fb ${words}`);
+    }
+    clearShots();
     setText('');
     onSend(t);
   };
@@ -315,6 +338,8 @@ export function Composer({
     }
     const { selectionStart, selectionEnd } = e.currentTarget;
     if (prefix && e.key === 'Backspace' && selectionStart === 0 && selectionEnd === 0) {
+      // held down to clear the words: it stops at the command, which has pictures with it
+      if (shots.count && e.repeat) return e.preventDefault();
       // the space after the name goes, as it would in plain text: the name is typed text again
       e.preventDefault();
       setCommands(undefined);
@@ -452,6 +477,19 @@ export function Composer({
       {listOpen && (
         <CommandMenu id={listId} commands={fits} active={active} onActive={setActive} onPick={pickCommand} />
       )}
+      {shots.over && <DropHere />}
+      {fb && shots.tiles.length > 0 && (
+        <div className="px-1 pt-1 pb-2.5">
+          <ShotStrip
+            tiles={shots.tiles}
+            onRemove={(id) => {
+              shots.remove(id);
+              setShotNote(undefined);
+              ref.current?.focus({ preventScroll: true });
+            }}
+          />
+        </div>
+      )}
       <div className="relative">
         {prefix && (
           // the box cuts its text at its own edges, so the token is cut at the same ones
@@ -491,8 +529,11 @@ export function Composer({
           onScroll={followScroll}
           onFocus={() => prewarmChat()}
           onKeyDown={onKeyDown}
+          onPaste={shots.onPaste}
           rows={1}
-          placeholder={command?.argHint ?? 'Message Orbit'}
+          placeholder={
+            fb && shots.count ? 'Add a few words, or just send' : (command?.argHint ?? 'Message Orbit')
+          }
           className={cx(
             'block w-full resize-none bg-transparent border-0 outline-none text-[16px] leading-[1.5] placeholder:text-ink-3 px-1 py-1 max-h-[200px] overflow-y-auto scroll-thin',
             typingName && matchSlash(text).length > 0 && COMMAND_LOOK,
@@ -629,6 +670,17 @@ export function Composer({
           </div>
         )}
         <span className="ml-auto flex items-center gap-1.5">
+          {fb && (
+            <AddShots
+              onFiles={(files) => {
+                setShotNote(undefined);
+                shots.add(files);
+                ref.current?.focus({ preventScroll: true });
+              }}
+              size={18}
+              className="w-11 h-11 sm:w-10 sm:h-10 rounded-full inline-flex items-center justify-center text-ink-2 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            />
+          )}
           {ready(text.trim()) && !running && (
             <button
               type="button"
@@ -672,6 +724,15 @@ export function Composer({
           )}
         </span>
       </div>
+      {fb && shotNote && (
+        <p
+          role="status"
+          className="mt-2 px-1 text-[12.5px] leading-[1.45] text-ink-3"
+          data-testid="shot-note"
+        >
+          {shotNote}
+        </p>
+      )}
       {waiting && (
         <p
           id={`${menuId}-offline`}

@@ -19,6 +19,9 @@
 import type {
   ActionResultRequest,
   ActionResultResponse,
+  AppFeedbackList,
+  AppFeedbackRequest,
+  AppFeedbackResponse,
   BookRequest,
   BookResponse,
   BountiesMineResponse,
@@ -58,6 +61,7 @@ import type {
   DraftWordsRequest,
   DraftWordsResponse,
   DueResponse,
+  FeedbackShot,
   ForumPostResponse,
   ForumResponse,
   ForumStartResponse,
@@ -683,6 +687,10 @@ export interface ApiRoutes {
   '/voice/relearn': [Record<string, never>, VoiceRelearnResponse];
   // the thumbs under a chat answer
   '/chat/feedback': [ChatFeedbackRequest, ChatFeedbackResponse];
+  // "/fb": what a student says about the app, and the owner's list of it
+  '/feedback': [AppFeedbackRequest, AppFeedbackResponse];
+  '/admin/feedback': [Record<string, never>, AppFeedbackList];
+  '/admin/feedback/shot': [{ id: string }, FeedbackShot];
   // network search (plan 32 §6)
   '/companies/facts': [{ since?: string }, CompanyFactsResponse];
   '/search/facets': [{ since?: string } | SearchFacetsWrite, SearchFacetsResponse | { written: number }];
@@ -902,7 +910,8 @@ export function methodOf(route: string): HttpMethod {
     route === '/zoom/status' ||
     route === '/meet/status' ||
     route === '/admin/features' ||
-    route === '/admin/switches'
+    route === '/admin/switches' ||
+    route === '/admin/feedback'
   )
     return 'GET';
   if (route.startsWith('/admin/features/') || route.startsWith('/admin/switches/')) return 'PUT';
@@ -927,6 +936,8 @@ const SLOW_ROUTES: Record<string, number> = {
   '/replies/draft': 60_000,
   '/intros/ask': 60_000,
   '/paths/find': 60_000,
+  // up to four screenshots go with it, over whatever connection the student has
+  '/feedback': 90_000,
 };
 /** refresh this long before the access token expires */
 export const REFRESH_BEFORE_MS = 5 * 60_000;

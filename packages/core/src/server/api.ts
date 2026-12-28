@@ -1968,6 +1968,52 @@ export interface ChatFeedbackResponse {
   rating: -1 | 0 | 1;
 }
 
+/** What a student tells Orbit about the app with "/fb": the longest note, the page it names, and the owner's list. */
+export const FEEDBACK_LIMITS = {
+  text: 2000,
+  page: 200,
+  rows: 500,
+  /** screenshots on one note, how big each may be, and how many one student may send in a day */
+  shots: 4,
+  shotBytes: 1_000_000,
+  shotsADay: 40,
+} as const;
+export type FeedbackShotType = 'image/jpeg' | 'image/png' | 'image/webp';
+/** A picture sent with a note: its bytes in base64. */
+export interface FeedbackShot {
+  type: FeedbackShotType;
+  data: string;
+  w: number;
+  h: number;
+}
+/** POST /feedback: `id` is made by the browser, so a note sent twice is kept once. */
+export interface AppFeedbackRequest {
+  id: string;
+  text: string;
+  page?: string;
+  at?: string;
+  shots?: FeedbackShot[];
+}
+export interface AppFeedbackResponse {
+  saved: boolean;
+  /** how many of its screenshots were kept */
+  shots?: number;
+}
+/** GET /admin/feedback, the owner's alone: who said what, when and where, newest first. */
+export interface AppFeedbackRow {
+  id: string;
+  text: string;
+  page?: string;
+  at: string;
+  name: string;
+  email?: string;
+  /** its screenshots, each read by itself with POST /admin/feedback/shot {id} */
+  shots?: { id: string; w: number; h: number }[];
+}
+export interface AppFeedbackList {
+  rows: AppFeedbackRow[];
+}
+
 /** The longest each part of a rating may be: the route refuses more, the browser cuts to it before sending. */
 export const CHAT_FEEDBACK_LIMITS = {
   id: 200,
@@ -2092,6 +2138,8 @@ export const API_ROUTES = [
   '/voice/relearn',
   // the thumbs under a chat answer
   '/chat/feedback',
+  // "/fb" typed to Orbi or in the chat
+  '/feedback',
   // plan 32: network search
   '/companies/facts',
   '/search/facets',

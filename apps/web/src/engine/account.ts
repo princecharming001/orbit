@@ -6,6 +6,7 @@ import { disconnectGoogle } from '../integrations/google';
 import { callApi, clearSession, isSignedIn } from '../integrations/orbitApi';
 import { clearPrefs } from '../integrations/prefs';
 import { generateBrief, recommendationsRefresh } from './brief';
+import { forgetShots } from './feedbackShots';
 
 /** The setup is done: the welcome brief and the first recommendations are built, and the chat opens. */
 export const ONBOARDING_DONE_STEP = 11;
@@ -105,6 +106,16 @@ export function exportFilename(now = new Date()): string {
   return `orbit-export-${now.toISOString().slice(0, 10)}.json`;
 }
 
+/** What Orbi noticed about anyone who used this browser, and notes about Orbit that have not been sent. */
+function forgetOrbi(): void {
+  try {
+    for (const key of Object.keys(localStorage))
+      if (/^orbit:(?:feedback|orbi|mascot):/.test(key)) localStorage.removeItem(key);
+  } catch {
+    // a blocked store holds nothing
+  }
+}
+
 /**
  * Delete all Orbit data from this browser: Google is disconnected, the local prefs (the key) cleared, the database
  * wiped and the session ended. Cannot be undone.
@@ -114,6 +125,8 @@ export async function deleteAllData(): Promise<void> {
   // an Orbit session goes too: this browser forgets the account (the account itself is deleted in Settings, Account)
   if (isSignedIn()) await clearSession();
   await clearPrefs();
+  forgetOrbi();
+  await forgetShots();
   await wipeDatabase();
   await db.kv.delete(CURRENT_USER_KEY);
 }

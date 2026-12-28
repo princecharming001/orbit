@@ -28,17 +28,18 @@ describe('commands in the chat box', () => {
   });
 
   it('matches what is typed so far', () => {
-    expect(matchSlash('/').map((c) => c.name)).toEqual(['email', 'linkedin']);
+    expect(matchSlash('/').map((c) => c.name)).toEqual(['email', 'linkedin', 'fb']);
     expect(matchSlash('/EM').map((c) => c.name)).toEqual(['email']);
     expect(matchSlash('/zz')).toEqual([]);
   });
 
   it('runs by handing what it read to the screen, and does nothing without words', async () => {
+    const leaveFeedback = vi.fn(async (_: string) => undefined);
     const openOutreach = vi.fn(async (_: OutreachAsk) => undefined);
     const email = SLASH_COMMANDS[0]!;
-    await email.run({ openOutreach }, '  ');
+    await email.run({ leaveFeedback, openOutreach }, '  ');
     expect(openOutreach).not.toHaveBeenCalled();
-    await email.run({ openOutreach, goalKinds: ['fundraising'] }, '5 people in fintech');
+    await email.run({ leaveFeedback, openOutreach, goalKinds: ['fundraising'] }, '5 people in fintech');
     expect(openOutreach.mock.calls[0]![0]).toMatchObject({
       channel: 'email',
       count: 5,

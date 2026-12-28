@@ -32,8 +32,8 @@ export function preview(text: string): string {
 /**
  * What was said before, above a message being written to someone: their last message (or the student's own, when a
  * follow-up is what is being written) as a chat bubble with its date, nothing else. When there is more, faint edges
- * behind it show a stack; a tap opens the rest of the conversation above it, smoothly, and a tap on Collapse folds it
- * away. Nothing for a first message. Real words, not a summary: a reply answers what they actually said.
+ * behind it show a stack; a tap opens the rest of the conversation above it, smoothly, and another tap on it, or on
+ * Collapse, folds it away. Nothing for a first message. Real words, not a summary: a reply answers what they actually said.
  */
 export function ThreadContext({
   userId,
@@ -132,28 +132,38 @@ export function ThreadContext({
         data-testid="thread-context-last"
       >
         {!undated && <span className="mb-0.5 px-1 text-[11px] text-ink-3">{day(last.at)}</span>}
-        {more && !open ? (
+        {more ? (
           <button
             type="button"
-            onClick={() => setOpen(true)}
-            className="group relative flex max-w-[86%] flex-col items-stretch pb-1.5 text-left"
+            // words being selected in it are not a press
+            onClick={() => !window.getSelection()?.toString() && setOpen(!open)}
+            className={cx(
+              'group relative flex max-w-[86%] flex-col items-stretch text-left transition-[padding] duration-300 ease-out',
+              !open && 'pb-1.5',
+            )}
             aria-expanded={open}
-            aria-label={`Show the ${sorted.length} messages with ${firstName}`}
-            title="Show the conversation"
+            aria-label={
+              open
+                ? `Collapse the messages with ${firstName}`
+                : `Show the ${sorted.length} messages with ${firstName}`
+            }
+            title={open ? 'Collapse' : 'Show the conversation'}
             data-testid="thread-context-toggle"
           >
             {/* two faint edges under the bubble: there is more behind it */}
             <span
               aria-hidden
               className={cx(
-                'absolute inset-x-3 bottom-0 h-3 rounded-b-[14px] transition-transform group-hover:translate-y-0.5',
+                'absolute inset-x-3 bottom-0 h-3 rounded-b-[14px] transition-[transform,opacity] duration-300 group-hover:translate-y-0.5',
+                open && 'opacity-0',
                 last.out ? 'bg-accent/25' : 'bg-[#ecebe8]/70',
               )}
             />
             <span
               aria-hidden
               className={cx(
-                'absolute inset-x-1.5 bottom-[3px] h-3 rounded-b-[16px] transition-transform group-hover:translate-y-px',
+                'absolute inset-x-1.5 bottom-[3px] h-3 rounded-b-[16px] transition-[transform,opacity] duration-300 group-hover:translate-y-px',
+                open && 'opacity-0',
                 last.out ? 'bg-accent/45' : 'bg-[#e3e1dd]',
               )}
             />

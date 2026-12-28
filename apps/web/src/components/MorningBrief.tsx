@@ -351,6 +351,7 @@ export function MorningBrief() {
       swipe={swipe}
     >
       {slide.kind === 'overview' && deck.peopleCount > 0 && <Sky />}
+      {slide.kind === 'done' && <Sky up />}
       <header className="relative px-4 md:px-5 pt-2.5 md:pt-4 pb-2 flex items-center gap-2">
         <Progress slides={slides} i={i} />
         <button
@@ -507,8 +508,12 @@ function PeopleSlide({
   );
 }
 
-/** The first card's sky: it fades in from the white top of the panel, a sun rising behind two hills, and back to white. */
-function Sky() {
+/**
+ * The brief's sky: it fades in from the white top of the panel, a sun rising behind two hills, and back to white. The
+ * first card has the sun coming up; on the last one (`up`) it has cleared the hills.
+ */
+function Sky({ up }: { up?: boolean }) {
+  const sun = up ? { cx: 280, cy: 158 } : { cx: 410, cy: 282 };
   return (
     <div
       className="pointer-events-none absolute inset-x-0 top-0 h-[300px] md:h-[330px] overflow-hidden rounded-t-[24px]"
@@ -519,6 +524,7 @@ function Sky() {
         WebkitMaskImage: 'linear-gradient(180deg,#000 80%,transparent)',
       }}
       data-testid="morning-sky"
+      data-sun={up ? 'up' : 'rising'}
       aria-hidden
     >
       <svg
@@ -533,9 +539,9 @@ function Sky() {
           </linearGradient>
         </defs>
         <g className="mb-rise">
-          <circle cx="410" cy="282" r="100" fill="#f3dcb0" opacity=".75" />
-          <circle cx="410" cy="282" r="66" fill="#eec27a" opacity=".85" />
-          <circle cx="410" cy="282" r="42" fill="#e8a03c" />
+          <circle {...sun} r="100" fill="#f3dcb0" opacity=".75" />
+          <circle {...sun} r="66" fill="#eec27a" opacity=".85" />
+          <circle {...sun} r="42" fill="#e8a03c" />
         </g>
         <path d="M0 284 Q140 246 280 268 T560 258 V330 H0Z" fill="#e3ebe3" />
         <path d="M0 300 Q120 284 260 294 T560 290 V330 H0Z" fill="#d2e0d4" />

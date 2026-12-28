@@ -332,6 +332,9 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.action_dismissals (user_id, person_id, action_key, kind) values ('${u}', '${p2}', 'first:${p2}', 'email');
       insert into orbit.chat_feedback (user_id, conversation_id, turn_id, rating, context)
         values ('${u}', 'conv_1', 'toolu_1', -1, '{"question":"who do I know at Stripe"}');
+      insert into orbit.feedback (id, user_id, text) values ('00000000-0000-4000-8000-0000000000fb', '${u}', 'love the map');
+      insert into orbit.feedback_shots (feedback_id, user_id, place, mime_type, w, h, bytes)
+        values ('00000000-0000-4000-8000-0000000000fb', '${u}', 1, 'image/png', 1, 1, '\\x89');
       insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at)
         values ('berkeley', '${u}', 'member', 'email', now());
       insert into orbit.profile_marks (user_id, mark_key, kind, tier) values ('${u}', 'heard_back', 'earned', 1);
