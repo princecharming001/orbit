@@ -202,7 +202,7 @@ export class ChatStore {
     // the API takes a system row only after a user row (or an assistant turn that ended in a server tool result):
     // an Orbit nudge stored right after an assistant row (one build did that) replays as Orbit's own user message,
     // which the prompt reads the same way, so an old conversation never refuses every later turn
-    return withinBody(answeredTools(rows)).map((r, i, rows) =>
+    return withinBody(answeredTools(rows.map(withoutUnfinishedCode))).map((r, i, rows) =>
       r.meta === 'effort' && r.outputConfig
         ? effortMessage(r.outputConfig.effort)
         : {
@@ -326,6 +326,38 @@ function withinBody(rows: ChatMessage[]): ChatMessage[] {
     };
   }
   return out;
+}
+
+/**
+ * An assistant row without the code calls that never got a result. Web search used to run from inside Claude's code
+ * execution, and a turn that failed while that code was waiting stored the call with no result; the API then refuses
+ * every later message of the conversation. Such a call can never finish (it needs a container the proxy refuses), so
+ * it is left out when the history goes back, with the searches it made. A row with no such call comes back as it is;
+ * the stored row is never changed. A plain search with no result yet stays: the API runs that one on the next request.
+ */
+export function withoutUnfinishedCode<T extends Pick<ChatMessage, 'role' | 'content'>>(row: T): T {
+  if (row.role !== 'assistant' || !Array.isArray(row.content)) return row;
+  type Block = {
+    type?: string;
+    id?: string;
+    name?: string;
+    tool_use_id?: string;
+    caller?: { tool_id?: string };
+  };
+  const blocks = row.content as Block[];
+  const answered = new Set(blocks.map((b) => b?.tool_use_id).filter(Boolean));
+  const dead = new Set(
+    blocks
+      .filter((b) => b?.type === 'server_tool_use' && b.name === 'code_execution' && !answered.has(b.id))
+      .map((b) => b.id),
+  );
+  if (!dead.size) return row;
+  // what the dead code called goes with it, and so does the result of anything it called
+  for (const b of blocks) if (b?.type === 'server_tool_use' && dead.has(b.caller?.tool_id)) dead.add(b.id);
+  const content = blocks.filter(
+    (b) => !(dead.has(b?.id) || dead.has(b?.tool_use_id) || dead.has(b?.caller?.tool_id)),
+  );
+  return { ...row, content };
 }
 
 const NOT_FINISHED = JSON.stringify({ kind: 'error', summary: 'Not finished: this was cut off.' });

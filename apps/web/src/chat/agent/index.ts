@@ -12,7 +12,8 @@ import {
 import { rememberResolution } from '../../engine/companyRef';
 import { imageBlocks, keepOn, onlyShots, type Sent } from '../../engine/feedbackShots';
 import { activeGoals } from '../../engine/goals';
-import { MODEL, makeWrap } from '../../integrations/anthropic';
+import { makeWrap } from '../../integrations/anthropic';
+import { CHAT_MODELS } from '../../integrations/llmState';
 import { keyRejected, ownKey, readPrefs, refreshPrefs } from '../../integrations/prefs';
 import { parsePick, resolutionOf, routedText } from '../clarify';
 import { parseSlash } from '../commands';
@@ -137,7 +138,7 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
       emitError(onEvent, 'This chat no longer exists. Start a new one.');
       return undefined;
     }
-    if (conversation.model !== MODEL) {
+    if (!CHAT_MODELS.has(conversation.model)) {
       emitError(onEvent, MODEL_CHANGED);
       return undefined;
     }
@@ -685,7 +686,7 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
 
     async resume(conversationId, onEvent, signal) {
       const conversation = await store.getConversation(conversationId);
-      if (!conversation || conversation.model !== MODEL) return false;
+      if (!conversation || !CHAT_MODELS.has(conversation.model)) return false;
       // what the model would read next: a turn is picked up only where a message still waits for its answer (the
       // student's own, or the results of the tools that ran before the connection dropped)
       const rows = await store.replayableRows(conversationId);

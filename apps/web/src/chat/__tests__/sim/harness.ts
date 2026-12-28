@@ -12,6 +12,7 @@ import { db, wipeDatabase } from '../../../db/schema';
 import { createLocalUser } from '../../../engine/account';
 import { loadDemo } from '../../../engine/demo';
 import { activeGoals, goalLine } from '../../../engine/goals';
+import { CHAT_MODEL } from '../../../integrations/llmState';
 import {
   clearSession,
   completeSignIn,
@@ -42,7 +43,9 @@ export const SIM_DIR = process.env.SIM_DIR ?? '/tmp/orbit-sim';
  * A cheaper, faster model drives the simulated student and the judge, so the run stays affordable. Through Orbit's
  * proxy only the chat model is served, so the judge uses that one there.
  */
-const SIM_MODEL = process.env.SIM_MODEL ?? (KEY ? 'claude-sonnet-5-5' : 'claude-opus-5-5');
+const SIM_MODEL = process.env.SIM_MODEL ?? (KEY ? 'claude-sonnet-5-5' : CHAT_MODEL);
+/** The model Orbit itself answers on in this run, when it should not be the chat's own (comparing two models). */
+const SIM_CHAT_MODEL = process.env.SIM_CHAT_MODEL?.trim() || undefined;
 
 /**
  * jsdom's AbortSignal is not Node's: undici's fetch rejects it ("Expected signal to be an instance of AbortSignal"),
@@ -500,6 +503,8 @@ export async function converse(
 ): Promise<Transcript> {
   const sim = simClient();
   const conversationId = (await engine.startConversation({ temporary: false })).id;
+  // side-by-side runs: SIM_CHAT_MODEL=<a model the chat may carry on with> answers this run on that model instead
+  if (SIM_CHAT_MODEL) await db.chatConversations.update(conversationId, { model: SIM_CHAT_MODEL });
   const turns: Exchange[] = [];
   // the student's running view of the conversation, newest last
   const history: Anthropic.MessageParam[] = [];

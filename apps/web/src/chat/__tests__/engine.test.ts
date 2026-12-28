@@ -2,7 +2,7 @@ import type { User } from '@orbit/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
-import { MODEL } from '../../integrations/anthropic';
+import { CHAT_MODEL as MODEL } from '../../integrations/llmState';
 import { clearPrefs, writePrefs } from '../../integrations/prefs';
 import { z } from '../../zod';
 import { createChatEngine } from '../agent';
@@ -303,7 +303,7 @@ describe('llm mode', () => {
     expect(stub.calls).toHaveLength(0);
   });
 
-  it('refuses to continue a conversation pinned to another model', async () => {
+  it('refuses to continue a conversation pinned to a model the chat no longer runs on', async () => {
     const c = await engine.startConversation({ temporary: false });
     await db.chatConversations.update(c.id, { model: 'claude-opus-5' });
     const events = await send(c.id, 'hi');
@@ -311,6 +311,18 @@ describe('llm mode', () => {
       { type: 'error', kind: 'other', message: expect.stringMatching(/different model/) },
     ]);
     expect(messageRequests(fake)).toHaveLength(0);
+  });
+
+  it('a chat started before the model changed carries on, on the model and fallback it began with', async () => {
+    const c = await engine.startConversation({ temporary: false });
+    expect(c.model).toBe('claude-sonnet-5-6');
+    await db.chatConversations.update(c.id, { model: 'claude-opus-5-5' });
+    fake.push({ text: 'Still here.' });
+    const events = await send(c.id, 'what did we decide about the banker list last week?');
+    expect(events.at(-1)).toMatchObject({ type: 'done' });
+    const body = messageRequests(fake).at(-1)!.body;
+    expect(body.model).toBe('claude-opus-5-5');
+    expect(body.fallbacks).toEqual([{ model: 'claude-opus-5' }]);
   });
 
   it('falls back to the router for a turn once the daily cap is reached', async () => {

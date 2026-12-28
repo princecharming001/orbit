@@ -18,6 +18,7 @@ import {
   toLlmError,
   type Wrap,
 } from '../../integrations/anthropic';
+import { CHAT_MODEL } from '../../integrations/llmState';
 import { offeredTools } from '../offered';
 import type { ChatConversation, ResultEnvelope, ToolContext, ToolSpec, TurnEvent } from '../types';
 import { recordToolAction } from './actions';
@@ -58,7 +59,17 @@ export const MAX_ITERATIONS = 8;
 export const RETRY_MAX_ITERATIONS = 3;
 /** The header that tells Orbit's shared access which request of the turn this is, so the turn's shape is measured. */
 export const ITERATION_HEADER = 'x-orbit-iterations';
-export const FALLBACK_MODELS = [{ model: 'claude-opus-5' }];
+/**
+ * Where a request the model declines may be answered instead: each chat model's own earlier sibling, the only kind
+ * the API takes (a Sonnet may not fall back to an Opus). A model with no entry sends no fallback.
+ */
+const FALLBACKS: Readonly<Record<string, { model: string }[]>> = {
+  'claude-sonnet-5-6': [{ model: 'claude-sonnet-5-5' }],
+  'claude-opus-5-5': [{ model: 'claude-opus-5' }],
+};
+export const fallbacksFor = (model: string): { model: string }[] => FALLBACKS[model] ?? [];
+/** The fallback of the model new chats run on. */
+export const FALLBACK_MODELS = fallbacksFor(CHAT_MODEL);
 /** Words before the pills that are a clause of intent, not an answer: what follows them is then the reply. */
 const CLAUSE_WORDS = 9;
 /** Unparseable-tool-JSON failures one turn may re-issue, counted over the whole turn (never reset by a good stream). */
@@ -104,6 +115,18 @@ export class TruncatedToolInput extends Error {
   }
 }
 
+/**
+ * The answer could not be made to fit a strict tool's schema (`stop_reason: "schema_enforcement_failed"`, which the
+ * newer models can end on). Nothing in it is kept and none of its tool calls run; the same request sent again can
+ * succeed, so the turn is re-issued like one whose tool JSON could not be read.
+ */
+export class SchemaEnforcementFailed extends Error {
+  constructor() {
+    super('the answer did not fit a tool schema');
+    this.name = 'SchemaEnforcementFailed';
+  }
+}
+
 /** The answer's stream closed before the message was whole (no stop reason): the connection was cut on the way. */
 export class StreamCut extends Error {
   constructor() {
@@ -119,7 +142,12 @@ export class StreamCut extends Error {
  */
 export function connectionLost(err: unknown): boolean {
   if (err instanceof StreamCut || err instanceof Anthropic.APIConnectionError) return true;
-  if (err instanceof Anthropic.APIError || err instanceof TruncatedToolInput || err instanceof LlmError)
+  if (
+    err instanceof Anthropic.APIError ||
+    err instanceof TruncatedToolInput ||
+    err instanceof SchemaEnforcementFailed ||
+    err instanceof LlmError
+  )
     return false;
   const cause = (err as { cause?: unknown } | null)?.cause;
   const text = `${err instanceof Error ? err.message : String(err)} ${cause instanceof Error ? cause.message : ''}`;
@@ -349,9 +377,13 @@ export const MODEL_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
 /**
  * The tools loaded up front when tool search is on: what most turns use (the day, people, the network, drafts,
  * memory, the playbook) and the two that close a turn. Everything else is one search away.
+ *
+ * Every loaded tool is paid for at the start of every conversation (the 21 once loaded were about 12,000 tokens of
+ * the opening request), so a tool stays here only while turns use it or its first use must not wait on a search
+ * (search_chats, open_page and draft_to_matching are here for that). add_person and list_inbox were never run by the
+ * model in a month of real chats, and nothing needs them at once; they are found by search like the other 80-odd.
  */
 export const CORE_TOOLS: ReadonlySet<string> = new Set([
-  'add_person',
   'create_draft',
   'draft_to_matching',
   'find_people',
@@ -359,7 +391,6 @@ export const CORE_TOOLS: ReadonlySet<string> = new Set([
   'get_person',
   'get_today_brief',
   'list_drafts',
-  'list_inbox',
   'list_pipeline',
   'lookup_playbook',
   'offer_choices',
@@ -546,7 +577,9 @@ export function turnParams(
       block_binding: { prefix_mismatch_behavior: deps.prefixMismatch ?? 'drop_block' },
     },
     output_config: { effort: REQUEST_EFFORT },
-    fallbacks: FALLBACK_MODELS,
+    ...(fallbacksFor(deps.conversation.model).length
+      ? { fallbacks: fallbacksFor(deps.conversation.model) }
+      : {}),
     context_management: { edits: [{ type: 'compact_20260112', instructions: COMPACTION_INSTRUCTIONS }] },
     cache_control: { type: 'ephemeral' },
     system: systemBlocks(nonce, knowledge),
@@ -956,6 +989,9 @@ export async function runTurn(
         const hasToolUse = message.content.some((b) => b.type === 'tool_use');
         // a truncated tool input often parses as a valid partial object: never run it, and keep it out of history
         if (message.stop_reason === 'max_tokens' && hasToolUse) throw new TruncatedToolInput();
+        // an answer that did not fit a strict tool's schema is not an answer: nothing of it runs or is stored
+        if ((message.stop_reason as string) === 'schema_enforcement_failed')
+          throw new SchemaEnforcementFailed();
         if (closedAfter?.trim() && muted) {
           if (hasToolUse) {
             // the turn went on to another tool after the pills: the words were not a doubled reply after all
@@ -1043,8 +1079,14 @@ export async function runTurn(
                 : toLlmError(err);
         return fail(e, cut);
       }
-      // tool JSON the SDK could not parse at all: the failed turn was never appended, so re-issue it
-      console.warn('[orbit chat] tool input was not parseable JSON, re-issuing the turn', err);
+      // tool JSON the SDK could not parse at all, or an answer that did not fit a strict tool's schema: the failed
+      // turn was never appended, so re-issue it
+      console.warn(
+        err instanceof SchemaEnforcementFailed
+          ? '[orbit chat] the answer did not fit a tool schema, re-issuing the turn'
+          : '[orbit chat] tool input was not parseable JSON, re-issuing the turn',
+        err,
+      );
       iteration++;
       runner = deps.client.beta.messages.toolRunner(
         { ...runner.params, stream: true, max_iterations: RETRY_MAX_ITERATIONS },
