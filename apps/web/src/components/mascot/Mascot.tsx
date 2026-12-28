@@ -89,6 +89,7 @@ import {
 } from '../../engine/orbiMind';
 import {
   changeNudges,
+  firstStep,
   ignored,
   leaveAlone,
   lookAtToday,
@@ -1210,6 +1211,35 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     }
   };
 
+  /** A goal was just set: one thing to start with, and then they are left to it. */
+  const sayFirst = (l: TodayLook) => {
+    const f = firstStep(l.goal, l.waiting ?? { replies: [], followUps: [], drafts: [], calls: [] });
+    const who = 'who' in f ? f.who.firstName || f.who.displayName : '';
+    const go =
+      (href: string, looks: Look[] = [], person?: Person) =>
+      () => {
+        stir('helped');
+        void travel(href, says('allYours'), looks, begin(), person ? { person } : {});
+      };
+    const [text, label, run] =
+      f.kind === 'write' || f.kind === 'followUp'
+        ? ([
+            says(f.kind === 'write' ? 'startWrite' : 'startFollowUp', { who }),
+            'Take a look',
+            go(`/inbox?draft=${f.draftId}`, [{ words: f.who.displayName }], f.who),
+          ] as const)
+        : f.kind === 'catch'
+          ? ([says('startCatch'), 'Show me who', go('/people')] as const)
+          : ([says('startFind'), 'Find someone', go('/discover')] as const);
+    say(`${says('goalSet')} ${text}`, {
+      acts: [
+        { label, run },
+        { label: "I'll look around", quiet: true, run: () => close() },
+      ],
+      ...('who' in f ? { person: f.who } : {}),
+    });
+  };
+
   const decide = async (yes: boolean, edited?: { body: string; subject?: string }) => {
     const c = check;
     const cid = talk.current?.id;
@@ -1967,7 +1997,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                     if (turn.current !== id || !isOpen.current) return true;
                     setAsking(undefined);
                     stir('helped');
-                    say(says('goalSet'));
+                    sayFirst(l);
                     showRing();
                     return true;
                   }}

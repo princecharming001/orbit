@@ -53,8 +53,12 @@ const ONLY_WALK = import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1'
 // on the server that only shows the walkthrough, the made-up student has Orbi too, to try once it is over
 if (ONLY_WALK) Object.assign(globalThis, { __ORBIT_DEMO_FEATURES__: ['mascot'] });
 
-/** The dev server that opens straight on Orbi's questions, as a made-up student, each load from the start. */
-const ONLY_ASK = import.meta.env.DEV && import.meta.env.VITE_ORBIT_ASK === '1';
+/**
+ * The dev server that opens on the walkthrough and goes on to Orbi's questions, as a made-up student, each load from
+ * the start; with ?goals in the address, straight on the questions.
+ */
+const ONLY_ASK = import.meta.env.DEV && import.meta.env.VITE_ORBIT_ASK === '1' && !inWalkFrame;
+const JUST_GOALS = ONLY_ASK && new URLSearchParams(window.location.search).has('goals');
 if (ONLY_ASK) {
   Object.assign(globalThis, {
     __ORBIT_DEMO_FEATURES__: ['mascot'],
@@ -74,6 +78,14 @@ function AskOnly({ children }: { children: React.ReactNode }) {
       return void import('./engine/demo').then(async ({ loadDemo }) =>
         setUserId((await loadDemo({ reset: true })).id),
       );
+    }
+    if (!JUST_GOALS) {
+      // asked again until it is up: in development the first answer goes with the first of two mounts
+      const w = setInterval(() => {
+        if (document.querySelector('.walk-host')) clearInterval(w);
+        else startTour();
+      }, 400);
+      return () => clearInterval(w);
     }
     // Orbi is pressed for them, once it is there
     const t = setInterval(() => {

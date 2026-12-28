@@ -101,9 +101,15 @@ export const LINES = {
   ],
   // the goal, and leaning out for it (engine/orbiGoals.ts, orbiNudge.ts)
   goalSet: [
-    "Bet. My ring fills up as you hit your daily goals. Full ring means you're done.",
-    "Cool, watch this. My ring fills up as you hit your daily goals. Full ring means you're done.",
+    'Bet. My ring fills up as you hit your daily goals.',
+    'Cool. My ring fills up as you hit your daily goals.',
   ],
+  startWrite: ["Wanna knock out the first one? {who}'s message is already written."],
+  startFollowUp: ["Wanna knock out the first one? {who}'s follow up is already written."],
+  startFind: ["Wanna knock out the first one? Let's find you somebody."],
+  startCatch: ["Wanna knock out the first one? Pick somebody you haven't talked to in a while."],
+  // it has shown them where, and leaves them to it
+  allYours: ["All yours. I'll be in my corner.", "You got it from here. I'll be napping."],
   goalLater: ["No stress. I'll ask another time.", 'All good, later works.'],
   goalNever: ['Cool, I\'ll drop it. Say "change my goal" if you ever want one.'],
   goalNotSaved: ["Shoot, that didn't save. Wanna try again?"],
@@ -230,7 +236,12 @@ const STIFF: Partial<Record<Says, readonly string[]>> = {
   writeNerves: ["{who}'s message is written. You can just read it."],
   writeTime: ["{who}'s message is written. It is the only one for today."],
   goalDone: ["Today's goal is done."],
-  goalSet: ['Saved. My ring fills up as you hit your daily goals. When it is full, the day is done.'],
+  goalSet: ['Saved. My ring fills up as you hit your daily goals.'],
+  startWrite: ["You can start now. {who}'s message is written."],
+  startFollowUp: ["You can start now. {who}'s follow up is written."],
+  startFind: ['You can start now by finding someone.'],
+  startCatch: ['You can start now with someone you know.'],
+  allYours: ['This is the place to start.'],
   nudgeLater: ['Okay. Not today.'],
 };
 /** Only for someone it has known a while: friends get teased. */

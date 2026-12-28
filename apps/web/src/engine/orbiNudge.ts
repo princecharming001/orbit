@@ -184,9 +184,31 @@ export async function readWaitingFor(user: Pick<User, 'id'>, now = new Date()): 
   };
 }
 
+/** The first thing to do once a goal is set. */
+export type FirstStep =
+  | { kind: 'write' | 'followUp'; who: Person; draftId: string }
+  | { kind: 'catch' }
+  | { kind: 'find' };
+/** Goals a message already written gets them closer to; who it is for only matters to the ones about a kind of person. */
+const BY_WRITING = new Set(['write', 'ask', 'reach', 'calls', 'chats']);
+const BY_KNOWING = new Set(['catch', 'intros']);
+/** One thing they can do right now for a goal they just set: something already written if there is any, else a start. */
+export function firstStep(g: Pick<DailyGoal, 'acts'>, w: Waiting): FirstStep {
+  const acts = (g.acts ?? []).map((a) => a.k);
+  const ready = <T extends { draftId?: string }>(all: T[]) =>
+    all.find((x): x is T & { draftId: string } => !!x.draftId);
+  for (const k of acts) {
+    const kind = BY_WRITING.has(k) ? 'write' : k === 'followUp' ? 'followUp' : undefined;
+    const x = kind && ready(kind === 'write' ? w.drafts : w.followUps);
+    if (kind && x) return { kind, who: x.who, draftId: x.draftId };
+  }
+  return { kind: acts[0] && BY_KNOWING.has(acts[0]) ? 'catch' : 'find' };
+}
+
 export interface Look {
   goal: DailyGoal;
   today: Today;
+  waiting?: Waiting;
   nudge?: Nudge;
 }
 /** Everything it needs to know to draw its ring and to decide whether to lean out. */
@@ -201,5 +223,5 @@ export async function lookAtToday(
   const waiting = await readWaitingFor(user, now);
   const today = await readToday(user, goal, now, waiting.replies.length);
   const nudge = nudgeFor(waiting, goal, today, now, asked);
-  return { goal, today, ...(nudge ? { nudge } : {}) };
+  return { goal, today, waiting, ...(nudge ? { nudge } : {}) };
 }
