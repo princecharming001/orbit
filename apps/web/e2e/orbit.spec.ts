@@ -203,16 +203,20 @@ test.describe('Orbit demo flow', () => {
     // the card's avatar is a picture for the eye (hidden from a screen reader and the Tab key); the name is the link
     await page.getByTestId('suggestion-thank_you').first().getByRole('link').first().click();
     await expect(page).toHaveURL(/\/people\//);
-    await expect(page.getByText(/summary/i).first()).toBeVisible();
     await page.getByRole('tab', { name: /^about/i }).click();
+    await expect(page.getByTestId('person-summary')).toBeVisible();
+    // what Orbit remembers is in the card's quiet menu
+    await page.getByTestId('person-manage-menu').click();
+    await page.getByTestId('person-facts').click();
     // a fact learned from the student's notes is listed; where it came from is its tooltip, not a grey tail
     await expect(page.locator('[data-testid="fact-text"][title^="From notes"]').first()).toBeVisible();
     await expect(page.getByText(/· from notes/i)).toHaveCount(0);
+    await page.keyboard.press('Escape');
     // their work history straight from LinkedIn, current role first, above Deep research
     const history = page.getByTestId('linkedin-history');
     await expect(history).toBeVisible();
     await expect(history.getByTestId('linkedin-role').first()).toBeVisible();
-    await expect(history.getByTestId('linkedin-role').first()).toContainText(/Now/);
+    await expect(history.getByTestId('linkedin-role').first()).toContainText(/to now/);
     await expect(history).not.toHaveText(/[–—]/);
     // Prep is a deck over About: the cover first, a card at a time, the arrow keys move it, Esc closes it
     await expect(page.getByRole('tab', { name: /^prep/i })).toHaveCount(0);
@@ -388,10 +392,18 @@ test.describe('Orbit demo flow', () => {
       );
     await page.getByTestId('capture-save').click();
     await expect(page).toHaveURL(/\/people\//, { timeout: 15_000 });
-    await page.getByRole('tab', { name: /^about/i }).click();
+    // the promise is the first thing on their History, with Done beside it
+    await expect(page.getByTestId('person-promise').first()).toContainText(/you promised/i);
+    // what Orbit remembers is in the card's quiet menu
+    await page.getByTestId('person-manage-menu').click();
+    await page.getByTestId('person-facts').click();
     // the fact is stored as written ("offered to refer me") and shown to the student as "you"
-    await expect(page.getByText(/offered to refer you/i).first()).toBeVisible();
-    await expect(page.getByText(/you promised/i).first()).toBeVisible();
+    await expect(
+      page
+        .getByTestId('person-facts-list')
+        .getByText(/offered to refer you/i)
+        .first(),
+    ).toBeVisible();
   });
 
   test('discover: start a warm-up or outreach from a recommendation', async ({ page }) => {
@@ -1580,7 +1592,9 @@ test.describe('Setup without Google', () => {
     await loadDemo(page);
     await page.goto('people');
     await page.locator('a[href*="/people/p"]:visible').first().click();
-    await page.getByRole('tab', { name: /^about/i }).click();
+    // what Orbit remembers is in the card's quiet menu
+    await page.getByTestId('person-manage-menu').click();
+    await page.getByTestId('person-facts').click();
     for (const t of ['She grew up in Pittsburgh', 'She grew up in Chicago']) {
       await page.getByLabel('Kind of fact').selectOption('personal');
       await page.getByLabel('New fact').fill(t);
@@ -2211,8 +2225,8 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await page.goto('people');
     await page.getByRole('link', { name: 'Ethan Park' }).first().click();
     // the pipeline opens their messages; notes are added from the timeline
-    await page.getByRole('tab', { name: /^Timeline/ }).click();
-    await page.getByTestId('person-add-note').click();
+    await page.getByRole('tab', { name: /^History/ }).click();
+    await page.getByTestId('person-note-text').click();
     // the note is the person's own running note, on their page: no separate note page
     await expect(page.getByTestId('person-note-text')).toBeFocused();
     await page.getByTestId('person-note-text').fill('Questions for Ethan: how new grads pick a team.');
@@ -2388,7 +2402,7 @@ test.describe('Usability round 5: chats Orbit cannot see, and notes in shorthand
     await addByHand(page, 'Rachel Kim', 'McKinsey', {
       email: 'rachel.kim@mckinsey.com',
     });
-    await page.getByTestId('person-add-note').click();
+    await page.getByTestId('person-note-text').click();
     await page
       .getByTestId('person-note-text')
       .fill(
@@ -2483,8 +2497,8 @@ test.describe('Usability round 5 on a phone', () => {
     const tabs = page.getByRole('tablist');
     await expect(tabs.getByRole('tab', { name: /^about/i })).toBeVisible();
     await tabs.getByRole('tab', { name: /^about/i }).click();
-    // on a phone Prep is the round button beside Write, so the tabs keep their row
-    await page.getByTestId('prep-open-phone').click();
+    // Prep is the last word on the tabs' row, on a phone too
+    await page.getByTestId('prep-open').click();
     const deck = page.getByTestId('prep-deck');
     await expect(deck).toBeVisible();
     const sheet = await deck.boundingBox();
@@ -2509,7 +2523,7 @@ test.describe('Usability round 5 on a phone', () => {
     await expect(deck).not.toHaveAttribute('data-step', step!);
     await page.getByTestId('prep-close').click();
     const box = await tabs.boundingBox();
-    expect(box!.height).toBeLessThan(44);
+    expect(box!.height).toBeLessThan(60);
   });
   test('Settings is one menu on a phone, and nothing runs off the side', async ({ page }) => {
     await loadDemo(page);

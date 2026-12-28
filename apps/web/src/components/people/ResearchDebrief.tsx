@@ -1,7 +1,7 @@
 import type { Dossier, Person } from '@orbit/core';
 import { companyLogoUrl } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Copy, ExternalLink, Globe, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Globe, RefreshCw, Trash2 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -256,7 +256,6 @@ function DeepResearch({ person, stored }: { person: Person; stored: Dossier | nu
   return (
     <div data-testid="research-card">
       <div className="flex items-center gap-2">
-        <Search size={15} className="text-ink-3" aria-hidden />
         {/* what research reads and how long it is kept: the heading's tooltip, never a line under the button */}
         <h2 className="section-title" title={RESEARCH_FOOTER} data-testid="research-title">
           Deep research
@@ -305,12 +304,12 @@ function DeepResearch({ person, stored }: { person: Person; stored: Dossier | nu
             <div className="mt-3 flex flex-wrap items-center gap-3">
               <Button
                 size="sm"
-                variant="primary"
+                variant="glass"
                 onClick={() => void run('quick')}
                 disabled={!!busy || left?.left === 0}
                 data-testid="research-start"
               >
-                Deep research
+                Look up {first}
               </Button>
               {left && (
                 <span className="text-[12px] text-ink-3" data-testid="research-allowance">

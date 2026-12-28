@@ -1,15 +1,13 @@
 /**
  * Person page: who the student knows who also knows this person, from live LinkedIn (Unipile), or for the sample
- * student from the demo's own people. Open when there are some; a collapsed line when there are none or LinkedIn is
- * not connected live. Looked up once per person per visit to the app.
+ * student from the demo's own people. A row in the photo card with three faces, and the list under Who they know. Looked up once per person per visit to the app.
  */
 import type { Person, User } from '@orbit/core';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { type MutualsResult, mutualsFor } from '../engine/linkedinLive';
-import { useShowReasoning } from '../state/showReasoning';
-import { Avatar, Card, LinkedInMark, SkeletonRows } from '../ui';
+import { Avatar, LinkedInMark, SkeletonRows } from '../ui';
 
 const SHOWN = 6;
 
@@ -20,14 +18,21 @@ export function resetMutualsCache(): void {
   cache.clear();
 }
 
-export function MutualConnections({ user, person }: { user: User; person: Person }) {
-  const reasons = useShowReasoning();
+/** One lookup at a time per person: the photo card and the Who they know tab ask for the same list. */
+const asking = new Map<string, Promise<MutualsResult>>();
+
+export interface Mutuals {
+  result?: MutualsResult;
+  /** LinkedIn's answer did not come: nothing is shown rather than loading for ever */
+  failed: boolean;
+  /** the photos Orbit keeps for the mutuals it knows, for when LinkedIn sent none */
+  photos: Map<string, string>;
+}
+
+export function useMutuals(user: User, person: Person): Mutuals {
   const key = `${user.id}:${person.id}`;
   const [result, setResult] = useState<MutualsResult | undefined>(() => cache.get(key));
-  // LinkedIn's answer did not come (an error): the card stays away rather than loading for ever
   const [failed, setFailed] = useState(false);
-  const [all, setAll] = useState(false);
-  // the photos Orbit keeps for the mutuals it knows, for when LinkedIn sent none
   const [photos, setPhotos] = useState<Map<string, string>>(new Map());
   const knownIds = useMemo(
     () => (result?.mutuals ?? []).map((m) => m.personId).filter((id): id is string => !!id),
@@ -52,10 +57,11 @@ export function MutualConnections({ user, person }: { user: User; person: Person
     }
     setResult(undefined);
     setFailed(false);
-    setAll(false);
-    const ctrl = new AbortController();
     let live = true;
-    mutualsFor(user, person, { signal: ctrl.signal })
+    // not stopped when the page closes: the answer is kept for the next visit
+    const ask = asking.get(key) ?? mutualsFor(user, person).finally(() => asking.delete(key));
+    asking.set(key, ask);
+    ask
       .then((r) => {
         if (!r.ok && r.reason === 'error') {
           if (live) setFailed(true);
@@ -72,89 +78,103 @@ export function MutualConnections({ user, person }: { user: User; person: Person
       .catch(() => live && setFailed(true));
     return () => {
       live = false;
-      ctrl.abort();
     };
   }, [key, user, person]);
-  if (!result)
-    return failed ? null : (
-      <Card>
-        <div className="font-medium mb-3">Mutual connections</div>
-        <SkeletonRows rows={3} avatar={24} testId="person-mutuals-loading" />
-      </Card>
-    );
+  return { result, failed, photos };
+}
+
+/** "28 mutuals" with three faces, in the photo card; it opens the list. Nothing when there are none. */
+export function MutualsRow({ user, person, onOpen }: { user: User; person: Person; onOpen: () => void }) {
+  const { result, photos } = useMutuals(user, person);
+  const mutuals = result?.mutuals ?? [];
+  if (!mutuals.length) return null;
+  const src = (m: (typeof mutuals)[number]) =>
+    m.pictureUrl ?? (m.personId ? photos.get(m.personId) : undefined);
+  // the ones with a photo first: three faces say more than three initials
+  const faces = [...mutuals].sort((a, b) => Number(!!src(b)) - Number(!!src(a))).slice(0, 3);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="flex w-full items-center justify-between gap-3 rounded-[6px] text-left text-[14px] hover:underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+      data-testid="person-mutuals-row"
+    >
+      {mutuals.length} {mutuals.length === 1 ? 'mutual' : 'mutuals'}
+      <span className="flex -space-x-2">
+        {faces.map((m) => (
+          <span key={`${m.name}:${m.memberId ?? ''}`} className="rounded-full ring-2 ring-canvas">
+            <Avatar name={m.name} src={src(m)} id={m.personId ?? m.name} size={30} />
+          </span>
+        ))}
+      </span>
+    </button>
+  );
+}
+
+/** Everyone the student and this person are both connected to on LinkedIn. */
+export function MutualConnections({ person, mutuals: got }: { person: Person; mutuals: Mutuals }) {
+  const { result, failed, photos } = got;
+  const [all, setAll] = useState(false);
+  if (!result) return failed ? null : <SkeletonRows rows={3} avatar={34} testId="person-mutuals-loading" />;
   const mutuals = result.mutuals;
   if (!mutuals.length)
-    return (
-      <Card>
-        <details data-testid="person-mutuals">
-          <summary className="cursor-pointer font-medium">Mutual connections</summary>
-          <p className="mt-2 text-[13px] text-ink-3" data-testid="person-mutuals-none">
-            {result.ok ? `No mutual connections with ${person.firstName} on LinkedIn.` : result.message}
-          </p>
-        </details>
-      </Card>
+    // LinkedIn not connected says so; simply having none needs no line
+    return result.ok ? null : (
+      <p className="text-[14px] text-ink-3" data-testid="person-mutuals-none">
+        {result.message}
+      </p>
     );
   return (
-    <Card>
-      <div data-testid="person-mutuals">
-        <div className="font-medium mb-2">
-          Mutual connections <span className="text-ink-3 font-normal">· {mutuals.length}</span>
-        </div>
-        <ul className="space-y-2">
-          {(all ? mutuals : mutuals.slice(0, SHOWN)).map((m) => (
-            <li
-              key={`${m.name}:${m.memberId ?? ''}`}
-              className="flex items-center gap-2.5 text-[13px] min-w-0"
-            >
-              <Avatar
-                name={m.name}
-                src={m.pictureUrl ?? (m.personId ? photos.get(m.personId) : undefined)}
-                id={m.personId ?? m.name}
-                size={30}
-              />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {m.personId ? (
-                    <Link
-                      to={`/people/${m.personId}`}
-                      className="font-medium hover:underline truncate"
-                      data-testid="person-mutual"
-                    >
-                      {m.name}
-                    </Link>
-                  ) : (
-                    <span className="font-medium truncate" data-testid="person-mutual">
-                      {m.name}
-                    </span>
-                  )}
-                  {m.url && /linkedin\.com/i.test(m.url) && (
-                    <LinkedInMark url={m.url} name={m.name} testId="person-mutual-linkedin" />
-                  )}
-                </div>
-                {m.headline && <div className="text-[12px] text-ink-3 truncate">{m.headline}</div>}
-              </div>
-            </li>
-          ))}
-        </ul>
-        {mutuals.length > SHOWN && (
-          <button
-            type="button"
-            className="mt-2 text-[12px] font-medium text-ink-2 hover:text-ink underline-offset-2 hover:underline"
-            onClick={() => setAll((v) => !v)}
-            data-testid="person-mutuals-more"
+    <section data-testid="person-mutuals">
+      <h2 className="section-title mb-4">
+        Mutual connections <span className="ml-1 text-ink-3 font-normal">{mutuals.length}</span>
+      </h2>
+      <ul className="space-y-4">
+        {(all ? mutuals : mutuals.slice(0, SHOWN)).map((m) => (
+          <li
+            key={`${m.name}:${m.memberId ?? ''}`}
+            className="flex items-center gap-3.5 text-[14.5px] min-w-0"
           >
-            {all ? 'Show fewer' : `Show all ${mutuals.length}`}
-          </button>
-        )}
-        {reasons && (
-          <p className="mt-2 text-[12px] text-ink-3">
-            {result.ok && result.source === 'demo'
-              ? 'Sample connections from the demo.'
-              : 'From your LinkedIn.'}{' '}
-            Ask one of them to put in a word.
-          </p>
-        )}
-      </div>
-    </Card>
+            <Avatar
+              name={m.name}
+              src={m.pictureUrl ?? (m.personId ? photos.get(m.personId) : undefined)}
+              id={m.personId ?? m.name}
+              size={38}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {m.personId ? (
+                  <Link
+                    to={`/people/${m.personId}`}
+                    className="font-medium hover:underline truncate"
+                    data-testid="person-mutual"
+                  >
+                    {m.name}
+                  </Link>
+                ) : (
+                  <span className="font-medium truncate" data-testid="person-mutual">
+                    {m.name}
+                  </span>
+                )}
+                {m.url && /linkedin\.com/i.test(m.url) && (
+                  <LinkedInMark url={m.url} name={m.name} testId="person-mutual-linkedin" />
+                )}
+              </div>
+              {m.headline && <div className="text-[14px] text-ink-2 truncate">{m.headline}</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {mutuals.length > SHOWN && (
+        <button
+          type="button"
+          className="mt-4 text-[14px] font-medium text-ink-2 hover:text-ink underline-offset-2 hover:underline"
+          onClick={() => setAll((v) => !v)}
+          data-testid="person-mutuals-more"
+        >
+          {all ? 'Show fewer' : `Show all ${mutuals.length}`}
+        </button>
+      )}
+    </section>
   );
 }
