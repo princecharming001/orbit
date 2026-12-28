@@ -162,10 +162,18 @@ export async function upsertOrganization(
   if (cached) return cached;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
-  const rows = await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
-    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
-     order by created_at, id`;
+  // most names hold no site: then the names' own index answers, and the student's other companies are not read
+  // (an import asks this for every person, so reading them all grew with the network)
+  const rows = site
+    ? await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
+        select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+         where user_id = ${userId}::uuid
+           and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
+         order by created_at, id`
+    : await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
+        select id, name_norm, null::boolean as listed from orbit.organizations
+         where user_id = ${userId}::uuid and name_norm = any(${[norm, ...alts]}::text[])
+         order by created_at, id`;
   const have =
     rows.find((r) => r.name_norm === norm) ??
     rows.find((r) => r.listed === true) ??

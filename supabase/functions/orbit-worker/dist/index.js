@@ -3044,9 +3044,12 @@ var QUEUES = [
   "orbit_cadence",
   // the first import of a mailbox: 30 to 200 jobs of about a minute each, on their own so nothing waits behind them
   "orbit_import",
+  // what the Chrome extension sent: up to a hundred jobs a student, taken by student in turn (FAIR_QUEUES)
+  "orbit_extension",
   "orbit_score",
   "orbit_enrich"
 ];
+var FAIR_QUEUES = /* @__PURE__ */ new Set(["orbit_extension"]);
 var KIND_QUEUE = {
   "send.draft": "orbit_send",
   "classify.message": "orbit_classify",
@@ -3058,6 +3061,8 @@ var KIND_QUEUE = {
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
+  // connections the Chrome extension sent (at most 100 a job)
+  "sync.linkedin.extension": "orbit_extension",
   // plan 43: Instagram's first days and refreshes, the words of a chat that entered the pipeline
   "sync.instagram": "orbit_sync",
   // plan 43 §5: the student's own X following list, read to the end once on connect
@@ -3133,8 +3138,27 @@ function sqlQueue(db) {
       return row?.id == null ? null : Number(row.id);
     },
     async read(queue, vtSec, qty) {
-      const rows = await db.sql`
-        select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
+      const rows = FAIR_QUEUES.has(queue) ? await db.query(
+        // the name is one of QUEUES, never a caller's words
+        `with first as (
+               select distinct on (m.message->>'userId') m.msg_id, m.message->>'userId' as who
+                 from pgmq.q_${queue} m where m.vt <= clock_timestamp()
+                order by m.message->>'userId', m.msg_id),
+             next as (
+               select f.msg_id from first f
+                order by (select max(r.started_at) from orbit.job_runs r
+                           where r.user_id = case when f.who ~ '^[0-9a-fA-F-]{36}$' then f.who::uuid end and r.queue = $1) nulls first, f.msg_id
+                limit $3::int),
+             held as (
+               select q.msg_id from pgmq.q_${queue} q join next using (msg_id)
+                where q.vt <= clock_timestamp() for update of q skip locked)
+             update pgmq.q_${queue} q
+                set vt = clock_timestamp() + make_interval(secs => $2::int), read_ct = q.read_ct + 1
+               from held where q.msg_id = held.msg_id
+             returning q.msg_id, q.read_ct, q.enqueued_at, q.message`,
+        [queue, vtSec, qty]
+      ) : await db.sql`
+            select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
       return rows.map((r) => ({
         msgId: Number(r.msg_id),
         readCt: Number(r.read_ct),
@@ -33993,10 +34017,14 @@ async function upsertOrganization(db, userId, name, known) {
   if (cached2) return cached2;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
-  const rows = await db.sql`
-    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm4, ...alts]}::text[]) or ${site}::text = any(domains))
-     order by created_at, id`;
+  const rows = site ? await db.sql`
+        select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+         where user_id = ${userId}::uuid
+           and (name_norm = any(${[norm4, ...alts]}::text[]) or ${site}::text = any(domains))
+         order by created_at, id` : await db.sql`
+        select id, name_norm, null::boolean as listed from orbit.organizations
+         where user_id = ${userId}::uuid and name_norm = any(${[norm4, ...alts]}::text[])
+         order by created_at, id`;
   const have = rows.find((r) => r.name_norm === norm4) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db.sql`
         insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm4})
@@ -55575,6 +55603,101 @@ async function scorePeople2(ctx, userId, personIds, key2) {
   });
 }
 
+// supabase/functions/_shared/extension.ts
+var EXTENSION_PROVIDER = "linkedin_extension";
+var EXTENSION_JOB = "sync.linkedin.extension";
+var QUIET_MS = 60 * 6e4;
+
+// supabase/functions/orbit-worker/handlers/linkedinExtension.ts
+function linkedinExtensionHandlers() {
+  return {
+    [EXTENSION_JOB]: async (job, ctx) => {
+      const userId = job.userId;
+      const p2 = job.payload;
+      const now = ctx.now();
+      const account2 = await loadAccount(ctx.db, userId, EXTENSION_PROVIDER);
+      if (account2?.status !== "active") throw new JobSkipped("removed");
+      await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
+      const connections = p2.connections ?? [];
+      const ids = await ctx.db.begin(async (tx) => {
+        const [held] = await tx.sql`
+          select 1 from orbit.integration_accounts
+           where user_id = ${userId}::uuid and provider = ${EXTENSION_PROVIDER} and status = 'active' for key share`;
+        if (!held) throw new JobSkipped("removed");
+        if (p2.self) await attachSelf(tx, userId, p2.self);
+        if (!connections.length) return [];
+        const r = await ingestRelations(
+          tx,
+          userId,
+          connections.map((c) => ({
+            memberId: c.memberId,
+            publicIdentifier: c.slug,
+            profileUrl: c.slug ? `https://www.linkedin.com/in/${c.slug}` : void 0,
+            firstName: c.firstName,
+            lastName: c.lastName,
+            headline: c.headline,
+            photoUrl: c.photoUrl,
+            connectedAt: c.connectedAt
+          })),
+          now,
+          { queue: sqlQueue(tx) }
+        );
+        const made = [...new Set(r.byMember.values())];
+        await tx.sql`
+          insert into orbit.extension_people (user_id, person_id)
+          select p.user_id, p.id from orbit.people p
+           where p.user_id = ${userId}::uuid and p.id = any(${made}::uuid[]) and p.created_at >= ${p2.at}::timestamptz
+          on conflict do nothing`;
+        return made;
+      });
+      if (ids.length) {
+        await ctx.queue.enqueue({
+          kind: "score.person",
+          userId,
+          payload: { personIds: ids },
+          dedupeKey: `score.person:${userId}:linkedin:${job.msgId}`
+        });
+        await markColdPitches(ctx.db, userId, now, { personIds: ids }).catch(
+          (e) => console.warn(`[orbit ${EXTENSION_JOB}] cold pitches`, e instanceof Error ? e.message : e)
+        );
+      }
+      if (!p2.done) return;
+      const state = account2.syncState?.linkedin ?? {};
+      await patchSyncState(
+        ctx.db,
+        userId,
+        EXTENSION_PROVIDER,
+        "linkedin",
+        // a newer run may be posting already: that one says when it is done
+        { syncedAt: now.toISOString(), ...state.runId === p2.runId ? { stage: "done" } : {} },
+        { lastSyncedAt: now }
+      );
+      await ctx.queue.enqueue({
+        kind: "score.user",
+        userId,
+        payload: { reason: "linkedin" },
+        dedupeKey: `score.user:${userId}:linkedin:extension:${p2.runId}`
+      });
+    }
+  };
+}
+var SELF_SOURCE = "linkedin_extension_me";
+async function attachSelf(db, userId, self) {
+  const { selfId } = await loadSelf(db, userId);
+  for (const [kind, value] of [
+    ["linkedin_member", self.memberId],
+    ...self.slug ? [["linkedin_slug", self.slug]] : []
+  ])
+    await db.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${selfId}::uuid, ${kind}, ${value}, ${value}, ${SELF_SOURCE})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  await db.sql`
+    update orbit.people set linkedin_member_id = coalesce(linkedin_member_id, ${self.memberId}),
+           linkedin_slug = coalesce(linkedin_slug, ${self.slug ?? null})
+     where id = ${selfId}::uuid`;
+}
+
 // supabase/functions/orbit-connectors/people.ts
 var PHOTO_DAYS = 365;
 var NO_PHOTO_DAYS = 30;
@@ -60871,7 +60994,7 @@ var SWEEP_JOB_MS = 45e3;
 var SWEEP_MAX_PARTS = 12;
 var SWEEP_CANDIDATES = 2e3;
 var SUFFIX_RE = "\\m(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\\M";
-async function sweepCandidates(db) {
+async function sweepCandidates(db, ownerId) {
   const rows = await db.sql`
     with named as (
       select coalesce(o.name, p.org_raw) as name
@@ -60879,6 +61002,8 @@ async function sweepCandidates(db) {
         join orbit.users u on u.id = p.user_id and u.deleted_at is null
         left join orbit.organizations o on o.id = p.org_id
        where p.deleted_at is null and p.merged_into is null and not p.is_self and p.hidden_at is null
+         and (u.id::text = ${ownerId?.trim().toLowerCase() || null}::text
+              or exists (select 1 from orbit.memberships m where m.user_id = u.id and m.revoked_at is null))
          and coalesce(o.name, p.org_raw) is not null
     )
     select mode() within group (order by name) as name, count(*)::int as n
@@ -60974,7 +61099,7 @@ async function rowsFor(cache4, names) {
 }
 async function runLogoSweep(db, deps, now) {
   const deadline = deps.clock() + SWEEP_JOB_MS;
-  const candidates = await sweepCandidates(db);
+  const candidates = await sweepCandidates(db, deps.ownerId);
   const cache4 = sqlCompanyCache(db, deps.storeLogo);
   const rows = await rowsFor(cache4, candidates);
   const todo = missing(candidates, rows, now);
@@ -61577,7 +61702,8 @@ function searchHandlers(deps) {
           storeLogo: storageLogoWriter(url, serviceKey, doFetch),
           sleep: deps.sleep ?? ((ms3) => new Promise((res) => setTimeout(res, ms3))),
           random: deps.random ?? Math.random,
-          clock: deps.clock ?? Date.now
+          clock: deps.clock ?? Date.now,
+          ownerId: deps.cost?.ownerId
         },
         now
       );
@@ -62597,6 +62723,7 @@ function defaultHandlers(opts = {}) {
     ...calendarHandlers(deps),
     ...contactsHandlers(deps),
     ...linkedinHandlers(deps),
+    ...linkedinExtensionHandlers(),
     ...scoreHandlers(deps),
     ...friendHandlers(deps),
     ...sourceHandlers(deps),
@@ -62636,10 +62763,12 @@ var HEAVY_PER_TICK = 1;
 var HEAVY_QUEUES = new Set(
   [...HEAVY_KINDS].map((k) => KIND_QUEUE[k]).filter((q) => !!q)
 );
-var ONCE_PER_TICK = /* @__PURE__ */ new Set(["sync.linkedin"]);
+var ONCE_PER_TICK = /* @__PURE__ */ new Set(["sync.linkedin", "sync.linkedin.extension"]);
 var HEAVY_AFTER_JOBS = 6;
 var RESERVE_MS = {
   "sync.linkedin": 65e3,
+  // 100 connections filed; no calls to wait for
+  "sync.linkedin.extension": 6e4,
   "sync.gmail.backfill": 58e3,
   // up to 20 full thread reads at the pacer's 90 units a second (about 9 s), with room for Google's retries
   "sync.gmail.fill_bodies": 3e4,
@@ -62692,7 +62821,18 @@ function laneOf(called) {
   const slots = Number.isInteger(c.slots) ? Math.min(LANE_SLOTS_MAX, Math.max(1, c.slots)) : 1;
   return { name: c.lane, queues, slots };
 }
-var WITHOUT_MEMBERSHIP = /* @__PURE__ */ new Set(["friend_shares_refresh", "sources.switch"]);
+var WITHOUT_MEMBERSHIP = /* @__PURE__ */ new Set([
+  "friend_shares_refresh",
+  "sources.switch",
+  "sync.linkedin.extension"
+]);
+var WITH_EXTENSION = /* @__PURE__ */ new Set([
+  "score.person",
+  "score.user",
+  "score.page",
+  "score.ties",
+  "connectors.build"
+]);
 function parse(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return void 0;
   const m = message;
@@ -62741,7 +62881,8 @@ async function runTick(deps) {
   outer: while (clock() < deadline && !stopping()) {
     for (const q of order) {
       if (closed.has(q)) continue;
-      const batch = await queue.read(q, VT_SEC, deps.box || HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
+      const single = deps.box || HEAVY_QUEUES.has(q) || FAIR_QUEUES.has(q);
+      const batch = await queue.read(q, VT_SEC, single ? 1 : BATCH);
       if (!batch.length) continue;
       const readAt = clock();
       const handBack = async (rest) => {
@@ -62757,7 +62898,7 @@ async function runTick(deps) {
           break outer;
         }
         if (!deps.box && kind && ONCE_PER_TICK.has(kind)) {
-          if (once.has(kind)) {
+          if (once.size) {
             await handBack(batch.slice(i));
             closed.add(q);
             s.stoppedBy = "cpu";
@@ -62818,7 +62959,10 @@ async function runTick(deps) {
              exists (select 1 from orbit.users u
                       where u.id = ${m?.userId ?? null}::uuid and u.deleted_at is null) as here,
              exists (select 1 from orbit.memberships ms
-                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member`;
+                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member,
+             exists (select 1 from orbit.integration_accounts ia
+                      where ia.user_id = ${m?.userId ?? null}::uuid and ia.provider = 'linkedin_extension'
+                        and ia.status = 'active') as brought`;
     const attempt = Number(before?.n ?? 0) + 1;
     if (!m) {
       await db.sql`insert into orbit.job_runs (queue, msg_id, kind, status, attempt, error, finished_at, duration_ms)
@@ -62847,7 +62991,8 @@ async function runTick(deps) {
         s.skipped++;
         return;
       }
-      if (!before.member && !isOwnerId(deps.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
+      const free = WITHOUT_MEMBERSHIP.has(m.kind) || before.brought && WITH_EXTENSION.has(m.kind);
+      if (!before.member && !isOwnerId(deps.ownerId, m.userId) && !free) {
         await queue.delete(q, msgId);
         await record("skipped", "not_member");
         s.skipped++;

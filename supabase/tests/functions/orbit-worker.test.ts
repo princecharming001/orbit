@@ -28,6 +28,7 @@ beforeEach(async () => {
     'orbit_sync',
     'orbit_cadence',
     'orbit_import',
+    'orbit_extension',
     'orbit_score',
     'orbit_enrich',
   ])
@@ -120,6 +121,7 @@ describe('runTick', () => {
       'orbit_sync',
       'orbit_cadence',
       'orbit_import',
+      'orbit_extension',
       'orbit_score',
       'orbit_enrich',
     ])
@@ -359,7 +361,7 @@ describe('runTick', () => {
     await runTick({ db: t.db, handlers: defaultHandlers() });
     const rows = await t.db.sql<{ details: { queues: unknown[] } }>`
       select details from orbit.audit_log where action = 'health.snapshot' and actor = 'system'`;
-    expect(rows.at(-1)!.details.queues).toHaveLength(7);
+    expect(rows.at(-1)!.details.queues).toHaveLength(8);
   });
 });
 

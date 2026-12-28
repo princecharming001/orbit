@@ -6,6 +6,7 @@ import { db } from '../../db/schema';
 import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { activeGoals, goalLine } from '../../engine/goals';
+import { broughtByExtension } from '../../engine/linkedinExtension';
 import { liveLinkedInAvailable } from '../../engine/linkedinLive';
 import { rememberedLines } from '../../engine/memory';
 import { resumeContextLine, resumeProposalLine } from '../../engine/resume';
@@ -212,7 +213,7 @@ export async function buildSnapshot(
   // account mode: Google is the account's own sign-in, and the server reports how the import is going
   const serverGoogle = account ? googleStatus(syncStatusNow()) : undefined;
   const google = integrations.find((i) => i.provider === 'google');
-  const linkedin = integrations.find((i) => i.provider === 'linkedin_csv');
+  const linkedin = integrations.find((i) => i.provider === 'linkedin_csv' || broughtByExtension(i));
   const live = integrations.find(
     (i) => i.provider === 'linkedin_live' && i.status !== 'revoked' && !!i.externalAccountId,
   );

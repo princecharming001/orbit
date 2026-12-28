@@ -266,6 +266,9 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, expires_at)
         values ('s-${u}', 'v', 'r', '${u}', '{}', now());
       insert into orbit.login_codes (code_hash, user_id, expires_at) values ('c-${u}', '${u}', now());
+      insert into orbit.extension_codes (code_hash, user_id, expires_at) values ('x-${u}', '${u}', now());
+      insert into orbit.extension_tokens (user_id, token_hash, version) values ('${u}', 't-${u}', '1.0.0');
+      insert into orbit.extension_people (user_id, person_id) values ('${u}', '${p2}');
       insert into orbit.person_identities (user_id, person_id, kind, value_norm, source)
         values ('${u}', '${p1}', 'email', 'me-${u}@x.com', 'google');
       insert into orbit.affiliations (user_id, person_id, org_id, kind, source) values ('${u}', '${p2}', '${org}', 'employment', 't');
@@ -576,6 +579,7 @@ describe('orbit.health (§16)', () => {
       'orbit_sync',
       'orbit_cadence',
       'orbit_import',
+      'orbit_extension',
       'orbit_score',
       'orbit_enrich',
     ]);
@@ -590,7 +594,7 @@ describe('orbit.health (§16)', () => {
     const rows = await t.db.sql<{ actor: string; details: { queues: unknown[] } }>`
       select actor, details from orbit.audit_log where action = 'health.snapshot'`;
     expect(rows.at(-1)!.actor).toBe('system');
-    expect(rows.at(-1)!.details.queues).toHaveLength(7);
+    expect(rows.at(-1)!.details.queues).toHaveLength(8);
   });
 
   it('the dashboard views answer', async () => {
@@ -612,6 +616,6 @@ describe('orbit.health (§16)', () => {
       select sent::int, replied::int, replied_positive::int from orbit.v_reply_rates where variant = 'A'`;
     expect(rates[0]).toEqual({ sent: 2, replied: 1, replied_positive: 1 });
     const depth = await t.db.sql`select * from orbit.v_queue_depth`;
-    expect(depth).toHaveLength(7);
+    expect(depth).toHaveLength(8);
   });
 });

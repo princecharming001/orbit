@@ -22,13 +22,16 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Act, Grow } from '../../chat/ui/cards/outreach/parts';
 import { db } from '../../db/schema';
 import { askText } from '../../engine/askText';
-import { askNotSentWhy, closenessPhrase, friendShares } from '../../engine/friends';
+import { askNotSentWhy, shareTagline } from '../../engine/askWords';
+import { closenessPhrase, friendShares } from '../../engine/friends';
 import { useLastAnswer } from '../../lib/useLastAnswer';
-import { Avatar, Button, cx, LinkedInMark, relDate, Skeleton, SkeletonText } from '../../ui';
+import { Avatar, Button, cx, LinkedInMark, Skeleton, SkeletonText } from '../../ui';
 import { Bars } from '../../ui/table';
+import { ASK_NOTE_MAX, askedAgo } from './AskNoteView';
 
 const TAP = 'pointer-coarse:min-h-11';
-export const ASK_NOTE_MAX = 600;
+
+export { ASK_NOTE_MAX, shareTagline };
 /** How many people the box lists at once. */
 export const ASK_MATCHES = 6;
 /** How long the box waits after a keystroke before it asks the server. */
@@ -36,19 +39,7 @@ export const ASK_SEARCH_WAIT_MS = 180;
 /** Closeness 1 to 3 as bars out of four, as on the friend's own list. */
 const BAR_LEVEL: Record<FriendShare['closeness'], number> = { 1: 2, 2: 3, 3: 4 };
 
-/** When an ask went, never in the future: the server's clock can run ahead of the student's. */
-const askedAgo = (iso: string) => relDate(new Date(Math.min(Date.parse(iso), Date.now())).toISOString());
-
 const firstOf = (name: string) => name.split(/\s+/)[0] || name;
-
-/** The one line under a shared person's name: their title and company, or their school when that is all there is. */
-export function shareTagline(s: Pick<FriendShare, 'title' | 'company' | 'school'>): string {
-  const title = s.title?.trim();
-  const company = s.company?.trim();
-  if (title && company)
-    return title.toLowerCase().includes(company.toLowerCase()) ? title : `${title} at ${company}`;
-  return title || company || s.school?.trim() || '';
-}
 
 type Loaded<T> = { state: 'loading' } | { state: 'failed' } | { state: 'ready'; value: T };
 

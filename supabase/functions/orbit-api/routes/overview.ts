@@ -126,7 +126,8 @@ async function overview(ctx: Ctx): Promise<Response> {
     sql<Omit<AdminOverview['funnel'], never> & { monthly: number }>`
       select count(*)::int as "signedUp",
              count(*) filter (where exists (select 1 from orbit.integration_accounts a where a.user_id = u.id
-                                 and a.provider in ('google', 'linkedin') and a.status = 'active'))::int as connected,
+                                 and a.provider in ('google', 'linkedin', 'linkedin_extension')
+                                 and a.status = 'active'))::int as connected,
              count(*) filter (where exists (select 1 from orbit.drafts d where d.user_id = u.id
                                  and d.status = 'sent'))::int as sent,
              count(*) filter (where exists (select 1 from orbit.drafts d where d.user_id = u.id

@@ -54,6 +54,8 @@ export interface IntegrationAccount {
     | 'google'
     | 'linkedin_csv'
     | 'linkedin_live'
+    /** the network Orbit's Chrome extension brought in (engine/linkedinExtension.ts) */
+    | 'linkedin_extension'
     | 'granola'
     | 'fathom'
     | 'fireflies'

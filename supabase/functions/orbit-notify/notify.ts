@@ -365,7 +365,7 @@ export async function sweep(deps: NotifyDeps, db: Db, now: Date) {
                         where n.user_id = u.id and (n.notified_at is not null or n.next_check_at > ${now}))
        and exists (select 1 from orbit.integration_accounts a
                     where a.user_id = u.id and a.status in ('active', 'needs_reauth', 'error')
-                      and a.provider in ('google', 'linkedin'))
+                      and a.provider in ('google', 'linkedin', 'linkedin_extension'))
        and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
             or u.id = ${owner}::uuid)
      order by u.created_at desc

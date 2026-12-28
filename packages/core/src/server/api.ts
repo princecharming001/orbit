@@ -87,6 +87,8 @@ export interface LinkedinConnectStartResponse {
 }
 /** POST /linkedin/status */
 export interface LinkedinStatusResponse {
+  /** connections the Chrome extension brought in; null when it never did, absent from an older server */
+  extension?: { connections: number; lastImportAt?: string | null } | null;
   /** 'parked': Orbit unlinked the account while the student was away (plan 35 E5); reconnecting resumes it */
   status: 'not_connected' | 'connecting' | 'active' | 'needs_reauth' | 'error' | 'parked';
   accountId: string | null;
