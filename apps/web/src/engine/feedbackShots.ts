@@ -1,5 +1,5 @@
 /**
- * Screenshots that go with "/fb" (appFeedback.ts). Each is drawn again in the browser before anything else: smaller,
+ * Screenshots that go with "/fb" (appFeedback.ts) or with a message in the chat. Each is drawn again in the browser before anything else: smaller,
  * and without what a photo carries about where and when it was taken. One waiting to be sent sits in a small database
  * of its own (localStorage has no room for pictures) under the note it belongs to.
  */
@@ -36,19 +36,35 @@ const toBase64 = (b: Blob) =>
 const encode = (c: HTMLCanvasElement, type: FeedbackShotType, q: number) =>
   new Promise<Blob | null>((res) => c.toBlob(res, type, q));
 
+type Fit = { bytes: number; tries: readonly (readonly [side: number, quality: number])[] };
+const FOR_FEEDBACK: Fit = {
+  bytes: FEEDBACK_LIMITS.shotBytes * 0.95,
+  tries: [
+    [1600, 0.86],
+    [1300, 0.75],
+    [900, 0.6],
+  ],
+};
+/** Every picture in a conversation goes to the assistant again with each message, so these are kept small. */
+export const FOR_CHAT: Fit = {
+  bytes: 125_000,
+  tries: [
+    [1000, 0.82],
+    [860, 0.7],
+    [720, 0.55],
+    [520, 0.45],
+  ],
+};
+
 /** undefined when this browser cannot open it as a picture. */
-export async function prepareShot(file: Blob): Promise<FeedbackShot | undefined> {
+export async function prepareShot(file: Blob, fit = FOR_FEEDBACK): Promise<FeedbackShot | undefined> {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
     if (!img.naturalWidth || !img.naturalHeight) return undefined;
-    for (const [side, q] of [
-      [1600, 0.86],
-      [1300, 0.75],
-      [900, 0.6],
-    ] as const) {
+    for (const [side, q] of fit.tries) {
       const { w, h } = fitShot(img.naturalWidth, img.naturalHeight, side);
       const c = document.createElement('canvas');
       c.width = w;
@@ -61,7 +77,7 @@ export async function prepareShot(file: Blob): Promise<FeedbackShot | undefined>
       // Safari cannot write webp and hands back a png instead
       let b = await encode(c, 'image/webp', q);
       if (b?.type !== 'image/webp') b = await encode(c, 'image/jpeg', q);
-      if (b && b.size <= FEEDBACK_LIMITS.shotBytes * 0.95)
+      if (b && b.size <= fit.bytes)
         return { type: b.type as FeedbackShotType, data: await toBase64(b), w, h };
     }
     return undefined;
@@ -119,31 +135,37 @@ export async function forgetShots(): Promise<void> {
   await Dexie.delete(DB).catch(() => undefined);
 }
 
-// ---- from the message box to the note, and to the bubble in the thread -------------------------------------
+// ---- on a message ------------------------------------------------------------------------------------------
 
+/** Pictures on their way with a message. */
 export interface Sent {
   /** what to draw at once: one for each that was sent, also one that turns out not to open */
   urls: string[];
   shots: Promise<FeedbackShot[]>;
 }
-/** The one just sent from the chat's box, until the assistant has it. */
-let going: { words: string; sent: Sent } | undefined;
-/** By the message they are on. Only for as long as this page is open: the thread itself keeps words. */
+/**
+ * The ones on a "/fb" in the chat, by the message they are on, for as long as this page is open: feedback goes to
+ * the team, and the conversation itself keeps only its words. (Those on an ordinary message are kept with it.)
+ */
 const onTurn = new Map<string, Sent>();
-function bind(turn: string, s: Sent): Sent {
-  onTurn.set(turn, s);
+export function keepOn(turn: string, sent: Sent): void {
+  onTurn.set(turn, sent);
   if (onTurn.size > 30) onTurn.delete(onTurn.keys().next().value!);
-  return s;
 }
-export function sendWith(words: string, sent: Sent | undefined): void {
-  going = sent && { words: words.trim(), sent };
+export const sentOn = (turn: string): Sent | undefined => onTurn.get(turn);
+
+interface ImageBlock {
+  type: 'image';
+  source: { type: 'base64'; media_type: FeedbackShotType; data: string };
 }
-/** What a message was sent with, asked as it is first drawn. The same words said another time are another message. */
-export const sentOn = (turn: string, words: string): Sent | undefined =>
-  onTurn.get(turn) ?? (going?.words === words.trim() ? bind(turn, going.sent) : undefined);
-/** The assistant takes them, under the message as it is kept. */
-export function handOver(turn: string, words: string): Sent | undefined {
-  const sent = sentOn(turn, words);
-  going = undefined;
-  return sent;
+/** As the assistant takes them, and as the conversation keeps them. */
+export const imageBlocks = (shots: FeedbackShot[]): ImageBlock[] =>
+  shots.map((s) => ({ type: 'image', source: { type: 'base64', media_type: s.type, data: s.data } }));
+/** The pictures on a stored message, to draw and to send again. */
+export function sentIn(content: unknown): Sent | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const shots = (content as ImageBlock[])
+    .filter((b) => b?.type === 'image' && b.source?.type === 'base64')
+    .map((b): FeedbackShot => ({ type: b.source.media_type, data: b.source.data, w: 0, h: 0 }));
+  return shots.length ? { urls: shots.map(srcOf), shots: Promise.resolve(shots) } : undefined;
 }

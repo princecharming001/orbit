@@ -7,6 +7,7 @@
  */
 
 import { useRef, useSyncExternalStore } from 'react';
+import { type Sent, sentIn, sentOn } from '../../engine/feedbackShots';
 import { track } from '../../lib/analytics';
 import { withoutButtonTalk } from '../agent/buttonTalk';
 import { isOrbitNote, isOrbitText } from '../agent/orbitNote';
@@ -56,6 +57,8 @@ export interface UserTurn {
   role: 'user';
   text: string;
   at: string;
+  /** the screenshots it was sent with */
+  sent?: Sent;
 }
 export interface AssistantTurn {
   id: string;
@@ -424,7 +427,8 @@ export function hydrate(
         open = undefined;
         cut = undefined;
         failed = undefined;
-        turns.push({ id: m.id, role: 'user', text, at: m.createdAt });
+        const sent = sentIn(m.content) ?? sentOn(m.id);
+        turns.push({ id: m.id, role: 'user', text, at: m.createdAt, ...(sent ? { sent } : {}) });
       }
       continue;
     }
@@ -571,9 +575,16 @@ export function threadActions(engine: ChatEngine) {
      * on in the turn it belongs to (the last one, when that is an assistant turn)
      */
     from?: Turn[],
+    sent?: Sent,
   ) {
     if (state.conversation ? live.has(state.conversation.id) : state.running) return;
-    const mine: Turn = { id: id(), role: 'user', text: userText, at: new Date().toISOString() };
+    const mine: Turn = {
+      id: id(),
+      role: 'user',
+      text: userText,
+      at: new Date().toISOString(),
+      ...(sent ? { sent } : {}),
+    };
     // a new chat has no conversation yet: the student's own words show on the press, while it is being made
     const before = state;
     if (!before.conversation && !from) set({ running: true, turns: [...before.turns, mine] });
@@ -656,7 +667,8 @@ export function threadActions(engine: ChatEngine) {
     goBack(was: { conversation?: ChatConversation; turns: Turn[]; temporary: boolean }) {
       show(was.conversation, was.turns, was.temporary);
     },
-    send: (text: string) => turn(text, (cid, on, signal) => engine.send(cid, text, on, signal)),
+    send: (text: string, sent?: Sent) =>
+      turn(text, (cid, on, signal) => engine.send(cid, text, on, signal, sent), undefined, sent),
     /** a card button that acts in place (plan 37 §4): no turn, nothing added to the thread */
     async runStep(origin: string, step: { label: string; run: StepRun }): Promise<ResultEnvelope> {
       // the card is in the conversation on screen
@@ -711,16 +723,16 @@ export function threadActions(engine: ChatEngine) {
       if (c && !unfinished && failedTurn?.role === 'assistant' && after.length === 0 && !live.has(c.id))
         return turn(
           prev.text,
-          (cid, on, signal) => engine.send(cid, prev.text, on, signal),
+          (cid, on, signal) => engine.send(cid, prev.text, on, signal, prev.sent),
           before.slice(0, i),
         );
-      if (!c || !unfinished || !engine.resume || live.has(c.id)) return this.send(prev.text);
+      if (!c || !unfinished || !engine.resume || live.has(c.id)) return this.send(prev.text, prev.sent);
       let stored: Turn[];
       try {
         const { messages, actions } = await engine.loadConversation(c.id);
         stored = hydrate(messages, actions, { resuming: true });
       } catch {
-        return this.send(prev.text);
+        return this.send(prev.text, prev.sent);
       }
       let resumed = false;
       await turn(
@@ -733,7 +745,7 @@ export function threadActions(engine: ChatEngine) {
       if (resumed) return;
       // nothing stored to pick up (the message never reached the store, or the turn ended on an answer): as before
       if (state.conversation?.id === c.id) set({ turns: before });
-      return this.send(prev.text);
+      return this.send(prev.text, prev.sent);
     },
     async approve(
       toolUseId: string,

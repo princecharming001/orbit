@@ -3,11 +3,47 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+.shot-tray {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: shot-tray-in 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.shot-tray[data-closing] {
+  animation: shot-tray-out 0.17s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.shot-tray > .shot-strip {
+  min-height: 0;
+  /* clipped only while it opens and closes: the focus ring of a picture reaches past its row */
+  animation: shot-clip 0.26s;
+}
+.shot-tray[data-closing] > .shot-strip {
+  overflow: hidden;
+  padding-block: 0;
+}
+@keyframes shot-tray-in {
+  from {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes shot-tray-out {
+  to {
+    grid-template-rows: 0fr;
+  }
+}
+@keyframes shot-clip {
+  from,
+  99% {
+    overflow: hidden;
+  }
+}
 .shot-strip > li {
   position: relative;
   width: 60px;
   height: 60px;
   animation: shot-in 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-testid="composer"] .shot-strip {
+  padding: 4px 0 10px;
 }
 /* it shrinks away and the ones after it close the gap in the same movement */
 .shot-strip > li[data-gone] {
@@ -142,6 +178,8 @@
   .shot-strip > li[data-gone] {
     display: none;
   }
+  .shot-tray,
+  .shot-tray > .shot-strip,
   .shot-strip > li,
   .shot-thumb[data-loading],
   .shot-drop,

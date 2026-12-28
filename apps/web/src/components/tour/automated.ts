@@ -5,6 +5,15 @@
  */
 export function heldBack(): boolean {
   const g = globalThis as { __ORBIT_TOUR__?: unknown };
-  if (g.__ORBIT_TOUR__ === 'on') return false;
-  return (typeof navigator !== 'undefined' && !!navigator.webdriver) || import.meta.env.MODE === 'test';
+  return g.__ORBIT_TOUR__ !== 'on' && automated();
 }
+const automated = (): boolean =>
+  (typeof navigator !== 'undefined' && !!navigator.webdriver) || import.meta.env.MODE === 'test';
+
+/** Orbi does not start its questions by itself on the live site until this is true: they are being redone. */
+const GOALS_LIVE = false;
+
+/** The same for the questions Orbi asks once: a test that wants them asks (`globalThis.__ORBIT_GOALS__ = 'on'`). */
+export const goalsHeldBack = (): boolean =>
+  (globalThis as { __ORBIT_GOALS__?: unknown }).__ORBIT_GOALS__ !== 'on' &&
+  (automated() || !(GOALS_LIVE || import.meta.env.DEV));

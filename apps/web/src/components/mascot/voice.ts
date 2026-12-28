@@ -91,7 +91,6 @@ export const LINES = {
   notNow: ['All good. Forget I asked.', 'Fair enough.'],
   wrongPage: ['Yeah so that was the wrong page. My bad.', 'Oops. Wrong spot, my bad. Where to?'],
   sending: ['Sending it over...', 'On it, one sec...'],
-  fbAsk: ["What's up? Tell me what's good or what's busted.", 'Go for it. What should we fix?'],
   upToNew: [
     "Practicing my landings. I've bumped into {n} so far.",
     'Learning to land without hitting stuff. {n} bumped so far. Working on it.',
@@ -100,8 +99,150 @@ export const LINES = {
     '{landings} landings, {n} bumped. I am getting so good at this.',
     'Napping, mostly. And landing. {landings} landings now, {n} bumped.',
   ],
+  // the goal, and leaning out for it (engine/orbiGoals.ts, orbiNudge.ts)
+  goalSet: [
+    "Cool. I'll keep an eye on it. My ring fills up as you go.",
+    'Bet. Watch my ring, it fills up as you go.',
+  ],
+  goalLater: ["No stress. I'll ask another time.", 'All good, later works.'],
+  goalNever: ['Cool, I\'ll drop it. Say "change my goal" if you ever want one.'],
+  goalNotSaved: ["Shoot, that didn't save. Wanna try again?"],
+  replied: ['Yo, {who} got back to you.', '{who} wrote back. Wanna read it?', 'Dude, {who} answered you.'],
+  followUp: [
+    "{who}'s been quiet for {time}. Prob just busy. Wanna try one more time?",
+    'Nothing from {who} in {time}. People get busy. Wanna nudge them?',
+    "{who} hasn't answered in {time}. A second note usually does it.",
+  ],
+  followUpDue: ["{who}'s follow up is due. Wanna send it?", 'Time to check in with {who}. Wanna do it now?'],
+  write: [
+    "Got 2 mins? I already wrote {who}'s, you just gotta look it over.",
+    'Slow day huh. Wanna just do {who} and call it?',
+    "{who}'s is ready to go. Wanna take a look?",
+    "One message and you're good for today. {who}'s is written.",
+    "Before the day gets away from you, {who}'s is written. Quick look?",
+  ],
+  writeWords: [
+    "{who}'s is written. Change one line and it's yours.",
+    'I found the words for {who}. See if they sound like you.',
+    "Not sure what to say to {who}? I wrote something. Fix whatever's off.",
+  ],
+  writeNerves: [
+    "You don't even gotta send {who}'s. Just read it.",
+    'Just open the one for {who}. No sending, just look.',
+    "Dude, don't even send {who}'s. Just read it, then we'll see.",
+  ],
+  writeTime: ["Just {who} today. That's it.", 'One person, {who}, one minute. Then go live your life.'],
+  writeNew: [
+    'Wanna write to {who}? I can get it started.',
+    "{who}'d be a good one for today. Want me to write it?",
+  ],
+  findSomeone: [
+    'Wanna find one new person today? I got a few in mind.',
+    'I pulled up some people you might like. Wanna look?',
+  ],
+  prepCall: [
+    'Your call with {who} is coming up. Wanna run through it?',
+    'Wanna get ready for {who} real quick?',
+  ],
+  nudgeLater: ["Cool, I'll leave you alone today.", 'All good. Not today then.'],
+  nudgeWeek: ['Cool. See you next week.', "Okay, a week off. I'm still here if you need me."],
+  nudgeStop: ['Got it, no more nudges. Say "nudge me again" if you miss it.'],
+  nudgeStart: ["Cool, I'll give you a nudge when it helps."],
+  goalDone: [
+    "Dude, you're done. Go touch grass.",
+    "That's today's goal. You're free.",
+    'Done for today. Look at you.',
+    "That's all of it. I'm not asking you for anything else today.",
+  ],
+  todayNoGoal: ['You never told me one. Wanna pick a goal?'],
+  todayDone: ["You're done for today. Nothing left."],
+  todayOff: ["Today's a day off. Nothing to do."],
+  todayLeft: ['{n} of {all} done today.', "You're at {n} of {all} for today."],
+  todayStart: [
+    'Nothing done yet today, and that is fine. Wanna start with one?',
+    'Fresh day. Wanna start with one?',
+  ],
+  todayNone: ['Nothing done yet today. No rush.', 'Nothing yet. You got time.'],
+  // what is going on (status.ts)
+  limitHit: [
+    "Yo, that's all your LinkedIn messages for today. Good place to stop, keeps your account safe.",
+    "That's your LinkedIn limit for today. Good place to stop. It keeps your account safe.",
+  ],
+  limitClose: [
+    "You've got {n} LinkedIn messages left today. Wanna save em for the good ones?",
+    '{n} LinkedIn messages left today. Maybe pick the good ones.',
+  ],
+  limitOne: ["You've got one LinkedIn message left today. Make it a good one."],
+  limitNone: ["None on LinkedIn, you're out for today. Email's still open."],
+  limitLeft: ['You can still send {n} on LinkedIn today.', '{n} left on LinkedIn today.'],
+  linkedInPaused: ['LinkedIn told us to chill, so I stopped for now. Nothing got lost.'],
+  notesOut: ["You're outta invite notes this month. LinkedIn's rule, not mine. No note still works."],
+  lostGmail: [
+    "Uh, I can't see your email anymore, so I might miss a reply. Wanna reconnect it real quick?",
+    'Your email got disconnected, so I might miss a reply. Wanna fix it real quick?',
+  ],
+  lostOther: ['Heads up. {what}.', 'So. {what}.'],
+  accepted: [
+    "Yo, {who} accepted. Wanna say hi while it's fresh?",
+    '{who} accepted your invite. Good time to write.',
+  ],
+  whyFailed: ["{who}'s didn't send. It's safe in Drafts. Wanna fix it?"],
+  noneFailed: ["Nothing's stuck. Everything you sent went out."],
+  // how it feels, only in how it says it
+  kind: ['Aw. That made my day.', 'Stop, I might blush.', "You're alright too, dude."],
+  sorry: ["We're good. I already forgot.", 'All good, dude. Where were we?'],
+  rude: ['Noted.', 'Okay. What do you need?'],
+  down: [
+    'This part is hard for everyone. You are doing it anyway, and that counts.',
+    'That is not how I see it. Most people never send the first message.',
+  ],
+  dizzy: ['Whoa. Okay. Give me a sec.'],
+  mannerAsk: ['How do you want me?'],
+  mannerFull: ["Cool, I'll be me."],
+  mannerCalm: ["Got it. I'll keep it calm."],
+  mannerPlain: ['Okay. Just the helper.'],
 } as const satisfies Record<string, readonly string[]>;
 export type Says = keyof typeof LINES;
+
+/** Short and formal: after someone was rude to it, and for a student who asked for just the helper. */
+const STIFF: Partial<Record<Says, readonly string[]>> = {
+  hello: ['Hello, {name}. What do you need?'],
+  helloNoName: ['Hello. What do you need?'],
+  thanks: ['You are welcome.'],
+  can: ['Ask about anyone you know, or tell me what to do.'],
+  here: ['Here.'],
+  opened: ['Opened.'],
+  page: ['{what}.'],
+  arrived: ['Here.'],
+  person: ['{who}.'],
+  draft: ['A draft for {who}. Please check it.'],
+  sent: ['Sent to {who}.'],
+  dropped: ['Okay, I will not.'],
+  undone: ['Undone.'],
+  done: ['Done.'],
+  failed: ['That did not work. Try again?'],
+  noAnswer: ['I have no answer. Please ask again.'],
+  clear: ['Nothing is waiting on you.'],
+  waiting: ['This is waiting on you.'],
+  replied: ['{who} wrote back.'],
+  write: ["{who}'s message is written. Please take a look."],
+  writeWords: ["{who}'s message is written. Please take a look."],
+  writeNerves: ["{who}'s message is written. You can just read it."],
+  writeTime: ["{who}'s message is written. It is the only one for today."],
+  goalDone: ["Today's goal is done."],
+  goalSet: ['Saved. The ring fills as you go.'],
+  nudgeLater: ['Okay. Not today.'],
+};
+/** Only for someone it has known a while: friends get teased. */
+const CLOSE: Partial<Record<Says, readonly string[]>> = {
+  hello: ['Look who it is. What do you need, {name}?', 'Oh, now you need me. Hey {name}.'],
+  thanks: ['I know, I know.', 'Put it in writing.'],
+  goalDone: ['Done already? Who are you and what did you do with my student?'],
+};
+let manner: 'usual' | 'stiff' | 'close' = 'usual';
+export const speak = (how: typeof manner): void => {
+  manner = how;
+};
 
 const fill = (line: string, f: Fill) => {
   const s = line.replace(/\{(\w+)\}/g, (_, k: string) => String(f[k] ?? ''));
@@ -129,7 +270,10 @@ let turn = 0;
 const lastSaid = new Map<string, number>();
 /** Says it the way that was said longest ago; among ways never said, any of them. */
 export function says(what: Says, f: Fill = {}, any: () => number = Math.random): string {
-  const all: readonly string[] = LINES[what];
+  const all: readonly string[] = (manner === 'stiff' && STIFF[what]) || [
+    ...LINES[what],
+    ...((manner === 'close' && CLOSE[what]) || []),
+  ];
   const p = pace();
   // short with someone short, chattier with someone chatty: the half of the wordings that fits, never fewer than two
   const byLength = [...all].sort((a, b) => a.length - b.length);

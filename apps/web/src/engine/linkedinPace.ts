@@ -65,6 +65,12 @@ export async function linkedInTaken(
   }));
 }
 
+/** How many of today's LinkedIn messages are used: sent, or going out today. Ones planned for another day are not. */
+export async function linkedInToday(userId: string, zone: string, now: Date): Promise<number> {
+  const today = paceDay(now, zone);
+  return (await linkedInTaken(userId, zone, now)).filter((t) => paceDay(t.at, zone) === today).length;
+}
+
 export interface PacedPlanItem extends PacedSend {
   personId: string;
 }
