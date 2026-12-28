@@ -3,16 +3,18 @@ import { useFeature } from '../../engine/features';
 import { ADD_TO_CLAUDE } from '../../integrations/connector';
 import { type ConnectedApp, callApi, isServerUser } from '../../integrations/orbitApi';
 import { useToast } from '../../ui';
+import { AppMark } from '../IntegrationRow';
 import { useBecomeMember } from '../useBecomeMember';
-import { TextAction } from './Connector';
-import { SettingsCard, SettingsRow } from './kit';
+import { ConnectorRow, PanelBody, TextAction, useConnectorPanel } from './Connector';
+import { SettingsRow } from './kit';
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
-/** The assistants this student connected to Orbit, each with Disconnect, and the way to add Claude. */
+/** Orbit inside Claude: the assistants this student connected, each with Disconnect, and the way to add Claude. */
 export function ConnectedApps({ userId }: { userId: string }) {
   const open = useFeature('assistants', userId);
   const toast = useToast();
+  const panel = useConnectorPanel('assistants');
   const [apps, setApps] = useState<ConnectedApp[]>();
   const [member, setMember] = useState(true);
   const becomeMember = useBecomeMember();
@@ -41,47 +43,66 @@ export function ConnectedApps({ userId }: { userId: string }) {
     setApps((had) => had?.filter((x) => x.id !== a.id));
   };
   return (
-    <SettingsCard title="Use Orbit in Claude" id="assistants" data-testid="settings-assistants">
-      {apps?.map((a) => (
-        <SettingsRow
-          key={a.id}
-          label={a.name}
-          description={
-            !member
-              ? 'Paused until you are a member again'
-              : a.lastUsedAt
-                ? `Last used ${day(a.lastUsedAt)}`
-                : `Connected ${day(a.connectedAt)}, not used yet`
-          }
-          control={
-            <TextAction tone="bad" disabled={ending === a.id} onClick={() => void end(a)}>
-              Disconnect
-            </TextAction>
-          }
-        />
-      ))}
-      {open && !apps?.some((a) => a.host === 'claude') && (
-        <SettingsRow
-          label="Claude"
-          description={
-            <>
-              {!member && 'Part of the membership. '}
-              <a href={`${import.meta.env.BASE_URL}claude/`} target="_blank" rel="noreferrer">
-                How it works
-              </a>
-            </>
-          }
-          control={
-            !member ? (
-              <TextAction onClick={() => becomeMember('/settings/integrations')}>Become a member</TextAction>
-            ) : (
-              <TextAction onClick={() => window.open(ADD_TO_CLAUDE, '_blank', 'noopener,noreferrer')}>
-                Connect
-              </TextAction>
-            )
-          }
-        />
-      )}
-    </SettingsCard>
+    <ConnectorRow
+      testId="settings-assistants"
+      mark={<AppMark logo="claude.ai">AI</AppMark>}
+      name="Orbit in Claude"
+      line="Ask Claude about your people and your messages."
+      panel={panel}
+      state={
+        apps?.length
+          ? member
+            ? { tone: 'good', label: 'Connected' }
+            : { tone: 'warn', label: 'Paused' }
+          : undefined
+      }
+    >
+      <PanelBody>
+        <div className="divide-y divide-line-2">
+          {apps?.map((a) => (
+            <SettingsRow
+              key={a.id}
+              label={a.name}
+              description={
+                !member
+                  ? 'Paused until you are a member again'
+                  : a.lastUsedAt
+                    ? `Last used ${day(a.lastUsedAt)}`
+                    : `Connected ${day(a.connectedAt)}, not used yet`
+              }
+              control={
+                <TextAction tone="bad" disabled={ending === a.id} onClick={() => void end(a)}>
+                  Disconnect
+                </TextAction>
+              }
+            />
+          ))}
+          {open && !apps?.some((a) => a.host === 'claude') && (
+            <SettingsRow
+              label="Claude"
+              description={
+                <>
+                  {!member && 'Part of the membership. '}
+                  <a href={`${import.meta.env.BASE_URL}claude/`} target="_blank" rel="noreferrer">
+                    How it works
+                  </a>
+                </>
+              }
+              control={
+                !member ? (
+                  <TextAction onClick={() => becomeMember('/settings/integrations')}>
+                    Become a member
+                  </TextAction>
+                ) : (
+                  <TextAction onClick={() => window.open(ADD_TO_CLAUDE, '_blank', 'noopener,noreferrer')}>
+                    Connect
+                  </TextAction>
+                )
+              }
+            />
+          )}
+        </div>
+      </PanelBody>
+    </ConnectorRow>
   );
 }

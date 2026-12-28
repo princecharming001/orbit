@@ -56,21 +56,19 @@ test.describe('Notes from the call', () => {
       await loadDemo(page);
       const ev = await chatJustHeldOn(page, app.url);
       await page.goto('settings/integrations');
-      // the call apps are under More sources, folded while none of them is connected
-      await page.getByTestId('settings-more-sources-toggle').click();
       const row = page.getByTestId(`settings-${app.key}`);
       await expect(row).toBeVisible();
-      await expect(row.getByTestId(`settings-${app.key}-line`)).toHaveText(
-        app.key === 'zoom'
-          ? 'Notes come in when Zoom records the call to the cloud.'
-          : 'Notes come in when your Google account records a transcript.',
-      );
       await row.getByTestId(`settings-${app.key}-connect`).click();
       await expect(row.getByTestId(`settings-${app.key}-state`)).toHaveText('Connected');
       // Manage: where it stands in full
       await row.getByTestId(`settings-${app.key}-manage`).click();
       const panel = page.getByTestId(`settings-${app.key}-panel`);
       await expect(panel.getByTestId(`settings-${app.key}-status`)).toContainText('Connected');
+      await expect(panel.getByTestId(`settings-${app.key}-line`)).toHaveText(
+        app.key === 'zoom'
+          ? 'Notes come in when Zoom records the call to the cloud.'
+          : 'Notes come in when your Google account records a transcript.',
+      );
       await expect(panel.getByTestId(`settings-${app.key}-status`)).toContainText('1 call');
       expect(await row.innerText()).not.toMatch(/[–—!]/);
       expect(await panel.innerText()).not.toMatch(/[–—!]/);
@@ -100,7 +98,6 @@ test.describe('Notes from the call', () => {
     test.setTimeout(120_000);
     await loadDemo(page);
     await page.goto('settings/integrations');
-    await page.getByTestId('settings-more-sources-toggle').click();
     await page.getByTestId('settings-zoom-connect').click();
     await expect(page.getByTestId('settings-zoom-state')).toHaveText('Connected');
     const ev = await chatJustHeldOn(page, 'https://us02web.zoom.us/j/85012345678?pwd=demo');
@@ -123,9 +120,8 @@ test.describe('Notes from the call', () => {
     test.setTimeout(120_000);
     await loadDemo(page);
     await page.goto('settings/integrations');
-    // a setting, not an app: one quiet row under More sources, whose Manage opens the two links
-    await page.getByTestId('settings-more-sources-toggle').click();
-    await page.getByTestId('settings-links-manage').click();
+    // a setting, not an app: its tile opens the two links
+    await page.getByTestId('settings-links').getByRole('button').click();
     const pick = page.getByTestId('settings-links-panel').getByTestId('settings-meeting-link');
     await expect(pick).toBeVisible();
     await expect(pick.getByTestId('settings-meeting-link-meet')).toHaveAttribute('aria-checked', 'true');
@@ -133,8 +129,6 @@ test.describe('Notes from the call', () => {
     await expect(pick.getByTestId('settings-meeting-link-zoom')).toHaveAttribute('aria-checked', 'true');
     await expect(pick.getByTestId('settings-meeting-link-hint')).toBeVisible();
     await page.reload();
-    await page.getByTestId('settings-more-sources-toggle').click();
-    await expect(page.getByTestId('settings-links')).toContainText('Invites get Zoom');
     await page.getByTestId('settings-zoom-connect').click();
     await expect(page.getByTestId('settings-zoom-state')).toHaveText('Connected');
     // the choice sits in Zoom's panel too, and says nothing more now that Zoom is connected
@@ -144,8 +138,7 @@ test.describe('Notes from the call', () => {
     await expect(page.getByTestId('settings-meeting-link-hint')).toHaveCount(0);
     await page.goto('chats');
     await page.goto('settings/integrations');
-    // Zoom is connected, so More sources is open by itself
-    await page.getByTestId('settings-links-manage').click();
+    await page.getByTestId('settings-links').getByRole('button').click();
     await expect(page.getByTestId('settings-meeting-link-zoom')).toHaveAttribute('aria-checked', 'true');
     expect(await page.getByTestId('settings-meeting-link').innerText()).not.toMatch(/[–—!]/);
   });

@@ -1,6 +1,6 @@
 /**
- * Settings → Profile: the profile page over the demo (a mid-level student), the Edit profile sheet, a medal pinned to
- * the trophy case, and the page over a founder-sized network (7,600 people) staying quick. With SHOTS set, the three
+ * Settings → Profile: the profile page over the demo (a mid-level student), the Edit profile sheet, how a medal is
+ * earned, and the page over a founder-sized network (7,600 people) staying quick. With SHOTS set, the three
  * states are saved as pictures for review.
  */
 import { expect, type Page, test } from '@playwright/test';
@@ -29,8 +29,8 @@ test.describe('Profile page', () => {
     await page.goto('settings/profile');
     const profile = page.getByTestId('profile-page');
     await expect(profile).toBeVisible({ timeout: 15_000 });
-    await expect(page.getByTestId('profile-level')).toContainText(
-      /^Level \d+ · (Comet|Satellite|Moon|Planet|Star)/,
+    await expect(page.getByTestId('profile-level').locator('b')).toHaveText(
+      /^(Moon|Planet|Star|Solar system|Galaxy|Black hole)$/,
     );
     expect(
       Number((await page.getByTestId('stat-people').innerText()).match(/^[\d,]+/)?.[0]?.replace(/,/g, '')),
@@ -39,18 +39,22 @@ test.describe('Profile page', () => {
     await expect(page.getByTestId('heatmap')).toBeVisible();
     await expect(page.getByTestId('funnel')).toContainText('Reached out');
     await expect(page.getByTestId('medal-grid').locator('[data-earned="true"]').first()).toBeVisible();
-    await expect(page.getByTestId('next-up').getByRole('button')).toHaveCount(3);
+    await expect(page.getByTestId('growth')).toBeVisible();
+    await expect(page.getByTestId('elo')).toBeVisible();
     // nothing runs off the side
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await shot(page, 'profile-mid');
 
-    // an earned medal pinned to the trophy case
-    const earned = page.getByTestId('medal-grid').locator('button:has([data-earned="true"])').first();
-    const id = (await earned.getAttribute('data-testid'))!.replace('medal-', '');
-    await earned.click();
-    await page.getByTestId('medal-pin').click();
-    await page.getByTestId('medal-sheet-close').click();
-    await expect(page.getByTestId(`pinned-${id}`)).toBeVisible();
+    // the level picture opens every level, and folds away again
+    await page.getByTestId('profile-level').scrollIntoViewIfNeeded();
+    await page.getByTestId('elo-levels').first().click();
+    await expect(page.getByTestId('elo-level-5')).toBeVisible();
+    await shot(page, 'profile-levels');
+
+    // pressing a medal says how it is earned
+    const medal = page.getByTestId('medal-grid').locator('button').nth(1);
+    await medal.click();
+    await expect(medal).toHaveAttribute('aria-expanded', 'true');
 
     // the form, unchanged, in its sheet: a change saves and shows on the page
     await openProfileForm(page);
@@ -96,8 +100,8 @@ test.describe('Profile page', () => {
     await page.goto('settings/profile');
     await expect(page.getByTestId('profile-page')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('stat-people')).toContainText(/^0/);
-    await expect(page.getByTestId('stat-reply')).toContainText('Not yet');
-    await expect(page.getByTestId('records')).toContainText('Not set yet');
+    // no invented numbers: what has not happened yet is not a record
+    expect(await page.getByTestId('profile-page').innerText()).not.toMatch(/NaN|undefined|Infinity/);
     await shot(page, 'profile-empty');
   });
 

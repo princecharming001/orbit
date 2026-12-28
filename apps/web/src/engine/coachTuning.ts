@@ -83,6 +83,10 @@ function quotedIn(c: string): string | undefined {
   return c.match(/"([^"]+)"/)?.[1]?.trim();
 }
 
+/** Another sign-off than the one they see now ("Best"). */
+export const otherSignoff = (now: string): string =>
+  nextOf(SIGNOFF_CHOICES, now, (a, b) => a.toLowerCase() === b.toLowerCase());
+
 /** One clause as a change, or undefined when no rule fits. */
 function readClause(c: string, card: StyleCard): StyleChange[] | undefined {
   c = c.replace(/[’]/g, "'");
@@ -173,6 +177,13 @@ function readClause(c: string, card: StyleCard): StyleChange[] | undefined {
     const value = r2(Math.min(0.9, card.formality + 0.25));
     return [{ kind: 'formality', value, contractions: value >= 0.7 ? false : undefined }];
   }
+
+  // direct: no filler, and the ask early
+  if (/\b(more direct|blunt(er)?|more straightforward)\b/.test(l))
+    return [
+      { kind: 'exclamations', on: false },
+      { kind: 'note', text: 'Get to the ask within the first two sentences.' },
+    ];
 
   // structure
   if (

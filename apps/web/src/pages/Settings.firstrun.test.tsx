@@ -131,12 +131,12 @@ describe('Settings, Profile page', () => {
     await settle(20);
     expect(q('[data-testid="profile-page"]')).not.toBeNull();
     expect(q('[data-testid="profile-name-heading"]')?.textContent).toBe('Alex Rivera');
-    expect(q('[data-testid="profile-level"]')?.textContent).toMatch(/^Level 1 · Comet/);
-    expect(q('[data-testid="stat-people"]')?.textContent).toMatch(/^0People in your orbit/);
-    expect(q('[data-testid="stat-reply"]')?.textContent).toMatch(/Not yet/);
-    // nothing earned yet: every medal is a locked outline, and the hidden ones say so
-    expect(q('[data-testid="medal-count"]')?.textContent).toMatch(/^0 of \d+ earned$/);
-    expect(q('[data-testid="medal-same_day"]')?.textContent).toMatch(/\?Hidden/);
+    expect(q('[data-testid="profile-level"]')?.textContent).toBe('PlanetTier');
+    expect(q('[data-testid="stat-people"]')?.textContent).toBe('0Connections');
+    // nothing earned yet, and the hidden medals say so
+    expect(host.querySelectorAll('[data-earned="true"]')).toHaveLength(0);
+    await act(async () => q('[data-testid="medal-count"]')!.click());
+    expect(q('[data-testid="medal-same_day"]')?.textContent).toMatch(/^Hidden/);
     expect(q('[data-testid="profile-name"]')).toBeNull();
   });
 
@@ -162,25 +162,24 @@ describe('Settings, Profile page', () => {
     expect(q('#profile-school')).not.toBeNull();
   });
 
-  it('marks a big moment as self-reported, then pins it to the trophy case', async () => {
+  it('marks a big moment as self-reported, and takes it back', async () => {
     await mount('/settings/profile');
     await settle(20);
+    // the first medals show; the rest are one press away
+    await act(async () => q('[data-testid="medal-count"]')!.click());
     await act(async () => q('[data-testid="medal-got_referral"]')!.click());
     await settle(3);
-    expect(q('[data-testid="self-reported"]')?.textContent).toBe('Self-reported');
+    expect(q('[data-testid="medal-sheet"]')).not.toBeNull();
     await act(async () => q('[data-testid="moment-save"]')!.click());
     await settle(10);
     expect(q('[data-testid="medal-got_referral"] [data-earned]')?.getAttribute('data-earned')).toBe('true');
-    await act(async () => q('[data-testid="medal-pin"]')!.click());
-    await settle(10);
-    expect(q('[data-testid="pinned-got_referral"]')).not.toBeNull();
     const marks = await db.profileMarks.where('userId').equals(userId).toArray();
     expect(
       marks
         .filter((m) => !m.deletedAt)
         .map((m) => m.kind)
         .sort(),
-    ).toEqual(expect.arrayContaining(['moment', 'pinned']));
+    ).toEqual(expect.arrayContaining(['moment']));
     // taken back: the medal is locked again
     await act(async () => q('[data-testid="moment-clear"]')!.click());
     await settle(10);

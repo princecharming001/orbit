@@ -1,5 +1,5 @@
 import { useLiveQuery } from 'dexie-react-hooks';
-import { type ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { deleteAccount, exportAccount, signOutHere } from '../../engine/accountMode';
@@ -15,9 +15,94 @@ import {
 import { setUsageOn, usageAvailable, usageOn } from '../../lib/analytics';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
-import { Button, Input, Modal, Spinner, Switch, Textarea, useToast, useWorking } from '../../ui';
-import { TextAction } from '../settings/Connector';
+import { Avatar, Button, cx, Input, Modal, Spinner, Switch, Textarea, useToast, useWorking } from '../../ui';
+import blue from '../onboarding/mini-stars/star-blue-large.webp';
+import blueStill from '../onboarding/mini-stars/star-blue-large-still.webp';
+import gold from '../onboarding/mini-stars/star-gold-large.webp';
+import goldStill from '../onboarding/mini-stars/star-gold-large-still.webp';
+import green from '../onboarding/mini-stars/star-green-large.webp';
+import greenStill from '../onboarding/mini-stars/star-green-large-still.webp';
+import purple from '../onboarding/mini-stars/star-purple-large.webp';
+import purpleStill from '../onboarding/mini-stars/star-purple-large-still.webp';
+import red from '../onboarding/mini-stars/star-red-large.webp';
+import redStill from '../onboarding/mini-stars/star-red-large-still.webp';
 import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
+
+const STARS = {
+  blue: [blue, blueStill],
+  green: [green, greenStill],
+  purple: [purple, purpleStill],
+  gold: [gold, goldStill],
+  red: [red, redStill],
+} as const;
+
+/** One thing to do with the account: a star that turns (made in Blender: scripts/mini-stars.py) with its name under. */
+function StarAction({
+  star,
+  children,
+  label,
+  bad,
+  onClick,
+  href,
+  disabled,
+  testId,
+}: {
+  star: keyof typeof STARS;
+  children: string;
+  /** the full name, read out where the short one says too little */
+  label?: string;
+  bad?: boolean;
+  /** a button, or with `href` a link that opens beside Orbit */
+  onClick?: () => void;
+  href?: string;
+  disabled?: boolean;
+  testId?: string;
+}) {
+  const [turning, still] = STARS[star];
+  const look = cx(
+    'group flex w-full flex-col items-center gap-2 rounded-[12px] py-2 text-center text-[14px] font-medium',
+    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50',
+    bad ? 'text-bad' : 'text-ink',
+  );
+  const inside = (
+    <>
+      {/* one that stands still for a student who asked for less motion */}
+      <picture className="transition-transform duration-200 ease-out group-hover:scale-105 group-active:scale-95 motion-reduce:transition-none">
+        <source srcSet={still} media="(prefers-reduced-motion: reduce)" />
+        <img src={turning} alt="" width={160} height={160} className="size-[72px]" />
+      </picture>
+      {children}
+    </>
+  );
+  return (
+    // the chat's "delete my data" brings the student to the last one
+    <li id={bad ? 'danger-zone' : undefined}>
+      {href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noreferrer"
+          className={look}
+          aria-label={label}
+          data-testid={testId}
+        >
+          {inside}
+        </a>
+      ) : (
+        <button
+          type="button"
+          onClick={onClick}
+          disabled={disabled}
+          className={look}
+          aria-label={label}
+          data-testid={testId}
+        >
+          {inside}
+        </button>
+      )}
+    </li>
+  );
+}
 
 function download(json: string, name: string) {
   const blob = new Blob([json], { type: 'application/json' });
@@ -56,13 +141,13 @@ function PostalAddressCard({ userId, initial }: { userId: string; initial?: stri
 }
 
 /**
- * Settings, Account, signed in to an Orbit account: who is signed in with Sign out, Download my data and
- * a quiet Delete account in one list, then the postal address. Delete account asks in a dialog (type DELETE) first.
- * `more` is anything the page adds below; `policy` its policy line.
+ * Settings, Account, signed in to an Orbit account: who is signed in, then one star for each thing to do (sign out,
+ * a copy of the data, the two policies, delete). What only some students have comes under them: the plan, the usage
+ * switch, the postal address. Delete asks in a dialog (type DELETE) first.
  */
-export function AccountSection({ more, policy }: { more?: ReactNode; policy?: ReactNode } = {}) {
+export function AccountSection() {
   const account = useAccount();
-  const { signOut } = useSession();
+  const { user, signOut } = useSession();
   const nav = useNavigate();
   const toast = useToast();
   const [signingOut, setSigningOut] = useState(false);
@@ -116,72 +201,96 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
   return (
     <div data-testid="settings-account">
       <SettingsHeader title="Account" />
-      <SettingsStack className="-mt-4 space-y-6!">
-        <SettingsCard>
-          <SettingsRow
-            label={<span data-testid="settings-account-email">{account.user?.email}</span>}
-            control={
-              <TextAction
-                disabled={signingOut}
-                onClick={async () => {
-                  setSigningOut(true);
-                  try {
-                    await signOutHere();
-                    toast.push({ text: 'Signed out. Orbit stopped syncing on this device.' });
-                  } finally {
-                    setSigningOut(false);
-                  }
-                }}
-                testId="settings-sign-out"
-              >
-                {signingOut ? 'Signing out…' : 'Sign out'}
-              </TextAction>
-            }
-          />
-          {plan ? (
-            <SettingsRow
-              label={<span data-testid="settings-plan">{planPrice(plan)}</span>}
-              control={
-                plan.manageUrl ? (
-                  <a
-                    href={plan.manageUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-[13px] font-medium text-ink hover:underline"
-                    data-testid="settings-plan-manage"
-                  >
-                    Change or cancel
-                  </a>
-                ) : undefined
-              }
-            />
+      <div className="flex items-center gap-5">
+        {user ? <Avatar name={user.fullName} src={user.avatarUrl} id={user.id} size={72} /> : null}
+        <div className="min-w-0">
+          {user?.fullName ? (
+            <p className="truncate text-[22px] font-semibold leading-tight tracking-[-0.025em] text-ink">
+              {user.fullName}
+            </p>
           ) : null}
-          <SettingsRow
-            label={
-              <TextAction onClick={doExport} disabled={!!busy} testId="settings-account-export">
-                {busy === 'export' ? 'Gathering your data…' : 'Download my data'}
-              </TextAction>
-            }
-          />
-          <UsageRow />
-          <div id="danger-zone">
-            <SettingsRow
-              label={
-                <TextAction tone="bad" onClick={() => setDeleting(true)} testId="settings-delete-open">
-                  Delete account
-                </TextAction>
-              }
-            />
-          </div>
-        </SettingsCard>
-        <PostalAddress />
-        {more}
-        {error && !deleting ? (
-          <p className="text-[13px] text-bad" role="alert">
-            {error}
+          <p className="mt-1 truncate text-[14.5px] text-ink-2" data-testid="settings-account-email">
+            {account.user?.email}
           </p>
+        </div>
+      </div>
+      <ul className="mt-9 grid grid-cols-3 gap-y-4 @[30rem]:grid-cols-5">
+        <StarAction
+          star="blue"
+          disabled={signingOut}
+          onClick={async () => {
+            setSigningOut(true);
+            try {
+              await signOutHere();
+              toast.push({ text: 'Signed out. Orbit stopped syncing on this device.' });
+            } finally {
+              setSigningOut(false);
+            }
+          }}
+          testId="settings-sign-out"
+        >
+          {signingOut ? 'Signing out…' : 'Sign out'}
+        </StarAction>
+        <StarAction
+          star="green"
+          label={busy === 'export' ? undefined : 'Download my data'}
+          onClick={doExport}
+          disabled={!!busy}
+          testId="settings-account-export"
+        >
+          {busy === 'export' ? 'Gathering…' : 'My data'}
+        </StarAction>
+        <StarAction
+          star="purple"
+          label="Privacy policy"
+          href={`${import.meta.env.BASE_URL}privacy/`}
+          testId="settings-privacy-policy"
+        >
+          Privacy
+        </StarAction>
+        <StarAction star="gold" href={`${import.meta.env.BASE_URL}terms/`} testId="settings-terms">
+          Terms
+        </StarAction>
+        <StarAction
+          star="red"
+          label="Delete account"
+          bad
+          onClick={() => setDeleting(true)}
+          testId="settings-delete-open"
+        >
+          Delete
+        </StarAction>
+      </ul>
+      {error && !deleting ? (
+        <p className="mt-4 text-[13px] text-bad" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <SettingsStack className="mt-10 space-y-6!">
+        {plan || usageAvailable() ? (
+          <SettingsCard>
+            {plan ? (
+              <SettingsRow
+                label={<span data-testid="settings-plan">{planPrice(plan)}</span>}
+                control={
+                  plan.manageUrl ? (
+                    <a
+                      href={plan.manageUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[13px] font-medium text-ink hover:underline"
+                      data-testid="settings-plan-manage"
+                    >
+                      Change or cancel
+                    </a>
+                  ) : undefined
+                }
+              />
+            ) : null}
+            <UsageRow />
+          </SettingsCard>
         ) : null}
-        {policy}
+        <PostalAddress />
       </SettingsStack>
       <Modal open={deleting} onClose={closeDelete} title="Delete your account?" width={440}>
         <form

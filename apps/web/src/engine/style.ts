@@ -240,6 +240,8 @@ export interface StyleTuningEntry {
   before: Partial<StyleCard>;
   /** the kind of outreach on screen when it was made */
   type?: CoachType;
+  /** whether the card was already the student's own before this change */
+  custom?: boolean;
   undoneAt?: string;
 }
 
@@ -263,6 +265,7 @@ export async function tuneStyle(
   now = new Date(),
 ): Promise<{ card: StyleCard; entries: StyleTuningEntry[] }> {
   let card = await currentStyleCard(user);
+  const custom = !!card.custom;
   const entries: StyleTuningEntry[] = [];
   let patch: Partial<StyleCard> = {};
   for (const change of changes) {
@@ -282,6 +285,7 @@ export async function tuneStyle(
       change,
       before,
       type: meta.type,
+      custom,
     });
   }
   if (!entries.length) return { card, entries };
@@ -305,10 +309,13 @@ export async function undoStyleTuning(
   if (!entry || entry.undoneAt) return false;
   const card = await currentStyleCard(user);
   await updateStyle(user, revertStyleChange(card, entry.change, entry.before), now);
-  await db.kv.put({
-    key: styleTuningKey(user.id),
-    value: log.map((e) => (e.id === entryId ? { ...e, undoneAt: now.toISOString() } : e)),
-  });
+  const after = log.map((e) => (e.id === entryId ? { ...e, undoneAt: now.toISOString() } : e));
+  await db.kv.put({ key: styleTuningKey(user.id), value: after });
+  // every change taken back on a card that was never set by hand: it is Orbit's to go on learning again
+  if (after.every((e) => e.undoneAt) && after.at(-1)?.custom === false) {
+    const row = await db.styles.get(user.id);
+    if (row) await db.styles.put({ ...row, card: { ...row.card, custom: undefined } });
+  }
   return true;
 }
 

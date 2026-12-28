@@ -87,7 +87,7 @@ describe('the extension in Settings and beside the file import', () => {
     const ext = installFakeExtension({ signedIn: true, userId: user.id });
     await show();
     await until(() => expect(id('linkedin-import-extension')).toBeTruthy());
-    expect(id('settings-extension')!.textContent).toContain('No connections imported yet');
+    expect(id('settings-extension-state')!.textContent).toBe('Connected');
     await act(async () => id('linkedin-import-extension')!.click());
     // the first time, what it does comes first
     await until(() => expect(id('extension-import-notice')).toBeTruthy());
@@ -103,8 +103,11 @@ describe('the extension in Settings and beside the file import', () => {
     api.state.extension = { connections: 1204, lastImportAt: new Date().toISOString() };
     await refreshLinkedInFromServer(user);
     await show();
-    await until(() => expect(id('settings-extension')!.textContent).toContain('1,204 connections, updated'));
+    await until(() => expect(id('settings-extension-manage')).toBeTruthy());
     await act(async () => id('settings-extension-manage')!.click());
+    await until(() =>
+      expect(id('settings-extension-panel')!.textContent).toContain('1,204 connections, updated'),
+    );
     await act(async () => id('settings-extension-remove')!.click());
     const removes = () => api.calls.filter((c) => c.route === '/extension/remove').length;
     expect(removes()).toBe(0);

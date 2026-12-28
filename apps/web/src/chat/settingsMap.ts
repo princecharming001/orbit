@@ -171,7 +171,7 @@ export const SETTINGS: SettingSpot[] = [
     label: 'Writing style',
     section: 'style',
     target: '[data-testid="outreach-coach"]',
-    what: 'How your messages sound: tone, greeting, sign-off, length. Teach it from messages you wrote.',
+    what: 'How your messages sound: tone, greeting, sign-off, length. Say what to change in your own words.',
     words:
       /\b(tone|writing style|how (my|orbit'?s?|the) (messages?|drafts?|emails?) (sounds?|reads?)|greetings?|sign-?offs?|more (formal|casual)|less formal|message length|emoji|exclamation)\b/i,
   },
@@ -179,8 +179,8 @@ export const SETTINGS: SettingSpot[] = [
     id: 'voice',
     label: 'Voice',
     section: 'style',
-    target: '[data-testid="voice-card"]',
-    what: 'What Orbit learned about how you write, and notes you can add.',
+    target: '[data-testid="outreach-coach"]',
+    what: 'An example of how your messages sound, and one box to say what to change.',
     words: /\b(my voice|voice (notes?|settings?|score))\b/i,
   },
   // pace and the sending limits: a card in Goals

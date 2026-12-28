@@ -389,19 +389,6 @@ export async function markAllSeen(userId: string): Promise<void> {
   }
 }
 
-/** Pins a medal to the trophy case (three at most: the oldest pin gives way), or takes the pin off. */
-export async function togglePin(userId: string, markKey: string): Promise<void> {
-  const pins = (await liveMarks(userId))
-    .filter((m) => m.kind === 'pinned')
-    .sort((a, b) => a.at.localeCompare(b.at));
-  const had = pins.find((p) => p.markKey === markKey);
-  if (had) return takeBack(had.id);
-  if (pins.length >= 3) await takeBack(pins[0]!.id);
-  const used = new Set(pins.slice(pins.length >= 3 ? 1 : 0).map((p) => p.rank));
-  const rank = [1, 2, 3].find((r) => !used.has(r)) ?? 3;
-  await addMark(userId, { markKey, kind: 'pinned', rank, at: new Date().toISOString() });
-}
-
 /** Marks a big moment (self-reported) on a day, or takes it back. */
 export async function setMoment(userId: string, id: MomentId, day: string | undefined): Promise<void> {
   const had = (await liveMarks(userId)).find((m) => m.kind === 'moment' && m.markKey === id);
