@@ -19,11 +19,29 @@ export async function keepFiles(): Promise<void> {
   try {
     await navigator.serviceWorker.register(`${base}sw.js`, { scope: base });
     const { active } = await navigator.serviceWorker.ready;
-    const files = performance
-      .getEntriesByType('resource')
-      .map((e) => e.name)
-      .filter((name) => name.startsWith(`${location.origin}${base}assets/`));
-    active?.postMessage({ type: 'keep', files });
+    const tell = (entries: PerformanceEntry[]) => {
+      const files = entries
+        .map((e) => e.name)
+        .filter((n) => n.startsWith(`${location.origin}${base}assets/`));
+      if (files.length) active?.postMessage({ type: 'keep', files });
+    };
+    tell(performance.getEntriesByType('resource'));
+    // A file asked for before the worker answers for this page can land after the list above was read: neither would
+    // keep it, and the app would not open with no connection. Those are told as they land.
+    let answering = navigator.serviceWorker.controller ? performance.now() : Number.POSITIVE_INFINITY;
+    navigator.serviceWorker.addEventListener(
+      'controllerchange',
+      () => {
+        answering = Math.min(answering, performance.now());
+      },
+      { once: true },
+    );
+    new PerformanceObserver((list) =>
+      tell(list.getEntries().filter((e) => e.startTime <= answering)),
+    ).observe({
+      type: 'resource',
+      buffered: true,
+    });
   } catch {
     // a private window, a full disk, a browser that refuses: the app runs from the network as before
   }
