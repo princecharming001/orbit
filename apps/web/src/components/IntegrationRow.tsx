@@ -3,7 +3,7 @@ import { Children, type ReactNode, useContext, useState } from 'react';
 import { bundledLogo, iconKnownMissing, noteIconMissing } from '../engine/logoImage';
 import { cx } from '../ui';
 import { FLAT_ROWS, SectionHead } from './settings/kit';
-import { MarkSize, TileMark } from './settings/TileMark';
+import { MarkAsTile } from './settings/markSize';
 
 /**
  * A small square mark for an app: its own logo on a white tile when it has a web address (`logo`), else its initials
@@ -24,10 +24,10 @@ export function AppMark({
   tone?: 'plain' | 'linkedin';
 }) {
   const [failed, setFailed] = useState(false);
-  const size = useContext(MarkSize);
+  const asTile = useContext(MarkAsTile);
   // an icon the service had none of on an earlier visit is not asked for again (kept a week, engine/logoImage)
   const shown = !!logo && !failed && !iconKnownMissing(logo);
-  if (size === 'tile') return <TileMark logo={logo}>{children}</TileMark>;
+  if (asTile) return asTile(logo, children);
   return (
     <span
       className={cx(

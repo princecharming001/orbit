@@ -1,8 +1,8 @@
 /**
  * An app's logo at the size of a home screen icon, on the Integrations page. `AppMark` draws itself this way inside
- * a tile (`MarkSize`), so each app names its mark once and the panel's heading keeps the small one.
+ * a tile (`MarkAsTile`), so each app names its mark once and the panel's heading keeps the small one.
  */
-import { createContext, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { bundledLogo } from '../../engine/logoImage';
 import { cx } from '../../ui';
 import cal from './logos/cal.webp';
@@ -13,8 +13,6 @@ import fireflies from './logos/fireflies.webp';
 import granola from './logos/granola.webp';
 import meet from './logos/meet.webp';
 import wispr from './logos/wispr.webp';
-
-export const MarkSize = createContext<'small' | 'tile'>('small');
 
 /** Each app's own icon. `full` ones carry their own background and fill the tile; the rest sit on white. */
 const ICONS: Record<string, { src: string; full?: boolean; size?: string }> = {
@@ -91,3 +89,7 @@ export function TileMark({ logo, children }: { logo?: string; children?: ReactNo
     </span>
   );
 }
+
+export const drawTile = (logo: string | undefined, children: ReactNode) => (
+  <TileMark logo={logo}>{children}</TileMark>
+);

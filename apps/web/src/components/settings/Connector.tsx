@@ -10,7 +10,8 @@
 import { Check } from 'lucide-react';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 import { cx, Drawer, Spinner } from '../../ui';
-import { MarkSize } from './TileMark';
+import { MarkAsTile } from './markSize';
+import { drawTile } from './TileMark';
 
 export type ConnectorTone = 'good' | 'warn' | 'off';
 
@@ -193,7 +194,7 @@ export function ConnectorRow({
             !!unavailable && !state && 'opacity-45',
           )}
         >
-          <MarkSize.Provider value="tile">{mark}</MarkSize.Provider>
+          <MarkAsTile.Provider value={drawTile}>{mark}</MarkAsTile.Provider>
           <Corner tone={state?.tone} busy={!!busy} />
         </span>
         <span className="mt-[13px] text-center text-[14px] font-medium leading-5 text-ink">
