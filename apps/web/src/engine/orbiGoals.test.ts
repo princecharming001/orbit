@@ -71,7 +71,7 @@ describe('what they picked', () => {
     expect(readBack(other, undefined)).toBe(
       'Okay so. A mentor. One new person a day, Monday to Thursday. And forgetting and finding time are the main thing. That right?'.replace(
         'forgetting and finding time',
-        'finding time and forgetting',
+        'finding time and forgetting to follow up',
       ),
     );
     expect(readBack(goal({ hope: 'internship', blocks: ['words'] }), undefined)).toContain(

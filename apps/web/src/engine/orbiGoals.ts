@@ -229,9 +229,15 @@ const SAID: Record<Habit, string> = {
 };
 const HARD: Record<Block, string> = {
   words: 'knowing what to say',
-  forget: 'forgetting',
+  who: 'knowing who to reach',
   nerves: 'nerves',
+  ghost: 'not hearing back',
+  forget: 'forgetting to follow up',
+  track: 'keeping track of people',
+  start: 'getting started',
   time: 'finding time',
+  calls: 'nerves about calls',
+  worth: 'doubting that it works',
 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -256,7 +262,7 @@ export function readBack(g: DailyGoal, field: string | undefined): string {
     !what && when && `${when}.`,
     daily && `${cap(daily)}, ${daysWords(g.days)}.`,
     hard &&
-      `And ${hard} ${g.blocks.length > 1 ? 'are' : g.blocks[0] === 'nerves' ? 'are' : 'is'} the main thing.`,
+      `And ${hard} ${g.blocks.length > 1 ? 'are' : g.blocks[0] === 'nerves' || g.blocks[0] === 'calls' ? 'are' : 'is'} the main thing.`,
     'That right?',
   ]
     .filter(Boolean)
