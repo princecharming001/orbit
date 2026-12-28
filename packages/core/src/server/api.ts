@@ -1164,7 +1164,7 @@ export interface FriendInvite {
 /** POST /friends/invite { email? }: an email invite, or a link to copy when no email is given */
 export interface FriendsInviteRequest {
   email?: string;
-  /** someone in the student's People: the invite goes to the address Orbit has for them */
+  /** someone in the student's People: the invite goes as a LinkedIn message, else to the address Orbit has */
   personId?: string;
 }
 export interface FriendsInviteResponse {
@@ -1210,7 +1210,7 @@ export interface InviteSuggestion {
   photoUrl: string | null;
   headline: string | null;
   reason: string;
-  /** how Invite reaches them: their address, or a LinkedIn message from the student's account */
+  /** how Invite reaches them: a LinkedIn message from the student's account, or their address when none is connected */
   via: 'email' | 'linkedin';
 }
 /** POST /friends/suggest: people on Orbit the student may know, and people worth inviting, best first */
