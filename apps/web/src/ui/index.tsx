@@ -25,6 +25,7 @@ import {
   Face,
   LinkedInGlyph,
   Skeleton,
+  useFacePhoto,
   type Variant,
   Working,
 } from './basics';
@@ -165,11 +166,17 @@ export function Chip({
   );
 }
 
-export function Avatar(props: Omit<Parameters<typeof Face>[0], 'fresh'>) {
+/** The photo to show for someone, or undefined for none that works: Discover's large photos ask this way too. */
+export function usePersonPhoto(id?: string, src?: string): ReturnType<typeof useFacePhoto> {
   // The person's own record is read for their photo: a card keeps the link it was given when it was made (a chat
   // answer, a search result), and LinkedIn's links expire, so a card's link can be old or missing while the record
   // already has a fresh one from the photo queue. The record's photo comes first; the given link is the fallback.
   // It comes from the shared rows in memory (db/rows.ts), so a list of a hundred faces reads nothing.
+  return useFacePhoto(id, src, usePersonRow(id)?.photoUrl);
+}
+
+/** A person's photo, or their initials, with the photo on their own record first (usePersonPhoto says why). */
+export function Avatar(props: Omit<Parameters<typeof Face>[0], 'fresh'>) {
   return <Face {...props} fresh={usePersonRow(props.id)?.photoUrl} />;
 }
 

@@ -1543,7 +1543,7 @@ test.describe('Setup without Google', () => {
     await toast.getByRole('button', { name: /see who to meet/i }).click();
     await expect(page).toHaveURL(/\/discover$/);
     const priya = page.getByTestId('rec-card').filter({ hasText: 'Priya Raman' });
-    // the card says why in a bullet: she works at a company on the target list
+    // the card says why: she works at a company on the target list
     await expect(priya.getByTestId('rec-why')).toContainText('Target company');
     // a consultant is not called a banker
     await expect(page.getByTestId('rec-card').filter({ hasText: 'Marcus Webb' })).toHaveCount(0);
@@ -2851,17 +2851,17 @@ test.describe('Discover: a feed of new people', () => {
     const first = cards.first();
     await expect(first.locator('img').first()).toBeVisible();
     await expect(first.getByTestId('found-reason')).not.toBeEmpty();
-    // the reason is three or four one-line bullets about this person alone
-    const bulletsOf = await first.getByTestId('found-reason').locator('li').count();
-    expect(bulletsOf).toBeGreaterThanOrEqual(1);
-    expect(bulletsOf).toBeLessThanOrEqual(4);
-    // every card shows Match, Closeness and Reply odds as five-segment meters, the score out of 100 on hover
+    // one fact about this person alone, whole and short, never a list
+    await expect(first.getByTestId('found-reason').locator('li')).toHaveCount(0);
+    expect((await first.getByTestId('found-reason').innerText()).length).toBeLessThanOrEqual(60);
+    // the picks have no scores and no button of their own: the card is the action
+    await expect(picks.first().getByRole('meter')).toHaveCount(0);
+    // every card shows Match, Closeness and Reply odds as thin bars, the score out of 100 on hover
     const meters = first.getByTestId('found-scores').getByRole('meter');
     await expect(meters).toHaveCount(3);
     await expect(first.getByTestId('found-scores')).toContainText('Match');
     await expect(first.getByTestId('found-scores')).toContainText('Closeness');
     await expect(first.getByTestId('found-scores')).toContainText('Reply odds');
-    await expect(first.getByTestId('found-scores').getByTestId('meter-segment')).toHaveCount(15);
     if (process.env.SHOTS) await first.screenshot({ path: `${process.env.SHOTS}/discover.png` });
     // the sort above the feed: best first, or by Match, Closeness or Reply odds (kept in the address)
     await expect(page.getByTestId('discover-filters')).toBeVisible();

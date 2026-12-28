@@ -19,7 +19,7 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');
 }
 
-export type Variant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'subtle';
+export type Variant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'glass' | 'subtle';
 
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
@@ -37,6 +37,8 @@ export function buttonLook(variant: Variant, size: ButtonSize): string {
     ghost: 'bg-transparent text-ink-2 hover:bg-canvas-2 hover:text-ink',
     subtle: 'bg-canvas-2 text-ink hover:bg-line-2',
     danger: 'bg-bad-soft text-bad hover:bg-[#fbdcd8]',
+    // a clear, slightly raised pill (Discover's cards); its shape and light are in styles/index.css
+    glass: 'btn-glass text-ink',
   };
   return cx(base, sizes, variants[variant]);
 }
@@ -105,6 +107,32 @@ export function avatarBackground(hue: number): string {
   return `hsl(${hue} 30% 36%)`;
 }
 
+/** The photo to show for someone, or undefined for none that works. `fresh`: a newer one than `src`, tried first. */
+export function useFacePhoto(
+  id?: string,
+  src?: string,
+  fresh?: string,
+): { shown?: string; tries: number; onError: () => void } {
+  // LinkedIn's photo links expire: one past its date is not even tried, and the photo queue fetches a fresh one
+  // (engine/photoQueue, which hears who is on screen). A picture that fails to load is tried once more, then the
+  // initials show and the queue hears of it; a new link from the queue starts over. A link that failed twice is
+  // remembered for the visit: the next row or page that shows the same person does not ask for it two more times.
+  const freshLink = (u?: string | null) => (u && !linkedInImageExpired(u) ? u : undefined);
+  const usable = freshLink(fresh) ?? freshLink(src);
+  const [failed, setFailed] = useState<{ src: string; tries: number }>();
+  const tries = failed && failed.src === usable ? failed.tries : usable && isPhotoLinkDead(usable) ? 2 : 0;
+  const shown = usable && tries < 2 ? usable : undefined;
+  useEffect(() => (id ? photoWanted(id) : undefined), [id]);
+  const onError = () => {
+    if (!shown) return;
+    setFailed({ src: shown, tries: tries + 1 });
+    if (tries + 1 < 2) return;
+    photoLinkDead(shown);
+    if (id) photoBroken(id, shown);
+  };
+  return { shown, tries, onError };
+}
+
 /**
  * A person's photo, or their initials on a colour of their own. The app draws it through `Avatar` (ui/index), which
  * adds the photo on the person's record; a page with no records (the Chrome extension) draws it as it is.
@@ -140,16 +168,7 @@ export function Face({
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     return h % 360;
   }, [id, name]);
-  // LinkedIn's photo links expire: one past its date is not even tried, and the photo queue fetches a fresh one
-  // (engine/photoQueue, which hears who is on screen). A picture that fails to load is tried once more, then the
-  // initials show and the queue hears of it; a new link from the queue starts over. A link that failed twice is
-  // remembered for the visit: the next row or page that shows the same person does not ask for it two more times.
-  const freshLink = (u?: string | null) => (u && !linkedInImageExpired(u) ? u : undefined);
-  const usable = freshLink(fresh) ?? freshLink(src);
-  const [failed, setFailed] = useState<{ src: string; tries: number }>();
-  const tries = failed && failed.src === usable ? failed.tries : usable && isPhotoLinkDead(usable) ? 2 : 0;
-  const shown = usable && tries < 2 ? usable : undefined;
-  useEffect(() => (id ? photoWanted(id) : undefined), [id]);
+  const { shown, tries, onError } = useFacePhoto(id, src, fresh);
   return (
     <span
       // align-top: in a plain wrapper it would sit on the text baseline, with a gap under it that pushes a ring or a
@@ -167,12 +186,7 @@ export function Face({
           style={corner}
           referrerPolicy="no-referrer"
           loading={lazy ? 'lazy' : undefined}
-          onError={() => {
-            setFailed({ src: shown, tries: tries + 1 });
-            if (tries + 1 < 2) return;
-            photoLinkDead(shown);
-            if (id) photoBroken(id, shown);
-          }}
+          onError={onError}
         />
       ) : (
         <span
