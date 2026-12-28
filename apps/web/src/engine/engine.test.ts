@@ -94,19 +94,17 @@ describe('demo pipeline', () => {
     const audit = await db.audit.where('userId').equals(user.id).toArray();
     expect(audit.some((a) => a.action === 'message.sent')).toBe(true);
   });
-  it('enforces the per-person cooldown on unanswered asks, not on the thank-you just sent', async () => {
+  it('never makes the student wait to write again to someone who has not answered', async () => {
     const sent = (await db.outbound
       .where('userId')
       .equals(user.id)
       .filter((o) => o.status === 'sent')
       .first())!;
-    // the chat is followed_up (they answered), so even a bump is not held back by the cooldown
     expect((await checkSendAllowed(user.id, sent.personId, 'gmail', 'thank_you')).allowed).toBe(true);
     const chat = (await db.chats.get(sent.chatId!))!;
     await db.chats.update(chat.id, { stage: 'outreach_sent', stageEnteredAt: '2020-01-01T00:00:00.000Z' });
     const r = await checkSendAllowed(user.id, sent.personId, 'gmail', 'bump');
-    expect(r.allowed).toBe(false);
-    expect(r.reason).toMatch(/just now and they have not replied yet/);
+    expect(r.allowed).toBe(true);
     await db.chats.update(chat.id, { stage: chat.stage, stageEnteredAt: chat.stageEnteredAt });
   });
   it('warm-up: marking the steps done leads to its last step, the connection request', async () => {

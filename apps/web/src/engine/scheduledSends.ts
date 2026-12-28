@@ -12,7 +12,7 @@
  * each time, never more in a day than the student's daily limits. Email only: a LinkedIn message gets a time only from
  * Send to many's one click, paced one at a time (engine/linkedinPace.ts, and the outbox in send.ts), never from this
  * plan. Each message is approved like any other (the text is bound and checked), then waits in the
- * outbox with its own time. When its time comes it is checked again (a reply since, a cooldown, a hidden person) and
+ * outbox with its own time. When its time comes it is checked again (a reply since, a limit, a hidden person) and
  * sent, or put back as a draft with the reason. If Orbit was closed, the ones it missed are spread out again instead
  * of going all at once.
  */

@@ -4,7 +4,6 @@ import { db } from '../db/schema';
 import { briefSummaryText, needsWarmUp, refreshPersonSummary, startWarmUpOrOutreach } from './brief';
 import { DEMO_USER_ID, demoResetPrompt } from './demo';
 import { buildPrep, CLOSING_QUESTION, personSummary, sayWhen, storyIntro, withArticle } from './prep';
-import { timeAgo } from './send';
 import { addTargetCompany, isDuplicateTarget } from './targets';
 
 const NOW = new Date('2026-10-06T15:00:00Z');
@@ -410,12 +409,6 @@ describe('validation (UI-19)', () => {
     expect(await addTargetCompany('u9', '   ')).toBe('empty');
     expect(await db.targetCompanies.where('userId').equals('u9').count()).toBe(1);
     expect(isDuplicateTarget('Stripe', [{ nameRaw: 'Figma' }])).toBe(false);
-  });
-  it('never says "0 hours ago" in the cooldown message', () => {
-    expect(timeAgo(20_000)).toBe('just now');
-    expect(timeAgo(20 * 60_000)).toBe('20 minutes ago');
-    expect(timeAgo(3_600_000)).toBe('1 hour ago');
-    expect(timeAgo(72 * 3_600_000)).toBe('3 days ago');
   });
 });
 

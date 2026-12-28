@@ -110,33 +110,8 @@ const STALE_QUEUE_MS = 10 * 60_000;
 export const MISSED_PICKED_MS = 12 * 3_600_000;
 
 const HOUR = 3_600_000;
-/**
- * Kinds the per-person cooldown never holds back: answers to them, scheduling, thank-yous and congratulations. Every
- * other message (outreach, bumps, check-ins, updates, referral and intro asks) waits until they answer the last one.
- */
-// the note to forward is the second half of an intro ask the student just sent, so it never waits out the cooldown
-const COOLDOWN_EXEMPT: OutboundMessage['kind'][] = [
-  'reply',
-  'schedule',
-  'thank_you',
-  'congratulate',
-  'forwardable_blurb',
-];
-/** Chat stages that mean the person has answered at least once. */
-const ANSWERED_STAGES: CoffeeChat['stage'][] = [
-  'replied',
-  'scheduling',
-  'scheduled',
-  'completed',
-  'followed_up',
-];
-/**
- * Entering one of these after the student's last message means the person answered it. `followed_up` is not one:
- * the student's own thank-you puts the chat there.
- */
-const ANSWER_STAGES: CoffeeChat['stage'][] = ANSWERED_STAGES.filter((st) => st !== 'followed_up');
 const INACTIVE_STAGES: CoffeeChat['stage'][] = ['declined', 'no_response', 'archived'];
-/** Statuses that count as "already written" for caps and cooldowns; a hand-off counts from the moment it opened. */
+/** Statuses that count as "already written" for the daily caps; a hand-off counts from the moment it opened. */
 const COMMITTED: OutboundStatus[] = ['sent', 'queued', 'sending', 'handed_off', 'approved'];
 
 /** When a committed message counts: when it went, or the time it is planned for (an account's held email included). */
@@ -159,16 +134,6 @@ async function committedAround(userId: string, from: Date, to: Date): Promise<Ou
     ]),
   );
   return [...sent.filter((o) => o.status === 'sent'), ...going];
-}
-
-/** "just now", "20 minutes ago", "5 hours ago", "2 days ago" for the cooldown message (never "0 hours ago"). */
-export function timeAgo(ms: number): string {
-  const m = Math.round(ms / 60_000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m} minute${m === 1 ? '' : 's'} ago`;
-  const h = Math.round(ms / HOUR);
-  if (h < 48) return `${h} hour${h === 1 ? '' : 's'} ago`;
-  return `${Math.round(h / 24)} days ago`;
 }
 
 /** The chat a message belongs to: its own, else the person's live chat; old declined or silent chats only for non-outreach. */
@@ -206,8 +171,8 @@ async function declineWindowPassed(chat: CoffeeChat, now: Date): Promise<boolean
 }
 
 /**
- * Whether a message may go at `now`. A refusal that only means "not today" (`daily_cap`) or "not yet" (`cooldown`,
- * with `retryAt`) carries a code, so the caller can offer the next time it can go instead of a no.
+ * Whether a message may go at `now`. A refusal that only means "not today" (`daily_cap`) carries a code, so the
+ * caller can offer the next time it can go instead of a no.
  */
 /** The day's limit for a channel: the provider's own (the cap table), or the most a press past the safe amount sends. */
 export function dailyCapFor(channel: OutboundMessage['channel'], pastSafe = false): number {
@@ -254,8 +219,7 @@ function countedDay(now: Date, pastSafe = false): { dayStart: Date; dayEnd: Date
 export interface SendAllowed {
   allowed: boolean;
   reason?: string;
-  code?: 'daily_cap' | 'cooldown';
-  retryAt?: string;
+  code?: 'daily_cap';
 }
 
 export async function checkSendAllowed(
@@ -268,8 +232,6 @@ export async function checkSendAllowed(
     chatId?: string;
     excludeMessageId?: string;
     goalId?: string;
-    /** they accepted the connection request this message follows, then: the accept answers the request */
-    acceptedAt?: string;
     /** the student chose, on this press, to go past the safe daily amount: lifts that number and nothing else */
     pastSafe?: boolean;
   } = {},
@@ -336,31 +298,6 @@ export async function checkSendAllowed(
       allowed: false,
       reason: `${person.firstName} declined earlier. Move the chat out of Declined first if that changed.`,
     };
-  if (!COOLDOWN_EXEMPT.includes(kind)) {
-    const cooldownHours = settings?.perPersonCooldownHours ?? 72;
-    const prior = (
-      await db.outbound
-        .where('personId')
-        .equals(personId)
-        .filter((o) => o.id !== opts.excludeMessageId && COMMITTED.includes(o.status) && !!committedAt(o))
-        .toArray()
-    ).sort((a, b) => (committedAt(b) ?? '').localeCompare(committedAt(a) ?? ''))[0];
-    const lastAt = prior ? new Date(committedAt(prior)!) : undefined;
-    if (lastAt && now.getTime() - lastAt.getTime() < cooldownHours * HOUR) {
-      const chats = await db.chats.where('personId').equals(personId).toArray();
-      const answered =
-        (!!opts.acceptedAt && new Date(opts.acceptedAt) > lastAt) ||
-        chats.some((c) => !!c.lastInboundAt && new Date(c.lastInboundAt) > lastAt) ||
-        (!!chat && ANSWER_STAGES.includes(chat.stage) && new Date(chat.stageEnteredAt) >= lastAt);
-      if (!answered)
-        return {
-          allowed: false,
-          code: 'cooldown',
-          retryAt: new Date(lastAt.getTime() + cooldownHours * HOUR).toISOString(),
-          reason: `You wrote to ${person.firstName} ${timeAgo(now.getTime() - lastAt.getTime())} and they have not replied yet. Orbit waits ${cooldownHours} hours before another unanswered message to the same person.`,
-        };
-    }
-  }
   if (kind === 'bump' && chat?.stage === 'outreach_sent') {
     const max = maxBumpsFor(
       sectorOf({ title: person.currentTitle, org: person.currentOrganizationRaw }),
@@ -671,7 +608,6 @@ export type ApproveResult =
       error: string;
       issues?: DraftIssue[];
       code?: SendAllowed['code'];
-      retryAt?: string;
       linkedin?: LinkedInBlock;
     };
 
@@ -1519,7 +1455,7 @@ async function approveMessage(
      * own; the draft keeps why, for the student to pick (the conversation's own choice, "Send a request without a note").
      */
     askOnNoteLimit?: boolean;
-    /** a planned send: at this time instead, checked as if it went out then (its day's limits, cooldowns) */
+    /** a planned send: at this time instead, checked as if it went out then (its day's limits) */
     scheduleAt?: Date;
     /**
      * Send to many's one click on LinkedIn: the student approved this message with the others at `clickedAt`, for the
@@ -1584,7 +1520,6 @@ async function approveMessage(
       chatId: msg.chatId,
       excludeMessageId: msg.id,
       goalId: msg.goalId,
-      ...(msg.acceptedAt ? { acceptedAt: msg.acceptedAt } : {}),
       ...(opts.pastSafe ? { pastSafe: true } : {}),
     },
   );
@@ -1593,7 +1528,6 @@ async function approveMessage(
       ok: false,
       error: allowed.reason ?? 'Not allowed',
       ...(allowed.code ? { code: allowed.code } : {}),
-      ...(allowed.retryAt ? { retryAt: allowed.retryAt } : {}),
     };
   // plan 23 §4.3: an intro ask carries the note the introducer can forward, checked as hard as anything Orbit writes
   const note = msg.kind === 'intro_request' ? msg.forwardNote?.trim() || undefined : undefined;
@@ -2305,7 +2239,7 @@ export async function sendDueQueued(
             await transition(o.id, ['queued'], { status: 'queued', sendAt: at, queuedAt: at });
           continue;
         }
-        // checked again now: a reply since, a cooldown, a limit, a hidden person
+        // checked again now: a reply since, a limit, a hidden person
         const wrote = await wroteSince(o);
         const still: SendAllowed = wrote
           ? { allowed: false, reason: wrote }
@@ -2475,7 +2409,7 @@ export const AFTER_ACCEPT_MISSED_MS = 10 * 60_000;
  * A LinkedIn follow-up whose time after the accept came, in this browser (an account's goes from the server): it goes
  * only while the student's approval holds (these words, within its days), never sooner than 5 minutes after the accept
  * and not long after its time (Orbit was closed), and after every check a send gets (hidden, do-not-contact, a cold
- * pitch, the day's limit, a cooldown, the unanswered limit). They wrote first, or anything else stops it: a ready
+ * pitch, the day's limit, the unanswered limit). They wrote first, or anything else stops it: a ready
  * draft again ("Jane accepted your request"), for the student's tap.
  */
 async function dueAfterAccept(
@@ -2511,7 +2445,6 @@ async function dueAfterAccept(
     chatId: o.chatId,
     excludeMessageId: o.id,
     goalId: o.goalId,
-    acceptedAt: o.acceptedAt,
   });
   if (!still.allowed) return ready(`Your follow up did not go: ${still.reason ?? 'it is not a good time'}`);
   const claimed = await transition(o.id, ['queued'], { status: 'sending' });
