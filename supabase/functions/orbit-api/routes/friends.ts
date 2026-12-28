@@ -242,9 +242,9 @@ export async function friendLinks(
         -- their connected LinkedIn: the member id its sync keeps opens their profile, as a slug does
         select 'https://www.linkedin.com/in/' || (a.sync_state->'linkedin'->>'selfMemberId') as linkedin_url
           from orbit.integration_accounts a
-         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+         where a.user_id = u.id and a.provider in ('linkedin', 'linkedin_extension') and a.status = 'active'
            and a.sync_state->'linkedin'->>'selfMemberId' like 'ACo%'
-         limit 1) account on true
+         order by a.provider limit 1) account on true
      where u.id = any(${[...otherIds]}::uuid[])`;
   for (const r of rows)
     out.set(r.other, {
@@ -321,7 +321,7 @@ async function friendViews(
     sharing.length
       ? db.sql<AccountSync & { user_id: string }>`
           select user_id, provider, status, sync_state from orbit.integration_accounts
-           where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin')`
+           where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin', 'linkedin_extension')`
       : [],
   ]);
   const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
@@ -466,6 +466,8 @@ async function mailInvite(
   to: string,
   link: string,
 ): Promise<{ via: 'gmail' | 'orbit' } | { via: null; why: 'none' | 'failed'; error?: string }> {
+  // someone without a membership passes the link on themselves: Orbit sends no mail for them
+  if (ctx.unpaid) return { via: null, why: 'none' };
   // the same words as ever in the plain part, and the designed twin beside it (email/layout.ts)
   const { subject, text, html } = friendInviteEmail({
     name: nameOf(u),
@@ -572,7 +574,7 @@ async function invite(ctx: Ctx): Promise<Response> {
     if (!p) throw new HttpError(404, 'not_found', 'no such person');
     personEmail = p.primary_email;
     personName = p.display_name;
-    if (p.linkedin_member_id && p.account)
+    if (p.linkedin_member_id && p.account && !ctx.unpaid)
       viaLinkedIn = {
         member: p.linkedin_member_id,
         first: p.first_name || p.display_name.split(/\s+/)[0] || '',
@@ -1289,7 +1291,7 @@ async function askView(db: Db, r: AskRow): Promise<FriendIntroAsk> {
   return (await askViews(db, [r]))[0]!;
 }
 
-const ASK_COLUMNS =
+export const ASK_COLUMNS =
   'id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at';
 
 /**
@@ -1323,7 +1325,7 @@ async function listAsks(ctx: Ctx): Promise<Response> {
 }
 
 /** The way an ask goes to the friend on LinkedIn, or why it stays in Orbit alone. */
-type AskReach =
+export type AskReach =
   | { ok: true; personId: string; member: string | null; slug: string | null; accountId: string }
   | { ok: false; why: FriendAskNotSent };
 
@@ -1332,7 +1334,7 @@ type AskReach =
  * is one of their people and a connection there (found by the friend's own LinkedIn, else by their address). Only a
  * connection is written to: an ask never sends a connection request.
  */
-async function askReach(db: Db, me: string, friendUserId: string): Promise<AskReach> {
+export async function askReach(db: Db, me: string, friendUserId: string): Promise<AskReach> {
   const [r] = await db.sql<{
     account: string | null;
     person_id: string | null;
@@ -1350,8 +1352,8 @@ async function askReach(db: Db, me: string, friendUserId: string): Promise<AskRe
          limit 1) acct on true
       left join lateral (
         select a.sync_state->'linkedin'->>'selfMemberId' as member from orbit.integration_accounts a
-         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
-         limit 1) their_account on true
+         where a.user_id = u.id and a.provider in ('linkedin', 'linkedin_extension') and a.status = 'active'
+         order by a.provider limit 1) their_account on true
       left join lateral (
         select s.linkedin_member_id as member, lower(s.linkedin_slug) as slug from orbit.people s
          where s.user_id = u.id and s.is_self and s.deleted_at is null
@@ -1393,6 +1395,8 @@ async function sendAsk(ctx: Ctx, row: AskRow): Promise<{ row: AskRow; notSent?: 
   const me = ctx.userId!;
   const now = ctx.now();
   if (row.sent_at) return { row };
+  // a LinkedIn message goes out through a paid service: without a membership the ask stays in Orbit
+  if (ctx.unpaid) return { row, notSent: 'linkedin_not_connected' };
   const reach = await askReach(db, me, row.friend_user_id);
   if (!reach.ok) return { row, notSent: reach.why };
   const [mine] = await db.sql<{ id: string }>`
@@ -1467,12 +1471,30 @@ async function ask(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
   // GET-shaped use of the POST route: no friend named means the lists
   if (!('friendUserId' in b)) return listAsks(ctx);
+  return json(
+    200,
+    await askFriend(ctx, {
+      friendUserId: uuid(b, 'friendUserId'),
+      targetPersonId: uuid(b, 'targetPersonId'),
+      note: text(b, 'note', 1200),
+      linkedin: b.linkedin === true,
+    }),
+  );
+}
+
+/**
+ * Ask a friend to introduce the student to someone they share: the one way an ask is made, from the app and from the
+ * Chrome extension (routes/extension.ts), with the same limits. `linkedin` also sends it to the friend there, when
+ * the student can write to them; `notSent` says why it did not go.
+ */
+export async function askFriend(
+  ctx: Ctx,
+  o: { friendUserId: string; targetPersonId: string; note: string; linkedin: boolean },
+): Promise<FriendAskResponse> {
   const db = ctx.db;
   const me = ctx.userId!;
   const now = ctx.now();
-  const friendUserId = uuid(b, 'friendUserId');
-  const targetPersonId = uuid(b, 'targetPersonId');
-  const note = text(b, 'note', 1200);
+  const { friendUserId, targetPersonId, note } = o;
   // asks of this one person in the last day, however the two are tied, all of the day's asks to classmates, and one
   // for this same person that still waits: one read, beside who the friend is
   const since = new Date(now.getTime() - DAY_MS);
@@ -1528,7 +1550,7 @@ async function ask(ctx: Ctx): Promise<Response> {
     ],
   );
   // the press that asks also sends it to the friend on LinkedIn, when the app said it would
-  const went = b.linkedin === true ? await sendAsk(ctx, row!) : { row: row! };
+  const went = o.linkedin ? await sendAsk(ctx, row!) : { row: row! };
   const [view] = await Promise.all([
     askView(db, went.row),
     logAudit(ctx, 'friends.ask', 'friend_intro_asks', row!.id, { friendUserId }),
@@ -1537,8 +1559,7 @@ async function ask(ctx: Ctx): Promise<Response> {
     // the two are in a bounty chat: a line there leads to the ask
     noteIntroAsk(db, row!, target.display_name, now).catch(() => undefined),
   ]);
-  const out: FriendAskResponse = { ask: view, ...(went.notSent ? { notSent: went.notSent } : {}) };
-  return json(200, out);
+  return { ask: view, ...(went.notSent ? { notSent: went.notSent } : {}) };
 }
 
 async function respond(ctx: Ctx, askId: string, b: Record<string, unknown>): Promise<Response> {

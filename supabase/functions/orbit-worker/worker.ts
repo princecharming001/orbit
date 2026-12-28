@@ -20,7 +20,15 @@ import type { Db } from '../_shared/db.ts';
 import { HttpError, json, type Logger, silentLogger, unconfigured } from '../_shared/http.ts';
 import { isOwnerId } from '../_shared/membership.ts';
 import { isPaidError } from '../_shared/paid.ts';
-import { KIND_QUEUE, knownQueues, QUEUES, type Queue, type QueueName, sqlQueue } from '../_shared/queue.ts';
+import {
+  FAIR_QUEUES,
+  KIND_QUEUE,
+  knownQueues,
+  QUEUES,
+  type Queue,
+  type QueueName,
+  sqlQueue,
+} from '../_shared/queue.ts';
 import type { AgentConfig } from '../_shared/services.ts';
 import { agentHandlers } from './handlers/agents.ts';
 import { calendarHandlers } from './handlers/calendar.ts';
@@ -31,6 +39,7 @@ import { type HandlerDeps, JobSkipped } from './handlers/deps.ts';
 import { friendHandlers } from './handlers/friends.ts';
 import { gmailHandlers, markBackfillStopped } from './handlers/gmail.ts';
 import { linkedinHandlers } from './handlers/linkedin.ts';
+import { linkedinExtensionHandlers } from './handlers/linkedinExtension.ts';
 import { photoHandlers } from './handlers/photos.ts';
 import { rolesHandlers } from './handlers/roles.ts';
 import { rolesTopupHandlers } from './handlers/rolesTopup.ts';
@@ -93,6 +102,7 @@ export function defaultHandlers(
     ...calendarHandlers(deps),
     ...contactsHandlers(deps),
     ...linkedinHandlers(deps),
+    ...linkedinExtensionHandlers(),
     ...scoreHandlers(deps),
     ...friendHandlers(deps),
     ...sourceHandlers(deps),
@@ -152,13 +162,18 @@ export const HEAVY_PER_TICK = 1;
 export const HEAVY_QUEUES: ReadonlySet<QueueName> = new Set(
   [...HEAVY_KINDS].map((k) => KIND_QUEUE[k]).filter((q): q is QueueName => !!q),
 );
-/** Kinds that run once a worker run, alone in their CPU budget (the LinkedIn sync files pages, which is CPU). */
-export const ONCE_PER_TICK: ReadonlySet<string> = new Set(['sync.linkedin']);
+/**
+ * Kinds of which one job runs a worker run, alone in its CPU budget: filing pages of connections is CPU, whether they
+ * come from a connected LinkedIn or from the Chrome extension.
+ */
+export const ONCE_PER_TICK: ReadonlySet<string> = new Set(['sync.linkedin', 'sync.linkedin.extension']);
 /** a heavy job is not started once the tick has already run this many jobs of any kind */
 export const HEAVY_AFTER_JOBS = 6;
 /** wall clock a kind needs to finish cleanly: it is not started with less than this left in the budget */
 export const RESERVE_MS: Readonly<Record<string, number>> = {
   'sync.linkedin': 65_000,
+  // 100 connections filed; no calls to wait for
+  'sync.linkedin.extension': 60_000,
   'sync.gmail.backfill': 58_000,
   // up to 20 full thread reads at the pacer's 90 units a second (about 9 s), with room for Google's retries
   'sync.gmail.fill_bodies': 30_000,
@@ -281,9 +296,25 @@ export function laneOf(called: unknown): Lane | false | undefined {
 /**
  * The student-scoped kinds that still run for someone without a membership. Only clean-up that takes data away and
  * costs nothing: what a friend shares with them recomputed after a friendship ends (/friends/end is free), and a
- * source switched off (PUT /sources/:source is free). Everything else of a student's is paid work and is skipped.
+ * source switched off (PUT /sources/:source is free). And the connections the Chrome extension sent, which cost nothing
+ * to file. Everything else of a student's is paid work and is skipped.
  */
-export const WITHOUT_MEMBERSHIP: ReadonlySet<string> = new Set(['friend_shares_refresh', 'sources.switch']);
+export const WITHOUT_MEMBERSHIP: ReadonlySet<string> = new Set([
+  'friend_shares_refresh',
+  'sources.switch',
+  'sync.linkedin.extension',
+]);
+/**
+ * The scoring that import leads to: arithmetic over Orbit's own tables, no model and no outside call. It runs without a
+ * membership for a student whose network came through the extension, and for nobody else without one.
+ */
+export const WITH_EXTENSION: ReadonlySet<string> = new Set([
+  'score.person',
+  'score.user',
+  'score.page',
+  'score.ties',
+  'connectors.build',
+]);
 
 export interface TickSummary {
   processed: number;
@@ -353,7 +384,8 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
   outer: while (clock() < deadline && !stopping()) {
     for (const q of order) {
       if (closed.has(q)) continue;
-      const batch = await queue.read(q, VT_SEC, deps.box || HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
+      const single = deps.box || HEAVY_QUEUES.has(q) || FAIR_QUEUES.has(q);
+      const batch = await queue.read(q, VT_SEC, single ? 1 : BATCH);
       if (!batch.length) continue;
       const readAt = clock();
       // hand messages back right away instead of waiting out their visibility timeout (their read_ct stays raised,
@@ -372,7 +404,7 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
           break outer;
         }
         if (!deps.box && kind && ONCE_PER_TICK.has(kind)) {
-          if (once.has(kind)) {
+          if (once.size) {
             await handBack(batch.slice(i));
             closed.add(q);
             s.stoppedBy = 'cpu';
@@ -439,7 +471,13 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
     // under them (the sweep above closes those as errors later). A read that was handed back unrun left no row.
     // With it, in the same round trip: whether this work was done in the last 24 hours, and who the student is.
     const m = parse(message);
-    const [before] = await db.sql<{ n: number | string; done: boolean; here: boolean; member: boolean }>`
+    const [before] = await db.sql<{
+      n: number | string;
+      done: boolean;
+      here: boolean;
+      member: boolean;
+      brought: boolean;
+    }>`
       select (select count(*) from orbit.job_runs
                where queue = ${q} and msg_id = ${msgId}::bigint and status in ('error', 'running')) as n,
              (${m?.dedupeKey ?? null}::text is not null and exists (
@@ -448,7 +486,10 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
              exists (select 1 from orbit.users u
                       where u.id = ${m?.userId ?? null}::uuid and u.deleted_at is null) as here,
              exists (select 1 from orbit.memberships ms
-                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member`;
+                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member,
+             exists (select 1 from orbit.integration_accounts ia
+                      where ia.user_id = ${m?.userId ?? null}::uuid and ia.provider = 'linkedin_extension'
+                        and ia.status = 'active') as brought`;
     const attempt = Number(before?.n ?? 0) + 1;
     if (!m) {
       await db.sql`insert into orbit.job_runs (queue, msg_id, kind, status, attempt, error, finished_at, duration_ms)
@@ -481,7 +522,8 @@ export async function runTick(deps: WorkerDeps): Promise<TickSummary> {
         s.skipped++;
         return;
       }
-      if (!before.member && !isOwnerId(deps.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
+      const free = WITHOUT_MEMBERSHIP.has(m.kind) || (before.brought && WITH_EXTENSION.has(m.kind));
+      if (!before.member && !isOwnerId(deps.ownerId, m.userId) && !free) {
         await queue.delete(q, msgId);
         await record('skipped', 'not_member');
         s.skipped++;

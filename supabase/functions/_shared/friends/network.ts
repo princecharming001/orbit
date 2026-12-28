@@ -6,6 +6,7 @@
  */
 import type { FriendNetworkState, FriendShareMode } from '@orbit/core/server/api';
 import type { Db } from '../db.ts';
+import { EXTENSION_PROVIDER, extensionImporting } from '../extension.ts';
 
 export type AccountSync = {
   provider: string;
@@ -18,7 +19,8 @@ export type AccountSync = {
  * yet) or Gmail's first, recent phase, which bring in most of the people. 'tail': only Gmail's deep phase, the slow
  * walk through years of old mail, which can take days and adds few people; a friend whose people can already be
  * searched is ready meanwhile. An account that is revoked, parked or waiting on a new sign-in is not running anything,
- * whatever its last saved stage says.
+ * whatever its last saved stage says. A network the Chrome extension brings in runs until its last post is filed, or
+ * until it has sent nothing for an hour.
  */
 export function importStage(accounts: AccountSync[]): 'running' | 'tail' | 'none' {
   let tail = false;
@@ -28,6 +30,12 @@ export function importStage(accounts: AccountSync[]): 'running' | 'tail' | 'none
       const li = a.sync_state?.linkedin;
       if (li && !li.syncedAt && typeof li.stage === 'string' && li.stage !== 'done') return 'running';
     }
+    if (
+      a.provider === EXTENSION_PROVIDER &&
+      a.status === 'active' &&
+      extensionImporting(a.sync_state?.linkedin)
+    )
+      return 'running';
     if (a.provider === 'google') {
       if (a.status !== 'active') continue;
       const phase = (a.sync_state?.gmail?.backfill as { phase?: unknown } | undefined)?.phase;
@@ -47,7 +55,7 @@ export function importRunning(accounts: AccountSync[]): boolean {
 export async function stillImporting(db: Db, userId: string): Promise<boolean> {
   const accounts = await db.sql<AccountSync>`
     select provider, status, sync_state from orbit.integration_accounts
-     where user_id = ${userId}::uuid and provider in ('google', 'linkedin')`;
+     where user_id = ${userId}::uuid and provider in ('google', 'linkedin', 'linkedin_extension')`;
   return importRunning(accounts);
 }
 

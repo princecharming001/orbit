@@ -14,7 +14,8 @@
     "./profile": "./src/profile/index.ts",
     "./suggestions/fitRank": "./src/suggestions/fitRank.ts",
     "./suggestions/firstStep": "./src/suggestions/firstStep.ts",
-    "./scoring/lastTouch": "./src/scoring/lastTouch.ts"
+    "./scoring/lastTouch": "./src/scoring/lastTouch.ts",
+    "./extension": "./src/extension/api.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",

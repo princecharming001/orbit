@@ -83,6 +83,14 @@ export interface ExternalDeps {
   clock: Clock;
   /** resolve someone to a local person id (entity resolution §2); null when unknown */
   resolvePerson?: (p: PersonRef) => Promise<string | null>;
+  /** only what the 30-day cache holds: nobody is called, and `unasked` says which sources a real lookup would ask */
+  cachedOnly?: boolean;
+  /**
+   * The longest to wait for each source, in ms (default: as long as it takes). One that is slower, or breaks, gives
+   * nothing here; its call goes on, so its answer is still kept for next time (`behind` holds the function open).
+   */
+  capMs?: number;
+  behind?: (work: Promise<unknown>) => void;
 }
 
 export interface ExternalInput {
@@ -101,6 +109,8 @@ export interface ExternalResult {
   skipped: string[];
   /** which sources answered from the 30-day cache */
   fromCache: { mutuals: boolean; village: boolean };
+  /** with `cachedOnly`: the sources that could be asked about this target and have no kept answer */
+  unasked?: ('mutuals' | 'village')[];
   /**
    * LinkedIn's mutuals were not checked yet: other students' accounts looked this person up lately (the swarm limit,
    * linkedinTargets.ts). Nothing was written or cached for them; the next lookup after `retryAt` asks again.
@@ -123,7 +133,10 @@ export async function gatherExternalCandidates(
   const t = input.target;
   const targetPersonId = t.kind === 'person' ? (t.personId ?? null) : null;
 
-  const [mutuals, village] = await Promise.all([mutualsFor(deps, input, out), villageFor(deps, input, out)]);
+  const [mutuals, village] = await Promise.all([
+    capped(deps, out, 'mutuals', mutualsFor(deps, input, out)),
+    capped(deps, out, 'village', villageFor(deps, input, out)),
+  ]);
   const resolve = async (p: PersonRef) => (deps.resolvePerson ? deps.resolvePerson(p) : null);
   const seenAt = new Date(deps.clock()).toISOString();
 
@@ -209,6 +222,31 @@ export async function gatherExternalCandidates(
   return out;
 }
 
+/** What a source gave within the cap, else nothing (ExternalDeps.capMs). */
+async function capped<T>(
+  deps: ExternalDeps,
+  out: ExternalResult,
+  source: 'mutuals' | 'village',
+  work: Promise<T[]>,
+): Promise<T[]> {
+  if (!deps.capMs) return work;
+  const safe = work.catch((e) => {
+    console.warn(`[orbit paths] ${source}`, e instanceof Error ? e.message : e);
+    out.skipped.push(`${source}: failed`);
+    return [] as T[];
+  });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const slow = new Promise<undefined>((done) => {
+    timer = setTimeout(() => done(undefined), deps.capMs);
+  });
+  const got = await Promise.race([safe, slow]);
+  clearTimeout(timer);
+  if (got) return got;
+  out.skipped.push(`${source}: too slow`);
+  deps.behind?.(safe);
+  return [];
+}
+
 function pushTie(
   out: ExternalResult,
   userId: string,
@@ -268,6 +306,10 @@ async function mutualsFor(
   if (hit) {
     out.fromCache.mutuals = true;
     return hit.items;
+  }
+  if (deps.cachedOnly) {
+    (out.unasked ??= []).push('mutuals');
+    return [];
   }
   const r = await deps.unipile.mutuals(input.unipileAccountId, t.memberId);
   // not now (the swarm limit): not checked yet, so no ties and nothing kept as "none"
@@ -330,6 +372,10 @@ async function villageFor(
   if (hit) {
     out.fromCache.village = true;
     return hit.kind === 'person' ? personIntros(hit.data) : companyIntros(hit.data);
+  }
+  if (deps.cachedOnly) {
+    (out.unasked ??= []).push('village');
+    return [];
   }
   const credits = op === 'people/paths' ? VILLAGE_PERSON_CREDITS : VILLAGE_COMPANY_CREDITS;
   if (deps.budget) {

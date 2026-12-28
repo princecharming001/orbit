@@ -5,6 +5,7 @@
  */
 import { type ReadinessInput, readiness } from '@orbit/core/sync/readiness';
 import type { Db } from './db.ts';
+import { EXTENSION_PROVIDER, extensionImporting } from './extension.ts';
 import type { QueueName } from './queue.ts';
 import { NO_SOURCES } from './sources/states.ts';
 
@@ -15,6 +16,7 @@ export type Secret = (name: string) => Promise<string | undefined>;
 export const IMPORT_QUEUES: readonly QueueName[] = [
   'orbit_sync',
   'orbit_import',
+  'orbit_extension',
   'orbit_classify',
   'orbit_score',
   'orbit_enrich',
@@ -80,7 +82,7 @@ export async function readinessInput(
   const [accounts, counts, pending] = await Promise.all([
     db.sql<AccountRow>`
       select provider, status, sync_state from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
+       where user_id = ${userId}::uuid and provider in ('google', 'linkedin', 'linkedin_extension')
        order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
     // (coalesce looks at the second only when there is no first)
@@ -115,7 +117,14 @@ export async function readinessInput(
     ),
   ]);
   const g = worstGoogle(accounts.filter((a) => a.provider === 'google'));
-  const li = accounts.find((a) => a.provider === 'linkedin');
+  // a LinkedIn that is connected, or was; without one, the network the Chrome extension brought stands in for it
+  const own = accounts.find((a) => a.provider === 'linkedin');
+  const brought = accounts.find((a) => a.provider === EXTENSION_PROVIDER);
+  const li =
+    brought &&
+    (!own || own.status === 'revoked' || (own.status === 'connecting' && !own.sync_state?.linkedin))
+      ? undefined
+      : own;
   const bf = g?.sync_state?.gmail?.backfill as Record<string, unknown> | undefined;
   const ls = li?.sync_state?.linkedin as Record<string, unknown> | undefined;
   const str = (v: unknown) => (typeof v === 'string' ? v : null);
@@ -129,7 +138,16 @@ export async function readinessInput(
           stopped: backfillStopped(g.sync_state?.gmail),
         }
       : undefined,
-    linkedin: li ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) } : undefined,
+    linkedin: li
+      ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) }
+      : brought
+        ? {
+            status: brought.status,
+            // an import that went quiet is not waited for
+            stage: extensionImporting(brought.sync_state?.linkedin) ? 'relations' : 'done',
+            syncedAt: str((brought.sync_state?.linkedin as Record<string, unknown> | undefined)?.syncedAt),
+          }
+        : undefined,
     pending: pending[0]?.n ?? 0,
     counts: counts[0],
   };

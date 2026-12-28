@@ -190,7 +190,7 @@ export async function linkedinConnectStart(ctx: Ctx): Promise<Response> {
 
 export async function linkedinStatus(ctx: Ctx): Promise<Response> {
   const userId = ctx.userId!;
-  const [[a], [n]] = await Promise.all([
+  const [[a], [n], [x]] = await Promise.all([
     ctx.db.sql<{ status: string; external_account_id: string | null; last_synced_at: Date | null }>`
       select status, external_account_id, last_synced_at from orbit.integration_accounts
        where user_id = ${userId}::uuid and provider = 'linkedin'`,
@@ -199,6 +199,9 @@ export async function linkedinStatus(ctx: Ctx): Promise<Response> {
         join orbit.people p on p.id = pi.person_id
        where pi.user_id = ${userId}::uuid and pi.kind = 'linkedin_member' and pi.source = 'linkedin_relation'
          and p.merged_into is null and p.deleted_at is null`,
+    ctx.db.sql<{ last_synced_at: Date | null }>`
+      select last_synced_at from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'linkedin_extension'`,
   ]);
   const status: LinkedinStatusResponse['status'] = !a
     ? 'not_connected'
@@ -210,11 +213,19 @@ export async function linkedinStatus(ctx: Ctx): Promise<Response> {
       : a.status === 'revoked'
         ? 'not_connected'
         : 'error';
+  // `extension`: the network the Chrome extension brought, null when it brought none. Never a connected LinkedIn: it
+  // can neither send nor read messages
   const out: LinkedinStatusResponse = {
     status,
     accountId: a?.external_account_id ?? null,
     lastSyncedAt: a?.last_synced_at ? new Date(a.last_synced_at).toISOString() : null,
     relations: n?.n ?? 0,
+    extension: x
+      ? {
+          connections: n?.n ?? 0,
+          lastImportAt: x.last_synced_at ? new Date(x.last_synced_at).toISOString() : null,
+        }
+      : null,
   };
   return json(200, out);
 }

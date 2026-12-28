@@ -78,7 +78,7 @@ export function ConnectSignIn({ title }: { title: string }) {
  * True once this page has been in front of the student for a moment. A page that opens this one under a double click
  * would otherwise have the second click land on Connect.
  */
-function useInFront(ms = 1000): boolean {
+export function useInFront(ms = 1000): boolean {
   const [ready, setReady] = useState(false);
   useEffect(() => {
     let t: ReturnType<typeof setTimeout> | undefined;

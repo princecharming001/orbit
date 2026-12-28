@@ -15,6 +15,7 @@ const QUEUES = [
   'orbit_sync',
   'orbit_cadence',
   'orbit_import',
+  'orbit_extension',
   'orbit_score',
   'orbit_enrich',
 ];
@@ -31,6 +32,9 @@ describe('orbit core migration', () => {
       'sessions',
       'oauth_states',
       'login_codes',
+      'extension_codes',
+      'extension_tokens',
+      'extension_people',
       'integration_accounts',
       'organizations',
       'people',

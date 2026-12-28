@@ -44,9 +44,12 @@ import {
   pairPhrase,
   pairsFromEdges,
   pKnowDirected,
+  ROUTE_FLOOR,
+  ROUTE_SCORE_CAP,
   rankCompanyTargets,
   rankWarmPaths,
   reallyKnows,
+  routeBand,
   seniorityClass,
   storedConnector,
   TIE_BAND_LABELS,
@@ -62,6 +65,11 @@ import { db, writeStamp } from '../db/schema';
 import { sliced } from './breathe';
 import { storedEvidence } from './hopEvidence';
 import { pairNotesFor } from './pairNotes';
+import { userTieWeight, type WarmReachPath } from './routeTie';
+
+/** The scale routes read on lives in core, shared with the server and the Chrome extension. */
+export { ROUTE_FLOOR, ROUTE_LONG_SHOT, ROUTE_SCORE_CAP, ROUTE_STRONG, routeBand } from '@orbit/core';
+export { isColdDirect, LINKEDIN_ONLY_WEIGHT, userTieWeight, type WarmReachPath } from './routeTie';
 
 /**
  * The company key for a person: the company their organization names, else their raw company, read as one of the
@@ -293,13 +301,6 @@ async function evidenceTies(
   };
 }
 
-/** Lowest weight for a LinkedIn connection with no other history: accepted, so not a stranger, but no more. */
-export const LINKEDIN_ONLY_WEIGHT = 0.12;
-
-export function userTieWeight(p: Person): number {
-  return Math.max(p.strength > 0.02 ? p.strength : 0, p.linkedinConnectedOn ? LINKEDIN_ONLY_WEIGHT : 0);
-}
-
 /**
  * Which first hops a route may take. `close`: the warm-connector pool only (graph/connectors.ts), the people the
  * student has a real relationship with, read from what scoring stored on each person; every warm path in the app uses
@@ -459,23 +460,6 @@ export function bestPathStrength(g: WeightedGraph, personId: string, pool: WarmP
   }
   const s = t.score(personId);
   return ctx ? Math.max(s, g.adj.get(USER_NODE)?.get(personId)?.weight ?? 0) : s;
-}
-
-/** A route as the Reach panels read it, with what the v2 ranking (plan 16 §4.2) says about it. */
-export interface WarmReachPath extends ReachPath {
-  /** core's plain reason, e.g. "Through Mia, a faint tie (12): Mia is connected to Kenji on LinkedIn." */
-  reason?: string;
-  /** kept only because its first hop is a LinkedIn mutual of the target: a weaker route, but a real connection */
-  weak?: boolean;
-  /** where the last hop's evidence came from, when it is from outside Orbit's own records */
-  via?: 'linkedin_mutual' | 'village_path' | 'friend_path';
-  /** a route through a friend on Orbit (plan 29 §A5): who the friend is */
-  friend?: { userId: string; name: string };
-  /**
-   * After a direct tie the student writes to first: the routes through others are "Other ways in". `first` opens
-   * the group (the panel puts its heading above it), `more` follows.
-   */
-  other?: 'first' | 'more';
 }
 
 /**
@@ -766,19 +750,6 @@ export function reachPersonIn(
   return at < 0 ? [...routes, direct] : [...routes.slice(0, at), direct, ...routes.slice(at)];
 }
 
-/** The most a route through someone else reads (out of 100, as a fraction): an introduction is never certain. */
-export const ROUTE_SCORE_CAP = 0.9;
-/** A route under this chance is left out of the list, unless the student asks for all of them. */
-export const ROUTE_FLOOR = 0.15;
-/** Out of 100, as it reads: under 25 a route is a long shot, 25 to 49 possible, 50 and up strong. */
-export const ROUTE_LONG_SHOT = 0.25;
-export const ROUTE_STRONG = 0.5;
-
-/** The band a route through someone reads in, from the number it shows (the scale is on the badge's hover). */
-export function routeBand(score: number): ReachPath['band'] {
-  return score >= ROUTE_STRONG ? 'strong' : score >= ROUTE_LONG_SHOT ? 'possible' : 'long_shot';
-}
-
 function reachPersonV1(g: WeightedGraph, targetPersonId: string, k = 3): ReachPath[] {
   const paths = kShortestPaths(g, 'user', targetPersonId, k + 2, 3).map((p) => toReachPath(g, p));
   // dedupe by first hop unless the second hop differs
@@ -808,11 +779,6 @@ function reachPersonV1(g: WeightedGraph, targetPersonId: string, k = 3): ReachPa
 /** Why the panels suggest routes through other people to someone the student already has on their map. */
 export const WARMER_ROUTES_WHY =
   'You know these people only slightly, so a word from someone who knows them is likelier to get a reply than a note from you alone.';
-
-/** True when a route is the student writing straight to someone they barely know: a cold note. */
-export function isColdDirect(p: ReachPath): boolean {
-  return p.hops.length === 1 && p.hops[0]!.weight < MEDIUM_TIE;
-}
 
 export interface CompanyReach {
   org?: Organization;
