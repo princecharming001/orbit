@@ -329,8 +329,8 @@ export function ChatHome() {
             // the chip opens a file picker: which file it wants is said before the picker opens
             <p className="mt-2.5 text-center text-[12.5px] text-ink-3" data-testid="linkedin-chip-hint">
               {chips.find((c) => c.tool === 'import_linkedin')?.label}: on a computer, open LinkedIn, then
-              Settings, Data privacy, Get a copy of your data, Connections. LinkedIn emails the file in about
-              ten minutes. Pick Connections.csv, or the whole zip, here.
+              Settings, Data privacy, Download your data, Connections. LinkedIn emails the file in about ten
+              minutes. Pick Connections.csv, or the whole zip, here.
             </p>
           )}
           <input

@@ -291,7 +291,7 @@ describe('the LinkedIn step', () => {
     // the three steps to get the file (the progress list, which is for a screen reader, is another list)
     const steps = host.querySelector('ol.list-decimal')!;
     expect(steps.querySelectorAll('li').length).toBe(3);
-    expect(steps.textContent).toMatch(/Settings, Data privacy, Get a copy of your data/);
+    expect(steps.textContent).toMatch(/Settings, Data privacy, Download your data/);
     // Skip carries no note about where the connections are found again
     expect(q('ob-note')).toBeNull();
     expect(host.textContent).not.toMatch(/[\u2014!]/);

@@ -203,7 +203,7 @@ describe('setup: LinkedIn', () => {
   it('imports a small Connections.csv, adds the people and links on', async () => {
     await showWidget('linkedin');
     const card = $('[data-testid="setup-linkedin"]')!;
-    expect(card.textContent).toMatch(/Settings > Data privacy > Get a copy of your data > Connections/);
+    expect(card.textContent).toMatch(/Settings > Data privacy > Download your data > Connections/);
     expect(card.textContent).not.toMatch(/[—–]/);
     expect(await db.people.where('userId').equals(userId).count()).toBe(0);
     await choose(

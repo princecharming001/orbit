@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { connectionsText, importLinkedInExport } from '../engine/linkedin';
 import { useSession } from '../state/session';
 import { cx, Spinner, useToast } from '../ui';
-import { fileImportLine, importProgressLine } from './onboarding/fileImportLine';
+import { fileImportLine, importProgressLine, NO_EMPLOYERS_LINE } from './onboarding/fileImportLine';
 
 const VARIANTS = {
   primary: 'bg-accent text-white hover:bg-accent-2',
@@ -50,13 +50,17 @@ export function LinkedInImportButton({
         toast.push({
           text: r.recommended
             ? `${added} ${r.recommended} worth a coffee chat are on Discover.`
-            : `${added} Add your target companies in Settings so Orbit can say who to meet first.`,
+            : r.noEmployers
+              ? `${added} ${NO_EMPLOYERS_LINE}`
+              : `${added} Add your target companies in Settings so Orbit can say who to meet first.`,
           tone: 'good',
           ttl: 9000,
           sticky: true,
           action: r.recommended
             ? { label: 'See who to meet', onClick: () => nav('/discover') }
-            : { label: 'Set goals', onClick: () => nav('/settings/goals') },
+            : r.noEmployers
+              ? { label: 'Connect LinkedIn', onClick: () => nav('/settings/integrations') }
+              : { label: 'Set goals', onClick: () => nav('/settings/goals') },
         });
     } catch (e) {
       toast.push({ text: String((e as Error).message ?? e), tone: 'bad', ttl: 9000 });

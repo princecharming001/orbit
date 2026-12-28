@@ -1033,10 +1033,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
           <ol className="list-decimal space-y-2 pl-5 text-[13.5px] leading-[1.5] text-ink-2">
             <li>
               On LinkedIn, open{' '}
-              <strong className="font-medium text-ink">
-                Settings, Data privacy, Get a copy of your data
-              </strong>
-              .
+              <strong className="font-medium text-ink">Settings, Data privacy, Download your data</strong>.
             </li>
             <li>
               Choose <strong className="font-medium text-ink">Connections</strong> and request the archive. It
