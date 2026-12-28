@@ -112,8 +112,9 @@ import {
 import { newestCardsBrief, waitingFrom, waitingLine } from '../../engine/waiting';
 import { waitingOnYou } from '../../engine/waitingOn';
 import { villageAvailable, villageOffered, type WarmIntro, warmIntrosFor } from '../../engine/warmIntros';
-import { hasLlm, MODEL } from '../../integrations/anthropic';
+import { hasLlm } from '../../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../../integrations/google';
+import { CHAT_MODEL } from '../../integrations/llmState';
 import { isServerUser } from '../../integrations/orbitApi';
 import {
   dailyLlmCaps,
@@ -2409,7 +2410,7 @@ export const getSettings = defineTool({
         claude: {
           keySaved: hasSavedKey(prefs),
           sharedAccess: sharedClaudeAvailable(),
-          model: MODEL,
+          model: CHAT_MODEL,
           features: llmFeatures(prefs),
         },
         problems: accounts
@@ -2458,7 +2459,7 @@ export const getUsage = defineTool({
     const usage = todaysLlmUsage(prefs, ctx.now);
     const view = {
       keySaved: hasLlm(),
-      model: MODEL,
+      model: CHAT_MODEL,
       features: llmFeatures(prefs),
       today: { requests: usage.requests, tokens: usage.inputTokens + usage.outputTokens },
       caps: {
