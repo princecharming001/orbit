@@ -151,7 +151,7 @@ function gate(max) {
   let running = 0;
   const waiting = [];
   return async (run) => {
-    if (running >= max) await new Promise((go2) => waiting.push(go2));
+    if (running >= max) await new Promise((go3) => waiting.push(go3));
     else running++;
     try {
       return await run();
@@ -1751,6 +1751,13 @@ async function startConnection(cfg, doFetch, p2) {
     throw new ComposioError(502, "no_link");
   return { url: j.redirect_url, connectionId: j.connected_account_id };
 }
+async function completeAuth(apiKey, doFetch, sessionUri, userId) {
+  const j = await api(apiKey, doFetch, "POST", "/connected_accounts/complete_auth", {
+    session_uri: sessionUri,
+    user_id: userId
+  });
+  return typeof j.connected_account_id === "string" ? j.connected_account_id : void 0;
+}
 async function connectionState(apiKey, doFetch, id) {
   try {
     const j = await api(apiKey, doFetch, "GET", `/connected_accounts/${encodeURIComponent(id)}`);
@@ -1845,7 +1852,7 @@ function composioFetch(doFetch, deps2) {
       headers: { "x-api-key": deps2.apiKey, "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
         connected_account_id: id,
-        user_id: ticket.userId,
+        user_id: id === ticket.ids.mail && ticket.ids.mailOwner || ticket.userId,
         endpoint: url.href,
         method: (init?.method ?? "GET").toUpperCase(),
         ...json2 ? { body: JSON.parse(text7) } : {},
@@ -25984,7 +25991,7 @@ async function googleAddStart(ctx) {
       "too_many",
       `You can connect up to ${MAX_GOOGLE_ACCOUNTS} Google accounts. Disconnect one to add another.`
     );
-  if (accounts.some((a) => a.via === "composio"))
+  if (accounts.some((a) => a.via === "composio") || !reconnecting && await featureOffered(ctx.db, "google_via_composio", ctx.env.features ?? []))
     throw new HttpError(
       409,
       "not_yet",
@@ -29646,7 +29653,10 @@ async function meetOffered(ctx) {
       at: t,
       on: (await providerSecret(() => void 0, ctx.db, "ORBIT_MEET_TRANSCRIPTS"))?.trim().toLowerCase() === "on"
     };
-  return meetOn.on && (await googleRow(ctx))?.via !== "composio";
+  if (!meetOn.on) return false;
+  const g = await googleRow(ctx);
+  if (g?.via === "composio") return false;
+  return hasMeetScope(g?.scopes) || !await featureOffered(ctx.db, "google_via_composio", ctx.env.features ?? []);
 }
 var meetNotSetUp = () => json(
   503,
@@ -38744,6 +38754,334 @@ var commentsRoutes = {
   "/comments/look": { method: "POST", auth: true, run: gated(look) }
 };
 
+// supabase/functions/orbit-api/routes/googleConnect.ts
+var PURPOSE = "composio_connect";
+var ATTEMPT_MS = 20 * 6e4;
+var DEFAULT_MAX_STUDENTS = 300;
+var verifierOn = async (ctx) => !!ctx.env.functionsUrl && (await providerSecret(() => void 0, ctx.db, "ORBIT_COMPOSIO_VERIFIER"))?.trim().toLowerCase() === "on";
+var can = (scopes, end2) => scopes.some((s) => s.endsWith(end2));
+var hasMail = (s) => can(s, "gmail.readonly") && can(s, "gmail.send");
+var hasCalendar = (s) => can(s, "calendar.events");
+function nextService(cfg, acct) {
+  const live = acct.via === "composio" && acct.status === "active";
+  const mail = live && hasMail(acct.scopes);
+  const calendar = live && hasCalendar(acct.scopes);
+  if (cfg.googleConfig) return mail && calendar ? void 0 : "google";
+  if (!mail) return "mail";
+  return cfg.calendarConfig && !calendar ? "calendar" : void 0;
+}
+async function allowed(ctx) {
+  const shown3 = await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner2(ctx));
+  if (!shown3.includes("google_via_composio"))
+    throw new HttpError(404, "not_found", "That is not available yet.");
+  const cfg = composioConfigOf(ctx.services().env);
+  if (!cfg) throw new HttpError(503, "unconfigured", "Connecting Gmail is not set up yet.");
+  return cfg;
+}
+async function primary(ctx, userId = ctx.userId) {
+  const acct = (await googleAccounts(ctx.db, userId))[0];
+  if (!acct) throw new HttpError(409, "not_connected", "Sign in with Google first.");
+  return acct;
+}
+async function connectStart(ctx) {
+  const body3 = await readJson(ctx.req, { optional: true });
+  const cfg = await allowed(ctx);
+  const userId = ctx.userId;
+  const acct = await primary(ctx);
+  const service = nextService(cfg, acct);
+  if (!service) throw new HttpError(409, "already_connected", "Gmail and Calendar are already connected.");
+  if (acct.via !== "composio") {
+    const max = Number(ctx.services().env.composioMaxStudents);
+    const [n] = await ctx.db.sql`
+      select count(distinct user_id)::int as n from orbit.integration_accounts where via = 'composio'`;
+    if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
+      throw new HttpError(409, "full", "Connecting Gmail is full right now. Try again in a few days.");
+  }
+  const state = randomToken(32);
+  const back2 = body3.from === "onboarding" ? "/onboarding/mail" : "/settings/integrations";
+  let made;
+  try {
+    made = await startConnection(cfg, ctx.fetch, {
+      userId,
+      service,
+      callbackUrl: `${ctx.env.appUrl}${back2}?connect=${state}`
+    });
+  } catch {
+    throw new HttpError(502, "upstream", "Google could not be opened. Try again in a minute.");
+  }
+  const now = ctx.now();
+  const byWay = await verifierOn(ctx);
+  const details = {
+    service,
+    connectionId: made.connectionId,
+    ...byWay ? { url: made.url } : {}
+  };
+  await ctx.db.sql`
+    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, purpose, details, created_at,
+                                    expires_at)
+    values (${state}, '', ${back2}, ${userId}::uuid, ${[]}::text[], ${PURPOSE}, ${details}::jsonb,
+            ${now}::timestamptz, ${new Date(now.getTime() + ATTEMPT_MS)}::timestamptz)`;
+  const url = byWay ? `${ctx.env.functionsUrl}/orbit-api/auth/composio/go?state=${state}` : made.url;
+  return json(200, { url, service });
+}
+async function whose(ctx, apiKey, a, named3 = false) {
+  const ids2 = a.service === "calendar" ? { calendar: a.connectionId } : { mail: a.connectionId, mailOwner: a.owner };
+  const ask3 = composioFetch(ctx.fetch, { apiKey, db: ctx.userId ? ctx.db : void 0 });
+  const get3 = async (url) => {
+    const res = await ask3(url, {
+      headers: { authorization: `Bearer ${composioTicket({ userId: ctx.userId ?? "", ids: ids2, cap: 0 })}` },
+      signal: AbortSignal.timeout(15e3)
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      return void 0;
+    }
+    return await res.json();
+  };
+  const token2 = await get3(
+    a.service === "calendar" ? "https://www.googleapis.com/calendar/v3/calendars/primary" : "https://www.googleapis.com/oauth2/v3/tokeninfo"
+  );
+  if (!token2) return void 0;
+  const text7 = (v) => typeof v === "string" && v ? v : void 0;
+  if (a.service === "calendar")
+    return { email: text7(token2.id), scopes: narrowScopes(["https://www.googleapis.com/auth/calendar"]) };
+  const who = named3 ? await get3("https://www.googleapis.com/oauth2/v3/userinfo").catch(() => void 0) : void 0;
+  const verified = token2.email_verified === true || token2.email_verified === "true";
+  return {
+    sub: text7(token2.sub),
+    email: verified ? text7(token2.email) : void 0,
+    scopes: narrowScopes((text7(token2.scope) ?? "").split(/\s+/).filter(Boolean)),
+    ...who && who.sub === token2.sub ? {
+      name: text7(who.name),
+      givenName: text7(who.given_name),
+      familyName: text7(who.family_name),
+      picture: text7(who.picture)
+    } : {}
+  };
+}
+async function attachConnection(ctx, cfg, userId, attempt, granted) {
+  const acct = await primary(ctx, userId);
+  const was = acct.via === "composio" ? acct.connectionIds ?? {} : {};
+  const ids2 = attempt.service === "google" ? { mail: attempt.connectionId, calendar: attempt.connectionId } : { ...was, [attempt.service]: attempt.connectionId };
+  if (attempt.service !== "calendar") {
+    delete ids2.mailOwner;
+    if (attempt.owner) ids2.mailOwner = attempt.owner;
+  }
+  const calendar = ids2.calendar;
+  const calendarDead = attempt.service === "mail" && !!calendar && ["ended", "gone"].includes(await connectionState(cfg.apiKey, ctx.fetch, calendar).catch(() => "active"));
+  if (calendarDead) delete ids2.calendar;
+  const isCal = (s2) => s2.includes("/auth/calendar");
+  const kept = acct.via !== "composio" || attempt.service === "google" ? [] : acct.scopes.filter((s2) => attempt.service === "mail" ? isCal(s2) && !calendarDead : !isCal(s2));
+  const scopes = [.../* @__PURE__ */ new Set([...kept, ...granted])];
+  await ctx.db.sql`
+    update orbit.integration_accounts
+       set via = 'composio', connection_ids = ${ids2}::jsonb, scopes = ${scopes}::text[], status = 'active',
+           last_error = null, watch_expires_at = null
+     where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'user', 'google.connected_via_composio', 'integration_accounts', ${acct.id},
+            ${{ service: attempt.service }}::jsonb)`;
+  const inUse = /* @__PURE__ */ new Set([ids2.mail, ids2.calendar]);
+  for (const old of /* @__PURE__ */ new Set([was.mail, was.calendar]))
+    if (old && !inUse.has(old)) await deleteConnection(cfg.apiKey, ctx.fetch, old).catch(() => false);
+  if (!await isMember(ctx.db, userId, ctx.env.ownerId)) return { acct, scopes };
+  const q = sqlQueue(ctx.db);
+  const s = slot(ctx.now());
+  const [sync] = await ctx.db.sql`
+    select sync_state->'gmail'->'backfill'->>'phase' as phase from orbit.integration_accounts
+     where id = ${acct.id}::uuid`;
+  if (attempt.service !== "calendar" && sync?.phase !== "complete") await queueFirstImport(ctx.db, userId);
+  else if (attempt.service !== "calendar")
+    await q.enqueue({
+      kind: "sync.gmail.incremental",
+      userId,
+      payload: { reason: "reconnect", accountId: acct.id },
+      dedupeKey: `gmail-reconnect:${userId}:${acct.id}:${s}`
+    });
+  if (attempt.service !== "mail" && hasCalendar(scopes))
+    await q.enqueue({
+      kind: "sync.calendar",
+      userId,
+      payload: { reason: "connect", accountId: acct.id },
+      dedupeKey: `calendar-connect:${userId}:${acct.id}:${s}`
+    });
+  return { acct, scopes };
+}
+async function connectFinish(ctx) {
+  const body3 = await readJson(ctx.req);
+  if (typeof body3.state !== "string" || !body3.state) throw badRequest("state is required");
+  const userId = ctx.userId;
+  const cfg = await allowed(ctx);
+  const done4 = (r) => json(200, r);
+  const [st] = await ctx.db.sql`
+    select details, expires_at from orbit.oauth_states
+     where state = ${body3.state} and user_id = ${userId}::uuid and purpose = ${PURPOSE}`;
+  if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime()) return done4({ status: "expired" });
+  const attempt = st.details;
+  let where;
+  try {
+    where = await connectionState(cfg.apiKey, ctx.fetch, attempt.connectionId);
+  } catch {
+    return done4({ status: "waiting" });
+  }
+  if (where === "waiting") return done4({ status: "waiting" });
+  const [mine] = await ctx.db.sql`
+    delete from orbit.oauth_states where state = ${body3.state} and user_id = ${userId}::uuid returning state`;
+  if (!mine) return done4({ status: "expired" });
+  if (where !== "active") return done4({ status: "denied" });
+  const letGo = () => deleteConnection(cfg.apiKey, ctx.fetch, attempt.connectionId).catch(() => false);
+  const id = await whose(ctx, cfg.apiKey, attempt).catch(() => void 0);
+  if (!id) {
+    await letGo();
+    return done4({ status: "failed" });
+  }
+  const [me2] = await ctx.db.sql`
+    select google_sub, email from orbit.users where id = ${userId}::uuid and deleted_at is null`;
+  const same = id.sub ? id.sub === me2?.google_sub : !!id.email && id.email.toLowerCase() === me2?.email.toLowerCase();
+  if (!same) {
+    await letGo();
+    return done4({ status: "wrong_account", email: me2?.email });
+  }
+  if (attempt.service !== "calendar" && !hasMail(id.scopes)) {
+    await letGo();
+    return done4({ status: "missing_permission" });
+  }
+  const { acct, scopes } = await attachConnection(ctx, cfg, userId, attempt, id.scopes);
+  const next = nextService(cfg, { ...acct, via: "composio", status: "active", scopes });
+  return done4({ status: "connected", ...next ? { next } : {} });
+}
+var googleConnectRoutes = {
+  "/google/connect/start": { method: "POST", auth: true, run: connectStart },
+  "/google/connect/finish": { method: "POST", auth: true, run: connectFinish }
+};
+
+// supabase/functions/orbit-api/routes/composioSignIn.ts
+var SIGN_IN = "composio_sign_in";
+var TTL_MS = 15 * 6e4;
+var COOKIE = "__Host-orbit-google";
+var setCookie = (value, seconds) => ({
+  "set-cookie": `${COOKIE}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`
+});
+var clear = setCookie("", 0);
+function cookieState(req) {
+  for (const part2 of (req.headers.get("cookie") ?? "").split(";")) {
+    const [name, ...rest] = part2.trim().split("=");
+    if (name === COOKIE) return rest.join("=") || void 0;
+  }
+  return void 0;
+}
+var withCookie = (res, cookie) => {
+  const headers2 = new Headers(res.headers);
+  for (const [k, v] of Object.entries(cookie)) headers2.set(k, v);
+  return new Response(res.body, { status: res.status, headers: headers2 });
+};
+async function signInStart(ctx) {
+  const cfg = composioConfigOf(ctx.services().env);
+  const on = !!cfg && await featureOffered(ctx.db, "google_via_composio", ctx.env.features ?? []) && await verifierOn(ctx);
+  if (!cfg || !on) return googleStart(ctx);
+  const target = safeRedirect(ctx.url.searchParams.get("redirect"), ctx.env.appUrl);
+  if (!target) return done(ctx.env.appUrl, { error: "bad_redirect" });
+  const owner2 = `signin-${randomToken(16)}`;
+  const service = cfg.googleConfig ? "google" : "mail";
+  let made;
+  try {
+    made = await startConnection(cfg, ctx.fetch, {
+      userId: owner2,
+      service,
+      callbackUrl: `${ctx.env.functionsUrl}/orbit-api/auth/composio/callback`
+    });
+  } catch (e) {
+    console.error("[composio] sign-in link", e instanceof Error ? e.message : "failed");
+    return googleStart(ctx);
+  }
+  const state = randomToken(32);
+  const now = ctx.now();
+  const details = { service, connectionId: made.connectionId, owner: owner2 };
+  await ctx.db.sql`
+    insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, purpose, details, created_at, expires_at)
+    values (${state}, '', ${target}, ${[]}::text[], ${SIGN_IN}, ${details}::jsonb, ${now}::timestamptz,
+            ${new Date(now.getTime() + TTL_MS)}::timestamptz)`;
+  return redirect(made.url, setCookie(state, TTL_MS / 1e3));
+}
+async function go(ctx) {
+  const state = ctx.url.searchParams.get("state") ?? "";
+  const [st] = await ctx.db.sql`
+    select details from orbit.oauth_states
+     where state = ${state} and purpose = ${PURPOSE} and expires_at > ${ctx.now()}::timestamptz`;
+  if (!st?.details.url) return redirect(`${ctx.env.appUrl}/settings/integrations`);
+  return redirect(st.details.url, setCookie(state, TTL_MS / 1e3));
+}
+async function callback(ctx) {
+  const out = (res) => withCookie(res, clear);
+  const lost = () => out(done(ctx.env.appUrl, { error: "invalid_state" }));
+  const state = cookieState(ctx.req);
+  const cfg = composioConfigOf(ctx.services().env);
+  if (!state || !cfg) return lost();
+  const [st] = await ctx.db.sql`
+    select purpose, user_id, redirect_to, details from orbit.oauth_states
+     where state = ${state} and expires_at > ${ctx.now()}::timestamptz`;
+  if (!st || st.purpose !== SIGN_IN && st.purpose !== PURPOSE) return lost();
+  const attempt = st.details;
+  const session2 = ctx.url.searchParams.get("session_uri");
+  const owner2 = attempt.owner ?? st.user_id;
+  const confirm = async () => !!session2 && !!owner2 && await completeAuth(cfg.apiKey, ctx.fetch, session2, owner2).catch(() => void 0) === attempt.connectionId;
+  if (st.purpose === PURPOSE) {
+    await confirm();
+    return out(redirect(`${ctx.env.appUrl}${st.redirect_to}?connect=${encodeURIComponent(state)}`));
+  }
+  const [mine] = await ctx.db.sql`
+    delete from orbit.oauth_states where state = ${state} returning state`;
+  if (!mine) return lost();
+  const back2 = (f3) => out(done(st.redirect_to, f3));
+  const letGo = () => deleteConnection(cfg.apiKey, ctx.fetch, attempt.connectionId).catch(() => false);
+  if (!await confirm()) {
+    await letGo();
+    return back2({ error: "sign_in_failed" });
+  }
+  try {
+    const id = await whose(ctx, cfg.apiKey, attempt, true);
+    if (!id?.sub || !id.email) {
+      await letGo();
+      return back2({ error: id?.sub ? "email_unverified" : "sign_in_failed" });
+    }
+    const { sub, email: email2 } = id;
+    const userId = await ctx.db.begin(
+      (tx) => upsertGoogleUser(tx, {
+        sub,
+        email: email2,
+        name: id.name,
+        givenName: id.givenName,
+        familyName: id.familyName,
+        picture: id.picture,
+        scopes: ["openid", "email", "profile"],
+        nameOnly: true
+      })
+    );
+    if (!userId) {
+      await letGo();
+      return back2({ error: "account_deleted" });
+    }
+    const [acct] = await ctx.db.sql`
+      select via, status, scopes from orbit.integration_accounts
+       where user_id = ${userId}::uuid and provider = 'google' and external_account_id = ${sub}`;
+    const works = acct?.via !== "composio" && acct?.status === "active" && hasMail(acct.scopes ?? []);
+    if (works || !hasMail(id.scopes)) await letGo();
+    else await attachConnection(ctx, cfg, userId, attempt, id.scopes);
+    return back2({ code: await createLoginCode(ctx.db, userId, ctx.now()) });
+  } catch (e) {
+    await letGo();
+    if (e instanceof SignupsClosed) return back2({ error: "signups_closed", message: SIGNUPS_CLOSED_TEXT });
+    console.error("[composio] sign-in", e instanceof Error ? e.name : "failed");
+    return back2({ error: "sign_in_failed" });
+  }
+}
+var composioSignInRoutes = {
+  "/auth/google/start": { method: "GET", auth: false, google: true, run: signInStart },
+  "/auth/composio/go": { method: "GET", auth: false, run: go },
+  "/auth/composio/callback": { method: "GET", auth: false, run: callback }
+};
+
 // supabase/functions/_shared/connect/apps.ts
 var CONNECT_SCOPES = ["read", "draft", "send"];
 var REQUEST_TTL_MS = 30 * 6e4;
@@ -38938,11 +39276,11 @@ var SAFE_AMOUNTS = /* @__PURE__ */ new Set([
 var isSafeAmount = (code) => !!code && SAFE_AMOUNTS.has(code);
 
 // supabase/functions/_shared/connect/switches.ts
-var TTL_MS = 15e3;
+var TTL_MS2 = 15e3;
 var cache4 = /* @__PURE__ */ new WeakMap();
 async function connectOff(db2, clock = Date.now) {
   const hit = cache4.get(db2);
-  if (hit && clock() - hit.at < TTL_MS) return hit.off;
+  if (hit && clock() - hit.at < TTL_MS2) return hit.off;
   try {
     const rows = await db2.sql`
       select name from orbit_private.connect_switches where not enabled`;
@@ -42424,185 +42762,6 @@ var goalRoutes = {
   "/goals/upsert": { method: "POST", auth: true, run: goalsUpsert },
   "/goals/archive": { method: "POST", auth: true, run: goalsArchive },
   "/goals/infer": { method: "POST", auth: true, run: goalsInfer }
-};
-
-// supabase/functions/orbit-api/routes/googleConnect.ts
-var PURPOSE = "composio_connect";
-var ATTEMPT_MS = 20 * 6e4;
-var DEFAULT_MAX_STUDENTS = 300;
-var can = (scopes, end2) => scopes.some((s) => s.endsWith(end2));
-var hasMail = (s) => can(s, "gmail.readonly") && can(s, "gmail.send");
-var hasCalendar = (s) => can(s, "calendar.events");
-function nextService(cfg, acct) {
-  const live = acct.via === "composio" && acct.status === "active";
-  const mail = live && hasMail(acct.scopes);
-  const calendar = live && hasCalendar(acct.scopes);
-  if (cfg.googleConfig) return mail && calendar ? void 0 : "google";
-  if (!mail) return "mail";
-  return cfg.calendarConfig && !calendar ? "calendar" : void 0;
-}
-async function allowed(ctx) {
-  const shown3 = await featuresShownTo(ctx.db, ctx.env.features ?? [], isOwner2(ctx));
-  if (!shown3.includes("google_via_composio"))
-    throw new HttpError(404, "not_found", "That is not available yet.");
-  const cfg = composioConfigOf(ctx.services().env);
-  if (!cfg) throw new HttpError(503, "unconfigured", "Connecting Gmail is not set up yet.");
-  return cfg;
-}
-async function primary(ctx) {
-  const acct = (await googleAccounts(ctx.db, ctx.userId))[0];
-  if (!acct) throw new HttpError(409, "not_connected", "Sign in with Google first.");
-  return acct;
-}
-async function connectStart(ctx) {
-  const body3 = await readJson(ctx.req, { optional: true });
-  const cfg = await allowed(ctx);
-  const userId = ctx.userId;
-  const acct = await primary(ctx);
-  const service = nextService(cfg, acct);
-  if (!service) throw new HttpError(409, "already_connected", "Gmail and Calendar are already connected.");
-  if (acct.via !== "composio") {
-    const max = Number(ctx.services().env.composioMaxStudents);
-    const [n] = await ctx.db.sql`
-      select count(distinct user_id)::int as n from orbit.integration_accounts where via = 'composio'`;
-    if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
-      throw new HttpError(409, "full", "Connecting Gmail is full right now. Try again in a few days.");
-  }
-  const state = randomToken(32);
-  const back2 = body3.from === "onboarding" ? "/onboarding/mail" : "/settings/integrations";
-  let made;
-  try {
-    made = await startConnection(cfg, ctx.fetch, {
-      userId,
-      service,
-      callbackUrl: `${ctx.env.appUrl}${back2}?connect=${state}`
-    });
-  } catch {
-    throw new HttpError(502, "upstream", "Google could not be opened. Try again in a minute.");
-  }
-  const now = ctx.now();
-  const details = { service, connectionId: made.connectionId };
-  await ctx.db.sql`
-    insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, purpose, details, created_at,
-                                    expires_at)
-    values (${state}, '', ${back2}, ${userId}::uuid, ${[]}::text[], ${PURPOSE}, ${details}::jsonb,
-            ${now}::timestamptz, ${new Date(now.getTime() + ATTEMPT_MS)}::timestamptz)`;
-  return json(200, { url: made.url, service });
-}
-async function whose(ctx, apiKey, a) {
-  const ids2 = a.service === "calendar" ? { calendar: a.connectionId } : { mail: a.connectionId };
-  const ask3 = composioFetch(ctx.fetch, { apiKey, db: ctx.db });
-  const get3 = async (url) => {
-    const res = await ask3(url, {
-      headers: { authorization: `Bearer ${composioTicket({ userId: ctx.userId, ids: ids2, cap: 0 })}` },
-      signal: AbortSignal.timeout(15e3)
-    });
-    if (!res.ok) {
-      await res.body?.cancel();
-      return void 0;
-    }
-    return await res.json();
-  };
-  const token2 = await get3(
-    a.service === "calendar" ? "https://www.googleapis.com/calendar/v3/calendars/primary" : "https://www.googleapis.com/oauth2/v3/tokeninfo"
-  );
-  if (!token2) return void 0;
-  const text7 = (v) => typeof v === "string" && v ? v : void 0;
-  if (a.service === "calendar")
-    return { email: text7(token2.id), scopes: narrowScopes(["https://www.googleapis.com/auth/calendar"]) };
-  const verified = token2.email_verified === true || token2.email_verified === "true";
-  return {
-    sub: text7(token2.sub),
-    email: verified ? text7(token2.email) : void 0,
-    scopes: narrowScopes((text7(token2.scope) ?? "").split(/\s+/).filter(Boolean))
-  };
-}
-async function connectFinish(ctx) {
-  const body3 = await readJson(ctx.req);
-  if (typeof body3.state !== "string" || !body3.state) throw badRequest("state is required");
-  const userId = ctx.userId;
-  const cfg = await allowed(ctx);
-  const done4 = (r) => json(200, r);
-  const [st] = await ctx.db.sql`
-    select details, expires_at from orbit.oauth_states
-     where state = ${body3.state} and user_id = ${userId}::uuid and purpose = ${PURPOSE}`;
-  if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime()) return done4({ status: "expired" });
-  const attempt = st.details;
-  let where;
-  try {
-    where = await connectionState(cfg.apiKey, ctx.fetch, attempt.connectionId);
-  } catch {
-    return done4({ status: "waiting" });
-  }
-  if (where === "waiting") return done4({ status: "waiting" });
-  const [mine] = await ctx.db.sql`
-    delete from orbit.oauth_states where state = ${body3.state} and user_id = ${userId}::uuid returning state`;
-  if (!mine) return done4({ status: "expired" });
-  if (where !== "active") return done4({ status: "denied" });
-  const letGo = () => deleteConnection(cfg.apiKey, ctx.fetch, attempt.connectionId).catch(() => false);
-  const id = await whose(ctx, cfg.apiKey, attempt).catch(() => void 0);
-  if (!id) {
-    await letGo();
-    return done4({ status: "failed" });
-  }
-  const [me2] = await ctx.db.sql`
-    select google_sub, email from orbit.users where id = ${userId}::uuid and deleted_at is null`;
-  const same = id.sub ? id.sub === me2?.google_sub : !!id.email && id.email.toLowerCase() === me2?.email.toLowerCase();
-  if (!same) {
-    await letGo();
-    return done4({ status: "wrong_account", email: me2?.email });
-  }
-  if (attempt.service !== "calendar" && !hasMail(id.scopes)) {
-    await letGo();
-    return done4({ status: "missing_permission" });
-  }
-  const acct = await primary(ctx);
-  const was = acct.via === "composio" ? acct.connectionIds ?? {} : {};
-  const ids2 = attempt.service === "google" ? { mail: attempt.connectionId, calendar: attempt.connectionId } : { ...was, [attempt.service]: attempt.connectionId };
-  const calendar = ids2.calendar;
-  const calendarDead = attempt.service === "mail" && !!calendar && ["ended", "gone"].includes(await connectionState(cfg.apiKey, ctx.fetch, calendar).catch(() => "active"));
-  if (calendarDead) delete ids2.calendar;
-  const isCal = (s2) => s2.includes("/auth/calendar");
-  const kept = acct.via !== "composio" || attempt.service === "google" ? [] : acct.scopes.filter((s2) => attempt.service === "mail" ? isCal(s2) && !calendarDead : !isCal(s2));
-  const scopes = [.../* @__PURE__ */ new Set([...kept, ...id.scopes])];
-  await ctx.db.sql`
-    update orbit.integration_accounts
-       set via = 'composio', connection_ids = ${ids2}::jsonb, scopes = ${scopes}::text[], status = 'active',
-           last_error = null, watch_expires_at = null
-     where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
-  await ctx.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'google.connected_via_composio', 'integration_accounts', ${acct.id},
-            ${{ service: attempt.service }}::jsonb)`;
-  const inUse = new Set(Object.values(ids2));
-  for (const old of new Set(Object.values(was)))
-    if (old && !inUse.has(old)) await deleteConnection(cfg.apiKey, ctx.fetch, old).catch(() => false);
-  const q = sqlQueue(ctx.db);
-  const s = slot(ctx.now());
-  const [sync] = await ctx.db.sql`
-    select sync_state->'gmail'->'backfill'->>'phase' as phase from orbit.integration_accounts
-     where id = ${acct.id}::uuid`;
-  if (attempt.service !== "calendar" && sync?.phase !== "complete") await queueFirstImport(ctx.db, userId);
-  else if (attempt.service !== "calendar")
-    await q.enqueue({
-      kind: "sync.gmail.incremental",
-      userId,
-      payload: { reason: "reconnect", accountId: acct.id },
-      dedupeKey: `gmail-reconnect:${userId}:${acct.id}:${s}`
-    });
-  if (attempt.service !== "mail" && hasCalendar(scopes))
-    await q.enqueue({
-      kind: "sync.calendar",
-      userId,
-      payload: { reason: "connect", accountId: acct.id },
-      dedupeKey: `calendar-connect:${userId}:${acct.id}:${s}`
-    });
-  const next = nextService(cfg, { ...acct, via: "composio", status: "active", scopes });
-  return done4({ status: "connected", ...next ? { next } : {} });
-}
-var googleConnectRoutes = {
-  "/google/connect/start": { method: "POST", auth: true, run: connectStart },
-  "/google/connect/finish": { method: "POST", auth: true, run: connectFinish }
 };
 
 // supabase/functions/orbit-api/routes/groups.ts
@@ -66138,7 +66297,7 @@ function source(b) {
   if (typeof s !== "string" || !/^[a-z_]{1,32}$/.test(s)) throw badRequest("source is a short word");
   return s;
 }
-async function go(ctx) {
+async function go2(ctx) {
   const b = await body(ctx);
   const personId = uuid(b, "personId");
   const s = ctx.services();
@@ -66226,7 +66385,7 @@ async function told(ctx) {
   return json(200, { ok: await markWarmupTold(ctx.db, ctx.userId, warmupId, ctx.now()) });
 }
 var warmupRoutes = {
-  "/warmups/go": { method: "POST", auth: true, run: go },
+  "/warmups/go": { method: "POST", auth: true, run: go2 },
   "/warmups/words": { method: "POST", auth: true, run: setWords },
   "/warmups/now": { method: "POST", auth: true, run: sendNow2 },
   "/warmups/preview": { method: "POST", auth: true, run: preview2 },
@@ -66436,7 +66595,7 @@ var DEFAULT_LIMITS = { ipPerMinute: 120, userPerMinute: 240, userPerDay: 2e4 };
 var defined = (o) => Object.fromEntries(Object.entries(o ?? {}).filter(([, v]) => v !== void 0));
 var SECRET_RETRY_MS = 6e4;
 var ROUTES = {
-  "/auth/google/start": { method: "GET", auth: false, google: true, run: googleStart },
+  ...composioSignInRoutes,
   "/auth/google/callback": { method: "GET", auth: false, google: true, run: googleCallback },
   "/auth/session": { method: "POST", auth: false, run: session },
   "/auth/refresh": { method: "POST", auth: false, run: refresh },

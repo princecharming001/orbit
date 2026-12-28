@@ -26,6 +26,8 @@ export type ConnectService = 'google' | 'mail' | 'calendar';
 export interface ConnectionIds {
   mail?: string;
   calendar?: string;
+  /** who the mail connection was made for at Composio, when it was made at sign-in, before the student was known */
+  mailOwner?: string;
 }
 
 export interface ComposioConfig {
@@ -138,6 +140,23 @@ export async function startConnection(
   if (typeof j.redirect_url !== 'string' || typeof j.connected_account_id !== 'string')
     throw new ComposioError(502, 'no_link');
   return { url: j.redirect_url, connectionId: j.connected_account_id };
+}
+
+/**
+ * The browser is back from Google, and it is the one that left: Composio finishes the connection it was holding for
+ * `userId` and says which one. The session is spent whatever the answer.
+ */
+export async function completeAuth(
+  apiKey: string,
+  doFetch: typeof fetch,
+  sessionUri: string,
+  userId: string,
+): Promise<string | undefined> {
+  const j = await api(apiKey, doFetch, 'POST', '/connected_accounts/complete_auth', {
+    session_uri: sessionUri,
+    user_id: userId,
+  });
+  return typeof j.connected_account_id === 'string' ? j.connected_account_id : undefined;
 }
 
 export type ConnectionState = 'active' | 'waiting' | 'ended' | 'gone';
@@ -291,7 +310,7 @@ export function composioFetch(doFetch: typeof fetch, deps: ComposioFetchDeps): t
       headers: { 'x-api-key': deps.apiKey, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({
         connected_account_id: id,
-        user_id: ticket.userId,
+        user_id: (id === ticket.ids.mail && ticket.ids.mailOwner) || ticket.userId,
         endpoint: url.href,
         method: (init?.method ?? 'GET').toUpperCase(),
         ...(json ? { body: JSON.parse(text) } : {}),
