@@ -37,9 +37,17 @@ export function importProgressLine(done: number, total: number, phase?: 'adding'
   return `Adding ${done} of ${total}. Keep this tab open.`;
 }
 
+/**
+ * What to say after a file that named nobody's employer. Since 20 December 2026 LinkedIn's export carries only each
+ * connection's name, profile link and the date: Orbit has the people, but cannot tell who works at a target company
+ * from the file, and adding target companies would not change that.
+ */
+export const NO_EMPLOYERS_LINE =
+  "LinkedIn's file no longer says where people work. Connect LinkedIn so Orbit can say who to meet first.";
+
 /** The three steps that get the connections file out of LinkedIn: in setup and in Settings, Integrations alike. */
 export const LINKEDIN_EXPORT_STEPS = [
-  'On LinkedIn, open Settings, Data privacy, Get a copy of your data.',
+  'On LinkedIn, open Settings, Data privacy, Download your data.',
   'Choose Connections and request the archive. It arrives by email, usually within ten minutes.',
   'Upload the ZIP as it is, or Connections.csv from inside it.',
 ] as const;
