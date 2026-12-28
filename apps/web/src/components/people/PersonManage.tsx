@@ -1,8 +1,8 @@
 /**
  * What a person's page can do to the person besides writing to them. `FindIntroButton` sits beside "Write to" in the
- * header: one quiet button that opens who could introduce the student. `PersonManage` is the quiet foot of About: how
- * the student knows them, then Edit details, Merge duplicates, the two ways to set someone aside in plain words (hide
- * from my lists, selling to me) and Remove with Undo (audit PL-13, PL-35). There is no More menu.
+ * photo card: one quiet button that opens who could introduce the student. `PersonRelationship` is the
+ * card's row for how the student knows them. `PersonMenu` is the card's "…": Edit details, what Orbit remembers, Merge duplicates, the two ways to set someone aside in plain words (hide
+ * from my lists, selling to me) and Remove with Undo (audit PL-13, PL-35).
  */
 import type { Person } from '@orbit/core';
 import { DIRECT_TIE_SCORE, profileSignWords, RELATIONSHIP_LABELS } from '@orbit/core';
@@ -88,6 +88,7 @@ export function FindIntroButton({ person, onFindIntro }: { person: Person; onFin
   return (
     <Button
       size="sm"
+      variant="glass"
       onClick={onFindIntro}
       title={`Who you know that could introduce you to ${person.firstName}`}
       data-testid="person-find-intro"
@@ -97,26 +98,20 @@ export function FindIntroButton({ person, onFindIntro }: { person: Person; onFin
   );
 }
 
-/** A quiet text link in the row under "How you know them": plain words, darker under the pointer. */
-const QUIET_LINK =
-  'inline-flex items-center rounded-sm hover:text-ink pointer-coarse:min-h-11 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40';
-
-export function PersonManage({ person }: { person: Person }) {
+/** The "…" in the photo card: the rarer things, nobody uses them every day. */
+export function PersonMenu({ person, onFacts }: { person: Person; onFacts: () => void }) {
   const toast = useToast();
   const nav = useNavigate();
   const [dialog, setDialog] = useState<'edit' | 'merge' | 'remove'>();
   /** a record the edit found had the same address: Merge opens with it picked */
   const [mergeWith, setMergeWith] = useState<string>();
   const first = person.firstName;
-  // a merge of the last 30 days that kept this person can be taken back here (People no longer counts merges)
-  const { userId } = useSession();
-  const { merged, drop } = useMerged(userId);
-  const mine = merged.filter((m) => m.personId === person.id);
   const coldPitch = useColdPitchItem(person);
   const cards = useLiveQuery(() => db.chats.where('personId').equals(person.id).toArray(), [person.id]);
   const contactMark = useContactMarkItem(person, cards);
   const menuItems: RowMenuItem[] = [
     { label: 'Edit details', onSelect: () => setDialog('edit'), testId: 'person-edit' },
+    { label: 'What Orbit remembers', onSelect: onFacts, testId: 'person-facts' },
     { label: 'Merge duplicates', onSelect: () => setDialog('merge'), testId: 'person-merge' },
     person.hiddenAt
       ? {
@@ -155,69 +150,7 @@ export function PersonManage({ person }: { person: Person }) {
   ];
   return (
     <>
-      <section data-testid="person-manage">
-        {/* how they know them, as one tap: the chosen one is filled, tapped again it is cleared */}
-        <div role="group" aria-labelledby={`rel-${person.id}`} data-testid="person-relationship">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <h2 id={`rel-${person.id}`} className="section-title">
-              How you know them
-            </h2>
-            <span className="text-[12.5px] text-ink-3">Sets the tone of your drafts</span>
-          </div>
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {Object.entries(RELATIONSHIP_LABELS)
-              .filter(([k]) => k !== 'unknown')
-              .map(([k, l]) => {
-                const on = person.relationshipType === k;
-                return (
-                  <button
-                    key={k}
-                    type="button"
-                    aria-pressed={on}
-                    onClick={() => {
-                      const before = person.relationshipType;
-                      void setRelationshipType(person.id, (on ? 'unknown' : k) as never);
-                      toast.push({
-                        text: on
-                          ? `Cleared how you know ${first}.`
-                          : `${l} saved. Drafts to ${first} will fit.`,
-                        action: {
-                          label: 'Undo',
-                          onClick: () => void setRelationshipType(person.id, before),
-                        },
-                        ttl: 6000,
-                      });
-                    }}
-                    className={cx(
-                      'h-7 px-2.5 rounded-full text-[12.5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-                      on
-                        ? 'bg-ink text-white chip-on'
-                        : 'border border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
-                    )}
-                  >
-                    {l}
-                  </button>
-                );
-              })}
-          </div>
-        </div>
-        {/* the rarer things, behind one quiet menu: nobody uses them every day */}
-        <div className="mt-4 flex justify-end" data-testid="person-manage-links">
-          <RowMenu
-            align="right"
-            label={`More about ${first}`}
-            testId="person-manage-menu"
-            items={menuItems}
-          />
-        </div>
-        {mine.length > 0 && (
-          <ul className="mt-3 text-ink-3" data-testid="person-merged">
-            {mine.map((m) => (
-              <MergedRow key={m.key} m={m} mixed={false} onUndone={drop} onLeave={() => undefined} />
-            ))}
-          </ul>
-        )}
-      </section>
+      <RowMenu align="right" label={`More about ${first}`} testId="person-manage-menu" items={menuItems} />
       {dialog === 'edit' && (
         <EditDetails
           person={person}
@@ -246,6 +179,55 @@ export function PersonManage({ person }: { person: Person }) {
         />
       )}
     </>
+  );
+}
+
+/** How the student knows them, one row in the photo card: picking the one in use clears it. */
+export function PersonRelationship({ person }: { person: Person }) {
+  const toast = useToast();
+  const first = person.firstName;
+  const now = person.relationshipType;
+  const items: RowMenuItem[] = Object.entries(RELATIONSHIP_LABELS)
+    .filter(([k]) => k !== 'unknown')
+    .map(([k, l]) => ({
+      label: l,
+      checked: now === k,
+      testId: `person-relationship-${k}`,
+      onSelect: () => {
+        void setRelationshipType(person.id, (now === k ? 'unknown' : k) as never);
+        toast.push({
+          text: now === k ? `Cleared how you know ${first}.` : `${l} saved. Drafts to ${first} will fit.`,
+          action: { label: 'Undo', onClick: () => void setRelationshipType(person.id, now) },
+          ttl: 6000,
+        });
+      },
+    }));
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <span className="text-[14px]">How you know them</span>
+      <RowMenu
+        items={items}
+        label={`How you know ${first}`}
+        trigger={now && now !== 'unknown' ? RELATIONSHIP_LABELS[now] : 'Choose'}
+        triggerVariant="plain"
+        testId="person-relationship"
+      />
+    </div>
+  );
+}
+
+/** At the foot of About: a merge of the last 30 days that kept this person, which can be taken back. */
+export function PersonMerged({ person }: { person: Person }) {
+  const { userId } = useSession();
+  const { merged, drop } = useMerged(userId);
+  const mine = merged.filter((m) => m.personId === person.id);
+  if (!mine.length) return null;
+  return (
+    <ul className="text-ink-3" data-testid="person-merged">
+      {mine.map((m) => (
+        <MergedRow key={m.key} m={m} mixed={false} onUndone={drop} onLeave={() => undefined} />
+      ))}
+    </ul>
   );
 }
 

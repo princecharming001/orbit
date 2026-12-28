@@ -172,6 +172,7 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     const external = await loadDemo(page);
     // p9 is Maya Chen at Stripe in the demo
     await page.goto('people/p9');
+    await page.getByTestId('person-mutuals-row').click();
     const mutuals = page.getByTestId('person-mutuals');
     await expect(mutuals).toContainText('Mutual connections');
     // her closest Stripe colleagues by tie score: a LinkedIn-connected alum ranks above a single unanswered email

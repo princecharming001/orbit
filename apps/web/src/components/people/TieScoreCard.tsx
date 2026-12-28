@@ -17,7 +17,7 @@ import {
   scoreViewOf,
 } from '../../engine/closeness';
 import { isServerUser } from '../../integrations/orbitApi';
-import { Card, useToast } from '../../ui';
+import { useToast } from '../../ui';
 import { ClosenessPicker } from '../account/ClosenessPicker';
 import { PersonNameLink } from '../MergePair';
 
@@ -27,7 +27,7 @@ const BANDS: TieBand[] = ['faint', 'light', 'warm', 'strong', 'close'];
 function ScoreMeter({ score }: { score: number }) {
   const s = Math.max(0, Math.min(100, score));
   return (
-    <div className="mt-3" aria-hidden data-testid="person-score-meter">
+    <div className="mt-2" aria-hidden data-testid="person-score-meter">
       <div className="grid grid-cols-5 gap-1">
         {BANDS.map((b, i) => {
           const fill = Math.max(0, Math.min(1, (s - i * 20) / 20));
@@ -66,8 +66,8 @@ function CloseWithLine({ people }: { people: ScoreCloseTo[] }) {
 }
 
 /**
- * The tie score on the person page (plan 16 §3.3): "78 · Strong", the sentences behind it, and "Not right?" to rate
- * the tie yourself. Account mode asks orbit-api for the explanation; local mode reads what the browser computed.
+ * The tie score on the person page (plan 16 §3.3): the word over five steps, in the photo card. Pressed, it
+ * opens to the sentences behind it and "Not right?" to rate the tie yourself. Account mode asks orbit-api for the explanation; local mode reads what the browser computed.
  */
 export function TieScoreCard({ person, userId }: { person: Person; userId: string }) {
   const toast = useToast();
@@ -75,6 +75,7 @@ export function TieScoreCard({ person, userId }: { person: Person; userId: strin
   const [server, setServer] = useState<ScoreView>();
   // who they are close to, kept apart from the view: a rating swaps the view for a local copy that carries no list
   const [serverClose, setServerClose] = useState<{ personId: string; people: ScoreCloseTo[] }>();
+  const [open, setOpen] = useState(false);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const account = isServerUser(userId);
@@ -117,42 +118,54 @@ export function TieScoreCard({ person, userId }: { person: Person; userId: strin
     }
   };
   return (
-    <Card data-testid="person-score-card">
-      <div className="flex items-baseline justify-between gap-2">
-        <div className="font-medium">How close you are</div>
-        {/* the word, as the person's header says it; the number alone says nothing, so it is the tooltip */}
-        <div className="text-[15px] font-semibold" title={`${v.score} of 100`} data-testid="person-score">
+    <div data-testid="person-score-card">
+      <button
+        type="button"
+        className="block w-full text-left rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+        aria-expanded={open}
+        aria-label={`How close you are: ${v.bandLabel}. ${open ? 'Hide' : 'Show'} why`}
+        title={`${v.score} of 100`}
+        onClick={() => setOpen((o) => !o)}
+        data-testid="person-score-open"
+      >
+        <span className="block text-[14px]" data-testid="person-score">
           {v.bandLabel}
+        </span>
+        <ScoreMeter score={v.score} />
+      </button>
+      {open && (
+        <div className="fade-up pt-3">
+          {v.explanation.length > 0 && (
+            <ul className="space-y-1.5 text-[13px] text-ink-2 leading-snug" data-testid="person-score-why">
+              {v.explanation.slice(0, 5).map((t, i) => (
+                <li key={i}>
+                  {closeTo?.length && isCloseWithLine(t) ? <CloseWithLine people={closeTo} /> : t}
+                </li>
+              ))}
+            </ul>
+          )}
+          {asking ? (
+            <div className="mt-3">
+              <p className="text-[13px] text-ink-2 mb-2">How close are you, really?</p>
+              <ClosenessPicker
+                name={person.displayName}
+                value={label?.closeness}
+                onPick={pick}
+                disabled={busy}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="mt-2.5 text-[13px] font-medium text-ink hover:underline underline-offset-2 pointer-coarse:min-h-11"
+              onClick={() => setAsking(true)}
+              data-testid="person-score-not-right"
+            >
+              Not right?
+            </button>
+          )}
         </div>
-      </div>
-      <ScoreMeter score={v.score} />
-      {v.explanation.length ? (
-        <ul className="mt-2 space-y-1 text-[13px] text-ink-2 leading-relaxed" data-testid="person-score-why">
-          {v.explanation.slice(0, 5).map((t, i) => (
-            <li key={i} className="flex gap-2">
-              <span aria-hidden className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-ink-3" />
-              {closeTo?.length && isCloseWithLine(t) ? <CloseWithLine people={closeTo} /> : <span>{t}</span>}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="mt-2 text-[13px] text-ink-3">Orbit has little history with them yet.</p>
       )}
-      {asking ? (
-        <div className="mt-3">
-          <p className="text-[12.5px] text-ink-3 mb-2">How close are you, really?</p>
-          <ClosenessPicker name={person.displayName} value={label?.closeness} onPick={pick} disabled={busy} />
-        </div>
-      ) : (
-        <button
-          type="button"
-          className="mt-3 text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink"
-          onClick={() => setAsking(true)}
-          data-testid="person-score-not-right"
-        >
-          Not right?
-        </button>
-      )}
-    </Card>
+    </div>
   );
 }

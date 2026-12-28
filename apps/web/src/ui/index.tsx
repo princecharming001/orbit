@@ -807,6 +807,7 @@ export function Tabs<T extends string>({
   items,
   trailing,
   variant = 'pill',
+  roomy,
 }: {
   value: T;
   onChange: (v: T) => void;
@@ -821,10 +822,18 @@ export function Tabs<T extends string>({
   trailing?: ReactNode;
   /** 'line': words on a hairline, the open one underlined (settings); 'pill' (default): filled buttons */
   variant?: 'pill' | 'line';
+  /** line tabs as a page's main ones: larger words, more room */
+  roomy?: boolean;
 }) {
   if (variant === 'line')
     return (
-      <div className="mb-4 flex flex-wrap items-center gap-x-5 border-b border-line-2" role="tablist">
+      <div
+        className={cx(
+          'flex flex-wrap items-center border-b border-line-2',
+          roomy ? 'mb-7 gap-x-3.5 @xl:gap-x-7' : 'mb-4 gap-x-5',
+        )}
+        role="tablist"
+      >
         {items.map((it) => (
           <button
             key={it.value}
@@ -833,7 +842,8 @@ export function Tabs<T extends string>({
             aria-selected={value === it.value}
             onClick={() => onChange(it.value)}
             className={cx(
-              '-mb-px h-9 border-b-[1.5px] text-[13px] transition-colors whitespace-nowrap focus-visible:outline-none',
+              '-mb-px border-b-[1.5px] transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:text-ink',
+              roomy ? 'h-11 text-[14px] @xl:text-[15px]' : 'h-9 text-[13px]',
               value === it.value
                 ? 'border-ink text-ink font-medium'
                 : 'border-transparent text-ink-3 hover:text-ink',
