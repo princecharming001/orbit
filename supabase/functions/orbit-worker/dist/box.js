@@ -28745,6 +28745,11 @@ function cleanAnswer(v, max = OWN_WORDS_MAX) {
   const t = v.replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   return t ? t.slice(0, max).trim() : void 0;
 }
+var TOLD_TO_ORBIT = /^(?:(?:yo+|hey|hi|ok(?:ay)?|pls|please|orbit|orbi|can you|could you)[,!]?\s+)*(?:(?:take|show|bring|find|give|help|tell) me|go to|open (?:up|my|the|discover|drafts?|chats?|people|settings|map|inbox|roles)|draft (?:me|my|an?|the)|send (?:me|my|an?|the|this|it|him|her|them)|search (?:for|my|up))\b/i;
+function cleanStory(v) {
+  const t = cleanAnswer(v);
+  return t && !TOLD_TO_ORBIT.test(t) ? t : void 0;
+}
 function cleanJobUrl(v) {
   if (typeof v !== "string") return void 0;
   let u2 = v.trim().replace(/[.,;:!?]+$/, "");
@@ -28771,7 +28776,7 @@ function ownWordsOf(g) {
   const out2 = {};
   if (!g) return out2;
   for (const k of OWN_WORDS_KEYS) {
-    const v = cleanAnswer(g[k]);
+    const v = k === "story" ? cleanStory(g[k]) : cleanAnswer(g[k]);
     if (v) out2[k] = v;
   }
   const job = cleanCurrentJob(g.currentJob);

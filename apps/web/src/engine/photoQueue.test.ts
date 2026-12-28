@@ -6,6 +6,7 @@ import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { setUnipileUrlForTests } from '../integrations/unipile';
 import { readBudget } from './enrichment/store';
 import {
+  LARGER_RETRY_MS,
   PHOTO_RETRY_MS,
   PHOTOS_PER_DAY,
   PHOTOS_PER_MINUTE,
@@ -16,7 +17,7 @@ import {
   shownPeople,
   wantsPhoto,
 } from './photoQueue';
-import { photoBroken, photoWanted, resetPhotoSignalsForTests, seenPerson } from './photoSignals';
+import { photoBroken, photoSmall, photoWanted, resetPhotoSignalsForTests, seenPerson } from './photoSignals';
 
 const BASE = 'https://proxy.test/functions/v1/orbit-connectors';
 const NOW = new Date('2026-10-22T15:00:00Z');
@@ -45,7 +46,7 @@ function person(over: Partial<Person> & Pick<Person, 'id' | 'firstName' | 'lastN
   };
 }
 
-let calls: { identifier: string; known?: string; keepOnly?: boolean }[];
+let calls: { identifier: string; known?: string; keepOnly?: boolean; fresh?: boolean }[];
 /** A photo in Orbit's own storage (plan 41): it never expires and is never asked about again. */
 const KEPT = 'https://orbit.test/storage/v1/object/public/people-photos/abc.jpg';
 let answers: Record<string, unknown>;
@@ -79,14 +80,17 @@ beforeEach(async () => {
       token?: string;
       known?: string;
       keepOnly?: boolean;
+      fresh?: boolean;
     };
     expect(body.token).toBe('tok');
     calls.push({
       identifier: body.identifier,
       ...(body.known ? { known: body.known } : {}),
       ...(body.keepOnly ? { keepOnly: true } : {}),
+      ...(body.fresh ? { fresh: true } : {}),
     });
-    const a = answers[body.identifier] ?? { ok: false, reason: 'not_found', message: 'no' };
+    const a = (body.fresh ? answers[`fresh:${body.identifier}`] : undefined) ??
+      answers[body.identifier] ?? { ok: false, reason: 'not_found', message: 'no' };
     return new Response(JSON.stringify(a), { status: 200, headers: { 'content-type': 'application/json' } });
   });
 });
@@ -393,5 +397,60 @@ describe('the photo queue', () => {
     expect(calls.map((c) => c.identifier)).toEqual(['m_shown', 'm_map']);
     expect(await refreshOnePhoto(user, { now: at(2 * GAP) })).toEqual({ step: 'idle' });
     expect(calls.map((c) => c.identifier)).not.toContain('m_never');
+  });
+});
+
+describe('a photo too small for the large card it is on', () => {
+  const SMALL =
+    'https://media.licdn.com/dms/image/v2/a/profile-displayphoto-shrink_100_100/x?e=1900000000&v=beta&t=x';
+  const HANDED = 'https://orbit.test/storage/v1/object/public/people-photos/a-abc.jpg';
+  const ann = (photoUrl: string) =>
+    person({ id: 'p1', firstName: 'Ann', lastName: 'Lee', linkedinMemberId: 'm1', photoUrl });
+  const photo = async () => (await db.people.get('p1'))?.photoUrl;
+
+  it('is replaced by the copy Orbit has, which is no read', async () => {
+    await shown([ann(SMALL)]);
+    photoSmall('p1', SMALL);
+    answers.m1 = { ok: true, photo: { pictureUrl: KEPT, kept: true } };
+    expect((await refreshOnePhoto(user, { now: NOW })).step).toBe('asked');
+    expect(calls).toEqual([{ identifier: 'm1' }]);
+    expect(await photo()).toBe(KEPT);
+  });
+
+  it('is read once when the kept copy is the small one, and not again for a month', async () => {
+    await shown([ann(HANDED)]);
+    photoSmall('p1', HANDED);
+    answers.m1 = { ok: true, photo: { pictureUrl: HANDED, kept: true } };
+    answers['fresh:m1'] = { ok: true, photo: { pictureUrl: KEPT } };
+    await refreshOnePhoto(user, { now: NOW });
+    expect(calls).toEqual([{ identifier: 'm1' }, { identifier: 'm1', fresh: true }]);
+    expect(await photo()).toBe(KEPT);
+    // LinkedIn has nothing larger: it is left alone until the month is over
+    photoSmall('p1', KEPT);
+    expect((await refreshOnePhoto(user, { now: at(LARGER_RETRY_MS - GAP) })).step).toBe('idle');
+    expect((await refreshOnePhoto(user, { now: at(LARGER_RETRY_MS + GAP) })).step).toBe('asked');
+  });
+
+  it('is asked for again the next day when nobody was read (today\u2019s allowance is used up)', async () => {
+    await shown([ann(SMALL)]);
+    photoSmall('p1', SMALL);
+    answers.m1 = { ok: false, reason: 'limit', message: 'later' };
+    expect((await refreshOnePhoto(user, { now: NOW })).step).toBe('paused');
+    answers.m1 = { ok: true, photo: { pictureUrl: KEPT } };
+    expect((await refreshOnePhoto(user, { now: at(86_400_000 + GAP) })).step).toBe('asked');
+    expect(await photo()).toBe(KEPT);
+  });
+
+  it('keeps the small photo when LinkedIn has no answer, and never touches the student\u2019s own', async () => {
+    await shown([ann(SMALL)]);
+    photoSmall('p1', SMALL);
+    await refreshOnePhoto(user, { now: NOW });
+    expect(await photo()).toBe(SMALL);
+    const own = 'https://example.test/me.jpg';
+    await db.people.update('p1', { photoUrl: own });
+    photoSmall('p1', own);
+    calls = [];
+    expect((await refreshOnePhoto(user, { now: at(LARGER_RETRY_MS + GAP) })).step).toBe('idle');
+    expect(calls).toEqual([]);
   });
 });

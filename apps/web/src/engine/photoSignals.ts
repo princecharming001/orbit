@@ -9,6 +9,8 @@
 const onScreen = new Map<string, { count: number; seq: number }>();
 /** person id -> the photo link that failed to load */
 const broken = new Map<string, string>();
+/** person id -> the photo link that is too small for the large space it is shown in */
+const small = new Map<string, string>();
 /** photo links that failed to load twice this visit, whoever they were shown for: no screen tries one again */
 const deadLinks = new Set<string>();
 /** person id -> when a screen last showed them (ms), kept after they leave it */
@@ -54,6 +56,18 @@ export function photoBroken(personId: string, src: string): void {
   notify();
 }
 
+/** This person's photo is shown large and is too small for it: a larger one is worth asking for. */
+export function photoSmall(personId: string, src: string): void {
+  if (small.get(personId) === src) return;
+  small.set(personId, src);
+  notify();
+}
+
+/** The link that was too small for its space for this person, if any. */
+export function smallPhoto(personId: string): string | undefined {
+  return small.get(personId);
+}
+
 /** A picture link failed to load twice: the next Avatar given it shows the initials without asking for it again. */
 export function photoLinkDead(src: string): void {
   deadLinks.add(src);
@@ -83,6 +97,7 @@ export function subscribePhotoSignals(fn: () => void): () => void {
 export function resetPhotoSignalsForTests(): void {
   onScreen.clear();
   broken.clear();
+  small.clear();
   deadLinks.clear();
   seenAt.clear();
   listeners.clear();

@@ -1,6 +1,7 @@
 /** Settings writes: targets, recommendations, profile and goals, limits, Claude, resume lines, setup steps. */
 import type { TargetCompany } from '@orbit/core';
 import {
+  cleanStory,
   FUNCTION_CODES,
   FUNCTION_LABELS,
   functionCodeFor,
@@ -333,7 +334,9 @@ export const updateSettings = defineTool({
     story: z
       .string()
       .optional()
-      .describe('goals: their story in two lines, as they would introduce themselves.'),
+      .describe(
+        'goals: their story in two lines, as they would introduce themselves; never something they asked you to do.',
+      ),
     proudOf: z.string().optional().describe('goals: what they are good at or proud of.'),
     wantToMeet: z.string().optional().describe('goals: who they most want to meet.'),
     networkingHard: z
@@ -454,6 +457,9 @@ export const updateSettings = defineTool({
         // their own words go through saveOwnWords, which also tells the server and the recruiting goal
         const words: OwnWordsPatch = {};
         for (const k of OWN_WORDS_KEYS) if (input[k] !== undefined) words[k] = input[k];
+        // a request made to Orbit is not their story: the one they have stays
+        const notStory = !!words.story?.trim() && !cleanStory(words.story);
+        if (notStory) delete words.story;
         if (input.currentJob !== undefined) words.currentJob = parseCurrentJob(input.currentJob);
         const goals = await saveOwnWords(ctx.user, words);
         const out = {
@@ -462,12 +468,17 @@ export const updateSettings = defineTool({
           // for the model's reply when something typed is not one of them; the sentence below does not list them
           knownFunctions: unknown?.length ? Object.values(FUNCTION_LABELS) : undefined,
         };
-        const changed = Object.keys(GOAL_WORDS).filter((k) => input[k as keyof typeof input] !== undefined);
+        const changed = Object.keys(GOAL_WORDS).filter(
+          (k) => input[k as keyof typeof input] !== undefined && !(k === 'story' && notStory),
+        );
+        const kept = notStory ? 'That reads as a request to Orbit, so your story stays as it was.' : '';
         return ok(
           'settings',
           { ...out, changes: [] },
           out,
-          `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${unknown?.length ? ` "${unknown.join('", "')}" ${unknown.length === 1 ? 'is' : 'are'} not in Orbit's list, so ${unknown.length === 1 ? 'it is' : 'they are'} saved as typed.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
+          !changed.length && kept
+            ? kept
+            : `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${kept ? ` ${kept}` : ''}${unknown?.length ? ` "${unknown.join('", "')}" ${unknown.length === 1 ? 'is' : 'are'} not in Orbit's list, so ${unknown.length === 1 ? 'it is' : 'they are'} saved as typed.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
           '/settings/goals',
         );
       }

@@ -5,7 +5,7 @@
 // own to say is left out (only the call, the game plan and after the call are always there).
 import { type Affiliation, type Person, zoneFromPlace } from '@orbit/core';
 import type { JobChange } from './enrichment/store';
-import type { PrepPlan } from './prep';
+import { type PrepPlan, withArticle } from './prep';
 import type { DossierView } from './research';
 import { byRecency, monthYear, roleDates, stintLength } from './roleDates';
 
@@ -55,6 +55,8 @@ export interface PrepMessage {
   day: string;
   mine: boolean;
   text: string;
+  /** something that happened whose words Orbit does not have: said as a line, never as a message somebody wrote */
+  note?: boolean;
 }
 
 export type PrepCard =
@@ -77,6 +79,8 @@ export type PrepCard =
       tenure?: string;
       place?: string;
       ask: string;
+      /** a few plain sentences: who they are, what the student shares with them, and where the two of them stand */
+      summary?: string;
       chips: PrepChip[];
       /** read before: their LinkedIn, their company's news and team page */
       links: { label: string; href: string }[];
@@ -231,6 +235,100 @@ export function messageGist(text: string): string {
   return stop > 80 ? cut.slice(0, stop + 1) : `${cut.replace(/\s+\S*$/, '')}…`;
 }
 
+/** "10 mos" → "10 months", "2 yrs 3 mos" → "2 years" (said, not measured). */
+function spoken(length: string): string {
+  const y = /(\d+) yr/.exec(length)?.[1];
+  const n = Number(y ?? /(\d+) mo/.exec(length)?.[1]);
+  return n === 1 ? (y ? 'a year' : 'a month') : `${n} ${y ? 'years' : 'months'}`;
+}
+
+const full = (s: string) => (/[.!?]["”]?$/.test(s.trim()) ? s.trim() : `${s.trim()}.`);
+
+/** What to remember about them before the call, four sentences at most, from what the deck already holds. */
+function coverSummary(x: {
+  first: string;
+  name: string;
+  /** the research brief's line about them */
+  who?: string;
+  role?: string;
+  org?: string;
+  story?: Extract<PrepCard, { kind: 'who' }>;
+  school?: string;
+  headline?: string;
+  /** what the call is for, from buildPrep */
+  goal?: string;
+  last?: { mine: boolean; text: string; ago: string };
+}): string | undefined {
+  const { first, story } = x;
+  const out: string[] = [];
+  const now = story?.roles.find((r) => r.now);
+  const prev = story?.roles.find((r) => !r.now && r.org !== now?.org);
+  const title = now ? now.title : x.role;
+  const org = now?.org ?? x.org;
+  // without research the brief's line is only their name and job, which the card already says above
+  const researched = x.who && !x.who.startsWith(`${x.name},`) ? x.who : undefined;
+  if (researched) out.push(researched);
+  else if (org) {
+    const been = now?.length && spoken(now.length);
+    // "Founder's Office" and "Chief of Staff to the Founder" are jobs beside a founder, not founding
+    const beside = /\bfounders?['\u2019]|\bfounders\b|\b(?:to|for|of)\s+(?:the\s+|our\s+)?(?:co-?)?founder/i;
+    const founded = beside.test(title ?? '') ? null : /\b(co-?)?founder\b/i.exec(title ?? '');
+    out.push(
+      founded
+        ? `${first} ${founded[1] ? 'co-founded' : 'founded'} ${org}${been ? ` ${been} ago` : ''}`
+        : `${first} ${title ? `is ${withArticle(title)}` : 'works'} at ${org}${been ? ` and has been there ${been}` : ''}`,
+    );
+    if (prev) {
+      const had = prev.title && !/^(self[- ]employed|freelance)$/i.test(prev.org) ? prev.title : undefined;
+      out.push(`Before that: ${had ? `${had} at ` : ''}${prev.org}`);
+    }
+  }
+  // nothing of their path yet: their own headline, when it says more than the job above
+  const own = x.headline?.trim().replace(/\s+/g, ' ');
+  if (!researched && !story?.roles.length && own && own.length <= 140 && !/["“”]/.test(own)) {
+    const known = norm(`${title ?? ''} ${org ?? ''} at`).split(' ');
+    if (
+      norm(own)
+        .split(' ')
+        .some((w) => w.length > 2 && !known.includes(w))
+    )
+      out.push(`On LinkedIn, ${first} says "${own.replace(/[.\s]+$/, '')}"`);
+  }
+  const job = story?.roles.find((r) => r.mine);
+  if (x.school) out.push(`You both went to ${x.school}`);
+  else if (job) out.push(`You both worked at ${job.org}`);
+  const { last } = x;
+  if (last) {
+    const quoted =
+      !last.mine && last.text.length >= 12 && last.text.length <= 90 && !/["“”…]/.test(last.text);
+    out.push(
+      last.mine
+        ? `You wrote last, ${last.ago}`
+        : `${first} last wrote to you ${last.ago}${quoted ? `: "${last.text}"` : ''}`,
+    );
+  }
+  const m = story?.mutuals[0];
+  if (m) out.push(`You have ${m.name} in common, who ${m.phrase}`);
+  // with little to go on, what the call is for says more than white space
+  if (out.length < 3 && x.goal) out.push(`Your goal: ${x.goal.charAt(0).toLowerCase()}${x.goal.slice(1)}`);
+  return out.slice(0, 4).map(full).join(' ') || undefined;
+}
+
+/** A timeline entry said plainly, for when the words themselves are not here. */
+function plainly(text: string): string {
+  const mail = /^Email (from|to) ([^:]+):\s*(?:(?:re|fwd?):\s*)*(.*)$/i.exec(text);
+  if (mail) {
+    const who = mail[1]!.toLowerCase() === 'from' ? `${mail[2]!.trim()} emailed you` : 'You emailed';
+    return mail[3] ? `${who} about "${mail[3]}"` : who;
+  }
+  const li = /^LinkedIn message (from|to) ([^:]+)/i.exec(text);
+  if (li)
+    return li[1]!.toLowerCase() === 'from'
+      ? `${li[2]!.trim()} messaged you on LinkedIn`
+      : 'You messaged on LinkedIn';
+  return text;
+}
+
 /** The deck for a call with this person. */
 export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
   const { person, plan, brief } = x;
@@ -373,10 +471,12 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
   if (!thread.length) {
     const seen = new Set<string>();
     for (const t of x.timeline) {
-      const key = norm(t.text.replace(/^[^:]*:\s*(re:\s*)?/i, ''));
+      const text = plainly(t.text);
+      // one line for each subject, whoever wrote: the newest says who
+      const key = norm(text.replace(/^.*?(emailed|messaged)( you)?\b/, '$1'));
       if (seen.has(key)) continue;
       seen.add(key);
-      thread.unshift({ at: t.at, day: x.when(t.at), mine: true, text: t.text });
+      thread.unshift({ at: t.at, day: x.when(t.at), mine: true, text, note: true });
       if (thread.length >= 3) break;
     }
   }
@@ -394,6 +494,24 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
       lastHeard: lastTheirs ? ago(lastTheirs.at, x.now) : undefined,
       owe,
       told,
+    });
+
+  // the cover's few sentences, now that the path and the messages are known
+  const cover = cards[0]!;
+  // who wrote last is the newest message itself: a bare "Thanks" is no line of the thread, but it was the last word
+  const newest = [...(x.messages ?? [])].sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  if (cover.kind === 'call')
+    cover.summary = coverSummary({
+      first,
+      name: person.displayName,
+      who: brief?.who,
+      role,
+      org,
+      headline: person.headline,
+      goal: plan.goal,
+      story: cards.find((c) => c.kind === 'who'),
+      school: sharedSchool?.nameRaw ?? (person.isAlumni ? x.user.school : undefined),
+      last: newest && { mine: newest.mine, text: messageGist(newest.text), ago: ago(newest.at, x.now) },
     });
 
   // 4. Your intro, with how long it takes to say

@@ -267,6 +267,10 @@ describe('prep (EG-13)', () => {
     );
     expect(storyIntro('Junior at Michigan.', 'Sam')).toBe("I'm Sam. Junior at Michigan.");
     expect(storyIntro('   ', 'Sam')).toBeUndefined();
+    // something said to Orbit is not a story
+    expect(storyIntro('Yoo take me to discover', 'Sam')).toBeUndefined();
+    expect(storyIntro('hey orbit, show me my drafts', 'Sam')).toBeUndefined();
+    expect(storyIntro("Hey, I'm Sam and I build robots.", 'Sam')).toBeTruthy();
   });
   it('asks the student for missing facts instead of inventing an intro line', () => {
     const p = buildPrep({ ...base, resumeFacets: [], person: person() });

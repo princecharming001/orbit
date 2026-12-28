@@ -10,7 +10,7 @@ import type { Person, Suggestion } from '@orbit/core';
 import { dateText } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowUp, MessagesSquare } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { sendRequestWithoutNote } from '../engine/blankRequest';
@@ -91,6 +91,10 @@ function sameRun(
   );
 }
 
+/** How many messages show at first (about a screen), and how many more each press of Earlier messages brings. */
+const AT_FIRST = 12;
+const EARLIER = 40;
+
 export function Conversation({ person }: { person: Person }) {
   const { user } = useSession();
   const toast = useToast();
@@ -98,6 +102,31 @@ export function Conversation({ person }: { person: Person }) {
   const [filter, setFilter] = useState<Filter>('all');
   const channels = useMemo(() => [...new Set((items ?? []).map((i) => i.channel))], [items]);
   const shown = (items ?? []).filter((i) => filter === 'all' || i.channel === filter);
+  // years of messages would bury the top of the page: the newest few, and the rest when asked for
+  const [older, setOlder] = useState(0);
+  useEffect(() => setOlder(0), [person.id, filter]);
+  // the message being read stays where it is when older ones come in above it
+  const list = useRef<HTMLOListElement>(null);
+  const reading = useRef<{ row: Element; top: number }>(undefined);
+  const showEarlier = () => {
+    const row = list.current?.firstElementChild;
+    reading.current = row ? { row, top: row.getBoundingClientRect().top } : undefined;
+    setOlder((n) => n + EARLIER);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the older messages are drawn
+  useLayoutEffect(() => {
+    const was = reading.current;
+    reading.current = undefined;
+    if (!was?.row.isConnected) return;
+    let box = was.row.parentElement;
+    while (
+      box &&
+      !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
+    )
+      box = box.parentElement;
+    (box ?? document.scrollingElement)?.scrollBy(0, was.row.getBoundingClientRect().top - was.top);
+  }, [older]);
+  const recent = shown.slice(-(AT_FIRST + older));
   // an email Orbit kept without its text: its thread is read again from Gmail (once a session), and the bubble says so
   useEffect(() => {
     if (!user || !items) return;
@@ -365,72 +394,81 @@ export function Conversation({ person }: { person: Person }) {
           testId="conversation-empty"
         />
       ) : (
-        <ol className="pt-1" aria-label={`Messages with ${person.firstName}`}>
-          {shown.map((m, i) => {
-            // an email's subject when it starts a new email thread (a "Re:" or a LinkedIn message between is not one)
-            const prevMail = shown
-              .slice(0, i)
-              .reverse()
-              .find((x) => x.channel === 'gmail');
-            const newSubject =
-              m.channel === 'gmail' &&
-              !!m.subject &&
-              bareSubject(m.subject) !== bareSubject(prevMail?.subject);
-            const prev = shown[i - 1];
-            const next = shown[i + 1];
-            const newDay = !prev || dayOf(prev.at) !== dayOf(m.at);
-            const startsRun = !sameRun(prev, m);
-            const endsRun = !sameRun(m, next);
-            // a day on one channel says it once, by the date; a day that mixes them says it under each run
-            const sameDay = shown.filter((x) => dayOf(x.at) === dayOf(m.at));
-            const oneChannel = sameDay.every((x) => x.channel === m.channel);
-            return (
-              <li
-                key={m.id}
-                className={cx(
-                  'flex flex-col',
-                  m.out ? 'items-end' : 'items-start',
-                  newDay ? (i > 0 ? 'pt-7' : '') : startsRun ? 'pt-4' : 'pt-[3px]',
-                )}
-                data-testid="conversation-message"
-                data-channel={m.channel}
-                data-out={m.out ? 'true' : 'false'}
-              >
-                {newDay && (
-                  <div
-                    className="self-stretch mb-4 text-center text-[12px] font-medium text-ink-3"
-                    data-testid="conversation-day"
-                  >
-                    {dayLabel(m.at)}
-                    {oneChannel ? ` · ${CHANNEL_NAME[m.channel]}` : ''}
-                  </div>
-                )}
-                {newSubject && (
-                  <div className="mb-1.5 px-1 text-[12.5px] font-medium text-ink-2">{m.subject}</div>
-                )}
-                <div
+        <>
+          {recent.length < shown.length && (
+            <div className="flex justify-center pt-1 pb-2">
+              <Button variant="glass" size="sm" onClick={showEarlier} data-testid="conversation-earlier">
+                Earlier messages
+              </Button>
+            </div>
+          )}
+          <ol ref={list} className="pt-1" aria-label={`Messages with ${person.firstName}`}>
+            {recent.map((m, i) => {
+              // an email's subject when it starts a new email thread (a "Re:" or a LinkedIn message between is not one)
+              const prevMail = recent
+                .slice(0, i)
+                .reverse()
+                .find((x) => x.channel === 'gmail');
+              const newSubject =
+                m.channel === 'gmail' &&
+                !!m.subject &&
+                bareSubject(m.subject) !== bareSubject(prevMail?.subject);
+              const prev = recent[i - 1];
+              const next = recent[i + 1];
+              const newDay = !prev || dayOf(prev.at) !== dayOf(m.at);
+              const startsRun = !sameRun(prev, m);
+              const endsRun = !sameRun(m, next);
+              // a day on one channel says it once, by the date; a day that mixes them says it under each run
+              const sameDay = shown.filter((x) => dayOf(x.at) === dayOf(m.at));
+              const oneChannel = sameDay.every((x) => x.channel === m.channel);
+              return (
+                <li
+                  key={m.id}
                   className={cx(
-                    bubbleClass(m.out, endsRun),
-                    'max-w-[min(72%,560px)] whitespace-pre-wrap text-[14.5px]',
-                    m.pending && 'opacity-70',
+                    'flex flex-col',
+                    m.out ? 'items-end' : 'items-start',
+                    newDay ? (i > 0 ? 'pt-7' : '') : startsRun ? 'pt-4' : 'pt-[3px]',
                   )}
-                  title={when(m.at)}
+                  data-testid="conversation-message"
+                  data-channel={m.channel}
+                  data-out={m.out ? 'true' : 'false'}
                 >
-                  <BubbleText m={m} userId={user.id} />
-                </div>
-                {/* the time once at the end of a run, as a messaging app does */}
-                {endsRun && (
-                  <div className="mt-1.5 px-2 text-[11.5px] text-ink-3">
-                    {clock(m.at)}
-                    {oneChannel ? '' : ` · ${CHANNEL_NAME[m.channel]}`}
-                    {m.group ? ' · group thread' : ''}
-                    {m.pending ? ' · sending' : ''}
+                  {newDay && (
+                    <div
+                      className="self-stretch mb-4 text-center text-[12px] font-medium text-ink-3"
+                      data-testid="conversation-day"
+                    >
+                      {dayLabel(m.at)}
+                      {oneChannel ? ` · ${CHANNEL_NAME[m.channel]}` : ''}
+                    </div>
+                  )}
+                  {newSubject && (
+                    <div className="mb-1.5 px-1 text-[12.5px] font-medium text-ink-2">{m.subject}</div>
+                  )}
+                  <div
+                    className={cx(
+                      bubbleClass(m.out, endsRun),
+                      'max-w-[min(72%,560px)] whitespace-pre-wrap text-[14.5px]',
+                      m.pending && 'opacity-70',
+                    )}
+                    title={when(m.at)}
+                  >
+                    <BubbleText m={m} userId={user.id} />
                   </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
+                  {/* the time once at the end of a run, as a messaging app does */}
+                  {endsRun && (
+                    <div className="mt-1.5 px-2 text-[11.5px] text-ink-3">
+                      {clock(m.at)}
+                      {oneChannel ? '' : ` · ${CHANNEL_NAME[m.channel]}`}
+                      {m.group ? ' · group thread' : ''}
+                      {m.pending ? ' · sending' : ''}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
       )}
       <div ref={end} />
       {/* Orbit's draft went out through the mail app or LinkedIn: whether it was sent is asked here, where it was written */}

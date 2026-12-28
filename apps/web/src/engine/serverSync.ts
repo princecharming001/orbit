@@ -81,7 +81,13 @@ import {
   takeAnswer,
   writeOwn,
 } from './ownRows';
-import { largerPhoto, linkedInImageExpired } from './photos';
+import {
+  isHandedOverPhoto,
+  isLinkedInPhoto,
+  isStoredPhoto,
+  largerPhoto,
+  linkedInImageExpired,
+} from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';
 import {
   aliases,
@@ -568,7 +574,15 @@ export async function writeFromServer(
         const mine = old?.photoUrl;
         const theirs = r.photoUrl;
         if (typeof mine !== 'string' || mine === theirs || linkedInImageExpired(mine)) return r;
-        return typeof theirs !== 'string' || linkedInImageExpired(theirs) || largerPhoto(mine, theirs)
+        // the larger copy Orbit stores is not a link the server's row carries: LinkedIn's small one never replaces it
+        const stored =
+          isStoredPhoto(mine) &&
+          !isHandedOverPhoto(mine) &&
+          isLinkedInPhoto(typeof theirs === 'string' ? theirs : undefined);
+        return typeof theirs !== 'string' ||
+          linkedInImageExpired(theirs) ||
+          stored ||
+          largerPhoto(mine, theirs)
           ? { ...r, photoUrl: mine }
           : r;
       });

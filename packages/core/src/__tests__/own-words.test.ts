@@ -7,6 +7,7 @@ import {
   currentJobLabel,
   OWN_WORDS_QUESTIONS,
   ownWordsLines,
+  ownWordsOf,
   parseCurrentJob,
 } from '../ownWords';
 import { buildDiscoverProfile, discoverQueries, scoreDiscoverCandidate } from '../recommend/discover';
@@ -130,5 +131,29 @@ describe('who the student wants to meet', () => {
       'Founder at Acme: the kind of person you said you want to meet.',
     );
     expect(b.goalLink).toBe(true);
+  });
+});
+
+describe('their story', () => {
+  it('is what they said about themselves, never a request made to Orbit', () => {
+    expect(ownWordsOf({ story: 'Yoo take me to discover' }).story).toBeUndefined();
+    expect(ownWordsLines({ story: 'hey orbit, show me my drafts' })).toEqual([]);
+    expect(ownWordsOf({ story: 'I open doors for first-gen students.' }).story).toBeTruthy();
+    for (const told of [
+      'open discover',
+      'draft a message to them',
+      'pls send it',
+      'search for PMs at Stripe',
+    ])
+      expect(ownWordsOf({ story: told }).story).toBeUndefined();
+    for (const theirs of [
+      'Open-source contributor and junior at Michigan.',
+      'Open to product roles, junior at Cornell',
+      'Search engine nerd studying CS',
+      'Draft beer brewer turned chemist',
+    ])
+      expect(ownWordsOf({ story: theirs }).story).toBe(theirs);
+    // the other answers may well start this way
+    expect(ownWordsOf({ aim: 'Help me break into consulting' }).aim).toBeTruthy();
   });
 });

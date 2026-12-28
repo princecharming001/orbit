@@ -1,15 +1,17 @@
 /**
- * The large photo on a Discover card. LinkedIn often gives a picture only 100 pixels wide, which would be a blur at
- * this size: that one is shown sharp and small in a circle, over a soft copy of itself that fills the space. Someone
- * without a photo gets the plain silhouette the Friends page has, never letters made up from the name.
+ * The large photo on a Discover card and a person's page: it always fills its space. LinkedIn's lists often give a
+ * picture only 100 pixels wide, so one that is too small here is reported (engine/photoSignals photoSmall) and the
+ * photo queue brings the larger one. Someone without a photo gets the plain silhouette the Friends page has, never
+ * letters made up from the name.
  */
 import { UserRound } from 'lucide-react';
 import { useState } from 'react';
+import { photoSmall } from '../../engine/photoSignals';
 import { cx, usePersonPhoto } from '../../ui';
 
-/** The narrowest picture that may fill a card's side, and the wider space at the top of a pick. */
-const FILLS = 150;
-const FILLS_LARGE = 190;
+/** The narrowest picture that is sharp in a card's side, and in the wider space at the top of a pick. */
+const SHARP = 190;
+const SHARP_LARGE = 380;
 
 export function CardPhoto({
   src,
@@ -24,40 +26,27 @@ export function CardPhoto({
   className?: string;
 }) {
   const { shown, tries, onError } = usePersonPhoto(id, src);
-  const [size, setSize] = useState<{ src: string; width: number }>();
-  const width = size && size.src === shown ? size.width : undefined;
-  const small = width !== undefined && width < (large ? FILLS_LARGE : FILLS);
+  const [loaded, setLoaded] = useState<string>();
   return (
     <span className={cx('relative block overflow-hidden bg-canvas-2', className)} aria-hidden>
       {shown ? (
-        <>
-          <img
-            key={`${shown}-${tries}`}
-            src={shown}
-            alt=""
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            onLoad={(e) => setSize({ src: shown, width: e.currentTarget.naturalWidth })}
-            onError={onError}
-            className={cx(
-              'absolute inset-0 w-full h-full object-cover object-[50%_22%] transition-opacity duration-200',
-              width === undefined && 'opacity-0',
-              small && 'scale-150 blur-2xl brightness-90',
-            )}
-          />
-          {small && (
-            <img
-              src={shown}
-              alt=""
-              referrerPolicy="no-referrer"
-              className={cx(
-                'absolute left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full object-cover ring-2 ring-white/70',
-                large ? 'top-[38%] w-[104px] h-[104px]' : 'top-1/2 w-[72%] max-w-[92px] aspect-square',
-              )}
-              data-testid="card-photo-small"
-            />
+        <img
+          key={`${shown}-${tries}`}
+          src={shown}
+          alt=""
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          onLoad={(e) => {
+            setLoaded(shown);
+            if (id && e.currentTarget.naturalWidth < (large ? SHARP_LARGE : SHARP)) photoSmall(id, shown);
+          }}
+          onError={onError}
+          className={cx(
+            'absolute inset-0 w-full h-full object-cover object-[50%_22%] transition-opacity duration-200',
+            loaded !== shown && 'opacity-0',
           )}
-        </>
+          data-testid="card-photo"
+        />
       ) : (
         <span
           className={cx(
