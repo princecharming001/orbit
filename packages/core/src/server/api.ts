@@ -1434,6 +1434,8 @@ export interface SchoolGroup {
   members: number;
   /** how many people the other members share: what joining lets the student search */
   people: number;
+  /** how many different people the members know between them, the viewer's own included once they joined */
+  connections: number;
   /** a few members for the card; empty for a school that is not the viewer's */
   faces: { userId: string; name: string; avatarUrl: string | null }[];
   /**

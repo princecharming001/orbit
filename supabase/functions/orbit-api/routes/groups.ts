@@ -76,11 +76,14 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
       select g.group_slug, count(*)::int as n from orbit.group_members g
         join orbit.users u on u.id = g.user_id and u.deleted_at is null
        where g.status = 'member' group by g.group_slug`,
-    // what joining lets the student search: the other members' shared people, counted on the projection's own key
-    db.sql<{ group_slug: string; n: number }>`
-      select g.group_slug, count(*)::int as n from orbit.group_members g
+    // what joining lets the student search: the other members' shared people. And how many different people everyone
+    // in it knows: someone two members both know counts once
+    db.sql<{ group_slug: string; n: number; connections: number }>`
+      select g.group_slug, (count(*) filter (where g.user_id <> ${me}::uuid))::int as n,
+             count(distinct coalesce(s.linkedin_member_id, lower(s.linkedin_slug), s.email_hash))::int as connections
+        from orbit.group_members g
         join orbit.friend_shares s on s.owner_user_id = g.user_id
-       where g.status = 'member' and g.user_id <> ${me}::uuid group by g.group_slug`,
+       where g.status = 'member' group by g.group_slug`,
     accountEmails(db, me),
     db.sql<{
       school: string | null;
@@ -124,6 +127,7 @@ async function groupViews(db: Db, me: string): Promise<SchoolGroup[]> {
       ...(joined && row?.verified_by ? { verifiedBy: row.verified_by } : {}),
       members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
       people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
+      connections: people.find((s) => s.group_slug === def.slug)?.connections ?? 0,
       faces: faces.map((f) => ({ userId: f.id, name: nameOf(f), avatarUrl: f.avatar_url })),
       proof: def.open ? 'open' : byEmail ? 'email' : 'none',
       yours,
@@ -170,7 +174,7 @@ async function join(ctx: Ctx): Promise<Response> {
   else
     throw refusal(
       'needs_proof',
-      `This group is for ${def.name} students and alumni. Connect your ${domain} Google account in Settings, then join.`,
+      `This group is for ${def.name} students and alumni. Connect your ${domain} Google account, then join.`,
     );
   await admit(ctx, def, by);
   const out: SchoolGroupResponse = { group: await groupView(db, me, def) };

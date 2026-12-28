@@ -189,11 +189,10 @@ async function proveSchool(
   id: Identity,
 ): Promise<GoogleConnectFinishResponse> {
   if (!def || !id.email) return { status: 'failed' };
-  if (!emailInSchoolGroup(id.email, def)) return { status: 'wrong_school', email: id.email, group: def.slug };
-  if (await heldElsewhere(ctx.db, ctx.userId!, id.sub ?? '', id.email))
-    return { status: 'in_use', group: def.slug };
+  if (!emailInSchoolGroup(id.email, def)) return { status: 'wrong_school', email: id.email };
+  if (await heldElsewhere(ctx.db, ctx.userId!, id.sub ?? '', id.email)) return { status: 'in_use' };
   await admit(ctx, def, 'email');
-  return { status: 'joined', group: def.slug };
+  return { status: 'joined' };
 }
 
 export async function connectFinish(ctx: Ctx): Promise<Response> {
@@ -201,10 +200,16 @@ export async function connectFinish(ctx: Ctx): Promise<Response> {
   if (typeof body.state !== 'string' || !body.state) throw badRequest('state is required');
   const userId = ctx.userId!;
   const cfg = await allowed(ctx);
-  const done = (r: GoogleConnectFinishResponse) => json(200, r);
+  let group: Attempt['group'];
+  // a school check's answers name its group, so the right card says how it went
+  const done = (r: GoogleConnectFinishResponse) => {
+    const def = schoolGroup(group);
+    return json(200, def ? { ...r, group: def.slug } : r);
+  };
   const [st] = await ctx.db.sql<{ details: Attempt; expires_at: Date }>`
     select details, expires_at from orbit.oauth_states
      where state = ${body.state} and user_id = ${userId}::uuid and purpose = ${PURPOSE}`;
+  group = st?.details.group;
   if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime()) return done({ status: 'expired' });
   const attempt = st.details;
   let where: Awaited<ReturnType<typeof connectionState>>;
