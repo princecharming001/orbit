@@ -327,8 +327,8 @@ async function firstSeen(db: Db, eventId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
-async function linkedinUser(db: Db, accountId: unknown): Promise<string | null> {
-  const a = await unipileOwner(db, accountId);
+async function linkedinUser(db: Db, accountId: unknown, only?: string): Promise<string | null> {
+  const a = await unipileOwner(db, accountId, only);
   return a?.provider === 'linkedin' ? a.userId : null;
 }
 
@@ -336,6 +336,7 @@ async function linkedinUser(db: Db, accountId: unknown): Promise<string | null> 
 async function unipileOwner(
   db: Db,
   accountId: unknown,
+  only?: string,
 ): Promise<{ userId: string; provider: 'linkedin' | 'instagram'; socialAccountId: string | null } | null> {
   if (typeof accountId !== 'string' || !accountId) return null;
   const [row] = await db.sql<{
@@ -346,7 +347,8 @@ async function unipileOwner(
     select a.user_id, a.provider, a.social_account_id from orbit.integration_accounts a
       join orbit.users u on u.id = a.user_id
      where a.provider in ('linkedin', 'instagram') and a.external_account_id = ${accountId} and u.deleted_at is null
-     order by (a.provider = 'linkedin') desc
+       and (${only ?? null}::uuid is null or a.user_id = ${only ?? null}::uuid)
+     order by (a.provider = 'linkedin') desc, a.created_at
      limit 1`;
   return row ? { userId: row.user_id, provider: row.provider, socialAccountId: row.social_account_id } : null;
 }
@@ -423,6 +425,11 @@ async function storeInstagramMessage(
 
 const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
 
+/**
+ * One LinkedIn can be shared by two Orbit accounts of the same person (one Unipile slot each LinkedIn, orbit-worker
+ * shareSameLinkedin): an event for that account is handled once for every Orbit account that holds it, the first
+ * (oldest) under the event's own ids and the others under ids suffixed with their user id.
+ */
 export async function unipileEvent(
   db: Db,
   queueFor: (db: Db) => Queue,
@@ -430,10 +437,35 @@ export async function unipileEvent(
   /** the owner's env list (ORBIT_EXTRA_SOURCES); the launch switches are joined to it */
   offered: readonly OptionalSource[] = [],
 ): Promise<{ result: string; userId: string | null }> {
+  const status = body.AccountStatus as Record<string, unknown> | undefined;
+  const accountId = str(status && typeof status === 'object' ? status.account_id : body.account_id);
+  const holders = accountId
+    ? await db.sql<{ user_id: string }>`
+        select a.user_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+         where a.provider = 'linkedin' and a.external_account_id = ${accountId} and u.deleted_at is null
+         order by a.created_at`
+    : [];
+  if (holders.length <= 1) return unipileEventFor(db, queueFor, body, offered);
+  let out: { result: string; userId: string | null } = { result: 'ignored', userId: null };
+  for (const [i, h] of holders.entries())
+    out = await unipileEventFor(db, queueFor, body, offered, {
+      only: h.user_id,
+      key: i ? `:${h.user_id}` : '',
+    });
+  return out;
+}
+
+async function unipileEventFor(
+  db: Db,
+  queueFor: (db: Db) => Queue,
+  body: Record<string, unknown>,
+  offered: readonly OptionalSource[],
+  scope: { only?: string; key: string } = { key: '' },
+): Promise<{ result: string; userId: string | null }> {
   // account status webhooks wrap their fields in AccountStatus
   const status = body.AccountStatus as Record<string, unknown> | undefined;
   if (status && typeof status === 'object') {
-    const owner = await unipileOwner(db, status.account_id);
+    const owner = await unipileOwner(db, status.account_id, scope.only);
     const userId = owner?.userId ?? null;
     const next = accountStatus(String(status.message ?? ''));
     if (!owner || !next) return { result: 'ignored', userId };
@@ -461,7 +493,7 @@ export async function unipileEvent(
     const messageId = str(body.message_id);
     const chatId = str(body.chat_id);
     if (!messageId || !chatId) return { result: 'ignored', userId: null };
-    const owner = await unipileOwner(db, body.account_id);
+    const owner = await unipileOwner(db, body.account_id, scope.only);
     if (owner?.provider === 'instagram') {
       // nothing is stored while Instagram is not offered or the student has it off; the sync reads what arrived once
       // it is back on
@@ -477,7 +509,7 @@ export async function unipileEvent(
     if (!userId) return { result: 'unknown_account', userId: null };
     // the event id is recorded in the same transaction as the message, so a failed write is retried, not lost
     const result = await db.begin(async (tx) => {
-      if (!(await firstSeen(tx, messageId))) return 'duplicate';
+      if (!(await firstSeen(tx, `${messageId}${scope.key}`))) return 'duplicate';
       return storeLinkedinMessage(tx, queueFor(tx), userId, body, chatId, messageId);
     });
     // someone else wrote (stored and queued): when they are the author of a post the student commented on, they join
@@ -496,10 +528,10 @@ export async function unipileEvent(
 
   if (event === 'new_relation') {
     const providerId = str(body.user_provider_id);
-    const userId = await linkedinUser(db, body.account_id);
+    const userId = await linkedinUser(db, body.account_id, scope.only);
     if (!providerId || !userId) return { result: userId ? 'ignored' : 'unknown_account', userId };
     const result = await db.begin(async (tx) => {
-      if (!(await firstSeen(tx, `relation:${body.account_id}:${providerId}`))) return 'duplicate';
+      if (!(await firstSeen(tx, `relation:${body.account_id}:${providerId}${scope.key}`))) return 'duplicate';
       const now = new Date();
       const r = await ingestRelations(
         tx,
@@ -632,7 +664,9 @@ export async function unipileAccount(
   }
   const taken = await db.sql`
     select 1 from orbit.integration_accounts
-     where provider = 'linkedin' and external_account_id = ${accountId} and user_id <> ${userId}::uuid`;
+     where provider = 'linkedin' and external_account_id = ${accountId} and user_id <> ${userId}::uuid
+       and not exists (select 1 from orbit.integration_accounts m where m.user_id = ${userId}::uuid
+                         and m.provider = 'linkedin' and m.external_account_id = ${accountId})`;
   if (taken.length) return { result: 'account_in_use', userId };
   const [prior] = await db.sql<{
     status: string;

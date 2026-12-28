@@ -140,20 +140,12 @@ test.describe('account mode (mocked orbit-api)', () => {
     await expect(page.getByTestId('ob-email')).toHaveCount(0);
     await page.getByTestId('ob-year').selectOption('2027');
     await page.getByRole('button', { name: /^continue$/i }).click();
-    // The work: the goal is recruiting (the other goals are in Settings), and what Maya is going for goes to the
-    // server in her own words
+    // The work: the goal is recruiting (the other goals are in Settings); one way to name her own kind of work
     await expect(page.getByTestId('ob-goal-recruiting')).toHaveCount(0);
     await expect(page.getByTestId('ob-note')).toHaveCount(0);
     await page.getByTestId('ob-fn-pm').click();
-    await page
-      .getByTestId('ob-aim')
-      .fill('Product roles at climate startups, because I want my work to cut emissions.');
+    await expect(page.getByTestId('ob-aim')).toHaveCount(0);
     await page.getByRole('button', { name: /^continue$/i }).click();
-    await expect
-      .poll(() => api.state.profile.about)
-      .toEqual({
-        aim: 'Product roles at climate startups, because I want my work to cut emissions.',
-      });
     await expect(page).toHaveURL(/\/onboarding\/companies$/);
     await page.getByRole('button', { name: /^continue$/i }).click();
     // LinkedIn: one button, and no export anywhere

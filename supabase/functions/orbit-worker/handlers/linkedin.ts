@@ -35,6 +35,7 @@ import {
   storeChat,
 } from '../../_shared/ingest/linkedin.ts';
 import { loadAccount, loadSelf, patchSyncState } from '../../_shared/ingest/util.ts';
+import { deleteUnipileAccount } from '../../_shared/providers/unipileAccounts.ts';
 import { createUnipileSync, type UnipileSync, unipileTime } from '../../_shared/providers/unipileSync.ts';
 import type { JobContext, JobHandler } from '../worker.ts';
 import { type HandlerDeps, JobSkipped, LONG_VT_SEC } from './deps.ts';
@@ -127,7 +128,16 @@ export function linkedinHandlers(deps: HandlerDeps): Record<string, JobHandler> 
       const acct = await loadAccount(ctx.db, userId, 'linkedin');
       if (!acct?.externalAccountId) throw new JobSkipped('not_connected');
       if (acct.status !== 'active') throw new JobSkipped(acct.status);
-      const accountId = acct.externalAccountId;
+      let accountId = acct.externalAccountId;
+      // the first pass after a connect: the same LinkedIn already linked at Unipile for another Orbit account shares that
+      // account, and the new one is unlinked, so one LinkedIn never takes two Unipile slots (Unipile bills per account)
+      if (job.payload.mode === 'backfill') {
+        const shared = await shareSameLinkedin(ctx, unipile, deps, userId, accountId, acct).catch((e) => {
+          console.error('[linkedin] share check', e instanceof Error ? e.message : 'failed');
+          return undefined;
+        });
+        if (shared) accountId = shared;
+      }
       const now = ctx.now();
       const touched = new Set<string>();
 
@@ -460,4 +470,52 @@ async function scorePeople(ctx: JobContext, userId: string, personIds: string[],
     payload: { personIds },
     dedupeKey: `score.person:${userId}:linkedin:${key}`,
   });
+}
+
+/**
+ * When the LinkedIn behind a newly connected Unipile account is already linked for another Orbit account (the same
+ * person with two Orbit sign-ins), this student's row moves to that account and the new one is unlinked at Unipile.
+ * Returns the account id now used, or undefined when nothing changed.
+ */
+export async function shareSameLinkedin(
+  ctx: JobContext,
+  unipile: UnipileSync,
+  deps: HandlerDeps,
+  userId: string,
+  accountId: string,
+  acct: { syncState: Record<string, Record<string, unknown>> },
+): Promise<string | undefined> {
+  // only a first link: a row that already read its LinkedIn may have been reconnected as someone else, and an old id
+  // must never move it onto another student's account
+  if (acct.syncState.linkedin?.selfMemberId) return undefined;
+  const me = await unipile.me(accountId);
+  const memberId = me.ok ? me.value.provider_id : undefined;
+  if (!memberId) return undefined;
+  const [other] = await ctx.db.sql<{ external_account_id: string }>`
+    select a.external_account_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+     where a.provider = 'linkedin' and a.status = 'active' and a.user_id <> ${userId}::uuid
+       and a.external_account_id is not null and a.external_account_id <> ${accountId}
+       and a.sync_state -> 'linkedin' ->> 'selfMemberId' = ${memberId} and u.deleted_at is null
+     order by a.created_at limit 1`;
+  if (!other) return undefined;
+  const target = other.external_account_id;
+  const moved = await ctx.db.sql`
+    update orbit.integration_accounts set external_account_id = ${target}, last_error = null
+     where user_id = ${userId}::uuid and provider = 'linkedin' and external_account_id = ${accountId}
+     returning id`;
+  if (!moved.length) return undefined;
+  const [still] = await ctx.db.sql`
+    select 1 from orbit.integration_accounts where provider = 'linkedin' and external_account_id = ${accountId}`;
+  if (!still) {
+    const del = await deleteUnipileAccount(
+      { fetch: deps.fetch ?? fetch, apiKey: deps.unipile?.apiKey, baseUrl: deps.unipile?.baseUrl },
+      accountId,
+    );
+    if (!del.ok) console.error('[linkedin] unlink duplicate', del.status ?? del.kind);
+  }
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, details)
+    values (${userId}::uuid, 'system', 'linkedin.shared', 'integration_accounts',
+            ${{ from: accountId, to: target }}::jsonb)`;
+  return target;
 }

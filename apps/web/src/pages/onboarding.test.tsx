@@ -533,18 +533,6 @@ describe('what is typed in setup is kept (drafts)', () => {
     done();
   });
 
-  it('keeps a goal typed and left behind by a reload, and shows it again', async () => {
-    const first = await renderSetup('/onboarding/2', STEP.goals);
-    await act(async () => type(first.q('ob-aim') as HTMLTextAreaElement, 'Product roles at fintech.'));
-    await wait(400);
-    first.done();
-    const again = await reload('/onboarding/2');
-    expect((again.q('ob-aim') as HTMLTextAreaElement).value).toBe('Product roles at fintech.');
-    // nothing was saved for real: the draft is only a copy of the form
-    expect((await db.goals.toArray())[0]?.aim).toBeUndefined();
-    again.done();
-  });
-
   it('keeps the kind of work picked on Goals across a reload (Continue stays available)', async () => {
     const first = await renderSetup('/onboarding/2', STEP.goals);
     await act(async () => first.q('ob-fn-pm')!.click());
@@ -838,36 +826,18 @@ describe('what you want (the work, the goal, the companies)', () => {
   const cont = (host: HTMLElement) =>
     [...host.querySelectorAll('button')].find((b) => /^Continue$/.test(b.textContent ?? '')) as HTMLElement;
 
-  it('keeps the goal as the goal and makes no target company out of it', async () => {
+  it('has one way to add your own kind of work, no second box, and goes on to the companies', async () => {
     const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
-    await act(async () =>
-      type(q('ob-aim') as HTMLTextAreaElement, '  A summer internship at a bank or a startup  '),
-    );
+    expect(q('ob-aim')).toBeNull();
+    expect(q('ob-fn-own')).not.toBeNull();
     await act(async () => cont(host).click());
     await settle();
-    const [g] = await db.goals.toArray();
-    expect(g?.aim).toBe('A summer internship at a bank or a startup');
     expect(await db.targetCompanies.count()).toBe(0);
     // the pace is not asked: a new student starts at four a week
     const u = (await db.users.toArray())[0]!;
     expect((await db.settings.get(u.id))?.weeklyOutreachTarget).toBe(4);
     // the next step is the companies
     expect(host.querySelector('h1')?.textContent).toBe('Where would you love to work?');
-    done();
-  });
-
-  it('refuses a pasted LinkedIn link with a plain line, and keeps Continue from saving it', async () => {
-    const { host, q, done } = await renderSetup('/onboarding/2', STEP.goals);
-    await act(async () =>
-      type(q('ob-aim') as HTMLTextAreaElement, 'https://www.linkedin.com/in/sam-okafor-1a2b3c'),
-    );
-    expect(q('ob-aim-error')?.textContent).toBe(
-      'That looks like a LinkedIn link. Add it in Settings, Profile instead.',
-    );
-    expect((cont(host) as HTMLButtonElement).disabled).toBe(true);
-    await act(async () => type(q('ob-aim') as HTMLTextAreaElement, 'Product roles at fintech'));
-    expect(q('ob-aim-error')).toBeNull();
-    expect((cont(host) as HTMLButtonElement).disabled).toBe(false);
     done();
   });
 

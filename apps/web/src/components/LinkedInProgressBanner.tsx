@@ -13,6 +13,7 @@ import {
   subscribeLinkedInProgress,
 } from '../engine/linkedinLive';
 import { cx, Spinner } from '../ui';
+import { useFirstStepsDone } from './firstSteps';
 
 const DONE_SHOWN_MS = 12_000;
 /** a failure says what went wrong, then leaves (Settings keeps it on the account row) */
@@ -20,12 +21,14 @@ const FAILED_SHOWN_MS = 20_000;
 
 export function LinkedInProgressBanner() {
   const p = useSyncExternalStore(subscribeLinkedInProgress, linkedInProgress, linkedInProgress);
+  // nothing in the corner before Orbi's walkthrough and its questions are behind a new student
+  const firstDone = useFirstStepsDone();
   useEffect(() => {
     if (p?.phase !== 'done' && p?.phase !== 'failed') return;
     const t = setTimeout(clearLinkedInProgress, p.phase === 'done' ? DONE_SHOWN_MS : FAILED_SHOWN_MS);
     return () => clearTimeout(t);
   }, [p]);
-  if (!p) return null;
+  if (!p || !firstDone) return null;
   const working = p.phase !== 'done' && p.phase !== 'failed';
   const title =
     p.phase === 'signin'

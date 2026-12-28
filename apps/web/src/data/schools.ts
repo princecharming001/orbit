@@ -245,6 +245,25 @@ export async function schoolDomainFor(name: string): Promise<string | undefined>
   return all.find((s) => s.name === name)?.domain || undefined;
 }
 
+/**
+ * The school a school email belongs to ("UC Berkeley" for apolakala@berkeley.edu), or undefined for an address that is
+ * not a school's or a domain more than one school could be. The campus whose own domain is the school's is preferred
+ * (umich.edu: Ann Arbor, not Dearborn), then the bigger one.
+ */
+export async function schoolForEmail(email: string): Promise<string | undefined> {
+  const host = emailHost(email);
+  if (!/\.edu$/.test(host)) return undefined;
+  const org = schoolOrgDomain(host);
+  const all = (await loadSchools()).filter(
+    (s) => s.domain && schoolOrgDomain(s.domain) === org && !NOT_A_CAMPUS.test(s.name),
+  );
+  const exact = all.filter((s) => s.domain.toLowerCase() === org);
+  const pick = (exact.length ? exact : all).sort(
+    (a, b) => (SIZE_BONUS.get(b.name) ?? 0) - (SIZE_BONUS.get(a.name) ?? 0),
+  );
+  return pick[0]?.name;
+}
+
 /** Where a school is, as the list writes it ("Ithaca, NY"), for the time zone a student at it has. */
 export async function schoolPlaceFor(name: string): Promise<string | undefined> {
   const all = await loadSchools();

@@ -11482,17 +11482,18 @@ async function firstSeen(db2, eventId) {
     on conflict do nothing returning event_id`;
   return rows.length > 0;
 }
-async function linkedinUser(db2, accountId) {
-  const a = await unipileOwner(db2, accountId);
+async function linkedinUser(db2, accountId, only) {
+  const a = await unipileOwner(db2, accountId, only);
   return a?.provider === "linkedin" ? a.userId : null;
 }
-async function unipileOwner(db2, accountId) {
+async function unipileOwner(db2, accountId, only) {
   if (typeof accountId !== "string" || !accountId) return null;
   const [row] = await db2.sql`
     select a.user_id, a.provider, a.social_account_id from orbit.integration_accounts a
       join orbit.users u on u.id = a.user_id
      where a.provider in ('linkedin', 'instagram') and a.external_account_id = ${accountId} and u.deleted_at is null
-     order by (a.provider = 'linkedin') desc
+       and (${only ?? null}::uuid is null or a.user_id = ${only ?? null}::uuid)
+     order by (a.provider = 'linkedin') desc, a.created_at
      limit 1`;
   return row ? { userId: row.user_id, provider: row.provider, socialAccountId: row.social_account_id } : null;
 }
@@ -11554,8 +11555,24 @@ async function storeInstagramMessage(db2, queue, owner, body2, chatId, messageId
 var str = (v) => typeof v === "string" && v ? v : void 0;
 async function unipileEvent(db2, queueFor2, body2, offered = []) {
   const status = body2.AccountStatus;
+  const accountId = str(status && typeof status === "object" ? status.account_id : body2.account_id);
+  const holders = accountId ? await db2.sql`
+        select a.user_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+         where a.provider = 'linkedin' and a.external_account_id = ${accountId} and u.deleted_at is null
+         order by a.created_at` : [];
+  if (holders.length <= 1) return unipileEventFor(db2, queueFor2, body2, offered);
+  let out = { result: "ignored", userId: null };
+  for (const [i, h] of holders.entries())
+    out = await unipileEventFor(db2, queueFor2, body2, offered, {
+      only: h.user_id,
+      key: i ? `:${h.user_id}` : ""
+    });
+  return out;
+}
+async function unipileEventFor(db2, queueFor2, body2, offered, scope = { key: "" }) {
+  const status = body2.AccountStatus;
   if (status && typeof status === "object") {
-    const owner = await unipileOwner(db2, status.account_id);
+    const owner = await unipileOwner(db2, status.account_id, scope.only);
     const userId = owner?.userId ?? null;
     const next = accountStatus(String(status.message ?? ""));
     if (!owner || !next) return { result: "ignored", userId };
@@ -11579,7 +11596,7 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
     const messageId = str(body2.message_id);
     const chatId = str(body2.chat_id);
     if (!messageId || !chatId) return { result: "ignored", userId: null };
-    const owner = await unipileOwner(db2, body2.account_id);
+    const owner = await unipileOwner(db2, body2.account_id, scope.only);
     if (owner?.provider === "instagram") {
       if (!await sourceIsOn(db2, owner.userId, "instagram", offered))
         return { result: "source_off", userId: owner.userId };
@@ -11592,7 +11609,7 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
     const userId = owner?.provider === "linkedin" ? owner.userId : null;
     if (!userId) return { result: "unknown_account", userId: null };
     const result = await db2.begin(async (tx) => {
-      if (!await firstSeen(tx, messageId)) return "duplicate";
+      if (!await firstSeen(tx, `${messageId}${scope.key}`)) return "duplicate";
       return storeLinkedinMessage(tx, queueFor2(tx), userId, body2, chatId, messageId);
     });
     if (result === "queued") {
@@ -11608,10 +11625,10 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
   }
   if (event === "new_relation") {
     const providerId = str(body2.user_provider_id);
-    const userId = await linkedinUser(db2, body2.account_id);
+    const userId = await linkedinUser(db2, body2.account_id, scope.only);
     if (!providerId || !userId) return { result: userId ? "ignored" : "unknown_account", userId };
     const result = await db2.begin(async (tx) => {
-      if (!await firstSeen(tx, `relation:${body2.account_id}:${providerId}`)) return "duplicate";
+      if (!await firstSeen(tx, `relation:${body2.account_id}:${providerId}${scope.key}`)) return "duplicate";
       const now = /* @__PURE__ */ new Date();
       const r = await ingestRelations(
         tx,
@@ -11706,7 +11723,9 @@ async function unipileAccount(db2, queue, body2, provider = "linkedin", offered 
   }
   const taken = await db2.sql`
     select 1 from orbit.integration_accounts
-     where provider = 'linkedin' and external_account_id = ${accountId} and user_id <> ${userId}::uuid`;
+     where provider = 'linkedin' and external_account_id = ${accountId} and user_id <> ${userId}::uuid
+       and not exists (select 1 from orbit.integration_accounts m where m.user_id = ${userId}::uuid
+                         and m.provider = 'linkedin' and m.external_account_id = ${accountId})`;
   if (taken.length) return { result: "account_in_use", userId };
   const [prior] = await db2.sql`
     select status, external_account_id, sync_state -> 'linkedin' as linkedin from orbit.integration_accounts

@@ -32,6 +32,7 @@ import { DeckLayer, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
 import { runApproval } from './approve';
 import { CompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
+import { useFirstStepsDone } from './firstSteps';
 import { PersonNameLink } from './MergePair';
 import { type MorningLine, publishMorningLine } from './MorningDock';
 import { EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
@@ -118,7 +119,11 @@ export function MorningBrief() {
   // what got done inside the deck, for the last step
   // the student went to another page from the deck: the line says it brings them back
   const [away, setAway] = useState(false);
-  const ready = !!user?.onboardingCompletedAt && !pathname.startsWith('/onboarding');
+  // a new student meets Orbi first: the walkthrough, then its questions
+  const firstDone = useFirstStepsDone();
+  const setUp = !!user?.onboardingCompletedAt && !pathname.startsWith('/onboarding');
+  // opening by itself waits for those; opened by the student, it shows
+  const ready = setUp && firstDone;
   // put away once in this visit: it never comes back by itself before tomorrow, even before the saved day loads
   const putAway = useRef(false);
   const openedOnHome = useRef(pathname === '/');
@@ -335,7 +340,7 @@ export function MorningBrief() {
     );
     return () => publishMorningLine(null);
   }, [lineKind, stepsLeft, stepsTotal, started, replyKey]);
-  if (!ready || !user || mode !== 'open' || !brief || !slide) return null;
+  if (!setUp || !user || mode !== 'open' || !brief || !slide) return null;
   const { deck, extras } = brief;
   const summary = morningSummary(deck, {});
   const draftsReady = summary.waitingInDrafts + deck.decisions.length;

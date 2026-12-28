@@ -14,12 +14,13 @@ import { useFeature } from '../../engine/features';
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { type WalkSays, walkDbName, walkDbNumber, walkFrameName } from '../../walkFrame';
+import { walkSeenKey } from '../firstSteps';
 import { askGoals } from '../mascot/openMascot';
 import { heldBack } from '../tour/automated';
 import { onStartTour } from '../tour/startTour';
 import './walk-host.css';
 
-const seenKey = (userId: string) => `tour:${userId}`;
+const seenKey = walkSeenKey;
 /** how long it may take to open before there is a way out of waiting for it */
 const SLOW_MS = 8000;
 /** how long one nobody asked for may take, out of sight */
@@ -117,8 +118,9 @@ export function WalkHost() {
         void db.kv
           .put({ key: seenKey(userId), value: { how, at: new Date().toISOString() } })
           .catch(() => undefined);
-      // seen through to the end, they have a minute: Orbi asks its few questions once the page is theirs again
-      if (how === 'done') setTimeout(askGoals, 900);
+      // done or put away, Orbi asks its few questions once the page is theirs again: nothing else opens by itself
+      // before them (firstSteps.ts)
+      setTimeout(askGoals, 900);
     },
     [userId],
   );

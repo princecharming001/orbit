@@ -865,11 +865,9 @@ test.describe('Manual onboarding', () => {
     await startSetup(page);
     await fillYou(page, 'Sam Okafor', 'sam@umich.edu');
     await expect(page).toHaveURL(/\/onboarding\/2$/);
-    // The work: the goal in words (never read as a company) and the kind; companies are the next screen
+    // The work: the kind (one way to add your own, no second box); companies are the next screen
     await expect(page.getByTestId('ob-progress')).toHaveText(/step 2 of 4/i);
-    await page
-      .getByTestId('ob-aim')
-      .fill('A summer internship at a design tool company or a startup, because I love building for makers.');
+    await expect(page.getByTestId('ob-aim')).toHaveCount(0);
     await page.getByTestId('ob-fn-pm').click();
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByTestId('ob-company').fill('Figma');

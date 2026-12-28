@@ -55,8 +55,17 @@ function world(keys: Record<string, string> = {}) {
 /** Google's import at a phase, LinkedIn's first pass at a stage, and jobs still queued. */
 async function importAt(
   userId: string,
-  o: { gmail?: string | null; linkedin?: 'relations' | 'chats' | 'done' | null; jobs?: number },
+  o: {
+    gmail?: string | null;
+    linkedin?: 'relations' | 'chats' | 'done' | null;
+    jobs?: number;
+    midSetup?: boolean;
+  },
 ) {
+  // the note waits for a finished setup: these students have finished it unless a test says otherwise
+  await t.db
+    .sql`update orbit.users set onboarding = ${o.midSetup ? {} : { completed_at: NOW.toISOString() }}::jsonb
+                  where id = ${userId}::uuid`;
   if (o.gmail !== undefined)
     await t.db.sql`update orbit.integration_accounts
                      set sync_state = jsonb_set(coalesce(sync_state, '{}'::jsonb), '{gmail}',
@@ -165,6 +174,10 @@ describe('orbit-notify: "Orbit is ready", once', () => {
       w.net.calls.filter(
         (c) => JSON.stringify(c.body).includes(u.email) || JSON.stringify(c.body).includes('4155550199'),
       );
+    // everything read but setup not finished (still on the LinkedIn or Phone step): nothing goes out
+    await importAt(u.userId, { gmail: 'done', linkedin: 'done', jobs: 0, midSetup: true });
+    await w.call('/notify/sweep', {}, { 'x-orbit-cron': CRON });
+    expect(mine()).toHaveLength(0);
     // still reading: nothing goes out
     await importAt(u.userId, { gmail: 'deep', linkedin: 'done', jobs: 0 });
     await w.call('/notify/sweep', {}, { 'x-orbit-cron': CRON });

@@ -8,29 +8,9 @@ import { progressLabel } from '@orbit/core';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { onBecameReady, useReadiness, watchReadiness } from '../../state/readiness';
+import { useReadiness } from '../../state/readiness';
 import { cx, useToast } from '../../ui';
 import { ProgressRing, ReadyChecklist } from './ReadyChecklist';
-
-/** Starts the watch for the whole app and says "Orbit is ready" when it happens in front of the student. */
-export function ReadinessWatch() {
-  const toast = useToast();
-  const nav = useNavigate();
-  useEffect(() => watchReadiness(), []);
-  useEffect(
-    () =>
-      onBecameReady(() =>
-        toast.push({
-          text: 'Orbit is ready. Your network is in and your first suggestions are waiting.',
-          tone: 'good',
-          ttl: 12_000,
-          action: { label: 'See who to reach out to', onClick: () => nav('/inbox') },
-        }),
-      ),
-    [toast, nav],
-  );
-  return null;
-}
 
 /** The chip in the sidebar; `compact` is the narrow rail (a mark alone, the words in its tooltip). */
 export function ReadinessChip({ compact, className }: { compact?: boolean; className?: string }) {

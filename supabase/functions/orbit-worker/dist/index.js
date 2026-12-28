@@ -18909,7 +18909,10 @@ function unipileHandlers(deps) {
       };
       for (const c of candidates) {
         const id = c.external_account_id;
-        const one = await getUnipileAccount(opts, id);
+        const [shared2] = await ctx.db.sql`
+          select 1 from orbit.integration_accounts where provider = 'linkedin' and external_account_id = ${id}
+             and user_id <> ${c.user_id}::uuid and status <> 'parked'`;
+        const one = shared2 ? { ok: true, value: null } : await getUnipileAccount(opts, id);
         if (!one.ok) {
           out.skipped.push({ userId: c.user_id, reason: `get ${one.status ?? one.kind}` });
           continue;
@@ -55316,7 +55319,14 @@ function linkedinHandlers(deps) {
       const acct = await loadAccount(ctx.db, userId, "linkedin");
       if (!acct?.externalAccountId) throw new JobSkipped("not_connected");
       if (acct.status !== "active") throw new JobSkipped(acct.status);
-      const accountId = acct.externalAccountId;
+      let accountId = acct.externalAccountId;
+      if (job.payload.mode === "backfill") {
+        const shared2 = await shareSameLinkedin(ctx, unipile, deps, userId, accountId, acct).catch((e) => {
+          console.error("[linkedin] share check", e instanceof Error ? e.message : "failed");
+          return void 0;
+        });
+        if (shared2) accountId = shared2;
+      }
       const now = ctx.now();
       const touched = /* @__PURE__ */ new Set();
       if (job.payload.mode === "relation") {
@@ -55609,6 +55619,39 @@ async function scorePeople2(ctx, userId, personIds, key2) {
     payload: { personIds },
     dedupeKey: `score.person:${userId}:linkedin:${key2}`
   });
+}
+async function shareSameLinkedin(ctx, unipile, deps, userId, accountId, acct) {
+  if (acct.syncState.linkedin?.selfMemberId) return void 0;
+  const me = await unipile.me(accountId);
+  const memberId = me.ok ? me.value.provider_id : void 0;
+  if (!memberId) return void 0;
+  const [other] = await ctx.db.sql`
+    select a.external_account_id from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+     where a.provider = 'linkedin' and a.status = 'active' and a.user_id <> ${userId}::uuid
+       and a.external_account_id is not null and a.external_account_id <> ${accountId}
+       and a.sync_state -> 'linkedin' ->> 'selfMemberId' = ${memberId} and u.deleted_at is null
+     order by a.created_at limit 1`;
+  if (!other) return void 0;
+  const target = other.external_account_id;
+  const moved = await ctx.db.sql`
+    update orbit.integration_accounts set external_account_id = ${target}, last_error = null
+     where user_id = ${userId}::uuid and provider = 'linkedin' and external_account_id = ${accountId}
+     returning id`;
+  if (!moved.length) return void 0;
+  const [still] = await ctx.db.sql`
+    select 1 from orbit.integration_accounts where provider = 'linkedin' and external_account_id = ${accountId}`;
+  if (!still) {
+    const del = await deleteUnipileAccount(
+      { fetch: deps.fetch ?? fetch, apiKey: deps.unipile?.apiKey, baseUrl: deps.unipile?.baseUrl },
+      accountId
+    );
+    if (!del.ok) console.error("[linkedin] unlink duplicate", del.status ?? del.kind);
+  }
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, details)
+    values (${userId}::uuid, 'system', 'linkedin.shared', 'integration_accounts',
+            ${{ from: accountId, to: target }}::jsonb)`;
+  return target;
 }
 
 // supabase/functions/_shared/extension.ts

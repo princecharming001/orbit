@@ -10,6 +10,7 @@ import { UsageWatch } from './components/UsageWatch';
 import { isBrowserOnly } from './engine/ownProfile';
 import { isAccountMode } from './integrations/orbitApi';
 import { LegacyRedirect } from './legacyRoutes';
+import { keepAfterSetup } from './lib/afterSetup';
 import {
   AccountSync,
   ApiPage,
@@ -141,8 +142,10 @@ function Gate({ children }: { children: React.ReactNode }) {
   // Settings: what this browser holds can still be downloaded or deleted there
   if (isAccountMode() && isBrowserOnly(userId) && !/^\/(onboarding|settings)/.test(loc.pathname))
     return <Navigate to={onboardingPath(STEP.welcome)} replace />;
-  if (user && !user.onboardingCompletedAt && !loc.pathname.startsWith('/onboarding'))
+  if (user && !user.onboardingCompletedAt && !loc.pathname.startsWith('/onboarding')) {
+    keepAfterSetup(loc.pathname);
     return <Navigate to={onboardingPath(user.onboardingStep)} replace />;
+  }
   return <>{children}</>;
 }
 
@@ -159,8 +162,11 @@ function Home() {
         <Spinner />
       </div>
     );
-  if (!userId)
+  if (!userId) {
+    // a friend's invite opened signed out: kept through sign-in and setup, and opened once setup is done
+    keepAfterSetup(loc.pathname);
     return loc.pathname === '/' ? <Landing /> : <Navigate to="/" replace state={{ from: loc.pathname }} />;
+  }
   return (
     <Gate>
       <AppShellRoot />

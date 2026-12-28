@@ -363,6 +363,7 @@ export async function sweep(deps: NotifyDeps, db: Db, now: Date) {
   const users = await db.sql<{ id: string }>`
     select u.id from orbit.users u
      where u.deleted_at is null and u.created_at > ${since}
+       and u.onboarding ->> 'completed_at' is not null
        and not exists (select 1 from orbit.user_notify n
                         where n.user_id = u.id and (n.notified_at is not null or n.next_check_at > ${now}))
        and exists (select 1 from orbit.integration_accounts a

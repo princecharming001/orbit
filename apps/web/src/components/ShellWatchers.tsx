@@ -11,7 +11,7 @@ import { MeetingNotesAutoSync } from './MeetingNotesAutoSync';
 import { NotesWatch } from './NotesWatch';
 import { ReplyWatch } from './ReplyWatch';
 import { OneByOne } from './ShellHosts';
-import { ReadinessWatch } from './sync/ReadinessChip';
+import { ReadinessWatch } from './sync/ReadinessWatch';
 import { WarmUpWatch } from './WarmUpWatch';
 
 function MedalWatch() {
