@@ -79,6 +79,8 @@ export type Nudge =
   | { kind: 'followUp'; who: Person; days?: number; draftId?: string; accepted?: boolean }
   | { kind: 'write'; who: Person; draftId?: string }
   | { kind: 'find' }
+  /** someone they know and have not talked to in a while */
+  | { kind: 'catch' }
   | { kind: 'prep'; who: Person };
 
 export interface Waiting {
@@ -106,10 +108,16 @@ export function nudgeFor(
   const useful = g.blocks.includes('forget') ? (due ?? reply) : (reply ?? due);
   if (useful) return useful;
   if (!t.on || t.done || t.stopped || (!asked && now.getHours() < LATER_IN_THE_DAY)) return undefined;
+  // the week is where it should be: nothing is asked of today
+  if (t.ahead && !asked) return undefined;
   const left = t.parts.filter((p) => p.done < 1).map((p) => p.habit);
   const write = w.drafts[0];
-  if ((left.includes('one') || left.includes('three')) && write) return { kind: 'write', ...write };
+  const writes = left.some((h) => h === 'one' || h === 'three' || h === 'write');
+  if (writes && write) return { kind: 'write', ...write };
   if (left.includes('prep') && w.calls[0]) return { kind: 'prep', who: w.calls[0].who };
+  if (left.includes('catch')) return { kind: 'catch' };
+  // answers and follow ups come up by themselves when there are any
+  if (g.acts?.length) return writes || left.includes('find') ? { kind: 'find' } : undefined;
   // nobody to write to yet is a reason to find someone
   if (left.length && (left.includes('find') || !write)) return { kind: 'find' };
   return undefined;
@@ -191,7 +199,7 @@ export type FirstStep =
   | { kind: 'find' };
 /** Goals a message already written gets them closer to; who it is for only matters to the ones about a kind of person. */
 const BY_WRITING = new Set(['write', 'ask', 'reach', 'calls', 'chats']);
-const BY_KNOWING = new Set(['catch', 'intros']);
+const BY_KNOWING = new Set(['catch']);
 /** One thing they can do right now for a goal they just set: something already written if there is any, else a start. */
 export function firstStep(g: Pick<DailyGoal, 'acts'>, w: Waiting): FirstStep {
   const acts = (g.acts ?? []).map((a) => a.k);

@@ -142,6 +142,10 @@ export const LINES = {
     'Wanna write to {who}? I can get it started.',
     "{who}'d be a good one for today. Want me to write it?",
   ],
+  catchUp: [
+    "Wanna catch up with somebody? Pick one you haven't talked to in a while.",
+    'Who have you been meaning to text back? Wanna do one now?',
+  ],
   findSomeone: [
     'Wanna find one new person today? I got a few in mind.',
     'I pulled up some people you might like. Wanna look?',
@@ -168,6 +172,9 @@ export const LINES = {
     'Nothing done yet today, and that is fine. Wanna start with one?',
     'Fresh day. Wanna start with one?',
   ],
+  todayAhead: ['Nothing due today, your week is on track.', "You're on track this week. Nothing due today."],
+  // what a number counted without being sure
+  notSure: ["I counted {who}, but I'm not totally sure they're {what}."],
   todayNone: ['Nothing done yet today. No rush.', 'Nothing yet. You got time.'],
   // what is going on (status.ts)
   limitHit: [

@@ -97,7 +97,7 @@ const act = (k: string, label: string, name: string, per: Per, start: number, mo
   most,
 });
 
-const CONNECT = act('connect', 'Send connection requests', 'Connection requests', 'day', 5, 20);
+const CONNECT = act('connect', 'Send connection requests', 'Connection requests', 'day', 5, 10);
 const CALLS = act('calls', 'Book calls', 'Calls booked', 'week', 2, 10);
 const FOLLOW = act('followUp', 'Follow up with people', 'Follow ups sent', 'day', 2, 9);
 
@@ -147,7 +147,7 @@ export function actsFor(g: Path): Act[] {
     }
     if (r === 'people') {
       add(act('catch', 'Catch up with people you know', 'People caught up with', 'week', 3, 15));
-      add(act('intros', 'Introduce people to each other', 'Intros made', 'week', 1, 5));
+      add(act('replies', 'Reply to people', 'Replies sent', 'week', 5, 25));
     }
     if (r === 'look') {
       add(act('save', 'Save people worth knowing', 'People saved', 'day', 1, 9));
@@ -185,11 +185,20 @@ export function toggleAct(picked: Picked[] | undefined, k: string, g: Path): Pic
   return a ? keepActs([...had, { k, n: a.start }], g) : had;
 }
 
-/** First messages to people they have not written to, a day: what the rest of Orbit already counts. */
-const NEW_PEOPLE = new Set(['write', 'ask', 'reach', 'alumni', ...Object.keys(FROM_WHO)]);
-export function newPeopleIn(picked: Picked[] | undefined, g?: Path): number {
-  const all = g ? actsFor(g) : [];
-  return (picked ?? [])
-    .filter((p) => NEW_PEOPLE.has(p.k))
-    .reduce((n, p) => n + (all.find((a) => a.k === p.k)?.per === 'week' ? Math.ceil(p.n / 5) : p.n), 0);
+/**
+ * First messages a week, the number the rest of Orbit plans by. A message to an alum is one to a new person too, so
+ * the wide numbers and the ones about a kind of person are not added up: the larger of the two is what it takes.
+ */
+const WIDE = new Set(['write', 'ask', 'reach']);
+export const KINDS: readonly string[] = Object.keys(FROM_WHO);
+export function firstsAWeek(g: Path & { acts?: Picked[]; days: number[] }): number {
+  const all = actsFor(g);
+  const week = (on: (k: string) => boolean) =>
+    (g.acts ?? [])
+      .filter((p) => on(p.k))
+      .reduce((n, p) => n + (all.find((a) => a.k === p.k)?.per === 'day' ? p.n * g.days.length : p.n), 0);
+  return Math.max(
+    week((k) => WIDE.has(k)),
+    week((k) => k === 'alumni' || KINDS.includes(k)),
+  );
 }

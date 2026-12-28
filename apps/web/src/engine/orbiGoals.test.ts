@@ -7,15 +7,12 @@ import {
   cycleChoices,
   type DailyGoal,
   daysWords,
-  fieldWords,
   likelyCycle,
   prepped,
-  readBack,
   readGoal,
   readToday,
   saveGoal,
   shouldAsk,
-  toggleHabit,
   weeklyFrom,
 } from './orbiGoals';
 
@@ -58,27 +55,6 @@ beforeEach(async () => {
 });
 
 describe('what they picked', () => {
-  it('is said back in their own terms', () => {
-    expect(readBack(goal(), 'product management')).toBe(
-      'Okay so. Product management internship, Summer 2027. One new person a day, Monday to Thursday. And nerves are the main thing. That right?',
-    );
-    const other = goal({
-      hope: 'other',
-      hopeWords: 'a mentor',
-      cycle: 'Not sure yet',
-      blocks: ['time', 'forget'],
-    });
-    expect(readBack(other, undefined)).toBe(
-      'Okay so. A mentor. One new person a day, Monday to Thursday. And forgetting and finding time are the main thing. That right?'.replace(
-        'forgetting and finding time',
-        'finding time and forgetting to follow up',
-      ),
-    );
-    expect(readBack(goal({ hope: 'internship', blocks: ['words'] }), undefined)).toContain(
-      'An internship, Summer 2027.',
-    );
-  });
-
   it('names the days the way people do', () => {
     expect(daysWords([0, 1, 2, 3, 4])).toBe('weekdays');
     expect(daysWords([6, 5])).toBe('weekends');
@@ -88,17 +64,15 @@ describe('what they picked', () => {
     expect(daysWords([1, 2])).toBe('Tuesday and Wednesday');
   });
 
-  it('says the field in small letters and keeps no more than two', () => {
-    expect(fieldWords({ targetFunctions: ['pm'] })).toBe('product management');
-    expect(fieldWords({ targetFunctions: [] })).toBeUndefined();
-  });
-
-  it('has one number of new people, not two', () => {
-    expect(toggleHabit(['one', 'answer'], 'three')).toEqual(['three', 'answer']);
-    expect(toggleHabit(['three'], 'three')).toEqual([]);
+  it('gives the rest of Orbit first messages a week, a message to an alum counted once', () => {
     expect(weeklyFrom(goal())).toBe(4);
-    expect(weeklyFrom(goal({ habits: ['three'], days: [0, 1, 2, 3, 4] }))).toBe(15);
     expect(weeklyFrom(goal({ habits: ['answer'] }))).toBeUndefined();
+    const acts = [
+      { k: 'write', n: 2 },
+      { k: 'alumni', n: 5 },
+    ];
+    expect(weeklyFrom(goal({ habits: [], reasons: ['work'], acts }))).toBe(8);
+    expect(weeklyFrom(goal({ habits: [], reasons: ['work'], acts: [{ k: 'calls', n: 2 }] }))).toBeUndefined();
   });
 });
 
@@ -127,6 +101,12 @@ describe('asking', () => {
     changeGoal('u', { putOff: 1 });
     expect(shouldAsk(readGoal('u'))).toBe(true);
     changeGoal('u', { putOff: 2 });
+    expect(shouldAsk(readGoal('u'))).toBe(false);
+  });
+  it('asks again, once, for a goal from before the numbers', () => {
+    changeGoal('u', { setAt: 'x', habits: ['one'] });
+    expect(shouldAsk(readGoal('u'))).toBe(true);
+    changeGoal('u', { acts: [{ k: 'write', n: 1 }] });
     expect(shouldAsk(readGoal('u'))).toBe(false);
   });
   it('drops what a broken store holds', () => {

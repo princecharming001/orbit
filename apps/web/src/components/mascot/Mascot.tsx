@@ -1008,7 +1008,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const setOut = (from: Step, again = false) => {
     if (!userId) return;
     setOpener(undefined);
-    setGoal(readGoal(userId));
+    const g = readGoal(userId);
+    // one from before the numbers is set again from the start, and is not a goal until it is
+    setGoal(!again && g.setAt ? changeGoal(userId, { setAt: undefined }) : g);
     setAsking({ from, again, n: ++lineId.current });
   };
   const manner = (m: Manner) => {
@@ -1083,14 +1085,19 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           if (!t.on) return void say(says('todayOff'));
           if (t.done || t.stopped || !t.parts.length) return void say(says('todayDone'));
           const next = l.nudge ? nudgeWords(l.nudge, l.goal).acts.slice(0, 1) : [];
-          say(
-            t.share
-              ? says('todayLeft', { n: doneOf, all: t.parts.length })
-              : says(next.length ? 'todayStart' : 'todayNone'),
-            {
-              acts: next,
-            },
-          );
+          // each number and how far it is, in the words of its card
+          const far = t.parts.flatMap((p) => (p.name ? [`${p.name}: ${p.did} of ${p.of}.`] : [])).join(' ');
+          const guess = t.unsure
+            ? says('notSure', { who: t.unsure.name, what: AS_ONE[t.unsure.k] ?? 'who you mean' })
+            : '';
+          const first = t.ahead
+            ? says('todayAhead')
+            : far && t.share
+              ? ''
+              : t.share
+                ? says('todayLeft', { n: doneOf, all: t.parts.length })
+                : says(next.length ? 'todayStart' : 'todayNone');
+          say([t.ahead ? '' : far, first, guess].filter(Boolean).join(' '), { acts: next });
         });
     }
   };
@@ -1197,6 +1204,14 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 openPrep(n.who.id);
               }),
             },
+            later,
+          ],
+        };
+      case 'catch':
+        return {
+          text: says('catchUp'),
+          acts: [
+            { label: 'Show me who', run: helped(() => void travel('/people', says('arrived'), [], begin())) },
             later,
           ],
         };
@@ -1591,12 +1606,24 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const awakeRef = useRef(awake);
   awakeRef.current = awake;
   // the ring follows what happened within a moment of it, not at the next look
-  const went = useLiveQuery(
-    () => (userId ? db.outbound.where('[userId+status]').equals([userId, 'sent']).count() : 0),
-    [userId],
-  );
+  const went = useLiveQuery(async () => {
+    if (!userId) return '';
+    const mine = { userId };
+    return (
+      await Promise.all([
+        db.outbound.where('[userId+status]').equals([userId, 'sent']).count(),
+        db.chats.where(mine).count(),
+        db.chats
+          .where(mine)
+          .filter((c) => !!c.connectionRequestedAt)
+          .count(),
+        db.stageEvents.where(mine).count(),
+        db.people.where(mine).count(),
+      ])
+    ).join();
+  }, [userId]);
   const prep = new URLSearchParams(loc.search).get('prep');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each time a message went, or a prep was opened
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time something a number counts happened, or a prep was opened
   useEffect(() => {
     if (!user) return;
     if (prep) prepped(user.id, prep);
@@ -2254,6 +2281,18 @@ function callWhen(at: string, now: Date): string {
 }
 
 /** What to circle on a page it was sent to: the setting the address names, else who it is about. */
+/** One of the people a number is about, for saying it is not sure they are one. */
+const AS_ONE: Record<string, string> = {
+  customers: 'a customer',
+  cofounders: 'a cofounder',
+  investors: 'an investor',
+  sponsors: 'a sponsor',
+  advisors: 'an advisor',
+  professors: 'a professor',
+  lab: 'in a lab',
+  grads: 'a grad student',
+  program: 'in the program',
+};
 function looksFor(href: string, names: string[]): Look[] {
   const spot = settingById(href.split('#')[1]);
   return [...(spot ? settingLooks(spot).filter((l) => !l.title) : []), ...names.map((words) => ({ words }))];

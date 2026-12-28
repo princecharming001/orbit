@@ -1,0 +1,180 @@
+import type { CoffeeChat, OutboundMessage, Person } from '@orbit/core';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../db/schema';
+import { countDay, dueBy, fits } from './orbiCount';
+import type { Picked, Reason } from './orbiPaths';
+
+/** A Wednesday. */
+const NOW = new Date('2026-12-16T18:00:00Z');
+const TODAY = '2026-12-16T15:00:00Z';
+const MONDAY = '2026-12-14T15:00:00Z';
+const LAST_WEEK = '2026-12-10T15:00:00Z';
+
+const person = (id: string, over: Partial<Person> = {}) =>
+  db.people.put({
+    id,
+    userId: 'u',
+    displayName: `${id} Lee`,
+    firstName: id,
+    isHuman: true,
+    sources: ['gmail'],
+    relationshipType: 'unknown',
+    createdAt: LAST_WEEK,
+    ...over,
+  } as Person);
+const sent = (personId: string, sentAt = TODAY, over: Partial<OutboundMessage> = {}) =>
+  db.outbound.put({
+    id: `o${personId}${sentAt}${over.kind ?? ''}`,
+    userId: 'u',
+    personId,
+    channel: 'gmail',
+    kind: 'outreach',
+    status: 'sent',
+    sentAt,
+    ...over,
+  } as OutboundMessage);
+const chat = (personId: string, over: Partial<CoffeeChat> = {}) =>
+  db.chats.put({
+    id: `c${personId}`,
+    userId: 'u',
+    personId,
+    stage: 'identified',
+    stageEnteredAt: LAST_WEEK,
+    source: 'detected',
+    createdAt: LAST_WEEK,
+    ...over,
+  } as CoffeeChat);
+const count = (reasons: Reason[], acts: Picked[], over: object = {}) =>
+  countDay('u', { reasons, acts, days: [0, 1, 2, 3], setAt: '2026-11-01T00:00:00Z', ...over }, NOW);
+const of = async (...a: Parameters<typeof count>) =>
+  Object.fromEntries((await count(...a)).parts.map((p) => [p.k, [p.did, p.of]]));
+
+beforeEach(async () => {
+  await Promise.all([db.people, db.outbound, db.chats, db.stageEvents].map((t) => t.clear()));
+});
+
+describe('a number a day', () => {
+  it('counts people written to today, once each, and never past the number', async () => {
+    for (const id of ['a', 'b', 'c']) await person(id);
+    await sent('a');
+    await sent('a', '2026-12-16T16:00:00Z');
+    await sent('b', MONDAY);
+    expect(await of(['work'], [{ k: 'write', n: 2 }])).toEqual({ write: [1, 2] });
+    await sent('b', '2026-12-16T16:10:00Z');
+    await sent('c');
+    expect(await of(['work'], [{ k: 'write', n: 2 }])).toEqual({ write: [2, 2] });
+  });
+  it('counts a connection request as one, and not as a message too', async () => {
+    for (const id of ['a', 'b']) await person(id);
+    await chat('a', { connectionRequestedAt: TODAY });
+    await sent('a', TODAY, { channel: 'linkedin' });
+    await sent('b', TODAY, { channel: 'linkedin', handoffVia: 'linkedin_connect' });
+    const acts = [
+      { k: 'connect', n: 5 },
+      { k: 'write', n: 3 },
+    ];
+    expect(await of(['work'], acts)).toEqual({ connect: [2, 5], write: [0, 3] });
+    // with no number for requests, its note is a message to someone new
+    expect(await of(['work'], [{ k: 'write', n: 3 }])).toEqual({ write: [2, 3] });
+  });
+  it('counts people saved, not ones written to straight away or brought in by an import', async () => {
+    await person('a');
+    await chat('a', { source: 'recommendation', createdAt: TODAY });
+    await person('b');
+    await chat('b', { source: 'recommendation', createdAt: TODAY, firstOutreachAt: TODAY });
+    await person('c', { createdAt: TODAY, sources: ['linkedin_csv'] });
+    await person('d', { createdAt: TODAY, sources: ['linkedin_search'] });
+    await chat('d', { source: 'manual', createdAt: TODAY });
+    expect(await of(['look'], [{ k: 'save', n: 5 }])).toEqual({ save: [2, 5] });
+  });
+  it('knows a follow up from keeping up', async () => {
+    await sent('a', TODAY, { kind: 'bump' });
+    await sent('b', TODAY, { kind: 'reengage' });
+    expect(
+      await of(
+        ['people'],
+        [
+          { k: 'catch', n: 4 },
+          { k: 'followUp', n: 2 },
+        ],
+      ),
+    ).toEqual({ catch: [1, 3], followUp: [1, 2] });
+  });
+});
+
+describe('a number a week', () => {
+  it('is spread over the days they picked, all of it due on the last one', () => {
+    const days = [0, 1, 2, 3];
+    expect([0, 1, 2, 3].map((d) => dueBy(5, days, 0, d).due)).toEqual([1, 2, 3, 5]);
+    expect([0, 1, 2, 3].map((d) => dueBy(2, days, 0, d).due)).toEqual([0, 1, 1, 2]);
+  });
+  it('asks for less in the week it is set, and for nothing once its days are over', () => {
+    expect(dueBy(8, [0, 1, 2, 3], 2, 2)).toEqual({ all: 4, due: 2 });
+    expect(dueBy(8, [0, 1, 2, 3], 4, 4)).toEqual({ all: 0, due: 0 });
+  });
+  it('counts calls booked this week, once each', async () => {
+    await person('a');
+    await chat('a', { stage: 'scheduled', stageEnteredAt: TODAY });
+    await db.stageEvents.put({
+      id: 's',
+      userId: 'u',
+      chatId: 'ca',
+      toStage: 'scheduled',
+      status: 'applied',
+      actor: 'user',
+      reason: '',
+      createdAt: TODAY,
+    });
+    expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [1, 3] });
+  });
+  it('asks nothing of today once the week is on track, and shows the week', async () => {
+    await person('a', { isAlumni: true });
+    await person('b', { isAlumni: true });
+    await person('c');
+    await sent('a', MONDAY);
+    await sent('b', MONDAY);
+    await sent('c', MONDAY);
+    const c = await count(['work'], [{ k: 'alumni', n: 2 }]);
+    expect(c).toMatchObject({ ahead: true, parts: [{ k: 'alumni', did: 2, of: 2 }] });
+  });
+  it('leaves last week out', async () => {
+    await person('a', { isAlumni: true });
+    await sent('a', LAST_WEEK);
+    expect(await of(['work'], [{ k: 'alumni', n: 4 }])).toEqual({ alumni: [0, 3] });
+  });
+});
+
+describe('a number about a kind of person', () => {
+  const who = { build: ['customers', 'investors'] };
+  it('reads it from their profile, and says nothing when nothing tells', () => {
+    const p = (currentTitle?: string) => ({ currentTitle }) as Person;
+    expect(fits('investors', p('Partner, Seed Venture Fund'))).toBe(true);
+    expect(fits('investors', p('Software Engineer'))).toBe(false);
+    expect(fits('investors', p())).toBeUndefined();
+    expect(fits('customers', p('Dental office manager'))).toBeUndefined();
+    expect(fits('customers', p('Angel investor'))).toBe(false);
+    expect(fits('professors', { relationshipType: 'professor' } as Person)).toBe(true);
+  });
+  it('counts someone for the kind they are alone, and says when it guessed', async () => {
+    await person('vc', { currentTitle: 'Venture partner' });
+    await sent('vc');
+    const acts = [
+      { k: 'customers', n: 3 },
+      { k: 'investors', n: 4 },
+    ];
+    const sure = await count(['build'], acts, { who });
+    expect(sure.parts.map((p) => [p.k, p.did])).toEqual([
+      ['customers', 0],
+      ['investors', 1],
+    ]);
+    expect(sure.unsure).toBeUndefined();
+    await person('ana', { currentTitle: 'Office manager' });
+    await sent('ana');
+    const guess = await count(['build'], acts, { who });
+    expect(guess.parts.map((p) => [p.k, p.did])).toEqual([
+      ['customers', 1],
+      ['investors', 1],
+    ]);
+    expect(guess.unsure).toEqual({ name: 'ana', k: 'customers' });
+  });
+});
