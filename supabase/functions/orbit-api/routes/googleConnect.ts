@@ -8,8 +8,13 @@
  * The student comes back to the app, not to this function: whoever finishes is signed in, and must be the one who
  * started. The connection asked about is the one stored with the attempt, never one named in the address. The mailbox
  * must be the account they signed in with, as Google itself says it is; any other is let go at once.
+ *
+ * With `group`, the same round trip proves a school address instead: any Google account at the school will do, since
+ * many students sign in with a personal one. The address is read, the student joins the group, and the connection is
+ * let go whatever the answer was: nothing of the school account is kept or synced.
  */
 import type { GoogleConnectFinishResponse, GoogleConnectStartResponse } from '@orbit/core/server/api';
+import { emailInSchoolGroup, type SchoolGroupDef, schoolGroup } from '@orbit/core/text/schoolGroups';
 import {
   type ComposioConfig,
   type ComposioEnv,
@@ -32,6 +37,8 @@ import { slot } from '../../_shared/ingest/util.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
+import { heldElsewhere } from './googleAccounts.ts';
+import { admit } from './groups.ts';
 
 const PURPOSE = 'composio_connect';
 const ATTEMPT_MS = 20 * 60_000;
@@ -40,6 +47,8 @@ export const DEFAULT_MAX_STUDENTS = 300;
 interface Attempt {
   service: ConnectService;
   connectionId: string;
+  /** a school check, and the group it is for */
+  group?: string;
 }
 
 const can = (scopes: readonly string[], end: string) => scopes.some((s) => s.endsWith(end));
@@ -73,9 +82,12 @@ async function primary(ctx: Ctx): Promise<GoogleAccountRow> {
 }
 
 export async function connectStart(ctx: Ctx): Promise<Response> {
-  const body = (await readJson(ctx.req, { optional: true })) as { from?: unknown };
+  const body = (await readJson(ctx.req, { optional: true })) as {
+    from?: unknown;
+    group?: unknown;
+  };
   const cfg = await allowed(ctx);
-  const userId = ctx.userId!;
+  if (body.group !== undefined) return schoolStart(ctx, cfg, body.group);
   const acct = await primary(ctx);
   const service = nextService(cfg, acct);
   if (!service) throw new HttpError(409, 'already_connected', 'Gmail and Calendar are already connected.');
@@ -86,8 +98,29 @@ export async function connectStart(ctx: Ctx): Promise<Response> {
     if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
       throw new HttpError(409, 'full', 'Connecting Gmail is full right now. Try again in a few days.');
   }
-  const state = randomToken(32);
   const back = body.from === 'onboarding' ? '/onboarding/mail' : '/settings/integrations';
+  return open(ctx, cfg, { service, back });
+}
+
+/**
+ * A school address, proved with whichever Google account the student picks. The calendar's permission is asked for where
+ * there is one: its id is the account's address, and it leaves their school mail alone.
+ */
+async function schoolStart(ctx: Ctx, cfg: ComposioConfig, slug: unknown): Promise<Response> {
+  const def = schoolGroup(typeof slug === 'string' ? slug : undefined);
+  if (!def || def.open) throw badRequest('group is a school group');
+  const service = cfg.calendarConfig ? 'calendar' : cfg.googleConfig ? 'google' : 'mail';
+  return open(ctx, cfg, { service, back: '/friends', group: def.slug });
+}
+
+/** Google's screen, and the attempt kept until the student is back. */
+async function open(
+  ctx: Ctx,
+  cfg: ComposioConfig,
+  { service, back, group }: { service: ConnectService; back: string; group?: string },
+): Promise<Response> {
+  const userId = ctx.userId!;
+  const state = randomToken(32);
   let made: Awaited<ReturnType<typeof startConnection>>;
   try {
     made = await startConnection(cfg, ctx.fetch, {
@@ -99,7 +132,7 @@ export async function connectStart(ctx: Ctx): Promise<Response> {
     throw new HttpError(502, 'upstream', 'Google could not be opened. Try again in a minute.');
   }
   const now = ctx.now();
-  const details: Attempt = { service, connectionId: made.connectionId };
+  const details: Attempt = { service, connectionId: made.connectionId, ...(group ? { group } : {}) };
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, purpose, details, created_at,
                                     expires_at)
@@ -149,6 +182,20 @@ async function whose(ctx: Ctx, apiKey: string, a: Attempt): Promise<Identity | u
   };
 }
 
+/** In, when Google says the address is at the school and no other Orbit account holds it. */
+async function proveSchool(
+  ctx: Ctx,
+  def: SchoolGroupDef | undefined,
+  id: Identity,
+): Promise<GoogleConnectFinishResponse> {
+  if (!def || !id.email) return { status: 'failed' };
+  if (!emailInSchoolGroup(id.email, def)) return { status: 'wrong_school', email: id.email, group: def.slug };
+  if (await heldElsewhere(ctx.db, ctx.userId!, id.sub ?? '', id.email))
+    return { status: 'in_use', group: def.slug };
+  await admit(ctx, def, 'email');
+  return { status: 'joined', group: def.slug };
+}
+
 export async function connectFinish(ctx: Ctx): Promise<Response> {
   const body = await readJson(ctx.req);
   if (typeof body.state !== 'string' || !body.state) throw badRequest('state is required');
@@ -179,6 +226,10 @@ export async function connectFinish(ctx: Ctx): Promise<Response> {
   if (!id) {
     await letGo();
     return done({ status: 'failed' });
+  }
+  if (attempt.group) {
+    await letGo();
+    return done(await proveSchool(ctx, schoolGroup(attempt.group), id));
   }
   const [me] = await ctx.db.sql<{ google_sub: string; email: string }>`
     select google_sub, email from orbit.users where id = ${userId}::uuid and deleted_at is null`;

@@ -155,7 +155,6 @@ async function join(ctx: Ctx): Promise<Response> {
   const def = defOf(await body(ctx));
   const db = ctx.db;
   const me = ctx.userId!;
-  const now = ctx.now();
   const [row] = await db.sql<MemberRow>`
     select group_slug, status, verified_by, checked_at from orbit.group_members
      where group_slug = ${def.slug} and user_id = ${me}::uuid`;
@@ -173,6 +172,16 @@ async function join(ctx: Ctx): Promise<Response> {
       'needs_proof',
       `This group is for ${def.name} students and alumni. Connect your ${domain} Google account in Settings, then join.`,
     );
+  await admit(ctx, def, by);
+  const out: SchoolGroupResponse = { group: await groupView(db, me, def) };
+  return json(200, out);
+}
+
+/** The student is in, on the proof given. Called only once that proof has been seen (here, or routes/googleConnect.ts). */
+export async function admit(ctx: Ctx, def: SchoolGroupDef, by: 'email' | 'open'): Promise<void> {
+  const db = ctx.db;
+  const me = ctx.userId!;
+  const now = ctx.now();
   await db.sql`
     insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at, checked_at)
     values (${def.slug}, ${me}::uuid, 'member', ${by}, ${now}::timestamptz, ${now}::timestamptz)
@@ -191,8 +200,6 @@ async function join(ctx: Ctx): Promise<Response> {
   await db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
     values (${me}::uuid, 'user', 'groups.join', 'group_members', ${def.slug}, ${{ by }}::jsonb)`;
-  const out: SchoolGroupResponse = { group: await groupView(db, me, def) };
-  return json(200, out);
 }
 
 async function leave(ctx: Ctx): Promise<Response> {

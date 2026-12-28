@@ -448,6 +448,61 @@ describe('connecting', () => {
     expect((await row(s.userId)).connection_ids).toEqual({ mail: 'ca_1', calendar: 'ca_1' });
   });
 
+  it('proves a school with another Google account, joins, and keeps nothing of it', async () => {
+    await launch(true);
+    const h = await harness();
+    const s = await student('personal');
+    const before = await row(s.userId);
+    const start = await h.post('/google/connect/start', s.token, { group: 'stanford' });
+    expect(start.body.service).toBe('calendar');
+    const link = h.c.calls.filter((x) => x.url.endsWith('/connected_accounts/link')).at(-1)!;
+    expect(new URL(JSON.parse(link.body).callback_url).pathname).toBe('/friends');
+    h.c.connections.ca_1 = { status: 'INITIATED', email: 'maya@cs.stanford.edu' };
+    const state = stateOf(h);
+    expect((await h.post('/google/connect/finish', s.token, { state })).body.status).toBe('waiting');
+    h.c.connections.ca_1.status = 'ACTIVE';
+    expect((await h.post('/google/connect/finish', s.token, { state })).body).toEqual({
+      status: 'joined',
+      group: 'stanford',
+    });
+    const groups = (await h.post('/friends/groups', s.token)).body.groups as Record<string, unknown>[];
+    expect(groups.find((g) => g.slug === 'stanford')).toMatchObject({ joined: true, verifiedBy: 'email' });
+    expect(groups.find((g) => g.slug === 'berkeley')).toMatchObject({ joined: false });
+    // let go, not revoked; their own account is as it was and nothing is imported
+    expect(h.c.deleted).toEqual(['ca_1']);
+    expect(h.c.revoked).toEqual([]);
+    expect(await row(s.userId)).toEqual(before);
+    expect((await jobs()).filter((k) => /gmail|calendar/.test(k))).toEqual([]);
+  });
+
+  it('lets nobody into a school on another address, a look-alike, a held one, or for an open group', async () => {
+    await launch(true);
+    const h = await harness();
+    const s = await student('outsider');
+    const holder = await student('holder');
+    await t.db.sql`update orbit.users set email = 'kept@stanford.edu' where id = ${holder.userId}::uuid`;
+    const tries = [
+      ['me@gmail.com', 'wrong_school'],
+      ['me@notstanford.edu', 'wrong_school'],
+      ['me@berkeley.edu', 'wrong_school'],
+      ['Kept@stanford.edu', 'in_use'],
+    ] as const;
+    for (const [i, [email, status]] of tries.entries()) {
+      await h.post('/google/connect/start', s.token, { group: 'stanford' });
+      h.c.connections[`ca_${i + 1}`] = { email };
+      const state = stateOf(h);
+      if (!i)
+        expect((await h.post('/google/connect/finish', holder.token, { state })).body.status).toBe('expired');
+      expect((await h.post('/google/connect/finish', s.token, { state })).body.status).toBe(status);
+    }
+    expect(h.c.deleted).toEqual(['ca_1', 'ca_2', 'ca_3', 'ca_4']);
+    const [m] = await t.db.sql<{ n: number }>`
+      select count(*)::int as n from orbit.group_members where user_id = ${s.userId}::uuid and status = 'member'`;
+    expect(m!.n).toBe(0);
+    for (const group of ['hustlers', 'nowhere', 7])
+      expect((await h.post('/google/connect/start', s.token, { group })).status).toBe(400);
+  });
+
   it('drops a calendar connection that ended when mail is connected again', async () => {
     await launch(true);
     const h = await harness();
