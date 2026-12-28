@@ -212,6 +212,10 @@ test('takes the student to any page and any setting, and does what is asked', as
   // a person, by the first letters of their name, from the keyboard
   await page.keyboard.press('ControlOrMeta+k');
   await expect(page.getByTestId('mascot-input')).toBeFocused();
+  // typing only: no microphone in its box
+  await expect(
+    page.getByTestId('mascot-panel').getByRole('button', { name: /talk|listen|dictat/i }),
+  ).toHaveCount(0);
   await page.waitForTimeout(400);
   await page.screenshot({ path: 'test-results/mascot-open.png' });
   await page.getByTestId('mascot-input').fill('priya');

@@ -566,10 +566,6 @@
 .mascot-key[data-kind="stop"]:hover {
   background: rgb(15 61 46 / 0.18);
 }
-.mascot-key[aria-pressed="true"] {
-  background: var(--color-accent);
-  color: #fff;
-}
 @keyframes mascot-key {
   from {
     opacity: 0;

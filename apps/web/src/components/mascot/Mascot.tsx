@@ -18,7 +18,6 @@ import {
   CircleAlert,
   Inbox,
   MessageSquare,
-  Mic,
   SlidersHorizontal,
   Square,
   Sun,
@@ -93,7 +92,6 @@ import { known, mentioned, named, whoFor } from './readSearch';
 import { listen, type Reply, replyOf, sentWords } from './reply';
 import { fill, send, until } from './typeInto';
 import { lastSeen, reduced, useMotion } from './useMotion';
-import { useVoice } from './useVoice';
 import { hearWords, type Says, says } from './voice';
 import './mascot.css';
 
@@ -801,12 +799,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     });
   };
 
-  const hush = useRef(() => {});
   const request = (text: string, pictures?: Sent) => {
     const t = text.trim();
     if (!t && !pictures) return;
-    // said another way while it was listening: that is the request
-    hush.current();
     setQ('');
     setPick(undefined);
     if (t) hearWords(t);
@@ -1253,10 +1248,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     onProblem: (why) => say(why),
   });
   holding.current = shots.count > 0;
-  const speak = (text: string) => request(text, shots.take());
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (shots.count) return speak(q.replace(/^\/fb\s*$/i, ''));
+    if (shots.count) return request(q.replace(/^\/fb\s*$/i, ''), shots.take());
     if (!q.trim()) return;
     const row = rows[chosen];
     if (row) {
@@ -1264,12 +1258,6 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       void doLocal(row.go);
     } else request(q);
   };
-  const voice = useVoice(setQ, speak);
-  const dropVoice = voice.drop;
-  hush.current = dropVoice;
-  useEffect(() => {
-    if (!open) dropVoice();
-  }, [open, dropVoice]);
   // the newest thing said is the one in view
   const talkBox = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: each time something is said
@@ -1373,15 +1361,13 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 aria-activedescendant={count && chosen >= 0 ? `mascot-row-${chosen}` : undefined}
                 aria-label="Ask Orbi"
                 placeholder={
-                  voice.on
-                    ? 'Listening'
-                    : shots.count
-                      ? 'Add a few words, or just send'
-                      : fbAsked
-                        ? 'Tell me, or drop a screenshot'
-                        : opener?.q
-                          ? 'Tell me'
-                          : 'Ask, or tell me what to do'
+                  shots.count
+                    ? 'Add a few words, or just send'
+                    : fbAsked
+                      ? 'Tell me, or drop a screenshot'
+                      : opener?.q
+                        ? 'Tell me'
+                        : 'Ask, or tell me what to do'
                 }
                 autoComplete="off"
                 enterKeyHint="go"
@@ -1396,7 +1382,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   className="mascot-key"
                 />
               )}
-              {working && !typed && !voice.on ? (
+              {working && !typed ? (
                 <button
                   type="button"
                   className="mascot-key"
@@ -1406,17 +1392,6 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   data-testid="mascot-stop"
                 >
                   <Square size={13} fill="currentColor" aria-hidden />
-                </button>
-              ) : voice.can && (voice.on || !typed) ? (
-                <button
-                  type="button"
-                  className="mascot-key"
-                  aria-label={voice.on ? 'Stop listening' : 'Talk to Orbi'}
-                  aria-pressed={voice.on}
-                  onClick={voice.toggle}
-                  data-testid="mascot-mic"
-                >
-                  <Mic size={17} aria-hidden />
                 </button>
               ) : (
                 typed && (
