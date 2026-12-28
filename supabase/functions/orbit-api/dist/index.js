@@ -528,7 +528,7 @@ function jsonAt(text7, at2) {
 var KEPT = ["enum", "const"];
 function liftKeywords(description) {
   const lifted = {};
-  const open = description.lastIndexOf("{");
+  const open2 = description.lastIndexOf("{");
   const noteAt2 = (() => {
     for (let i = description.length - 1; i >= 0; i--) {
       if (description[i] !== "{") continue;
@@ -537,7 +537,7 @@ function liftKeywords(description) {
     }
     return -1;
   })();
-  if (open < 0 || noteAt2 < 0 || !description.trimEnd().endsWith("}")) return { description, lifted };
+  if (open2 < 0 || noteAt2 < 0 || !description.trimEnd().endsWith("}")) return { description, lifted };
   let note2 = description.slice(noteAt2 + 1, description.trimEnd().length - 1);
   for (const key2 of KEPT) {
     const m = new RegExp(`(^|, )${key2}: `).exec(note2);
@@ -12913,8 +12913,8 @@ function placeholderIn(body3) {
     /\b(?:Why them|ASK USER)\s*:[^.\n\]]*|\bone line only true of\b[^.\n\]]*|\blike how you found them\b[^.\n\]]*|\bwhat you are congratulating\b[^.\n\]]*|\brole you are applying for\b|\bone real update\b[^.\n\]]*/i
   );
   if (prompt) return prompt[0].trim();
-  const open = body3.match(/\[[^\]\n]{3,}$/m) ?? body3.match(/(?:^|[^\w\]])[^[\n]{3,}\](?!\()/m);
-  return open ? open[0].trim() : void 0;
+  const open2 = body3.match(/\[[^\]\n]{3,}$/m) ?? body3.match(/(?:^|[^\w\]])[^[\n]{3,}\](?!\()/m);
+  return open2 ? open2[0].trim() : void 0;
 }
 function unsupportedDetails(text7, context) {
   const body3 = text7.replace(/https?:\/\/\S+/g, " ");
@@ -21841,12 +21841,12 @@ async function startLookup(db2, queue, userId, platform, personId, envList3 = []
       "no_account",
       `Orbit does not know their ${platformName(platform)} account for sure, so it cannot look`
     );
-  const [open] = await db2.sql`
+  const [open2] = await db2.sql`
     select id, status from orbit.social_lookups
      where user_id = ${userId}::uuid and platform = ${platform} and target_person_id = ${personId}::uuid
        and status in ('queued', 'running', 'waiting')
      order by created_at desc limit 1`;
-  if (open) return { lookupId: open.id, status: open.status };
+  if (open2) return { lookupId: open2.id, status: open2.status };
   const [row] = await db2.sql`
     insert into orbit.social_lookups (user_id, platform, target_person_id, target_account_id, status, state)
     values (${userId}::uuid, ${platform}, ${personId}::uuid, ${account}, 'queued', '{}'::jsonb)
@@ -27940,16 +27940,16 @@ async function bountyViews(db2, me2, rows, now) {
   return rows.map((stored2) => {
     const r = bountyNow(stored2, now);
     const mine = r.user_id === me2;
-    const open = r.status === "open" || r.status === "claimed";
+    const open2 = r.status === "open" || r.status === "claimed";
     const own3 = claims.filter((c) => c.bounty_id === r.id).map(
       (c) => r.status === "expired" && c.status === "active" ? { ...c, status: "closed" } : c
     );
     const active2 = own3.filter((c) => c.status === "active");
     const helped = own3.filter((c) => c.status === "helped").sort((a, b) => at2(a.helped_at) - at2(b.helped_at));
-    const standing = open ? own3.filter((c) => c.status === "active" || c.status === "helped") : active2;
+    const standing = open2 ? own3.filter((c) => c.status === "active" || c.status === "helped") : active2;
     const picked = standing.find((c) => c.picked_at);
     const my = own3.find((c) => c.user_id === me2);
-    const helper = open ? picked && (mine || picked.user_id === me2) ? picked : void 0 : r.status === "done" ? helped.find((c) => c.picked_at) ?? helped[0] : void 0;
+    const helper = open2 ? picked && (mine || picked.user_id === me2) ? picked : void 0 : r.status === "done" ? helped.find((c) => c.picked_at) ?? helped[0] : void 0;
     return {
       id: r.id,
       ask: r.ask,
@@ -27957,7 +27957,7 @@ async function bountyViews(db2, me2, rows, now) {
       ...r.bio ? { bio: r.bio } : {},
       reward: r.reward,
       urgency: r.urgency,
-      status: open ? picked ? "claimed" : "open" : r.status,
+      status: open2 ? picked ? "claimed" : "open" : r.status,
       author: member(r.user_id),
       mine,
       createdAt: iso4(r.created_at),
@@ -27982,7 +27982,7 @@ async function bountyViews(db2, me2, rows, now) {
           isFriend: c.is_friend
         })),
         canReopen: canReopen(r, now),
-        ...open ? { extendsLeft: Math.max(0, BOUNTY_EXTENDS_MAX - r.extended) } : {},
+        ...open2 ? { extendsLeft: Math.max(0, BOUNTY_EXTENDS_MAX - r.extended) } : {},
         ...r.hidden_at ? { hidden: true } : {}
       } : {},
       ...r.status === "done" ? { helpers: helped.map((c) => member(c.user_id)) } : {},
@@ -28105,10 +28105,10 @@ function askerOnly(r, me2, may) {
   if (r.user_id !== me2) throw new HttpError(403, "not_yours", `Only the one who asked can ${may}.`);
 }
 async function underOpenLimit(tx, me2, now) {
-  const [open] = await tx.sql`
+  const [open2] = await tx.sql`
     select count(*)::int as n from orbit.group_bounties
      where user_id = ${me2}::uuid and status in ('open', 'claimed') and expires_at >= ${now}::timestamptz`;
-  if ((open?.n ?? 0) >= BOUNTIES_OPEN_MAX)
+  if ((open2?.n ?? 0) >= BOUNTIES_OPEN_MAX)
     throw new HttpError(
       409,
       "too_many",
@@ -28382,9 +28382,9 @@ var pick2 = move(async (tx, { r, b, me: me2, now }) => {
      where bounty_id = ${r.id}::uuid and (picked_at is not null or id = ${c.id}::uuid)`;
 });
 async function settle(tx, r, helped, now, thanks = "") {
-  const open = /* @__PURE__ */ new Set();
-  for (const id of helped) if (!await chatWhy(tx, id, now)) open.add(id);
-  if (thanks && open.size) await underMessageLimit(tx, r.user_id, now, open.size);
+  const open2 = /* @__PURE__ */ new Set();
+  for (const id of helped) if (!await chatWhy(tx, id, now)) open2.add(id);
+  if (thanks && open2.size) await underMessageLimit(tx, r.user_id, now, open2.size);
   await tx.sql`
     update orbit.group_bounties set status = 'done', done_at = ${now}::timestamptz, closed_at = ${now}::timestamptz
      where id = ${r.id}::uuid`;
@@ -28393,7 +28393,7 @@ async function settle(tx, r, helped, now, thanks = "") {
       update orbit.group_bounty_claims set status = 'helped', helped_at = coalesce(helped_at, ${now}::timestamptz),
              ended_at = ${now}::timestamptz
        where id = ${id}::uuid`;
-    if (!open.has(id)) continue;
+    if (!open2.has(id)) continue;
     if (thanks) await addMessage(tx, id, { userId: r.user_id, kind: "thanks", body: thanks, now });
     await touchInbox(tx, id, {
       now,
@@ -28402,7 +28402,7 @@ async function settle(tx, r, helped, now, thanks = "") {
     });
   }
   await endClaims(tx, r.id, "resolved", now);
-  return [...open].map((claimId) => ({ claimId, to: "helper", what: "thanked" }));
+  return [...open2].map((claimId) => ({ claimId, to: "helper", what: "thanked" }));
 }
 var resolve = move(async (tx, { r, b, me: me2, now, mail }) => {
   askerOnly(r, me2, "say it is found");
@@ -37708,11 +37708,11 @@ async function authorPerson(db2, userId, row) {
   return id;
 }
 async function pipelineChat(db2, userId, personId, now, o) {
-  const [open] = await db2.sql`
+  const [open2] = await db2.sql`
     select id from orbit.chats
      where user_id = ${userId}::uuid and person_id = ${personId}::uuid and archived_at is null and stage <> 'archived'
      order by updated_at desc limit 1`;
-  return open?.id ?? ensureChat(db2, userId, personId, null, now, o);
+  return open2?.id ?? ensureChat(db2, userId, personId, null, now, o);
 }
 async function finishSent(db2, userId, row, personId, draftId, text7, now) {
   const chatId = await pipelineChat(db2, userId, personId, now, {
@@ -38754,6 +38754,1973 @@ var commentsRoutes = {
   "/comments/look": { method: "POST", auth: true, run: gated(look) }
 };
 
+// supabase/functions/_shared/friends/forward.ts
+function forwardSubject(i) {
+  return `Intro: ${i.askerFirst} and ${i.targetFirst}`;
+}
+function forwardBody(i) {
+  const year = i.askerYear ? `'${String(i.askerYear).slice(-2)}` : "";
+  const from = i.askerSchool?.trim() ? ` (${[i.askerSchool.trim(), year].filter(Boolean).join(" ")})` : "";
+  return [
+    `Hi ${i.targetFirst},`,
+    `I'd like to introduce you to ${i.askerName}${from}, who asked me for an intro and would love to talk with you.`,
+    `Cc'ing ${i.askerFirst} so you two can take it from here. No worries if now isn't a good time.`,
+    i.meFirst
+  ].join("\n\n");
+}
+
+// packages/core/src/graph/closeTo.ts
+var CLOSE_TO_YOU_KNOW = 12;
+var CLOSE_TO_MIN = 0.15;
+var CLOSE_TO_LIMIT = 8;
+var strength2 = (t, now) => decayedTieWeight(t, now) * t.confidence;
+function topTie(pair, now) {
+  const sorted2 = [...pair.ties].sort((x, y) => strength2(y, now) - strength2(x, now));
+  return sorted2.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted2[0];
+}
+var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+function closeReason(fromId, tie, toName) {
+  if (!tie) return `Knows ${toName}`;
+  const ev = tie.evidence;
+  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
+  switch (tie.kind) {
+    case "co_tenure": {
+      if (ev.apart) return `Also worked at ${org ?? "the same company"}, at another time`;
+      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
+      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
+      const when3 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
+      const founding = foundingPhrase(ev, toName, org);
+      if (founding) return cap(`${founding}${when3}`);
+      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when3}`;
+    }
+    case "same_current_company": {
+      const founding = foundingPhrase(ev, toName, org);
+      return founding ? cap(founding) : `Works with ${toName}${org ? ` at ${org}` : ""}`;
+    }
+    case "same_school_cohort": {
+      const school = typeof ev.school === "string" ? ev.school : "school";
+      const year = typeof ev.year === "number" ? `, around ${ev.year}` : "";
+      return `At ${school} with ${toName}${year}`;
+    }
+    case "linkedin_mutual":
+      return `Connected to ${toName} on LinkedIn`;
+    case "student_says_close":
+      return `Close to ${toName}, you said`;
+    case "village_path":
+      return `Knows ${toName}, via the Warm-intro service`;
+    case "common_contacts": {
+      const n = typeof ev.n === "number" ? ev.n : 0;
+      return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;
+    }
+    case "meeting_coattendee":
+      return cap(hopEvidence(fromId, tie, toName).replace(/ \((.+)\)$/, ", $1"));
+    default:
+      return cap(hopEvidence(fromId, tie, toName));
+  }
+}
+function closestTo(input) {
+  const now = input.now ?? /* @__PURE__ */ new Date();
+  const min = input.min ?? CLOSE_TO_MIN;
+  const out = [];
+  for (const pair of input.pairs.values()) {
+    if (pair.aId !== input.targetId && pair.bId !== input.targetId) continue;
+    const other = pair.aId === input.targetId ? pair.bId : pair.aId;
+    if (other === input.targetId || input.exclude?.has(other)) continue;
+    const person3 = input.people.get(other);
+    if (!person3 || person3.hidden) continue;
+    if (input.blocked?.has(pairKeyOf(other, input.targetId))) continue;
+    const know = pKnowDirected(pair, other, input.targetId);
+    if (know < min) continue;
+    const tie = topTie(pair, now);
+    if (!tie) continue;
+    const yourTie = Math.max(0, Math.round(person3.score));
+    out.push({
+      personId: other,
+      know,
+      band: hopBand(know),
+      kind: tie.kind,
+      reason: closeReason(other, tie, input.targetName),
+      yourTie,
+      youKnow: yourTie >= CLOSE_TO_YOU_KNOW
+    });
+  }
+  return out.sort(
+    (a, b) => b.know - a.know || Number(b.youKnow) - Number(a.youKnow) || b.yourTie - a.yourTie || a.personId.localeCompare(b.personId)
+  ).slice(0, input.limit ?? CLOSE_TO_LIMIT);
+}
+
+// supabase/functions/_shared/paths/closeTo.ts
+var KINDS = new Set(TIE_KINDS);
+async function closeToTarget(db2, userId, targetId, opts = {}) {
+  const now = opts.now ?? /* @__PURE__ */ new Date();
+  const src = opts.sources ?? NO_SOURCES;
+  const [target] = await db2.sql`
+    select id, display_name, first_name from orbit.people
+     where user_id = ${userId}::uuid and id = ${targetId}::uuid and deleted_at is null and merged_into is null
+       and not is_self`;
+  if (!target) throw new HttpError(404, "not_found", "no such person");
+  const off = new Set(src.excluded.tieKinds);
+  const [rows, blockedRows, hidden] = await Promise.all([
+    db2.sql`
+      select a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at, last_seen_at
+        from orbit.ties
+       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
+    db2.sql`
+      select a_person_id, b_person_id from orbit.blocked_pairs
+       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
+    hiddenPeople(db2, userId, src)
+  ]);
+  const ties = rows.filter((t) => KINDS.has(t.kind) && !off.has(t.kind)).filter((t) => !hidden.has(t.a_person_id) && !hidden.has(t.b_person_id)).map((t) => ({
+    id: `${t.a_person_id}|${t.b_person_id}|${t.kind}`,
+    userId,
+    aId: t.a_person_id,
+    bId: t.b_person_id,
+    kind: t.kind,
+    weight: num(t.weight),
+    confidence: num(t.confidence),
+    evidence: t.evidence ?? {},
+    firstSeenAt: iso2(t.first_seen_at) ?? void 0,
+    lastSeenAt: iso2(t.last_seen_at) ?? void 0
+  }));
+  const mutual = new Set(ties.filter((t) => t.kind === "linkedin_mutual").flatMap((t) => [t.aId, t.bId]));
+  if (!off.has("linkedin_mutual"))
+    for (const id of new Set(opts.mutualIds ?? [])) {
+      if (id === targetId || mutual.has(id) || hidden.has(id) || hidden.has(targetId)) continue;
+      const [aId, bId] = id < targetId ? [id, targetId] : [targetId, id];
+      const at2 = now.toISOString();
+      ties.push({
+        id: `${aId}|${bId}|linkedin_mutual`,
+        userId,
+        aId,
+        bId,
+        kind: "linkedin_mutual",
+        weight: HOP_WEIGHTS.mutual,
+        confidence: TIE_CONFIDENCE.linkedin_mutual,
+        evidence: {},
+        firstSeenAt: at2,
+        lastSeenAt: at2
+      });
+    }
+  const others = [...new Set(ties.map((t) => t.aId === targetId ? t.bId : t.aId))].filter(
+    (id) => id !== targetId
+  );
+  if (!others.length) return { people: [] };
+  const people = await db2.sql`
+    select p.id, p.display_name, p.first_name, p.title, coalesce(o.name, p.org_raw) as org_name, p.photo_url,
+           p.linkedin_url, ts.score::int as score, p.linkedin_connected_on::text as linkedin_connected_on,
+           (p.is_self or p.hidden_at is not null or p.do_not_contact
+             or coalesce(p.cold_pitch->>'verdict' = 'pitch', false)) as hidden
+      from orbit.people p
+      left join orbit.organizations o on o.id = p.org_id
+      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
+     where p.user_id = ${userId}::uuid and p.id = any(${others}::uuid[]) and p.deleted_at is null
+       and p.merged_into is null`;
+  const byId = new Map(people.map((p2) => [p2.id, p2]));
+  const standing = new Map(
+    people.map((p2) => [
+      p2.id,
+      {
+        // a LinkedIn connection is at least that close to the student, as the routes count it
+        score: Math.max(p2.score ?? 0, p2.linkedin_connected_on ? 12 : 0),
+        hidden: p2.hidden
+      }
+    ])
+  );
+  const entries = closestTo({
+    pairs: combineTies(ties, now),
+    targetId,
+    targetName: target.first_name || target.display_name.split(/\s+/)[0],
+    people: standing,
+    exclude: new Set(opts.exclude ?? []),
+    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
+    now,
+    limit: opts.limit ?? CLOSE_TO_LIMIT
+  });
+  return {
+    people: entries.map((e) => {
+      const p2 = byId.get(e.personId);
+      return {
+        ...e,
+        displayName: p2.display_name,
+        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
+        ...p2.title ? { title: p2.title } : {},
+        ...p2.org_name ? { org: p2.org_name } : {},
+        ...p2.photo_url ? { photoUrl: p2.photo_url } : {},
+        ...p2.linkedin_url ? { linkedinUrl: p2.linkedin_url } : {}
+      };
+    })
+  };
+}
+
+// supabase/functions/_shared/friends/groupNetwork.ts
+var GROUP_MAX2 = 8;
+var TIES_MAX = 1e3;
+var WORD = { close: 3, know: 2, connected: 1, unclear: 1 };
+async function groupNetwork(db2, viewerId, o) {
+  const [allowed2, ties] = await Promise.all([
+    Promise.all(o.friends.map((f3) => modeIds(db2, f3))),
+    Promise.all(
+      o.people.map(async (p2) => {
+        const near = await closeToTarget(db2, viewerId, p2.personId, {
+          now: o.now,
+          sources: o.sources,
+          limit: TIES_MAX,
+          mutualIds: p2.mutualIds
+        });
+        return near.people.map((e) => ({
+          via: p2.personId,
+          person_id: e.personId,
+          closeness: WORD[e.band],
+          score: Math.round(e.know * 100),
+          reason: e.reason,
+          known: e.youKnow
+        }));
+      })
+    )
+  ]);
+  const whole = o.friends.filter((_, i) => allowed2[i] === null).map((f3) => f3.userId);
+  const some = o.friends.filter((_, i) => allowed2[i]?.length).map((f3) => f3.userId);
+  const someIds = allowed2.flatMap((ids2) => ids2 ?? []);
+  const entries = ties.flat();
+  const hashes = entries.length ? await ownHashes(db2, viewerId, entries) : [];
+  const q = o.q?.trim().toLowerCase();
+  const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+  const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
+  const rows = await db2.query(
+    `with pool as (
+       select s.owner_user_id::text as via, true as friend, s.person_id, s.display_name, s.title, s.company,
+              s.company_domain, s.linkedin_member_id as member, lower(s.linkedin_slug) as slug, s.email_hash as hash,
+              s.school, s.is_alumni, s.photo_url, s.closeness::int as closeness, ${ROW_SCORE} as score,
+              null::text as reason, null::boolean as known
+         from orbit.friend_shares s
+        where s.owner_user_id = any($1::uuid[])
+           or (s.owner_user_id = any($2::uuid[]) and s.person_id = any($3::uuid[]))
+       union all
+       select r.via, false, p.id, p.display_name, coalesce(p.title, p.headline), coalesce(g.name, p.org_raw),
+              lower(g.domains[1]), p.linkedin_member_id, lower(p.linkedin_slug), h.hash,
+              p.school, p.is_alumni, p.photo_url, r.closeness, r.score, r.reason, r.known
+         from jsonb_to_recordset($4::jsonb)
+                as r(via text, person_id uuid, closeness int, score int, reason text, known boolean)
+         join orbit.people p on p.id = r.person_id and p.user_id = $5::uuid
+         left join orbit.organizations g on g.id = p.org_id
+         left join jsonb_to_recordset($6::jsonb) as h(person_id uuid, hash text) on h.person_id = p.id),
+     kept as (
+       select pool.*,
+              -- a row with only the public name takes the member id another row gives that name
+              coalesce(member, case when slug is not null then max(member) over (partition by slug) end, slug, hash,
+                       person_id::text) as k
+         from pool
+        where coalesce(member = any($7::text[]), false) is false
+          and coalesce(slug = any($8::text[]), false) is false
+          and coalesce(hash = any($9::text[]), false) is false),
+     one as (
+       select k, max(closeness) as closeness, max(score) as score, count(distinct via)::int as n,
+              bool_or(coalesce(lower(btrim(company)) = any($12::text[]), false)) as target
+         from kept group by k
+       having ($10::text is null or bool_or(lower(display_name) like $10 or coalesce(lower(company) like $10, false)
+                                            or coalesce(lower(title) like $10, false)))
+          and ($11::int is null or max(closeness) >= $11)),
+     page as (
+       select one.*, count(*) over ()::int as total,
+              row_number() over (order by closeness desc, n desc, score desc, target desc, k) as at
+         from one
+        order by at
+        limit $13 offset $14),
+     -- the page's own rows, read once: looking each person up in the whole pool again took most of the time
+     hits as materialized (select kept.* from kept join page using (k))
+     select face.display_name, face.title, face.company, face.company_domain, face.linkedin_slug, face.school,
+            face.is_alumni, face.photo_url, page.closeness, page.total, v.via
+       from page
+       cross join lateral (
+         select x.display_name, x.title, x.company, x.company_domain, x.slug as linkedin_slug, x.school, x.is_alumni,
+                x.photo_url
+           from hits x where x.k = page.k
+          order by (x.company is null), (x.photo_url is null), x.closeness desc, x.score desc, x.person_id limit 1) face
+       cross join lateral (
+         select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+                  'friendUserId', case when y.friend then y.via end, 'personId', case when not y.friend then y.via end,
+                  'targetId', y.person_id, 'closeness', y.closeness, 'reason', y.reason, 'youKnow', y.known))
+                  order by y.closeness desc, y.friend desc, y.score desc, y.via) as via
+           from (select distinct on (z.via) z.* from hits z where z.k = page.k
+                  order by z.via, z.closeness desc, z.score desc) y) v
+      order by page.at`,
+    [
+      whole,
+      some,
+      someIds,
+      JSON.stringify(entries),
+      viewerId,
+      JSON.stringify(hashes),
+      o.without.members,
+      o.without.slugs,
+      o.without.emailHashes,
+      like,
+      o.minCloseness ?? null,
+      first,
+      o.limit,
+      Math.max(0, o.offset ?? 0)
+    ]
+  );
+  return {
+    total: rows[0]?.total ?? 0,
+    people: rows.map((r) => ({
+      displayName: r.display_name,
+      title: r.title,
+      company: r.company,
+      companyDomain: r.company_domain,
+      linkedinSlug: r.linkedin_slug,
+      school: r.school,
+      isAlumni: r.is_alumni,
+      photoUrl: r.photo_url,
+      closeness: Math.max(1, Math.min(3, r.closeness)),
+      via: r.via
+    }))
+  };
+}
+async function ownHashes(db2, viewerId, entries) {
+  const rows = await db2.sql`
+    select id, primary_email as email from orbit.people
+     where user_id = ${viewerId}::uuid and id = any(${[...new Set(entries.map((e) => e.person_id))]}::uuid[])
+       and linkedin_member_id is null and linkedin_slug is null and primary_email like '%@%'`;
+  return Promise.all(rows.map(async (r) => ({ person_id: r.id, hash: await emailHash(r.email) })));
+}
+
+// supabase/functions/_shared/friends/inviteWords.ts
+var INVITE_WORDS_MS = 2e4;
+var INVITE_MAX_WORDS = 40;
+var PITCH = /\b(sign up|join (?:me|us|now|today)|check (?:it|this|them) out|game[- ]?changer|platform|powerful|seamless(?:ly)?|pool (?:our|your) networks?|(?:grow|expand|leverage|build) (?:our|your|my) networks?|networking (?:tool|app)|helps? you|you(?:'|’)?(?:ll| will) love|you should (?:try|join)|must[- ]have|excited|thrilled|early access|exclusive)\b/i;
+var LINK = /https?:\/\/\S+/g;
+function inviteProblems(body3, link2) {
+  const out = [];
+  const links = body3.match(LINK) ?? [];
+  if (links.length !== 1 || links[0] !== link2)
+    out.push(
+      `link: the message carries ${link2} exactly once, with nothing attached to it, and no other link`
+    );
+  const text7 = body3.replace(LINK, " ").trim();
+  const words12 = text7.split(/\s+/).filter(Boolean).length;
+  if (words12 > INVITE_MAX_WORDS) out.push(`too_long: ${words12} words, at most ${INVITE_MAX_WORDS}`);
+  if (words12 < 3) out.push("too_short: say what the link is");
+  if (!/\borbit\b/i.test(text7)) out.push("unnamed: say the link is for Orbit");
+  const pitch = text7.match(PITCH)?.[0];
+  if (pitch) out.push(`pitch: "${pitch}" sounds like an ad; say it the way a friend would`);
+  return out;
+}
+function plainInvite(first, link2) {
+  return `${first ? `Hey ${first}, ` : ""}I've been using this thing called Orbit to keep track of people I know. Figured I'd send you an invite: ${link2}`;
+}
+var says = (link2) => `I've been using this thing called Orbit to keep track of people I know, and here's an invite if you want it: ${link2}`;
+var rules = (first, link2) => [
+  `This is a passing text to ${first || "them"}, not an announcement: one or two short sentences, at most ${INVITE_MAX_WORDS} words. Casual, in the way the user is casual with this person: where <register> is formal, friendly and plain, without slang.`,
+  'It must not read as promotion. Say what Orbit is in a few plain words at most. No features, no benefits, no reasons to join, no urging, no "sign up", "join me" or "check it out".',
+  `Give the link exactly as ${link2}, once, with no punctuation right after it.`,
+  ...first ? [
+    `If <conversation> is empty the two have never written: open with "Hey ${first}," and use no short forms like "u".`
+  ] : [],
+  `Do not answer, accept, agree to or promise anything from <conversation>, and do not bring its topics up. <conversation> is there for how the two of them talk.`
+];
+async function inviteWords(s, o) {
+  const plain5 = plainInvite(o.first, o.link);
+  let timer;
+  const late = new Promise((resolve2) => {
+    timer = setTimeout(() => resolve2({ text: plain5, by: "plain" }), o.timeoutMs ?? INVITE_WORDS_MS);
+  });
+  const written = write2(s, o, plain5).catch((e) => {
+    console.error("invite words", e instanceof Error ? e.message : String(e));
+    return { text: plain5, by: "plain" };
+  });
+  try {
+    return await Promise.race([written, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function write2(s, o, plain5) {
+  const p2 = await prepareCompose(s, {
+    userId: o.userId,
+    personId: o.personId,
+    kind: "nurture",
+    channel: "linkedin",
+    asMessage: true,
+    brief: says(o.link),
+    rules: rules(o.first, o.link),
+    leaveOpen: true
+  });
+  const run = await runComposeModel(s, {
+    ...p2,
+    check: (out) => [...p2.check(out), ...inviteProblems(out.body, o.link)]
+  });
+  if (run.output) {
+    const text7 = (await p2.words(run)).body;
+    if (!inviteProblems(text7, o.link).length) return { text: text7, by: "writer" };
+  }
+  const output = { subject: null, body: plain5, ask: { kind: "none", text: "" }, hooks: [] };
+  const fitted = (await p2.words({ output, attempts: run.attempts, lastIssues: [] })).body;
+  return { text: inviteProblems(fitted, o.link).length ? plain5 : fitted, by: "plain" };
+}
+
+// supabase/functions/_shared/friends/network.ts
+function importStage(accounts) {
+  let tail = false;
+  for (const a of accounts) {
+    if (a.provider === "linkedin") {
+      if (a.status !== "active" && a.status !== "connecting") continue;
+      const li = a.sync_state?.linkedin;
+      if (li && !li.syncedAt && typeof li.stage === "string" && li.stage !== "done") return "running";
+    }
+    if (a.provider === "google") {
+      if (a.status !== "active") continue;
+      const phase = a.sync_state?.gmail?.backfill?.phase;
+      if (phase === "recent") return "running";
+      if (phase === "deep") tail = true;
+    }
+  }
+  return tail ? "tail" : "none";
+}
+function networkState(mode, visible, importing) {
+  if (mode === "none") return "not_sharing";
+  if (importing === true || importing === "running") return "syncing";
+  if (importing === "tail") return visible > 0 ? "ready" : "syncing";
+  return visible > 0 ? "ready" : "empty";
+}
+
+// supabase/functions/_shared/paths/friendRoutes.ts
+var FRIEND_ROUTE_PEOPLE = 40;
+function emptyGraph() {
+  return {
+    selfId: null,
+    people: /* @__PURE__ */ new Map(),
+    pairs: /* @__PURE__ */ new Map(),
+    connectors: /* @__PURE__ */ new Set(),
+    blocked: /* @__PURE__ */ new Set()
+  };
+}
+function routesTo(g, layer, targetId, now) {
+  const target = g.people.get(targetId);
+  if (!target) return [];
+  const r = rankWarmPaths({
+    targetId,
+    target: { name: target.name, isAlum: target.isAlumni, title: target.title },
+    people: g.people,
+    // only the friends' hops to this person: another person at the same company is no step on the way
+    pairs: new Map([...g.pairs].filter(([, p2]) => p2.aId === targetId || p2.bId === targetId)),
+    connectors: g.connectors,
+    now,
+    limit: Math.max(1, layer.friends.length)
+  });
+  return r.paths.filter((p2) => p2.nodes.length === 3 && isFriendNode(p2.nodes[1])).map((p2) => decorateFriendPath(p2, layer, target.name));
+}
+async function named2(userId, g, p2) {
+  const names = {};
+  for (const n of p2.nodes) names[n] = n === "user" ? "You" : g.people.get(n)?.displayName ?? "Someone";
+  const last = p2.nodes[p2.nodes.length - 1];
+  const url = last.startsWith("friend_person:") ? g.people.get(last)?.linkedinUrl : void 0;
+  return { ...p2, id: await pathId(userId, p2.nodes), names, ...url ? { links: { [last]: url } } : {} };
+}
+async function findFriendRoutes(db2, userId, target, now, src = NO_SOURCES) {
+  const g = emptyGraph();
+  if ("personId" in target) {
+    const [own3] = await db2.sql`
+      select id from orbit.people
+       where id = ${target.personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and not is_self`;
+    if (!own3) throw new HttpError(404, "not_found", "no such person");
+    const layer2 = await friendLayerForPerson(db2, userId, own3.id, src.hidden);
+    if (!layer2.shares.length) return { paths: [], friends: layer2.friends.length };
+    const person3 = (await routePeopleByIds(db2, userId, [own3.id], now, src)).get(own3.id);
+    if (!person3 || person3.hidden || person3.doNotContact || looksLikeMinor({ title: person3.title }))
+      return { paths: [], friends: layer2.friends.length };
+    g.people.set(person3.id, person3);
+    applyFriendLayer(g, layer2.shares);
+    const paths2 = [];
+    for (const p2 of routesTo(g, layer2, person3.id, now)) paths2.push(await named2(userId, g, p2));
+    return { paths: paths2, friends: layer2.friends.length };
+  }
+  const company = target.company.trim();
+  if (!company) throw new HttpError(400, "bad_request", "company is required");
+  const layer = await friendLayerForCompany(db2, userId, company, target.domain, src.hidden);
+  if (!layer.shares.length) return { paths: [], friends: layer.friends.length };
+  const mine = [...new Set(layer.shares.map((x) => x.matchesPersonId).filter((x) => !!x))];
+  for (const [id, p2] of await routePeopleByIds(db2, userId, mine, now, src)) g.people.set(id, p2);
+  const usable3 = layer.shares.filter((x) => {
+    if (!x.matchesPersonId) return !looksLikeMinor({ title: x.share.title ?? void 0 });
+    const p2 = g.people.get(x.matchesPersonId);
+    return !!p2 && !p2.hidden && !p2.doNotContact && !looksLikeMinor({ title: p2.title });
+  });
+  applyFriendLayer(g, usable3);
+  const found = [];
+  for (const id of new Set(usable3.map(shareNode))) {
+    const reached = layer.friends.some((f3) => g.pairs.has(pairKeyOf(friendNode(f3.userId), id)));
+    if (reached) found.push(...routesTo(g, layer, id, now));
+  }
+  found.sort((a, b) => b.p - a.p || a.nodes.join(">").localeCompare(b.nodes.join(">")));
+  const people = [];
+  for (const p2 of found) {
+    const last = p2.nodes[p2.nodes.length - 1];
+    if (!people.includes(last)) people.push(last);
+  }
+  const keep2 = new Set(people.slice(0, FRIEND_ROUTE_PEOPLE));
+  const paths = [];
+  for (const p2 of found) if (keep2.has(p2.nodes[p2.nodes.length - 1])) paths.push(await named2(userId, g, p2));
+  return { paths, friends: layer.friends.length };
+}
+
+// supabase/functions/orbit-api/routes/friends.ts
+var INVITES_PER_DAY = 20;
+var ASKS_PER_DAY_PER_FRIEND = 10;
+var ASKS_PER_DAY_PER_CLASSMATE = 3;
+var ASKS_PER_DAY_TO_CLASSMATES = 10;
+var INVITE_DAYS = 14;
+var ASK_DAYS = 14;
+var SHARES_PAGE = 50;
+var PREVIEW_PAGE_MAX = 200;
+var MODES = ["all", "companies", "none"];
+var DAY_MS8 = 864e5;
+var forbidden = () => new HttpError(403, "forbidden", "not a friend or a classmate who shares with you");
+function modeOf(b, required = true) {
+  const m = b.mode;
+  if (m === void 0 && !required) return void 0;
+  if (typeof m !== "string" || !MODES.includes(m))
+    throw badRequest("mode is all, companies or none");
+  return m;
+}
+function domainsOf2(b) {
+  const v = b.companyDomains;
+  if (v === void 0 || v === null) return [];
+  if (!Array.isArray(v) || v.some((d) => typeof d !== "string")) throw badRequest("companyDomains is a list");
+  return [...new Set(v.map((d) => d.trim().toLowerCase()).filter(Boolean))].slice(0, 50);
+}
+function inviteCode() {
+  let code = "";
+  while (code.length < 22) code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
+  return code.slice(0, 22);
+}
+async function userLite(db2, userId) {
+  const [u2] = await db2.sql`
+    select id, email, full_name, first_name, school, grad_year, avatar_url, settings
+      from orbit.users where id = ${userId}::uuid and deleted_at is null`;
+  if (!u2) throw new HttpError(401, "unauthorized", "sign in again");
+  return { ...u2, settings: u2.settings ?? {} };
+}
+var nameOf2 = (u2) => u2.full_name?.trim() || u2.first_name?.trim() || u2.email.split("@")[0];
+var firstOf = (u2) => u2.first_name?.trim() || nameOf2(u2).split(/\s+/)[0];
+function defaultMode(u2) {
+  const m = u2.settings.friend_share_mode;
+  const d = u2.settings.friend_share_domains;
+  return {
+    mode: typeof m === "string" && MODES.includes(m) ? m : "all",
+    domains: Array.isArray(d) ? d.filter((x) => typeof x === "string") : []
+  };
+}
+async function enqueueRefresh(ctx, userIds) {
+  const q = ctx.services().queue;
+  await Promise.all(
+    [...new Set(userIds)].map(
+      (id) => q.enqueue({
+        kind: "friend_shares_refresh",
+        userId: id,
+        payload: {},
+        dedupeKey: shareRefreshKey(id, ctx.now())
+      }).catch(() => void 0)
+    )
+  );
+}
+async function logAudit(ctx, action, table, targetId, details) {
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${ctx.userId}::uuid, 'user', ${action}, ${table}, ${targetId}, ${details}::jsonb)`;
+}
+async function targetNames(db2, userId) {
+  const goals = await db2.sql`
+    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
+  const out = [];
+  for (const g of goals) for (const o of g.targets?.organizations ?? []) if (!out.includes(o)) out.push(o);
+  return out;
+}
+async function friendLinks(db2, me2, otherIds) {
+  const out = /* @__PURE__ */ new Map();
+  if (!otherIds.length) return out;
+  const rows = await db2.sql`
+    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url, account.linkedin_url) as linkedin_url
+      from orbit.users u
+      left join lateral (
+        select p.id::text as person_id, p.linkedin_url
+          from orbit.person_identities pi
+          join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
+         where pi.user_id = ${me2}::uuid and pi.kind = 'email' and pi.value_norm = lower(u.email)
+         order by p.updated_at desc limit 1) mine on true
+      left join lateral (
+        select p.linkedin_url from orbit.people p
+         where p.user_id = u.id and p.is_self and p.deleted_at is null and p.linkedin_url is not null
+         limit 1) theirs on true
+      left join lateral (
+        -- their connected LinkedIn: the member id its sync keeps opens their profile, as a slug does
+        select 'https://www.linkedin.com/in/' || (a.sync_state->'linkedin'->>'selfMemberId') as linkedin_url
+          from orbit.integration_accounts a
+         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+           and a.sync_state->'linkedin'->>'selfMemberId' like 'ACo%'
+         limit 1) account on true
+     where u.id = any(${[...otherIds]}::uuid[])`;
+  for (const r of rows)
+    out.set(r.other, {
+      ...r.person_id ? { personId: r.person_id } : {},
+      ...r.linkedin_url ? { linkedinUrl: r.linkedin_url } : {}
+    });
+  return out;
+}
+async function usersById(db2, ids2) {
+  if (!ids2.length) return /* @__PURE__ */ new Map();
+  const rows = await db2.sql`
+    select id, email, full_name, first_name, school, grad_year, avatar_url, settings
+      from orbit.users where id = any(${[...ids2]}::uuid[]) and deleted_at is null`;
+  return new Map(rows.map((u2) => [u2.id, { ...u2, settings: u2.settings ?? {} }]));
+}
+async function friendViews(db2, me2, rows, targets, known2) {
+  if (!rows.length) return [];
+  const otherOf = (f3) => f3.a === me2 ? f3.b : f3.a;
+  const others = rows.map(otherOf);
+  const [users, links, settings5, sharers] = await Promise.all([
+    known2?.users ?? usersById(db2, others),
+    known2?.links ?? friendLinks(db2, me2, others),
+    db2.sql`
+      select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
+       where friendship_id = any(${rows.map((f3) => f3.id)}::uuid[])`,
+    sharingFriends(db2, me2)
+  ]);
+  const setting = (friendshipId, owner2) => settings5.find((x) => x.friendship_id === friendshipId && x.owner_user_id === owner2);
+  const classmates = new Set(sharers.filter((x) => x.group && x.friendshipId).map((x) => x.userId));
+  const friends = [];
+  for (const f3 of rows) {
+    const other = users.get(otherOf(f3));
+    if (!other) continue;
+    const theirs = setting(f3.id, other.id);
+    const classmate = classmates.has(other.id);
+    friends.push({
+      row: f3,
+      other,
+      friendshipId: f3.id,
+      userId: other.id,
+      name: nameOf2(other),
+      firstName: firstOf(other),
+      mode: classmate ? "all" : theirs?.mode ?? "none",
+      domains: classmate ? [] : theirs?.company_domains ?? []
+    });
+  }
+  const sharing = friends.filter((f3) => f3.mode !== "none").map((f3) => f3.userId);
+  const [counts2, accounts] = await Promise.all([
+    shareCounts(db2, friends, targets),
+    sharing.length ? db2.sql`
+          select user_id, provider, status, sync_state from orbit.integration_accounts
+           where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin')` : []
+  ]);
+  const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
+  return friends.map((friend) => {
+    const c = counts2.get(friend.userId) ?? { visible: 0, close: 0, at: /* @__PURE__ */ new Map() };
+    const mine = setting(friend.row.id, me2);
+    const importing = importStage(accounts.filter((a) => a.user_id === friend.userId));
+    return {
+      friendshipId: friend.row.id,
+      userId: friend.userId,
+      name: friend.name,
+      school: friend.other.school,
+      gradYear: friend.other.grad_year,
+      avatarUrl: friend.other.avatar_url,
+      shares: c.visible,
+      close: c.close,
+      atTargets: lower.reduce((n, t) => n + (c.at.get(t) ?? 0), 0),
+      knowsAt: targets.map((company) => ({ company, count: c.at.get(company.trim().toLowerCase()) ?? 0 })).filter((k) => k.count > 0),
+      myMode: mine?.mode ?? "none",
+      myCompanyDomains: mine?.company_domains ?? [],
+      since: iso2(friend.row.accepted_at ?? friend.row.created_at),
+      ...links.get(friend.userId) ?? {},
+      network: networkState(friend.mode, c.visible, importing)
+    };
+  });
+}
+async function list4(ctx) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const waiting = started(
+    db2.sql`
+      select distinct on (to_email) id, to_email, status, created_at, emailed_at from orbit.friend_invites
+       where from_user_id = ${me2}::uuid and status = 'pending' and to_email is not null
+         and expires_at > ${ctx.now()}::timestamptz
+         and not exists (select 1 from orbit.users u where lower(u.email) = to_email and u.deleted_at is null)
+       order by to_email, created_at desc`
+  );
+  const onLinkedIn = started(
+    db2.sql`
+      select i.id, p.id as person_id, p.display_name as name, p.photo_url, i.created_at
+        from orbit.friend_invites i
+        join orbit.people p on p.id = i.to_person_id and p.user_id = i.from_user_id and p.deleted_at is null
+       where i.from_user_id = ${me2}::uuid and i.status = 'pending' and i.to_email is null
+         and i.expires_at > ${ctx.now()}::timestamptz
+       order by i.created_at`
+  );
+  const [rows, targets] = await Promise.all([
+    db2.sql`
+      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
+       where (a = ${me2}::uuid or b = ${me2}::uuid) and status in ('active', 'pending') order by created_at`,
+    targetNames(db2, me2)
+  ]);
+  const others = rows.map((f3) => f3.a === me2 ? f3.b : f3.a);
+  const [users, links] = await Promise.all([usersById(db2, others), friendLinks(db2, me2, others)]);
+  const friends = await friendViews(
+    db2,
+    me2,
+    rows.filter((f3) => f3.status === "active"),
+    targets,
+    { users, links }
+  );
+  const pending = [];
+  for (const f3 of rows) {
+    if (f3.status !== "pending") continue;
+    const otherId = f3.a === me2 ? f3.b : f3.a;
+    const other = users.get(otherId);
+    if (!other) continue;
+    pending.push({
+      id: f3.id,
+      direction: f3.requested_by !== me2 ? "in" : "out",
+      email: null,
+      name: nameOf2(other),
+      avatarUrl: other.avatar_url,
+      ...links.get(otherId) ?? {},
+      status: "pending",
+      createdAt: iso2(f3.created_at)
+    });
+  }
+  const invites = [...await waiting];
+  invites.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
+  for (const i of invites)
+    pending.push({
+      id: i.id,
+      direction: "out",
+      email: i.to_email,
+      name: null,
+      status: i.status,
+      createdAt: iso2(i.created_at),
+      emailed: !!i.emailed_at
+    });
+  for (const i of await onLinkedIn)
+    pending.push({
+      id: i.id,
+      direction: "out",
+      email: null,
+      name: i.name,
+      avatarUrl: i.photo_url,
+      personId: i.person_id,
+      status: "pending",
+      createdAt: iso2(i.created_at)
+    });
+  const out = { friends, pending };
+  return json(200, out);
+}
+async function mailInvite(ctx, u2, inviteId, to, link2) {
+  const { subject, text: text7, html } = friendInviteEmail({
+    name: nameOf2(u2),
+    firstName: firstOf(u2),
+    link: link2,
+    days: INVITE_DAYS
+  });
+  const s = ctx.services();
+  let tried = false;
+  let error;
+  if (s.tokens) {
+    const sent = await gmailSend(
+      s,
+      u2.id,
+      rawMessage({
+        from: u2.email,
+        fromName: u2.full_name ?? void 0,
+        to,
+        subject,
+        body: text7,
+        html,
+        draftId: `invite-${inviteId}`,
+        date: ctx.now()
+      }),
+      null
+    ).catch((e) => ({
+      ok: false,
+      error: e instanceof Error ? e.message : "gmail"
+    }));
+    if (sent.ok) return { via: "gmail" };
+    if (!["needs_reauth", "google_unconfigured", "no_account", "token_error"].includes(sent.error)) {
+      tried = true;
+      error = `gmail ${sent.error}`;
+    }
+  }
+  const mailer = s.mailer;
+  if (mailer?.configured) {
+    tried = true;
+    const r = await mailer.send({ to, subject, text: text7, html }).catch(() => ({ ok: false, error: "mailer" }));
+    if (r.ok) return { via: "orbit" };
+    error = r.error ?? error;
+  }
+  return { via: null, why: tried ? "failed" : "none", error };
+}
+async function requestFriendship(db2, from, otherId, now) {
+  const me2 = from.id;
+  if (otherId === me2) throw badRequest("that is you");
+  const [lo, hi] = me2 < otherId ? [me2, otherId] : [otherId, me2];
+  const [existing] = await db2.sql`
+    select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
+  if (existing?.status === "active") throw new HttpError(409, "already_friends", "you are already friends");
+  if (existing?.status === "blocked") throw new HttpError(409, "blocked", "that request cannot be sent");
+  const [f3] = existing ? await db2.sql`
+        update orbit.friendships set status = 'pending', requested_by = ${me2}::uuid, created_at = ${now}::timestamptz,
+               accepted_at = null, ended_at = null, ended_by = null
+         where id = ${existing.id}::uuid returning id` : await db2.sql`
+        insert into orbit.friendships (a, b, status, requested_by, created_at)
+        values (${lo}::uuid, ${hi}::uuid, 'pending', ${me2}::uuid, ${now}::timestamptz) returning id`;
+  const mine = defaultMode(from);
+  await db2.sql`
+    insert into orbit.friend_share_settings (friendship_id, owner_user_id, mode, company_domains)
+    values (${f3.id}::uuid, ${me2}::uuid, ${mine.mode}, ${mine.domains}::text[])
+    on conflict (friendship_id, owner_user_id) do update set mode = excluded.mode,
+      company_domains = excluded.company_domains, updated_at = now()`;
+  return f3.id;
+}
+async function invite2(ctx) {
+  const b = await body(ctx, true);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const personId = optUuid(b, "personId");
+  const student = started(userLite(db2, me2));
+  let personEmail = null;
+  let personName = null;
+  let viaLinkedIn;
+  if (personId) {
+    const [p2] = await db2.sql`
+      select primary_email, linkedin_member_id, first_name, display_name,
+             (select external_account_id from orbit.integration_accounts
+               where user_id = ${me2}::uuid and provider = 'linkedin' and status = 'active'
+                 and external_account_id is not null limit 1) as account
+        from orbit.people
+       where id = ${personId}::uuid and user_id = ${me2}::uuid and deleted_at is null and not do_not_contact`;
+    if (!p2) throw new HttpError(404, "not_found", "no such person");
+    personEmail = p2.primary_email;
+    personName = p2.display_name;
+    if (p2.linkedin_member_id && p2.account)
+      viaLinkedIn = {
+        member: p2.linkedin_member_id,
+        first: p2.first_name || p2.display_name.split(/\s+/)[0] || "",
+        accountId: p2.account
+      };
+    else if (!personEmail) throw new HttpError(404, "not_found", "Orbit has no address or LinkedIn for them");
+  }
+  const rawEmail = personEmail ?? (typeof b.email === "string" ? b.email : "");
+  let email2 = rawEmail.trim() ? normalizeEmail(rawEmail.trim()) : null;
+  if (email2 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email2)) throw badRequest("that is not an email address");
+  const u2 = await student;
+  if (email2 && email2 === normalizeEmail(u2.email)) throw badRequest("that is your own address");
+  const [other] = email2 ? await db2.sql`
+        select id, email, full_name, first_name, school, grad_year, avatar_url, settings from orbit.users
+         where lower(email) = ${email2} and deleted_at is null` : [];
+  if (other) viaLinkedIn = void 0;
+  const linkedInTo = viaLinkedIn ? personId : null;
+  const waiting = async () => email2 || linkedInTo ? (await db2.sql`
+            select id, code, created_at, emailed_at, to_person_id from orbit.friend_invites
+             where from_user_id = ${me2}::uuid and status = 'pending' and expires_at > ${now}::timestamptz
+               and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)
+             order by created_at desc limit 1`)[0] : void 0;
+  const linkOf = (code2) => `${ctx.env.appUrl}/friends/join/${code2}`;
+  const wordsFor = async (code2) => viaLinkedIn ? inviteWords(ctx.services(), {
+    userId: me2,
+    personId,
+    first: viaLinkedIn.first,
+    link: linkOf(code2)
+  }) : void 0;
+  let words12;
+  let row = await waiting();
+  let already = !!row;
+  if (!row) {
+    if (email2 || linkedInTo)
+      await db2.sql`
+        update orbit.friend_invites set status = 'expired', answered_at = ${now}::timestamptz
+         where from_user_id = ${me2}::uuid and status = 'pending' and expires_at <= ${now}::timestamptz
+           and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)`;
+    const [today] = await db2.sql`
+      select count(*)::int as n from orbit.friend_invites
+       where from_user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS8)}::timestamptz`;
+    if ((today?.n ?? 0) >= INVITES_PER_DAY)
+      throw new HttpError(429, "rate_limited", `at most ${INVITES_PER_DAY} invites a day`);
+    const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS8);
+    const fresh2 = inviteCode();
+    words12 = await wordsFor(fresh2);
+    [row] = await db2.sql`
+      insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
+      values (${me2}::uuid, ${linkedInTo ? null : email2}, ${linkedInTo}::uuid, ${fresh2}, 'pending',
+              ${now}::timestamptz, ${expires}::timestamptz)
+      on conflict do nothing
+      returning id, code, created_at, emailed_at, to_person_id`;
+    if (!row) {
+      row = await waiting();
+      already = !!row;
+      words12 = void 0;
+    }
+    if (!row) throw new HttpError(409, "conflict", "that invite is being sent already");
+  }
+  const code = row.code;
+  const link2 = linkOf(code);
+  let status4 = "link";
+  let name = null;
+  let via;
+  let notSent;
+  if (viaLinkedIn && already && row.to_person_id) {
+    status4 = "linkedin";
+    email2 = null;
+  } else if (viaLinkedIn && !row.emailed_at) {
+    words12 ??= await wordsFor(code);
+    if (!row.to_person_id)
+      await db2.sql`update orbit.friend_invites set to_email = null, to_person_id = ${personId}::uuid
+                    where id = ${row.id}::uuid`;
+    const sent = await linkedinSend(ctx.services(), {
+      accountId: viaLinkedIn.accountId,
+      attendeeId: viaLinkedIn.member,
+      connected: true,
+      text: words12.text
+    });
+    if (sent.ok) {
+      status4 = "linkedin";
+      email2 = null;
+    } else if (email2 && !sent.ambiguous) {
+      await db2.sql`update orbit.friend_invites set to_email = ${email2}, to_person_id = null
+                    where id = ${row.id}::uuid`;
+    } else {
+      await db2.sql`update orbit.friend_invites set status = 'revoked' where id = ${row.id}::uuid`;
+      throw new HttpError(
+        502,
+        "linkedin_send_failed",
+        "LinkedIn did not send the invite. Try again in a moment."
+      );
+    }
+  }
+  if (status4 === "linkedin") name = personName;
+  if (email2) {
+    if (other) {
+      await requestFriendship(db2, u2, other.id, now);
+      status4 = "requested";
+      name = nameOf2(other);
+    } else if (row.emailed_at) {
+      status4 = "sent";
+    } else {
+      const [mine] = await db2.sql`
+        update orbit.friend_invites set emailed_at = ${now}::timestamptz
+         where id = ${row.id}::uuid and emailed_at is null returning id`;
+      if (!mine) status4 = "sent";
+      else {
+        const sent = await mailInvite(ctx, u2, row.id, email2, link2);
+        if (sent.via) {
+          status4 = "sent";
+          via = sent.via;
+          await db2.sql`update orbit.friend_invites set emailed_via = ${sent.via} where id = ${row.id}::uuid`;
+        } else {
+          await db2.sql`update orbit.friend_invites set emailed_at = null where id = ${row.id}::uuid`;
+          notSent = sent.why;
+          await logAudit(ctx, "friends.invite_not_sent", "friend_invites", row.id, {
+            why: sent.why,
+            error: sent.error ?? null
+          });
+        }
+      }
+    }
+  }
+  await logAudit(ctx, "friends.invite", "friend_invites", row.id, {
+    status: status4,
+    byEmail: !!email2,
+    ...already ? { already: true } : {},
+    ...via ? { via } : {},
+    ...status4 === "linkedin" && words12 ? { words: words12.by } : {}
+  });
+  const out = {
+    code,
+    link: link2,
+    status: status4,
+    ...already ? { already: true } : {},
+    ...via ? { via } : {},
+    ...notSent ? { notSent } : {},
+    invite: {
+      id: row.id,
+      direction: "out",
+      email: email2,
+      name,
+      status: "pending",
+      createdAt: iso2(row.created_at),
+      ...email2 ? { emailed: status4 === "sent" } : {}
+    }
+  };
+  return json(200, out);
+}
+async function pendingFor(db2, me2, b) {
+  const friendshipId = optUuid(b, "friendshipId");
+  if (friendshipId) {
+    const [f4] = await db2.sql`
+      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
+       where id = ${friendshipId}::uuid and (a = ${me2}::uuid or b = ${me2}::uuid)`;
+    if (f4?.status !== "pending") throw new HttpError(404, "not_found", "no such request");
+    if (f4.requested_by === me2) throw badRequest("that is your own request");
+    return { friendshipId: f4.id, fromUserId: f4.a === me2 ? f4.b : f4.a };
+  }
+  const code = typeof b.code === "string" ? b.code.trim() : "";
+  if (!code) throw badRequest("code or friendshipId is required");
+  const [inv] = await db2.sql`
+    select id, from_user_id, to_email, status, expires_at from orbit.friend_invites where code = ${code}`;
+  if (inv?.status !== "pending" || new Date(inv.expires_at).getTime() < Date.now())
+    throw new HttpError(404, "not_found", "no such request, or it has expired");
+  if (inv.from_user_id === me2) throw badRequest("that is your own invite");
+  const [u2] = await db2.sql`select email from orbit.users where id = ${me2}::uuid`;
+  if (inv.to_email && u2 && normalizeEmail(u2.email) !== inv.to_email)
+    throw new HttpError(403, "forbidden", "that invite was sent to a different address");
+  const [lo, hi] = me2 < inv.from_user_id ? [me2, inv.from_user_id] : [inv.from_user_id, me2];
+  const [f3] = await db2.sql`
+    select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
+  return {
+    friendshipId: f3?.status === "pending" ? f3.id : void 0,
+    inviteId: inv.id,
+    fromUserId: inv.from_user_id
+  };
+}
+async function accept(ctx) {
+  const b = await body(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const mode = modeOf(b);
+  const domains = domainsOf2(b);
+  const p2 = await pendingFor(db2, me2, b);
+  const inviter = await userLite(db2, p2.fromUserId);
+  const theirs = defaultMode(inviter);
+  const [lo, hi] = me2 < p2.fromUserId ? [me2, p2.fromUserId] : [p2.fromUserId, me2];
+  const friendshipId = await db2.begin(async (tx) => {
+    let id = p2.friendshipId;
+    if (id) {
+      const still = await tx.sql`
+        update orbit.friendships set status = 'active', accepted_at = ${now}::timestamptz
+         where id = ${id}::uuid and status = 'pending' returning id`;
+      if (!still.length) throw new HttpError(404, "not_found", "no such request, or it was withdrawn");
+    } else {
+      const [existing] = await tx.sql`
+        select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
+      if (existing?.status === "active")
+        throw new HttpError(409, "already_friends", "you are already friends");
+      if (existing?.status === "blocked")
+        throw new HttpError(409, "blocked", "that request cannot be accepted");
+      const [f4] = existing ? await tx.sql`
+            update orbit.friendships set status = 'active', requested_by = ${p2.fromUserId}::uuid,
+                   accepted_at = ${now}::timestamptz, ended_at = null, ended_by = null
+             where id = ${existing.id}::uuid returning id` : await tx.sql`
+            insert into orbit.friendships (a, b, status, requested_by, created_at, accepted_at)
+            values (${lo}::uuid, ${hi}::uuid, 'active', ${p2.fromUserId}::uuid, ${now}::timestamptz, ${now}::timestamptz)
+            returning id`;
+      id = f4.id;
+    }
+    await tx.sql`
+      insert into orbit.friend_share_settings (friendship_id, owner_user_id, mode, company_domains)
+      values (${id}::uuid, ${p2.fromUserId}::uuid, ${theirs.mode}, ${theirs.domains}::text[])
+      on conflict (friendship_id, owner_user_id) do nothing`;
+    await tx.sql`
+      insert into orbit.friend_share_settings (friendship_id, owner_user_id, mode, company_domains)
+      values (${id}::uuid, ${me2}::uuid, ${mode}, ${domains}::text[])
+      on conflict (friendship_id, owner_user_id) do update set mode = excluded.mode,
+        company_domains = excluded.company_domains, updated_at = now()`;
+    if (p2.inviteId)
+      await tx.sql`update orbit.friend_invites set status = 'accepted', answered_at = ${now}::timestamptz
+                     where id = ${p2.inviteId}::uuid
+                       and (to_email is not null or to_person_id is not null)`;
+    return id;
+  });
+  const [[f3], targets] = await Promise.all([
+    db2.sql`
+      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships where id = ${friendshipId}::uuid`,
+    targetNames(db2, me2),
+    enqueueRefresh(ctx, [me2, p2.fromUserId]),
+    logAudit(ctx, "friends.accept", "friendships", friendshipId, { mode })
+  ]);
+  const [friend] = await friendViews(db2, me2, [f3], targets);
+  const out = { friend };
+  return json(200, out);
+}
+async function decline(ctx) {
+  const b = await body(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const p2 = await pendingFor(db2, me2, b);
+  await db2.begin(async (tx) => {
+    if (p2.friendshipId) await tx.sql`delete from orbit.friendships where id = ${p2.friendshipId}::uuid`;
+    if (p2.inviteId)
+      await tx.sql`update orbit.friend_invites set status = 'declined', answered_at = ${now}::timestamptz where id = ${p2.inviteId}::uuid`;
+  });
+  await logAudit(ctx, "friends.decline", "friendships", p2.friendshipId ?? p2.inviteId ?? "", {});
+  return json(200, { ok: true });
+}
+async function end(ctx) {
+  const b = await body(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const friendshipId = uuid(b, "friendshipId");
+  const rows = await db2.begin(async (tx) => {
+    const r = await tx.sql`
+      update orbit.friendships set status = 'ended', ended_at = ${now}::timestamptz, ended_by = ${me2}::uuid
+       where id = ${friendshipId}::uuid and (a = ${me2}::uuid or b = ${me2}::uuid) and status in ('active', 'pending')
+       returning id`;
+    if (r.length)
+      await tx.sql`
+        update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
+         where friendship_id = ${friendshipId}::uuid and status = 'asked'`;
+    return r;
+  });
+  if (!rows.length) throw new HttpError(404, "not_found", "no such friend");
+  await logAudit(ctx, "friends.end", "friendships", friendshipId, {});
+  return json(200, { ok: true });
+}
+async function block3(ctx) {
+  const b = await body(ctx);
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const other = uuid(b, "userId").toLowerCase();
+  if (other === me2) throw badRequest("that is you");
+  const [lo, hi] = me2 < other ? [me2, other] : [other, me2];
+  const id = await ctx.db.begin(async (tx) => {
+    const [there] = await tx.sql`
+      select 1 from orbit.users where id = ${other}::uuid and deleted_at is null`;
+    if (!there) throw new HttpError(404, "not_found", "no such person");
+    const [f3] = await tx.sql`
+      insert into orbit.friendships as f
+        (a, b, status, requested_by, created_at, ended_at, ended_by, a_blocked, b_blocked)
+      values (${lo}::uuid, ${hi}::uuid, 'blocked', ${me2}::uuid, ${now}::timestamptz, ${now}::timestamptz, ${me2}::uuid,
+              ${me2 === lo}::boolean, ${me2 === hi}::boolean)
+      on conflict (a, b) do update set status = 'blocked', ended_at = excluded.ended_at, ended_by = excluded.ended_by,
+             a_blocked = f.a_blocked or excluded.a_blocked, b_blocked = f.b_blocked or excluded.b_blocked
+       where f.status <> 'blocked' or (excluded.a_blocked and not f.a_blocked)
+          or (excluded.b_blocked and not f.b_blocked)
+      returning id`;
+    if (!f3) return void 0;
+    await tx.sql`
+      update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
+       where status = 'asked' and ((asker_user_id = ${me2}::uuid and friend_user_id = ${other}::uuid)
+                                or (asker_user_id = ${other}::uuid and friend_user_id = ${me2}::uuid))`;
+    await closeClaimsBetween(tx, me2, other, now);
+    return f3.id;
+  });
+  if (id) await logAudit(ctx, "friends.block", "friendships", id, {});
+  return json(200, { ok: true });
+}
+async function unblock(ctx) {
+  const b = await body(ctx);
+  const me2 = ctx.userId;
+  const other = uuid(b, "userId").toLowerCase();
+  const [f3] = await ctx.db.sql`
+    update orbit.friendships
+       set a_blocked = a_blocked and a <> ${me2}::uuid, b_blocked = b_blocked and b <> ${me2}::uuid,
+           status = case when (a = ${me2}::uuid and b_blocked) or (b = ${me2}::uuid and a_blocked)
+                         then 'blocked' else 'ended' end,
+           ended_by = case when (a = ${me2}::uuid and b_blocked) or (b = ${me2}::uuid and a_blocked)
+                           then ${other}::uuid else ${me2}::uuid end,
+           ended_at = ${ctx.now()}::timestamptz
+     where a = least(${me2}::uuid, ${other}::uuid) and b = greatest(${me2}::uuid, ${other}::uuid)
+       and status = 'blocked' and ((a = ${me2}::uuid and a_blocked) or (b = ${me2}::uuid and b_blocked)) returning id`;
+  if (!f3) throw new HttpError(404, "not_found", "you have not blocked them");
+  await logAudit(ctx, "friends.unblock", "friendships", f3.id, {});
+  return json(200, { ok: true });
+}
+var ownSide = (me2, mode, domains) => ({
+  friendshipId: "",
+  userId: me2,
+  name: "",
+  firstName: "",
+  mode,
+  domains
+});
+async function settings3(ctx) {
+  const b = await body(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const mode = modeOf(b);
+  const domains = domainsOf2(b);
+  const friendshipId = optUuid(b, "friendshipId");
+  if (friendshipId) {
+    const r = await db2.sql`
+      update orbit.friend_share_settings set mode = ${mode}, company_domains = ${domains}::text[], updated_at = now()
+       where friendship_id = ${friendshipId}::uuid and owner_user_id = ${me2}::uuid
+         and exists (select 1 from orbit.friendships f where f.id = ${friendshipId}::uuid and f.status = 'active'
+                       and (f.a = ${me2}::uuid or f.b = ${me2}::uuid))
+       returning friendship_id as id`;
+    if (!r.length) throw new HttpError(404, "not_found", "no such friend");
+  } else {
+    await db2.sql`
+      update orbit.friend_share_settings set mode = ${mode}, company_domains = ${domains}::text[], updated_at = now()
+       where owner_user_id = ${me2}::uuid`;
+    await db2.sql`
+      update orbit.users set settings = settings || jsonb_build_object('friend_share_mode', ${mode}::text,
+                                                                        'friend_share_domains', ${JSON.stringify(domains)}::jsonb)
+       where id = ${me2}::uuid`;
+  }
+  const [shared2] = await Promise.all([
+    sharesPage(db2, ownSide(me2, mode, domains), { limit: 0 }),
+    enqueueRefresh(ctx, [me2]),
+    logAudit(ctx, "friends.settings", "friend_share_settings", friendshipId ?? me2, { mode, domains })
+  ]);
+  const out = { mode, companyDomains: domains, shares: shared2.total };
+  return json(200, out);
+}
+async function preview(ctx) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const b = ctx.req.method === "POST" ? await body(ctx, true) : {};
+  const friendshipId = optUuid(b, "friendshipId") ?? ctx.url.searchParams.get("friendshipId") ?? void 0;
+  const u2 = await userLite(db2, me2);
+  let mine = defaultMode(u2);
+  if (friendshipId) {
+    if (!/^[0-9a-f-]{36}$/i.test(friendshipId)) throw badRequest("friendshipId must be a uuid");
+    const [own3] = await db2.sql`
+      select mode, company_domains from orbit.friend_share_settings
+       where friendship_id = ${friendshipId}::uuid and owner_user_id = ${me2}::uuid`;
+    if (!own3) throw forbidden();
+    mine = { mode: own3.mode, domains: own3.company_domains ?? [] };
+  }
+  const asked = Number(b.limit ?? ctx.url.searchParams.get("limit") ?? PREVIEW_PAGE_MAX);
+  const limit = Number.isFinite(asked) ? Math.max(0, Math.min(PREVIEW_PAGE_MAX, Math.floor(asked))) : PREVIEW_PAGE_MAX;
+  const cursor = ctx.url.searchParams.get("cursor") ?? (typeof b.cursor === "string" ? b.cursor : null);
+  const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
+  const q = (ctx.url.searchParams.get("q") ?? (typeof b.q === "string" ? b.q : "")).trim().slice(0, 120);
+  const bound = (key2) => {
+    const raw = ctx.url.searchParams.get(key2) ?? b[key2];
+    const n = raw === void 0 || raw === null || raw === "" ? Number.NaN : Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : void 0;
+  };
+  const minScore = bound("minScore");
+  const maxScore = bound("maxScore");
+  const side = ownSide(me2, mine.mode, mine.domains);
+  const page3 = await ownerPage(db2, me2, await modeIds(db2, side), {
+    limit,
+    offset,
+    scored: true,
+    ...q ? { q } : {},
+    ...minScore !== void 0 ? { minScore } : {},
+    ...maxScore !== void 0 ? { maxScore } : {}
+  });
+  const out = {
+    mode: mine.mode,
+    companyDomains: mine.domains,
+    // the score is the owner's own to read; a friend's read (publicShare alone) never carries it
+    shares: page3.rows.map((r) => ({ ...publicShare(r), score: Number(r.score) })),
+    total: page3.total,
+    nextCursor: limit > 0 && offset + limit < page3.total ? `c${offset + limit}` : null
+  };
+  return json(200, out);
+}
+async function friendFor(db2, me2, friendUserId) {
+  const [[v], sharers] = await Promise.all([
+    db2.sql`select orbit.friend_visible(${me2}::uuid, ${friendUserId}::uuid) as v`,
+    sharingFriends(db2, me2)
+  ]);
+  if (!v?.v) throw forbidden();
+  const f3 = sharers.find((x) => x.userId === friendUserId);
+  if (!f3) throw forbidden();
+  return f3;
+}
+async function shares(ctx, friendUserId, b = {}) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const param = (name) => (ctx.url.searchParams.get(name) ?? (typeof b[name] === "string" ? b[name] : "")).trim();
+  const company = param("company");
+  const q = param("q").slice(0, 120);
+  const personId = param("personId");
+  if (personId && !/^[0-9a-f-]{36}$/i.test(personId)) throw badRequest("personId must be a uuid");
+  const least = Number(ctx.url.searchParams.get("minCloseness") ?? b.minCloseness);
+  const cursor = param("cursor") || null;
+  const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
+  const opening2 = !company && !q && !personId && !offset;
+  const [friend, targets, self, reach] = await Promise.all([
+    friendFor(db2, me2, friendUserId),
+    targetNames(db2, me2),
+    selfKeys(db2, me2),
+    opening2 ? askReach(db2, me2, friendUserId) : void 0
+  ]);
+  const page3 = await sharesPage(db2, friend, {
+    ...company ? { company } : {},
+    ...q ? { q } : {},
+    ...personId ? { personIds: [personId] } : {},
+    ...least === 2 || least === 3 ? { minCloseness: least } : {},
+    // the student is among their friend's people too: nobody to look up or be introduced to
+    without: self,
+    // among people the friend knows equally well, those where the student wants to be come first
+    first: targets,
+    offset,
+    limit: SHARES_PAGE
+  });
+  const out = {
+    friendUserId,
+    shares: page3.rows.map(publicShare),
+    total: page3.total,
+    nextCursor: offset + SHARES_PAGE < page3.total ? `c${offset + SHARES_PAGE}` : null,
+    ...reach ? reach.ok ? { linkedin: true } : { linkedin: false, notOnLinkedin: reach.why } : {}
+  };
+  return json(200, out);
+}
+async function sharesFlat(ctx) {
+  const b = await body(ctx);
+  return shares(ctx, uuid(b, "friendUserId"), b);
+}
+async function network(ctx) {
+  const b = await body(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const list14 = (v) => Array.isArray(v) ? v : [];
+  const id = (v, name) => {
+    if (typeof v !== "string" || !UUID.test(v)) throw badRequest(`${name} must be a uuid`);
+    return v.toLowerCase();
+  };
+  const friendIds = [...new Set(list14(b.friendUserIds).map((v) => id(v, "friendUserIds")))];
+  const people = new Map(
+    list14(b.people).map((v) => {
+      const p2 = v && typeof v === "object" ? v : {};
+      const mutualIds = list14(p2.mutualIds).filter((x) => typeof x === "string" && UUID.test(x)).slice(0, 500);
+      const personId = id(p2.personId, "personId");
+      return [personId, { personId, mutualIds }];
+    })
+  );
+  const picked = friendIds.length + people.size;
+  if (!picked) throw badRequest("pick someone to search");
+  if (picked > GROUP_MAX2) throw badRequest(`at most ${GROUP_MAX2} people at once`);
+  const q = typeof b.q === "string" ? b.q.trim().slice(0, 120) : "";
+  const least = Number(b.minCloseness);
+  const offset = typeof b.cursor === "string" && /^c\d{1,9}$/.test(b.cursor) ? Number(b.cursor.slice(1)) : 0;
+  const [sharers, first, sources, ...keys] = await Promise.all([
+    sharingFriends(db2, me2),
+    targetNames(db2, me2),
+    sourcesFor(db2, me2, ctx.offered),
+    // the student is among everyone's people, and the picked are among each other's: none of them is a result
+    selfKeys(db2, me2),
+    ...friendIds.map((f3) => selfKeys(db2, f3)),
+    ...[...people.keys()].map((p2) => personKeys(db2, me2, p2))
+  ]);
+  const byId = new Map(sharers.map((f3) => [f3.userId, f3]));
+  const friends = friendIds.map((f3) => {
+    const s = byId.get(f3);
+    if (!s) throw forbidden();
+    return s;
+  });
+  const page3 = await groupNetwork(db2, me2, {
+    friends,
+    people: [...people.values()],
+    ...q ? { q } : {},
+    ...least === 2 || least === 3 ? { minCloseness: least } : {},
+    without: {
+      members: keys.flatMap((k) => k.members),
+      slugs: keys.flatMap((k) => k.slugs),
+      emailHashes: keys.flatMap((k) => k.emailHashes)
+    },
+    first,
+    offset,
+    limit: SHARES_PAGE,
+    now: ctx.now(),
+    sources
+  });
+  const out = {
+    ...page3,
+    nextCursor: offset + SHARES_PAGE < page3.total ? `c${offset + SHARES_PAGE}` : null
+  };
+  return json(200, out);
+}
+async function routes(ctx) {
+  const b = await body(ctx);
+  const t = b.target ?? {};
+  const target = typeof t.personId === "string" ? { personId: uuid(t, "personId") } : typeof t.company === "string" && t.company.trim() ? {
+    company: t.company.trim().slice(0, 200),
+    ...typeof t.domain === "string" && t.domain.trim() ? { domain: t.domain.trim().toLowerCase() } : {}
+  } : void 0;
+  if (!target) throw badRequest("target needs personId or company");
+  const src = await sourcesFor(ctx.db, ctx.userId, ctx.offered);
+  const out = await findFriendRoutes(ctx.db, ctx.userId, target, ctx.now(), src);
+  return json(200, out);
+}
+async function askViews(db2, rows) {
+  if (!rows.length) return [];
+  const forwards = rows.flatMap((r) => r.forwarded_message_id ? [r.forwarded_message_id] : []);
+  const [users, targets, drafts] = await Promise.all([
+    usersById(db2, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
+    db2.sql`
+      select p.id, p.display_name, p.photo_url, p.org_raw, o.name as org_name from orbit.people p
+        left join orbit.organizations o on o.id = p.org_id
+       where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`,
+    // a forward is a draft the friend still has to send: "forwarded" is said only of one that went
+    forwards.length ? db2.sql`
+          select id from orbit.drafts where id = any(${forwards}::uuid[]) and status = 'sent'` : Promise.resolve([])
+  ]);
+  const target = new Map(targets.map((t) => [t.id, t]));
+  const went = new Set(drafts.map((d) => d.id));
+  const name = (id) => {
+    const u2 = users.get(id);
+    return u2 ? nameOf2(u2) : "Someone";
+  };
+  return rows.map((r) => {
+    const t = target.get(r.target_person_id);
+    return {
+      id: r.id,
+      friendshipId: r.friendship_id ?? "",
+      ...!r.friendship_id && schoolGroup(r.group_slug) ? { group: schoolGroup(r.group_slug).short } : {},
+      askerUserId: r.asker_user_id,
+      askerName: name(r.asker_user_id),
+      friendUserId: r.friend_user_id,
+      friendName: name(r.friend_user_id),
+      targetPersonId: r.target_person_id,
+      targetName: t?.display_name ?? "Someone",
+      targetCompany: t?.org_name ?? t?.org_raw ?? null,
+      targetPhotoUrl: t?.photo_url ?? null,
+      askerPersonId: r.asker_person_id,
+      note: r.note,
+      status: r.status,
+      createdAt: iso2(r.created_at),
+      answeredAt: iso2(r.answered_at),
+      forwardedDraftId: r.forwarded_message_id,
+      ...r.sent_channel && r.sent_at ? { sent: { channel: r.sent_channel, at: iso2(r.sent_at) } } : {},
+      ...r.status === "forwarded" ? { forwardSent: !r.forwarded_message_id || went.has(r.forwarded_message_id) } : {}
+    };
+  });
+}
+async function askView(db2, r) {
+  return (await askViews(db2, [r]))[0];
+}
+var ASK_COLUMNS = "id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at";
+function askNow(r, now) {
+  if (r.status !== "asked") return r;
+  const ends = new Date(r.created_at).getTime() + ASK_DAYS * DAY_MS8;
+  return ends < now.getTime() ? { ...r, status: "expired", answered_at: new Date(ends) } : r;
+}
+async function listAsks(ctx) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const rows = await db2.query(
+    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where asker_user_id = $1 or friend_user_id = $1
+      order by created_at desc limit 200`,
+    [me2]
+  );
+  const views = await askViews(
+    db2,
+    rows.map((r) => askNow(r, now))
+  );
+  const out = {
+    asked: views.filter((a) => a.askerUserId === me2),
+    received: views.filter((a) => a.askerUserId !== me2)
+  };
+  return json(200, out);
+}
+async function askReach(db2, me2, friendUserId) {
+  const [r] = await db2.sql`
+    select acct.account, p.id as person_id, p.linkedin_member_id, p.linkedin_slug, p.connected, p.do_not_contact
+      from orbit.users u
+      left join lateral (
+        select external_account_id as account from orbit.integration_accounts
+         where user_id = ${me2}::uuid and provider = 'linkedin' and status = 'active'
+           and external_account_id is not null
+         limit 1) acct on true
+      left join lateral (
+        select a.sync_state->'linkedin'->>'selfMemberId' as member from orbit.integration_accounts a
+         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
+         limit 1) their_account on true
+      left join lateral (
+        select s.linkedin_member_id as member, lower(s.linkedin_slug) as slug from orbit.people s
+         where s.user_id = u.id and s.is_self and s.deleted_at is null
+         limit 1) their_self on true
+      left join lateral (
+        select q.id::text as id, q.linkedin_member_id, q.linkedin_slug, q.do_not_contact,
+               q.linkedin_connected_on is not null as connected
+          from orbit.people q
+         where q.user_id = ${me2}::uuid and q.deleted_at is null and q.merged_into is null and not q.is_self
+           and (q.linkedin_member_id = their_account.member
+                or q.linkedin_member_id = their_self.member
+                or lower(q.linkedin_slug) = their_self.slug
+                or exists (select 1 from orbit.person_identities pi
+                            where pi.person_id = q.id and pi.user_id = ${me2}::uuid and pi.kind = 'email'
+                              and pi.value_norm = lower(u.email)))
+         order by (q.linkedin_connected_on is not null) desc, q.updated_at desc
+         limit 1) p on true
+     where u.id = ${friendUserId}::uuid`;
+  if (!r?.account) return { ok: false, why: "linkedin_not_connected" };
+  if (!r.person_id || !r.connected || !r.linkedin_member_id && !r.linkedin_slug)
+    return { ok: false, why: "not_a_connection" };
+  if (r.do_not_contact) return { ok: false, why: "do_not_contact" };
+  return {
+    ok: true,
+    personId: r.person_id,
+    member: r.linkedin_member_id,
+    slug: r.linkedin_slug,
+    accountId: r.account
+  };
+}
+async function sendAsk(ctx, row) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  if (row.sent_at) return { row };
+  const reach = await askReach(db2, me2, row.friend_user_id);
+  if (!reach.ok) return { row, notSent: reach.why };
+  const [mine] = await db2.sql`
+    update orbit.friend_intro_asks set sent_channel = 'linkedin', sent_at = ${now}::timestamptz
+     where id = ${row.id}::uuid and asker_user_id = ${me2}::uuid and status = 'asked' and sent_at is null
+     returning id`;
+  if (!mine) {
+    const [as] = await db2.query(
+      `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
+      [row.id, me2]
+    );
+    return { row: as ?? row };
+  }
+  const text7 = row.note;
+  const out = await linkedinSend(ctx.services(), {
+    accountId: reach.accountId,
+    attendeeId: reach.member,
+    slug: reach.slug,
+    connected: true,
+    text: text7
+  });
+  if (!out.ok) {
+    await db2.sql`
+      update orbit.friend_intro_asks set sent_channel = null, sent_at = null where id = ${row.id}::uuid`;
+    return { row, notSent: out.ambiguous ? "linkedin_unconfirmed" : "linkedin_failed" };
+  }
+  await Promise.all([
+    logAudit(ctx, "friends.ask.send", "friend_intro_asks", row.id, { channel: "linkedin" }),
+    // kept with the friend's own history, so their answer on LinkedIn has a thread to land on. It went out whatever
+    // happens here
+    out.chatId ? db2.begin(
+      async (tx) => recordLinkedinSend(tx, me2, await loadSelf(tx, me2), {
+        chatExternalId: out.chatId,
+        messageId: out.providerMessageId,
+        personId: reach.personId,
+        text: text7,
+        at: now.toISOString()
+      })
+    ).catch((e) => console.warn("[orbit friends] ask record", e instanceof Error ? e.message : e)) : void 0
+  ]);
+  return { row: { ...row, sent_channel: "linkedin", sent_at: now } };
+}
+async function sendAskRoute(ctx, askId) {
+  const [r] = await ctx.db.query(
+    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
+    [askId, ctx.userId]
+  );
+  if (!r) throw new HttpError(404, "not_found", "no such ask");
+  if (r.status !== "asked") throw new HttpError(409, "already_answered", "that ask was answered");
+  const went = await sendAsk(ctx, r);
+  const out = {
+    ask: await askView(ctx.db, went.row),
+    ...went.notSent ? { notSent: went.notSent } : {}
+  };
+  return json(200, out);
+}
+async function sendAskFlat(ctx) {
+  const b = await body(ctx);
+  return sendAskRoute(ctx, uuid(b, "id"));
+}
+async function ask(ctx) {
+  const b = await body(ctx);
+  if (!("friendUserId" in b)) return listAsks(ctx);
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const friendUserId = uuid(b, "friendUserId");
+  const targetPersonId = uuid(b, "targetPersonId");
+  const note2 = text3(b, "note", 1200);
+  const since2 = new Date(now.getTime() - DAY_MS8);
+  const waitingSince = new Date(now.getTime() - ASK_DAYS * DAY_MS8);
+  const asked = started(
+    db2.sql`
+      select count(*) filter (where friend_user_id = ${friendUserId}::uuid and created_at > ${since2}::timestamptz)::int as n,
+             count(*) filter (where friendship_id is null and created_at > ${since2}::timestamptz)::int as classmates,
+             coalesce(bool_or(friend_user_id = ${friendUserId}::uuid and target_person_id = ${targetPersonId}::uuid
+                              and status = 'asked' and created_at >= ${waitingSince}::timestamptz), false) as open
+        from orbit.friend_intro_asks where asker_user_id = ${me2}::uuid`
+  );
+  const friend = await friendFor(db2, me2, friendUserId);
+  const target = (await sharesPage(db2, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
+  if (!target) throw new HttpError(404, "not_found", "that person is not one they share with you");
+  const [today] = await asked;
+  if (friend.friendshipId) {
+    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
+      throw new HttpError(429, "rate_limited", `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
+  } else {
+    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_CLASSMATE)
+      throw new HttpError(
+        429,
+        "rate_limited",
+        `You asked ${friend.firstName} ${ASKS_PER_DAY_PER_CLASSMATE} times today. Ask again tomorrow, or add them as a friend.`
+      );
+    if ((today?.classmates ?? 0) >= ASKS_PER_DAY_TO_CLASSMATES)
+      throw new HttpError(
+        429,
+        "rate_limited",
+        `That is ${ASKS_PER_DAY_TO_CLASSMATES} asks to classmates today. Ask again tomorrow.`
+      );
+  }
+  if (today?.open)
+    throw new HttpError(409, "already_asked", "you already asked for this intro; it is waiting on them");
+  const match = (await matchShares(db2, me2, [target])).get(target.person_id) ?? null;
+  const [row] = await db2.query(
+    `insert into orbit.friend_intro_asks (friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id,
+                                          asker_person_id, note, status, created_at)
+     values ($1, $2, $3, $4, $5, $6, $7, 'asked', $8) returning ${ASK_COLUMNS}`,
+    [
+      friend.friendshipId,
+      friend.friendshipId ? null : friend.group?.slug ?? null,
+      me2,
+      friendUserId,
+      targetPersonId,
+      match,
+      note2,
+      now
+    ]
+  );
+  const went = b.linkedin === true ? await sendAsk(ctx, row) : { row };
+  const [view3] = await Promise.all([
+    askView(db2, went.row),
+    logAudit(ctx, "friends.ask", "friend_intro_asks", row.id, { friendUserId }),
+    // a card that suggested this ask, if one is still open, is done
+    settleCard(db2, me2, `friend_ask:${friendUserId}:${targetPersonId}`, "done", now),
+    // the two are in a bounty chat: a line there leads to the ask
+    noteIntroAsk(db2, row, target.display_name, now).catch(() => void 0)
+  ]);
+  const out = { ask: view3, ...went.notSent ? { notSent: went.notSent } : {} };
+  return json(200, out);
+}
+async function respond(ctx, askId, b) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const action = b.action;
+  if (action !== "forward" && action !== "decline") throw badRequest("action is forward or decline");
+  const [found] = await db2.query(
+    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and friend_user_id = $2`,
+    [askId, me2]
+  );
+  if (!found) throw new HttpError(404, "not_found", "no such ask");
+  const r = askNow(found, now);
+  if (r.status !== "asked") throw new HttpError(409, "already_answered", "that ask was answered");
+  if (action === "decline") {
+    await db2.sql`
+      update orbit.friend_intro_asks set status = 'declined', answered_at = ${now}::timestamptz where id = ${askId}::uuid`;
+    const [view4] = await Promise.all([
+      askView(db2, { ...r, status: "declined", answered_at: now }),
+      logAudit(ctx, "friends.ask.decline", "friend_intro_asks", askId, {})
+    ]);
+    const out2 = { ask: view4, draft: null };
+    return json(200, out2);
+  }
+  const [target] = await db2.sql`
+    select id, display_name, first_name, primary_email, do_not_contact, hidden_at, private, deleted_at
+      from orbit.people where id = ${r.target_person_id}::uuid and user_id = ${me2}::uuid`;
+  if (!target || target.deleted_at || target.hidden_at || target.private)
+    throw new HttpError(409, "not_shared", "that person is no longer one you share");
+  if (target.do_not_contact) throw new HttpError(409, "do_not_contact", "they asked not to be contacted");
+  if (!target.primary_email)
+    throw new HttpError(
+      409,
+      "no_email",
+      `you have no email address for ${target.display_name}, so there is nothing to forward with`
+    );
+  const [asker, meRow] = await Promise.all([userLite(db2, r.asker_user_id), userLite(db2, me2)]);
+  const targetFirst = target.first_name?.trim() || target.display_name.split(/\s+/)[0];
+  const input = {
+    targetFirst,
+    askerName: nameOf2(asker),
+    askerFirst: firstOf(asker),
+    askerSchool: asker.school ? schoolShort(asker.school) || asker.school : null,
+    askerYear: asker.grad_year,
+    meFirst: firstOf(meRow)
+  };
+  const customBody = typeof b.body === "string" && b.body.trim() ? b.body.trim() : null;
+  const draftId = await db2.begin(async (tx) => {
+    const [d] = await tx.sql`
+      insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, via, generated_by, validator)
+      values (${me2}::uuid, ${target.id}::uuid, 'gmail', 'forward_intro', ${forwardSubject(input)},
+              ${customBody ?? forwardBody(input)}, 'draft',
+              ${{ friendAskId: askId, cc: asker.email, ccName: nameOf2(asker), askerUserId: r.asker_user_id }}::jsonb,
+              'template', ${{ ok: true, issues: [], words: 0, grade: 5 }}::jsonb)
+      returning id`;
+    await tx.sql`
+      update orbit.friend_intro_asks set status = 'forwarded', answered_at = ${now}::timestamptz,
+             forwarded_message_id = ${d.id}::uuid
+       where id = ${askId}::uuid`;
+    return d.id;
+  });
+  const [view3, [draft2]] = await Promise.all([
+    askView(db2, { ...r, status: "forwarded", answered_at: now, forwarded_message_id: draftId }),
+    db2.sql`select * from orbit.drafts where id = ${draftId}::uuid`,
+    logAudit(ctx, "friends.ask.forward", "friend_intro_asks", askId, { draftId }),
+    // an intro asked for a bounty this friend is helping with: they helped, and one they were chosen for is done
+    settleBountyForAsk(db2, r, now).catch(() => void 0)
+  ]);
+  const out = {
+    ask: view3,
+    draft: toServerDraft(draft2)
+  };
+  return json(200, out);
+}
+async function respondFlat(ctx) {
+  const b = await body(ctx);
+  return respond(ctx, uuid(b, "id"), b);
+}
+function friendPatternRoute(path) {
+  const shareM = /^\/friends\/shares\/([0-9a-f-]{36})$/i.exec(path);
+  if (shareM)
+    return {
+      method: "GET|POST",
+      auth: true,
+      run: async (ctx) => shares(ctx, shareM[1].toLowerCase(), ctx.req.method === "POST" ? await body(ctx, true) : {})
+    };
+  const respondM = /^\/friends\/asks\/([0-9a-f-]{36})\/respond$/i.exec(path);
+  if (respondM)
+    return {
+      method: "POST",
+      auth: true,
+      run: async (ctx) => respond(ctx, respondM[1].toLowerCase(), await body(ctx))
+    };
+  const sendM = /^\/friends\/asks\/([0-9a-f-]{36})\/send$/i.exec(path);
+  if (sendM) return { method: "POST", auth: true, run: (ctx) => sendAskRoute(ctx, sendM[1].toLowerCase()) };
+  return void 0;
+}
+var friendRoutes = {
+  "/friends": { method: "GET|POST", auth: true, run: list4 },
+  "/friends/invite": { method: "POST", auth: true, run: invite2 },
+  "/friends/accept": { method: "POST", auth: true, run: accept },
+  "/friends/decline": { method: "POST", auth: true, run: decline },
+  "/friends/end": { method: "POST", auth: true, run: end },
+  "/friends/block": { method: "POST", auth: true, run: block3 },
+  "/friends/unblock": { method: "POST", auth: true, run: unblock },
+  "/friends/settings": { method: "POST", auth: true, run: settings3 },
+  "/friends/preview": { method: "GET|POST", auth: true, run: preview },
+  "/friends/shares": { method: "POST", auth: true, run: sharesFlat },
+  "/friends/network": { method: "POST", auth: true, run: network },
+  "/friends/routes": { method: "POST", auth: true, run: routes },
+  "/friends/asks": {
+    method: "GET|POST",
+    auth: true,
+    run: (ctx) => ctx.req.method === "GET" ? listAsks(ctx) : ask(ctx)
+  },
+  "/friends/asks/respond": { method: "POST", auth: true, run: respondFlat },
+  "/friends/asks/send": { method: "POST", auth: true, run: sendAskFlat }
+};
+
+// supabase/functions/orbit-api/routes/groups.ts
+var GROUP_FACES = 5;
+var GROUP_MEMBERS_MAX = 200;
+function defOf2(b) {
+  const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
+  if (!def) throw badRequest(`slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(", ")}`);
+  return def;
+}
+var NOT_BLOCKED2 = `not exists (select 1 from orbit.friendships x
+                      where x.status = 'blocked' and ((x.a = u.id and x.b = $1::uuid) or (x.b = u.id and x.a = $1::uuid)))`;
+async function accountEmails(db2, userId) {
+  const rows = await db2.sql`
+    select email from orbit.users where id = ${userId}::uuid and deleted_at is null
+    union
+    select email from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
+  return rows.map((r) => r.email ?? "").filter(Boolean);
+}
+async function groupViews(db2, me2) {
+  const [mine, sizes, people, emails, [user]] = await Promise.all([
+    db2.sql`
+      select group_slug, status, verified_by, checked_at from orbit.group_members where user_id = ${me2}::uuid`,
+    db2.sql`
+      select g.group_slug, count(*)::int as n from orbit.group_members g
+        join orbit.users u on u.id = g.user_id and u.deleted_at is null
+       where g.status = 'member' group by g.group_slug`,
+    // what joining lets the student search: the other members' shared people. And how many different people everyone
+    // in it knows: someone two members both know counts once
+    db2.sql`
+      select g.group_slug, (count(*) filter (where g.user_id <> ${me2}::uuid))::int as n,
+             count(distinct coalesce(s.linkedin_member_id, lower(s.linkedin_slug), s.email_hash))::int as connections
+        from orbit.group_members g
+        join orbit.friend_shares s on s.owner_user_id = g.user_id
+       where g.status = 'member' group by g.group_slug`,
+    accountEmails(db2, me2),
+    db2.sql`select school from orbit.users where id = ${me2}::uuid`
+  ]);
+  const profileGroup = schoolGroupFor(user?.school)?.slug;
+  const groups = SCHOOL_GROUPS.map((def) => {
+    const row = mine.find((r) => r.group_slug === def.slug);
+    const joined = row?.status === "member";
+    const byEmail = emails.some((e) => emailInSchoolGroup(e, def));
+    const yours = joined || byEmail || profileGroup === def.slug || !!def.open;
+    return { def, row, joined, byEmail, yours };
+  });
+  const allFaces = await db2.query(
+    `select x.* from unnest($2::text[]) as wanted(slug)
+      cross join lateral (
+        select g.group_slug, u.id, u.email, u.full_name, u.first_name, u.avatar_url from orbit.group_members g
+          join orbit.users u on u.id = g.user_id and u.deleted_at is null
+         where g.group_slug = wanted.slug and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED2}
+         order by (u.avatar_url is null), g.joined_at limit ${GROUP_FACES}) x`,
+    [me2, groups.filter((g) => g.yours).map((g) => g.def.slug)]
+  );
+  const views = [];
+  for (const { def, row, joined, byEmail, yours } of groups) {
+    const faces = allFaces.filter((f3) => f3.group_slug === def.slug);
+    views.push({
+      slug: def.slug,
+      name: def.name,
+      short: def.short,
+      joined,
+      ...joined && row?.verified_by ? { verifiedBy: row.verified_by } : {},
+      members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
+      people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
+      connections: people.find((s) => s.group_slug === def.slug)?.connections ?? 0,
+      faces: faces.map((f3) => ({ userId: f3.id, name: nameOf2(f3), avatarUrl: f3.avatar_url })),
+      proof: def.open ? "open" : byEmail ? "email" : "none",
+      yours,
+      ...def.open ? { open: true } : {}
+    });
+  }
+  const rank2 = (g) => g.joined ? 0 : g.yours && !g.open ? 1 : g.open ? 2 : 3;
+  return views.sort((a, b) => rank2(a) - rank2(b));
+}
+async function groupView(db2, me2, def) {
+  return (await groupViews(db2, me2)).find((g) => g.slug === def.slug);
+}
+async function list5(ctx) {
+  const [groups, standing] = await Promise.all([
+    groupViews(ctx.db, ctx.userId),
+    standingOf2(ctx.db, ctx.userId)
+  ]);
+  const out = { groups, standing };
+  return json(200, out);
+}
+var refusal2 = (code, message, status4 = 403) => new HttpError(status4, code, message);
+async function join(ctx) {
+  const def = defOf2(await body(ctx));
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const [row] = await db2.sql`
+    select group_slug, status, verified_by, checked_at from orbit.group_members
+     where group_slug = ${def.slug} and user_id = ${me2}::uuid`;
+  if (row?.status === "member") {
+    const same = { group: await groupView(db2, me2, def) };
+    return json(200, same);
+  }
+  const domain = def.emailDomains[0] ?? "";
+  let by;
+  if (def.open) by = "open";
+  else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
+  else
+    throw refusal2(
+      "needs_proof",
+      `This group is for ${def.name} students and alumni. Connect your ${domain} Google account, then join.`
+    );
+  await admit(ctx, def, by);
+  const out = { group: await groupView(db2, me2, def) };
+  return json(200, out);
+}
+async function admit(ctx, def, by) {
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  await db2.sql`
+    insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at, checked_at)
+    values (${def.slug}, ${me2}::uuid, 'member', ${by}, ${now}::timestamptz, ${now}::timestamptz)
+    on conflict (group_slug, user_id) do update set status = 'member', verified_by = excluded.verified_by,
+      joined_at = excluded.joined_at, left_at = null, checked_at = excluded.checked_at`;
+  await ctx.services().queue.enqueue({
+    kind: "friend_shares_refresh",
+    userId: me2,
+    payload: {},
+    dedupeKey: shareRefreshKey(me2, now, `group:${def.slug}`)
+  }).catch(() => void 0);
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${me2}::uuid, 'user', 'groups.join', 'group_members', ${def.slug}, ${{ by }}::jsonb)`;
+}
+async function leave(ctx) {
+  const def = defOf2(await body(ctx));
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const now = ctx.now();
+  const left = await db2.begin(async (tx) => {
+    const r = await tx.sql`
+      update orbit.group_members set status = 'left', left_at = ${now}::timestamptz
+       where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member' returning user_id`;
+    if (r.length)
+      await tx.sql`
+        update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
+         where group_slug = ${def.slug} and friendship_id is null and status = 'asked'
+           and (asker_user_id = ${me2}::uuid or friend_user_id = ${me2}::uuid)`;
+    if (r.length) await releaseBounties(tx, def.slug, me2, now);
+    return r.length > 0;
+  });
+  if (left)
+    await db2.sql`
+      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+      values (${me2}::uuid, 'user', 'groups.leave', 'group_members', ${def.slug}, '{}'::jsonb)`;
+  const out = { group: await groupView(db2, me2, def) };
+  return json(200, out);
+}
+async function members(ctx) {
+  const def = defOf2(await body(ctx));
+  const db2 = ctx.db;
+  const me2 = ctx.userId;
+  const [mine] = await db2.sql`
+    select true as ok from orbit.group_members
+     where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member'`;
+  if (!mine) throw refusal2("not_a_member", `Join ${def.name} to see who is in it.`);
+  const rows = await db2.query(
+    `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
+            (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
+            -- the count kept with their marks (sync.ts statusFor), or counted here for someone who has none yet
+            coalesce(
+              (select (um.counts->>'people')::int from orbit.user_marks um where um.user_id = u.id),
+              (select count(*) from orbit.people p
+                where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
+                  and not coalesce(p.is_self, false))::int) as network,
+            exists (select 1 from orbit.friendships f
+                     where f.status = 'active' and ((f.a = u.id and f.b = $1::uuid)
+                                                 or (f.b = u.id and f.a = $1::uuid))) as is_friend,
+            (count(*) over ())::int - 1 as total
+       from orbit.group_members g
+       join orbit.users u on u.id = g.user_id and u.deleted_at is null
+      where g.group_slug = $2 and g.status = 'member' and (g.user_id = $1::uuid or ${NOT_BLOCKED2})
+      order by (g.user_id = $1::uuid) desc, shares desc, u.full_name nulls last, u.id
+      limit ${GROUP_MEMBERS_MAX + 1}`,
+    [me2, def.slug]
+  );
+  const links = await friendLinks(
+    db2,
+    me2,
+    rows.map((r) => r.id)
+  );
+  const view3 = (r) => ({
+    userId: r.id,
+    name: nameOf2(r),
+    avatarUrl: r.avatar_url,
+    gradYear: r.grad_year,
+    shares: r.shares,
+    isFriend: r.is_friend,
+    network: r.network,
+    // the address shows only inside a school's group, where every member proved an address at the school; a group
+    // open to anyone on Orbit keeps it to themselves
+    ...r.email && (!def.open || r.id === me2) ? { email: r.email } : {},
+    ...links.get(r.id) ?? {}
+  });
+  const self = rows.find((r) => r.id === me2);
+  const out = {
+    slug: def.slug,
+    members: rows.filter((r) => r.id !== me2).map(view3),
+    ...self ? { self: view3(self) } : {},
+    total: Math.max(0, rows[0]?.total ?? 0)
+  };
+  return json(200, out);
+}
+var groupRoutes = {
+  "/friends/groups": { method: "GET|POST", auth: true, run: list5 },
+  "/friends/groups/join": { method: "POST", auth: true, run: join },
+  "/friends/groups/leave": { method: "POST", auth: true, run: leave },
+  "/friends/groups/members": { method: "POST", auth: true, run: members }
+};
+
 // supabase/functions/orbit-api/routes/googleConnect.ts
 var PURPOSE = "composio_connect";
 var ATTEMPT_MS = 20 * 6e4;
@@ -38786,7 +40753,7 @@ async function primary(ctx, userId = ctx.userId) {
 async function connectStart(ctx) {
   const body3 = await readJson(ctx.req, { optional: true });
   const cfg = await allowed(ctx);
-  const userId = ctx.userId;
+  if (body3.group !== void 0) return schoolStart(ctx, cfg, body3.group);
   const acct = await primary(ctx);
   const service = nextService(cfg, acct);
   if (!service) throw new HttpError(409, "already_connected", "Gmail and Calendar are already connected.");
@@ -38797,8 +40764,18 @@ async function connectStart(ctx) {
     if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
       throw new HttpError(409, "full", "Connecting Gmail is full right now. Try again in a few days.");
   }
-  const state = randomToken(32);
   const back2 = body3.from === "onboarding" ? "/onboarding/mail" : "/settings/integrations";
+  return open(ctx, cfg, { service, back: back2 });
+}
+async function schoolStart(ctx, cfg, slug) {
+  const def = schoolGroup(typeof slug === "string" ? slug : void 0);
+  if (!def || def.open) throw badRequest("group is a school group");
+  const service = cfg.calendarConfig ? "calendar" : cfg.googleConfig ? "google" : "mail";
+  return open(ctx, cfg, { service, back: "/friends", group: def.slug });
+}
+async function open(ctx, cfg, { service, back: back2, group }) {
+  const userId = ctx.userId;
+  const state = randomToken(32);
   let made;
   try {
     made = await startConnection(cfg, ctx.fetch, {
@@ -38814,6 +40791,7 @@ async function connectStart(ctx) {
   const details = {
     service,
     connectionId: made.connectionId,
+    ...group ? { group } : {},
     ...byWay ? { url: made.url } : {}
   };
   await ctx.db.sql`
@@ -38858,6 +40836,13 @@ async function whose(ctx, apiKey, a, named3 = false) {
       picture: text7(who.picture)
     } : {}
   };
+}
+async function proveSchool(ctx, def, id) {
+  if (!def || !id.email) return { status: "failed" };
+  if (!emailInSchoolGroup(id.email, def)) return { status: "wrong_school", email: id.email };
+  if (await heldElsewhere(ctx.db, ctx.userId, id.sub ?? "", id.email)) return { status: "in_use" };
+  await admit(ctx, def, "email");
+  return { status: "joined" };
 }
 async function attachConnection(ctx, cfg, userId, attempt, granted) {
   const acct = await primary(ctx, userId);
@@ -38913,10 +40898,15 @@ async function connectFinish(ctx) {
   if (typeof body3.state !== "string" || !body3.state) throw badRequest("state is required");
   const userId = ctx.userId;
   const cfg = await allowed(ctx);
-  const done4 = (r) => json(200, r);
+  let group;
+  const done4 = (r) => {
+    const def = schoolGroup(group);
+    return json(200, def ? { ...r, group: def.slug } : r);
+  };
   const [st] = await ctx.db.sql`
     select details, expires_at from orbit.oauth_states
      where state = ${body3.state} and user_id = ${userId}::uuid and purpose = ${PURPOSE}`;
+  group = st?.details.group;
   if (!st || new Date(st.expires_at).getTime() < ctx.now().getTime()) return done4({ status: "expired" });
   const attempt = st.details;
   let where;
@@ -38935,6 +40925,10 @@ async function connectFinish(ctx) {
   if (!id) {
     await letGo();
     return done4({ status: "failed" });
+  }
+  if (attempt.group) {
+    await letGo();
+    return done4(await proveSchool(ctx, schoolGroup(attempt.group), id));
   }
   const [me2] = await ctx.db.sql`
     select google_sub, email from orbit.users where id = ${userId}::uuid and deleted_at is null`;
@@ -40150,7 +42144,7 @@ var discoverRoutes = {
 };
 
 // supabase/functions/orbit-api/routes/drafts.ts
-var KINDS = [
+var KINDS2 = [
   "outreach",
   "bump",
   "schedule",
@@ -40192,7 +42186,7 @@ function groupFields(b) {
 async function compose(ctx) {
   const b = await body(ctx);
   const kind = b.kind;
-  if (!KINDS.includes(kind)) throw badRequest("kind is not a message kind");
+  if (!KINDS2.includes(kind)) throw badRequest("kind is not a message kind");
   if (b.channel !== "gmail" && b.channel !== "linkedin" && b.channel !== "instagram" && b.channel !== "x")
     throw badRequest("channel is gmail, linkedin, instagram or x");
   const group = groupFields(b);
@@ -40244,7 +42238,7 @@ function conversationField(v) {
 async function words8(ctx) {
   const b = await body(ctx);
   const kind = b.kind;
-  if (!KINDS.includes(kind) || kind === "forwardable_blurb") throw badRequest("kind is not a message kind");
+  if (!KINDS2.includes(kind) || kind === "forwardable_blurb") throw badRequest("kind is not a message kind");
   if (b.channel !== "gmail" && b.channel !== "linkedin") throw badRequest("channel is gmail or linkedin");
   const facts = optWords(b.facts, "facts", 2500, true);
   const forwardNote = optWords(b.forwardNote, "forwardNote", 2e3, true);
@@ -40321,7 +42315,7 @@ function writtenDraft(b) {
   if (typeof w.personId !== "string" || !UUID.test(w.personId))
     throw badRequest("write.personId is required");
   const kind = w.kind;
-  if (!KINDS.includes(kind)) throw badRequest("write.kind is not a message kind");
+  if (!KINDS2.includes(kind)) throw badRequest("write.kind is not a message kind");
   if (w.channel === "linkedin") return { personId: w.personId, kind, channel: "linkedin" };
   const text7 = (v, max, name) => {
     if (v === void 0 || v === null || v === "") return void 0;
@@ -40414,7 +42408,7 @@ var FeedbackS = z8.object({
   at: z8.iso.datetime().optional(),
   shots: z8.array(ShotS).max(FEEDBACK_LIMITS.shots).optional()
 }).strict();
-async function leave(ctx) {
+async function leave2(ctx) {
   const parsed = FeedbackS.safeParse(
     await readJson(ctx.req, { maxBytes: 12e3 + FEEDBACK_LIMITS.shots * (FEEDBACK_LIMITS.shotBytes * 1.34 + 200) })
   );
@@ -40450,7 +42444,7 @@ async function leave(ctx) {
   }
   return json(200, out);
 }
-async function list4(ctx) {
+async function list6(ctx) {
   if (!isOwner2(ctx)) throw new HttpError(404, "not_found", "not found");
   const rows = await ctx.db.sql`
     select f.id, f.text, f.page, f.said_at, f.done_at, u.full_name as name, u.email,
@@ -40494,1762 +42488,10 @@ async function done3(ctx) {
   return json(200, { ok: true });
 }
 var feedbackRoutes = {
-  "/feedback": { method: "POST", auth: true, run: leave },
-  "/admin/feedback": { method: "GET", auth: true, run: list4 },
+  "/feedback": { method: "POST", auth: true, run: leave2 },
+  "/admin/feedback": { method: "GET", auth: true, run: list6 },
   "/admin/feedback/shot": { method: "POST", auth: true, run: shot },
   "/admin/feedback/done": { method: "POST", auth: true, run: done3 }
-};
-
-// supabase/functions/_shared/friends/forward.ts
-function forwardSubject(i) {
-  return `Intro: ${i.askerFirst} and ${i.targetFirst}`;
-}
-function forwardBody(i) {
-  const year = i.askerYear ? `'${String(i.askerYear).slice(-2)}` : "";
-  const from = i.askerSchool?.trim() ? ` (${[i.askerSchool.trim(), year].filter(Boolean).join(" ")})` : "";
-  return [
-    `Hi ${i.targetFirst},`,
-    `I'd like to introduce you to ${i.askerName}${from}, who asked me for an intro and would love to talk with you.`,
-    `Cc'ing ${i.askerFirst} so you two can take it from here. No worries if now isn't a good time.`,
-    i.meFirst
-  ].join("\n\n");
-}
-
-// packages/core/src/graph/closeTo.ts
-var CLOSE_TO_YOU_KNOW = 12;
-var CLOSE_TO_MIN = 0.15;
-var CLOSE_TO_LIMIT = 8;
-var strength2 = (t, now) => decayedTieWeight(t, now) * t.confidence;
-function topTie(pair, now) {
-  const sorted2 = [...pair.ties].sort((x, y) => strength2(y, now) - strength2(x, now));
-  return sorted2.find((t) => !SUPPORT_ONLY_TIE_KINDS.has(t.kind)) ?? sorted2[0];
-}
-var cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
-function closeReason(fromId, tie, toName) {
-  if (!tie) return `Knows ${toName}`;
-  const ev = tie.evidence;
-  const org = typeof ev.orgName === "string" ? ev.orgName : void 0;
-  switch (tie.kind) {
-    case "co_tenure": {
-      if (ev.apart) return `Also worked at ${org ?? "the same company"}, at another time`;
-      const from = typeof ev.fromYear === "number" ? ev.fromYear : void 0;
-      const to = typeof ev.toYear === "number" ? ev.toYear : void 0;
-      const when3 = from === void 0 ? "" : ev.ongoing ? `, since ${from}` : to && to !== from ? `, ${from} to ${to}` : `, ${from}`;
-      const founding = foundingPhrase(ev, toName, org);
-      if (founding) return cap(`${founding}${when3}`);
-      return `Worked with ${toName}${org ? ` at ${org}` : ""}${when3}`;
-    }
-    case "same_current_company": {
-      const founding = foundingPhrase(ev, toName, org);
-      return founding ? cap(founding) : `Works with ${toName}${org ? ` at ${org}` : ""}`;
-    }
-    case "same_school_cohort": {
-      const school = typeof ev.school === "string" ? ev.school : "school";
-      const year = typeof ev.year === "number" ? `, around ${ev.year}` : "";
-      return `At ${school} with ${toName}${year}`;
-    }
-    case "linkedin_mutual":
-      return `Connected to ${toName} on LinkedIn`;
-    case "student_says_close":
-      return `Close to ${toName}, you said`;
-    case "village_path":
-      return `Knows ${toName}, via the Warm-intro service`;
-    case "common_contacts": {
-      const n = typeof ev.n === "number" ? ev.n : 0;
-      return n === 1 ? `A contact in common with ${toName}` : `${n} contacts in common with ${toName}`;
-    }
-    case "meeting_coattendee":
-      return cap(hopEvidence(fromId, tie, toName).replace(/ \((.+)\)$/, ", $1"));
-    default:
-      return cap(hopEvidence(fromId, tie, toName));
-  }
-}
-function closestTo(input) {
-  const now = input.now ?? /* @__PURE__ */ new Date();
-  const min = input.min ?? CLOSE_TO_MIN;
-  const out = [];
-  for (const pair of input.pairs.values()) {
-    if (pair.aId !== input.targetId && pair.bId !== input.targetId) continue;
-    const other = pair.aId === input.targetId ? pair.bId : pair.aId;
-    if (other === input.targetId || input.exclude?.has(other)) continue;
-    const person3 = input.people.get(other);
-    if (!person3 || person3.hidden) continue;
-    if (input.blocked?.has(pairKeyOf(other, input.targetId))) continue;
-    const know = pKnowDirected(pair, other, input.targetId);
-    if (know < min) continue;
-    const tie = topTie(pair, now);
-    if (!tie) continue;
-    const yourTie = Math.max(0, Math.round(person3.score));
-    out.push({
-      personId: other,
-      know,
-      band: hopBand(know),
-      kind: tie.kind,
-      reason: closeReason(other, tie, input.targetName),
-      yourTie,
-      youKnow: yourTie >= CLOSE_TO_YOU_KNOW
-    });
-  }
-  return out.sort(
-    (a, b) => b.know - a.know || Number(b.youKnow) - Number(a.youKnow) || b.yourTie - a.yourTie || a.personId.localeCompare(b.personId)
-  ).slice(0, input.limit ?? CLOSE_TO_LIMIT);
-}
-
-// supabase/functions/_shared/paths/closeTo.ts
-var KINDS2 = new Set(TIE_KINDS);
-async function closeToTarget(db2, userId, targetId, opts = {}) {
-  const now = opts.now ?? /* @__PURE__ */ new Date();
-  const src = opts.sources ?? NO_SOURCES;
-  const [target] = await db2.sql`
-    select id, display_name, first_name from orbit.people
-     where user_id = ${userId}::uuid and id = ${targetId}::uuid and deleted_at is null and merged_into is null
-       and not is_self`;
-  if (!target) throw new HttpError(404, "not_found", "no such person");
-  const off = new Set(src.excluded.tieKinds);
-  const [rows, blockedRows, hidden] = await Promise.all([
-    db2.sql`
-      select a_person_id, b_person_id, kind, weight, confidence, evidence, first_seen_at, last_seen_at
-        from orbit.ties
-       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
-    db2.sql`
-      select a_person_id, b_person_id from orbit.blocked_pairs
-       where user_id = ${userId}::uuid and (a_person_id = ${targetId}::uuid or b_person_id = ${targetId}::uuid)`,
-    hiddenPeople(db2, userId, src)
-  ]);
-  const ties = rows.filter((t) => KINDS2.has(t.kind) && !off.has(t.kind)).filter((t) => !hidden.has(t.a_person_id) && !hidden.has(t.b_person_id)).map((t) => ({
-    id: `${t.a_person_id}|${t.b_person_id}|${t.kind}`,
-    userId,
-    aId: t.a_person_id,
-    bId: t.b_person_id,
-    kind: t.kind,
-    weight: num(t.weight),
-    confidence: num(t.confidence),
-    evidence: t.evidence ?? {},
-    firstSeenAt: iso2(t.first_seen_at) ?? void 0,
-    lastSeenAt: iso2(t.last_seen_at) ?? void 0
-  }));
-  const mutual = new Set(ties.filter((t) => t.kind === "linkedin_mutual").flatMap((t) => [t.aId, t.bId]));
-  if (!off.has("linkedin_mutual"))
-    for (const id of new Set(opts.mutualIds ?? [])) {
-      if (id === targetId || mutual.has(id) || hidden.has(id) || hidden.has(targetId)) continue;
-      const [aId, bId] = id < targetId ? [id, targetId] : [targetId, id];
-      const at2 = now.toISOString();
-      ties.push({
-        id: `${aId}|${bId}|linkedin_mutual`,
-        userId,
-        aId,
-        bId,
-        kind: "linkedin_mutual",
-        weight: HOP_WEIGHTS.mutual,
-        confidence: TIE_CONFIDENCE.linkedin_mutual,
-        evidence: {},
-        firstSeenAt: at2,
-        lastSeenAt: at2
-      });
-    }
-  const others = [...new Set(ties.map((t) => t.aId === targetId ? t.bId : t.aId))].filter(
-    (id) => id !== targetId
-  );
-  if (!others.length) return { people: [] };
-  const people = await db2.sql`
-    select p.id, p.display_name, p.first_name, p.title, coalesce(o.name, p.org_raw) as org_name, p.photo_url,
-           p.linkedin_url, ts.score::int as score, p.linkedin_connected_on::text as linkedin_connected_on,
-           (p.is_self or p.hidden_at is not null or p.do_not_contact
-             or coalesce(p.cold_pitch->>'verdict' = 'pitch', false)) as hidden
-      from orbit.people p
-      left join orbit.organizations o on o.id = p.org_id
-      left join orbit.tie_scores ts on ts.user_id = p.user_id and ts.person_id = p.id
-     where p.user_id = ${userId}::uuid and p.id = any(${others}::uuid[]) and p.deleted_at is null
-       and p.merged_into is null`;
-  const byId = new Map(people.map((p2) => [p2.id, p2]));
-  const standing = new Map(
-    people.map((p2) => [
-      p2.id,
-      {
-        // a LinkedIn connection is at least that close to the student, as the routes count it
-        score: Math.max(p2.score ?? 0, p2.linkedin_connected_on ? 12 : 0),
-        hidden: p2.hidden
-      }
-    ])
-  );
-  const entries = closestTo({
-    pairs: combineTies(ties, now),
-    targetId,
-    targetName: target.first_name || target.display_name.split(/\s+/)[0],
-    people: standing,
-    exclude: new Set(opts.exclude ?? []),
-    blocked: new Set(blockedRows.map((b) => pairKeyOf(b.a_person_id, b.b_person_id))),
-    now,
-    limit: opts.limit ?? CLOSE_TO_LIMIT
-  });
-  return {
-    people: entries.map((e) => {
-      const p2 = byId.get(e.personId);
-      return {
-        ...e,
-        displayName: p2.display_name,
-        firstName: p2.first_name ?? p2.display_name.split(/\s+/)[0],
-        ...p2.title ? { title: p2.title } : {},
-        ...p2.org_name ? { org: p2.org_name } : {},
-        ...p2.photo_url ? { photoUrl: p2.photo_url } : {},
-        ...p2.linkedin_url ? { linkedinUrl: p2.linkedin_url } : {}
-      };
-    })
-  };
-}
-
-// supabase/functions/_shared/friends/groupNetwork.ts
-var GROUP_MAX2 = 8;
-var TIES_MAX = 1e3;
-var WORD = { close: 3, know: 2, connected: 1, unclear: 1 };
-async function groupNetwork(db2, viewerId, o) {
-  const [allowed2, ties] = await Promise.all([
-    Promise.all(o.friends.map((f3) => modeIds(db2, f3))),
-    Promise.all(
-      o.people.map(async (p2) => {
-        const near = await closeToTarget(db2, viewerId, p2.personId, {
-          now: o.now,
-          sources: o.sources,
-          limit: TIES_MAX,
-          mutualIds: p2.mutualIds
-        });
-        return near.people.map((e) => ({
-          via: p2.personId,
-          person_id: e.personId,
-          closeness: WORD[e.band],
-          score: Math.round(e.know * 100),
-          reason: e.reason,
-          known: e.youKnow
-        }));
-      })
-    )
-  ]);
-  const whole = o.friends.filter((_, i) => allowed2[i] === null).map((f3) => f3.userId);
-  const some = o.friends.filter((_, i) => allowed2[i]?.length).map((f3) => f3.userId);
-  const someIds = allowed2.flatMap((ids2) => ids2 ?? []);
-  const entries = ties.flat();
-  const hashes = entries.length ? await ownHashes(db2, viewerId, entries) : [];
-  const q = o.q?.trim().toLowerCase();
-  const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
-  const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
-  const rows = await db2.query(
-    `with pool as (
-       select s.owner_user_id::text as via, true as friend, s.person_id, s.display_name, s.title, s.company,
-              s.company_domain, s.linkedin_member_id as member, lower(s.linkedin_slug) as slug, s.email_hash as hash,
-              s.school, s.is_alumni, s.photo_url, s.closeness::int as closeness, ${ROW_SCORE} as score,
-              null::text as reason, null::boolean as known
-         from orbit.friend_shares s
-        where s.owner_user_id = any($1::uuid[])
-           or (s.owner_user_id = any($2::uuid[]) and s.person_id = any($3::uuid[]))
-       union all
-       select r.via, false, p.id, p.display_name, coalesce(p.title, p.headline), coalesce(g.name, p.org_raw),
-              lower(g.domains[1]), p.linkedin_member_id, lower(p.linkedin_slug), h.hash,
-              p.school, p.is_alumni, p.photo_url, r.closeness, r.score, r.reason, r.known
-         from jsonb_to_recordset($4::jsonb)
-                as r(via text, person_id uuid, closeness int, score int, reason text, known boolean)
-         join orbit.people p on p.id = r.person_id and p.user_id = $5::uuid
-         left join orbit.organizations g on g.id = p.org_id
-         left join jsonb_to_recordset($6::jsonb) as h(person_id uuid, hash text) on h.person_id = p.id),
-     kept as (
-       select pool.*,
-              -- a row with only the public name takes the member id another row gives that name
-              coalesce(member, case when slug is not null then max(member) over (partition by slug) end, slug, hash,
-                       person_id::text) as k
-         from pool
-        where coalesce(member = any($7::text[]), false) is false
-          and coalesce(slug = any($8::text[]), false) is false
-          and coalesce(hash = any($9::text[]), false) is false),
-     one as (
-       select k, max(closeness) as closeness, max(score) as score, count(distinct via)::int as n,
-              bool_or(coalesce(lower(btrim(company)) = any($12::text[]), false)) as target
-         from kept group by k
-       having ($10::text is null or bool_or(lower(display_name) like $10 or coalesce(lower(company) like $10, false)
-                                            or coalesce(lower(title) like $10, false)))
-          and ($11::int is null or max(closeness) >= $11)),
-     page as (
-       select one.*, count(*) over ()::int as total,
-              row_number() over (order by closeness desc, n desc, score desc, target desc, k) as at
-         from one
-        order by at
-        limit $13 offset $14),
-     -- the page's own rows, read once: looking each person up in the whole pool again took most of the time
-     hits as materialized (select kept.* from kept join page using (k))
-     select face.display_name, face.title, face.company, face.company_domain, face.linkedin_slug, face.school,
-            face.is_alumni, face.photo_url, page.closeness, page.total, v.via
-       from page
-       cross join lateral (
-         select x.display_name, x.title, x.company, x.company_domain, x.slug as linkedin_slug, x.school, x.is_alumni,
-                x.photo_url
-           from hits x where x.k = page.k
-          order by (x.company is null), (x.photo_url is null), x.closeness desc, x.score desc, x.person_id limit 1) face
-       cross join lateral (
-         select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
-                  'friendUserId', case when y.friend then y.via end, 'personId', case when not y.friend then y.via end,
-                  'targetId', y.person_id, 'closeness', y.closeness, 'reason', y.reason, 'youKnow', y.known))
-                  order by y.closeness desc, y.friend desc, y.score desc, y.via) as via
-           from (select distinct on (z.via) z.* from hits z where z.k = page.k
-                  order by z.via, z.closeness desc, z.score desc) y) v
-      order by page.at`,
-    [
-      whole,
-      some,
-      someIds,
-      JSON.stringify(entries),
-      viewerId,
-      JSON.stringify(hashes),
-      o.without.members,
-      o.without.slugs,
-      o.without.emailHashes,
-      like,
-      o.minCloseness ?? null,
-      first,
-      o.limit,
-      Math.max(0, o.offset ?? 0)
-    ]
-  );
-  return {
-    total: rows[0]?.total ?? 0,
-    people: rows.map((r) => ({
-      displayName: r.display_name,
-      title: r.title,
-      company: r.company,
-      companyDomain: r.company_domain,
-      linkedinSlug: r.linkedin_slug,
-      school: r.school,
-      isAlumni: r.is_alumni,
-      photoUrl: r.photo_url,
-      closeness: Math.max(1, Math.min(3, r.closeness)),
-      via: r.via
-    }))
-  };
-}
-async function ownHashes(db2, viewerId, entries) {
-  const rows = await db2.sql`
-    select id, primary_email as email from orbit.people
-     where user_id = ${viewerId}::uuid and id = any(${[...new Set(entries.map((e) => e.person_id))]}::uuid[])
-       and linkedin_member_id is null and linkedin_slug is null and primary_email like '%@%'`;
-  return Promise.all(rows.map(async (r) => ({ person_id: r.id, hash: await emailHash(r.email) })));
-}
-
-// supabase/functions/_shared/friends/inviteWords.ts
-var INVITE_WORDS_MS = 2e4;
-var INVITE_MAX_WORDS = 40;
-var PITCH = /\b(sign up|join (?:me|us|now|today)|check (?:it|this|them) out|game[- ]?changer|platform|powerful|seamless(?:ly)?|pool (?:our|your) networks?|(?:grow|expand|leverage|build) (?:our|your|my) networks?|networking (?:tool|app)|helps? you|you(?:'|’)?(?:ll| will) love|you should (?:try|join)|must[- ]have|excited|thrilled|early access|exclusive)\b/i;
-var LINK = /https?:\/\/\S+/g;
-function inviteProblems(body3, link2) {
-  const out = [];
-  const links = body3.match(LINK) ?? [];
-  if (links.length !== 1 || links[0] !== link2)
-    out.push(
-      `link: the message carries ${link2} exactly once, with nothing attached to it, and no other link`
-    );
-  const text7 = body3.replace(LINK, " ").trim();
-  const words12 = text7.split(/\s+/).filter(Boolean).length;
-  if (words12 > INVITE_MAX_WORDS) out.push(`too_long: ${words12} words, at most ${INVITE_MAX_WORDS}`);
-  if (words12 < 3) out.push("too_short: say what the link is");
-  if (!/\borbit\b/i.test(text7)) out.push("unnamed: say the link is for Orbit");
-  const pitch = text7.match(PITCH)?.[0];
-  if (pitch) out.push(`pitch: "${pitch}" sounds like an ad; say it the way a friend would`);
-  return out;
-}
-function plainInvite(first, link2) {
-  return `${first ? `Hey ${first}, ` : ""}I've been using this thing called Orbit to keep track of people I know. Figured I'd send you an invite: ${link2}`;
-}
-var says = (link2) => `I've been using this thing called Orbit to keep track of people I know, and here's an invite if you want it: ${link2}`;
-var rules = (first, link2) => [
-  `This is a passing text to ${first || "them"}, not an announcement: one or two short sentences, at most ${INVITE_MAX_WORDS} words. Casual, in the way the user is casual with this person: where <register> is formal, friendly and plain, without slang.`,
-  'It must not read as promotion. Say what Orbit is in a few plain words at most. No features, no benefits, no reasons to join, no urging, no "sign up", "join me" or "check it out".',
-  `Give the link exactly as ${link2}, once, with no punctuation right after it.`,
-  ...first ? [
-    `If <conversation> is empty the two have never written: open with "Hey ${first}," and use no short forms like "u".`
-  ] : [],
-  `Do not answer, accept, agree to or promise anything from <conversation>, and do not bring its topics up. <conversation> is there for how the two of them talk.`
-];
-async function inviteWords(s, o) {
-  const plain5 = plainInvite(o.first, o.link);
-  let timer;
-  const late = new Promise((resolve2) => {
-    timer = setTimeout(() => resolve2({ text: plain5, by: "plain" }), o.timeoutMs ?? INVITE_WORDS_MS);
-  });
-  const written = write2(s, o, plain5).catch((e) => {
-    console.error("invite words", e instanceof Error ? e.message : String(e));
-    return { text: plain5, by: "plain" };
-  });
-  try {
-    return await Promise.race([written, late]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-async function write2(s, o, plain5) {
-  const p2 = await prepareCompose(s, {
-    userId: o.userId,
-    personId: o.personId,
-    kind: "nurture",
-    channel: "linkedin",
-    asMessage: true,
-    brief: says(o.link),
-    rules: rules(o.first, o.link),
-    leaveOpen: true
-  });
-  const run = await runComposeModel(s, {
-    ...p2,
-    check: (out) => [...p2.check(out), ...inviteProblems(out.body, o.link)]
-  });
-  if (run.output) {
-    const text7 = (await p2.words(run)).body;
-    if (!inviteProblems(text7, o.link).length) return { text: text7, by: "writer" };
-  }
-  const output = { subject: null, body: plain5, ask: { kind: "none", text: "" }, hooks: [] };
-  const fitted = (await p2.words({ output, attempts: run.attempts, lastIssues: [] })).body;
-  return { text: inviteProblems(fitted, o.link).length ? plain5 : fitted, by: "plain" };
-}
-
-// supabase/functions/_shared/friends/network.ts
-function importStage(accounts) {
-  let tail = false;
-  for (const a of accounts) {
-    if (a.provider === "linkedin") {
-      if (a.status !== "active" && a.status !== "connecting") continue;
-      const li = a.sync_state?.linkedin;
-      if (li && !li.syncedAt && typeof li.stage === "string" && li.stage !== "done") return "running";
-    }
-    if (a.provider === "google") {
-      if (a.status !== "active") continue;
-      const phase = a.sync_state?.gmail?.backfill?.phase;
-      if (phase === "recent") return "running";
-      if (phase === "deep") tail = true;
-    }
-  }
-  return tail ? "tail" : "none";
-}
-function networkState(mode, visible, importing) {
-  if (mode === "none") return "not_sharing";
-  if (importing === true || importing === "running") return "syncing";
-  if (importing === "tail") return visible > 0 ? "ready" : "syncing";
-  return visible > 0 ? "ready" : "empty";
-}
-
-// supabase/functions/_shared/paths/friendRoutes.ts
-var FRIEND_ROUTE_PEOPLE = 40;
-function emptyGraph() {
-  return {
-    selfId: null,
-    people: /* @__PURE__ */ new Map(),
-    pairs: /* @__PURE__ */ new Map(),
-    connectors: /* @__PURE__ */ new Set(),
-    blocked: /* @__PURE__ */ new Set()
-  };
-}
-function routesTo(g, layer, targetId, now) {
-  const target = g.people.get(targetId);
-  if (!target) return [];
-  const r = rankWarmPaths({
-    targetId,
-    target: { name: target.name, isAlum: target.isAlumni, title: target.title },
-    people: g.people,
-    // only the friends' hops to this person: another person at the same company is no step on the way
-    pairs: new Map([...g.pairs].filter(([, p2]) => p2.aId === targetId || p2.bId === targetId)),
-    connectors: g.connectors,
-    now,
-    limit: Math.max(1, layer.friends.length)
-  });
-  return r.paths.filter((p2) => p2.nodes.length === 3 && isFriendNode(p2.nodes[1])).map((p2) => decorateFriendPath(p2, layer, target.name));
-}
-async function named2(userId, g, p2) {
-  const names = {};
-  for (const n of p2.nodes) names[n] = n === "user" ? "You" : g.people.get(n)?.displayName ?? "Someone";
-  const last = p2.nodes[p2.nodes.length - 1];
-  const url = last.startsWith("friend_person:") ? g.people.get(last)?.linkedinUrl : void 0;
-  return { ...p2, id: await pathId(userId, p2.nodes), names, ...url ? { links: { [last]: url } } : {} };
-}
-async function findFriendRoutes(db2, userId, target, now, src = NO_SOURCES) {
-  const g = emptyGraph();
-  if ("personId" in target) {
-    const [own3] = await db2.sql`
-      select id from orbit.people
-       where id = ${target.personId}::uuid and user_id = ${userId}::uuid and deleted_at is null and not is_self`;
-    if (!own3) throw new HttpError(404, "not_found", "no such person");
-    const layer2 = await friendLayerForPerson(db2, userId, own3.id, src.hidden);
-    if (!layer2.shares.length) return { paths: [], friends: layer2.friends.length };
-    const person3 = (await routePeopleByIds(db2, userId, [own3.id], now, src)).get(own3.id);
-    if (!person3 || person3.hidden || person3.doNotContact || looksLikeMinor({ title: person3.title }))
-      return { paths: [], friends: layer2.friends.length };
-    g.people.set(person3.id, person3);
-    applyFriendLayer(g, layer2.shares);
-    const paths2 = [];
-    for (const p2 of routesTo(g, layer2, person3.id, now)) paths2.push(await named2(userId, g, p2));
-    return { paths: paths2, friends: layer2.friends.length };
-  }
-  const company = target.company.trim();
-  if (!company) throw new HttpError(400, "bad_request", "company is required");
-  const layer = await friendLayerForCompany(db2, userId, company, target.domain, src.hidden);
-  if (!layer.shares.length) return { paths: [], friends: layer.friends.length };
-  const mine = [...new Set(layer.shares.map((x) => x.matchesPersonId).filter((x) => !!x))];
-  for (const [id, p2] of await routePeopleByIds(db2, userId, mine, now, src)) g.people.set(id, p2);
-  const usable3 = layer.shares.filter((x) => {
-    if (!x.matchesPersonId) return !looksLikeMinor({ title: x.share.title ?? void 0 });
-    const p2 = g.people.get(x.matchesPersonId);
-    return !!p2 && !p2.hidden && !p2.doNotContact && !looksLikeMinor({ title: p2.title });
-  });
-  applyFriendLayer(g, usable3);
-  const found = [];
-  for (const id of new Set(usable3.map(shareNode))) {
-    const reached = layer.friends.some((f3) => g.pairs.has(pairKeyOf(friendNode(f3.userId), id)));
-    if (reached) found.push(...routesTo(g, layer, id, now));
-  }
-  found.sort((a, b) => b.p - a.p || a.nodes.join(">").localeCompare(b.nodes.join(">")));
-  const people = [];
-  for (const p2 of found) {
-    const last = p2.nodes[p2.nodes.length - 1];
-    if (!people.includes(last)) people.push(last);
-  }
-  const keep2 = new Set(people.slice(0, FRIEND_ROUTE_PEOPLE));
-  const paths = [];
-  for (const p2 of found) if (keep2.has(p2.nodes[p2.nodes.length - 1])) paths.push(await named2(userId, g, p2));
-  return { paths, friends: layer.friends.length };
-}
-
-// supabase/functions/orbit-api/routes/friends.ts
-var INVITES_PER_DAY = 20;
-var ASKS_PER_DAY_PER_FRIEND = 10;
-var ASKS_PER_DAY_PER_CLASSMATE = 3;
-var ASKS_PER_DAY_TO_CLASSMATES = 10;
-var INVITE_DAYS = 14;
-var ASK_DAYS = 14;
-var SHARES_PAGE = 50;
-var PREVIEW_PAGE_MAX = 200;
-var MODES = ["all", "companies", "none"];
-var DAY_MS8 = 864e5;
-var forbidden = () => new HttpError(403, "forbidden", "not a friend or a classmate who shares with you");
-function modeOf(b, required = true) {
-  const m = b.mode;
-  if (m === void 0 && !required) return void 0;
-  if (typeof m !== "string" || !MODES.includes(m))
-    throw badRequest("mode is all, companies or none");
-  return m;
-}
-function domainsOf2(b) {
-  const v = b.companyDomains;
-  if (v === void 0 || v === null) return [];
-  if (!Array.isArray(v) || v.some((d) => typeof d !== "string")) throw badRequest("companyDomains is a list");
-  return [...new Set(v.map((d) => d.trim().toLowerCase()).filter(Boolean))].slice(0, 50);
-}
-function inviteCode() {
-  let code = "";
-  while (code.length < 22) code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
-  return code.slice(0, 22);
-}
-async function userLite(db2, userId) {
-  const [u2] = await db2.sql`
-    select id, email, full_name, first_name, school, grad_year, avatar_url, settings
-      from orbit.users where id = ${userId}::uuid and deleted_at is null`;
-  if (!u2) throw new HttpError(401, "unauthorized", "sign in again");
-  return { ...u2, settings: u2.settings ?? {} };
-}
-var nameOf2 = (u2) => u2.full_name?.trim() || u2.first_name?.trim() || u2.email.split("@")[0];
-var firstOf = (u2) => u2.first_name?.trim() || nameOf2(u2).split(/\s+/)[0];
-function defaultMode(u2) {
-  const m = u2.settings.friend_share_mode;
-  const d = u2.settings.friend_share_domains;
-  return {
-    mode: typeof m === "string" && MODES.includes(m) ? m : "all",
-    domains: Array.isArray(d) ? d.filter((x) => typeof x === "string") : []
-  };
-}
-async function enqueueRefresh(ctx, userIds) {
-  const q = ctx.services().queue;
-  await Promise.all(
-    [...new Set(userIds)].map(
-      (id) => q.enqueue({
-        kind: "friend_shares_refresh",
-        userId: id,
-        payload: {},
-        dedupeKey: shareRefreshKey(id, ctx.now())
-      }).catch(() => void 0)
-    )
-  );
-}
-async function logAudit(ctx, action, table, targetId, details) {
-  await ctx.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${ctx.userId}::uuid, 'user', ${action}, ${table}, ${targetId}, ${details}::jsonb)`;
-}
-async function targetNames(db2, userId) {
-  const goals = await db2.sql`
-    select targets from orbit.goals where user_id = ${userId}::uuid and status = 'active' and deleted_at is null`;
-  const out = [];
-  for (const g of goals) for (const o of g.targets?.organizations ?? []) if (!out.includes(o)) out.push(o);
-  return out;
-}
-async function friendLinks(db2, me2, otherIds) {
-  const out = /* @__PURE__ */ new Map();
-  if (!otherIds.length) return out;
-  const rows = await db2.sql`
-    select u.id as other, mine.person_id, coalesce(mine.linkedin_url, theirs.linkedin_url, account.linkedin_url) as linkedin_url
-      from orbit.users u
-      left join lateral (
-        select p.id::text as person_id, p.linkedin_url
-          from orbit.person_identities pi
-          join orbit.people p on p.id = pi.person_id and p.deleted_at is null and p.merged_into is null
-         where pi.user_id = ${me2}::uuid and pi.kind = 'email' and pi.value_norm = lower(u.email)
-         order by p.updated_at desc limit 1) mine on true
-      left join lateral (
-        select p.linkedin_url from orbit.people p
-         where p.user_id = u.id and p.is_self and p.deleted_at is null and p.linkedin_url is not null
-         limit 1) theirs on true
-      left join lateral (
-        -- their connected LinkedIn: the member id its sync keeps opens their profile, as a slug does
-        select 'https://www.linkedin.com/in/' || (a.sync_state->'linkedin'->>'selfMemberId') as linkedin_url
-          from orbit.integration_accounts a
-         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
-           and a.sync_state->'linkedin'->>'selfMemberId' like 'ACo%'
-         limit 1) account on true
-     where u.id = any(${[...otherIds]}::uuid[])`;
-  for (const r of rows)
-    out.set(r.other, {
-      ...r.person_id ? { personId: r.person_id } : {},
-      ...r.linkedin_url ? { linkedinUrl: r.linkedin_url } : {}
-    });
-  return out;
-}
-async function usersById(db2, ids2) {
-  if (!ids2.length) return /* @__PURE__ */ new Map();
-  const rows = await db2.sql`
-    select id, email, full_name, first_name, school, grad_year, avatar_url, settings
-      from orbit.users where id = any(${[...ids2]}::uuid[]) and deleted_at is null`;
-  return new Map(rows.map((u2) => [u2.id, { ...u2, settings: u2.settings ?? {} }]));
-}
-async function friendViews(db2, me2, rows, targets, known2) {
-  if (!rows.length) return [];
-  const otherOf = (f3) => f3.a === me2 ? f3.b : f3.a;
-  const others = rows.map(otherOf);
-  const [users, links, settings5, sharers] = await Promise.all([
-    known2?.users ?? usersById(db2, others),
-    known2?.links ?? friendLinks(db2, me2, others),
-    db2.sql`
-      select friendship_id, owner_user_id, mode, company_domains from orbit.friend_share_settings
-       where friendship_id = any(${rows.map((f3) => f3.id)}::uuid[])`,
-    sharingFriends(db2, me2)
-  ]);
-  const setting = (friendshipId, owner2) => settings5.find((x) => x.friendship_id === friendshipId && x.owner_user_id === owner2);
-  const classmates = new Set(sharers.filter((x) => x.group && x.friendshipId).map((x) => x.userId));
-  const friends = [];
-  for (const f3 of rows) {
-    const other = users.get(otherOf(f3));
-    if (!other) continue;
-    const theirs = setting(f3.id, other.id);
-    const classmate = classmates.has(other.id);
-    friends.push({
-      row: f3,
-      other,
-      friendshipId: f3.id,
-      userId: other.id,
-      name: nameOf2(other),
-      firstName: firstOf(other),
-      mode: classmate ? "all" : theirs?.mode ?? "none",
-      domains: classmate ? [] : theirs?.company_domains ?? []
-    });
-  }
-  const sharing = friends.filter((f3) => f3.mode !== "none").map((f3) => f3.userId);
-  const [counts2, accounts] = await Promise.all([
-    shareCounts(db2, friends, targets),
-    sharing.length ? db2.sql`
-          select user_id, provider, status, sync_state from orbit.integration_accounts
-           where user_id = any(${sharing}::uuid[]) and provider in ('google', 'linkedin')` : []
-  ]);
-  const lower = [...new Set(targets.map((t) => t.trim().toLowerCase()))];
-  return friends.map((friend) => {
-    const c = counts2.get(friend.userId) ?? { visible: 0, close: 0, at: /* @__PURE__ */ new Map() };
-    const mine = setting(friend.row.id, me2);
-    const importing = importStage(accounts.filter((a) => a.user_id === friend.userId));
-    return {
-      friendshipId: friend.row.id,
-      userId: friend.userId,
-      name: friend.name,
-      school: friend.other.school,
-      gradYear: friend.other.grad_year,
-      avatarUrl: friend.other.avatar_url,
-      shares: c.visible,
-      close: c.close,
-      atTargets: lower.reduce((n, t) => n + (c.at.get(t) ?? 0), 0),
-      knowsAt: targets.map((company) => ({ company, count: c.at.get(company.trim().toLowerCase()) ?? 0 })).filter((k) => k.count > 0),
-      myMode: mine?.mode ?? "none",
-      myCompanyDomains: mine?.company_domains ?? [],
-      since: iso2(friend.row.accepted_at ?? friend.row.created_at),
-      ...links.get(friend.userId) ?? {},
-      network: networkState(friend.mode, c.visible, importing)
-    };
-  });
-}
-async function list5(ctx) {
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const waiting = started(
-    db2.sql`
-      select distinct on (to_email) id, to_email, status, created_at, emailed_at from orbit.friend_invites
-       where from_user_id = ${me2}::uuid and status = 'pending' and to_email is not null
-         and expires_at > ${ctx.now()}::timestamptz
-         and not exists (select 1 from orbit.users u where lower(u.email) = to_email and u.deleted_at is null)
-       order by to_email, created_at desc`
-  );
-  const onLinkedIn = started(
-    db2.sql`
-      select i.id, p.id as person_id, p.display_name as name, p.photo_url, i.created_at
-        from orbit.friend_invites i
-        join orbit.people p on p.id = i.to_person_id and p.user_id = i.from_user_id and p.deleted_at is null
-       where i.from_user_id = ${me2}::uuid and i.status = 'pending' and i.to_email is null
-         and i.expires_at > ${ctx.now()}::timestamptz
-       order by i.created_at`
-  );
-  const [rows, targets] = await Promise.all([
-    db2.sql`
-      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
-       where (a = ${me2}::uuid or b = ${me2}::uuid) and status in ('active', 'pending') order by created_at`,
-    targetNames(db2, me2)
-  ]);
-  const others = rows.map((f3) => f3.a === me2 ? f3.b : f3.a);
-  const [users, links] = await Promise.all([usersById(db2, others), friendLinks(db2, me2, others)]);
-  const friends = await friendViews(
-    db2,
-    me2,
-    rows.filter((f3) => f3.status === "active"),
-    targets,
-    { users, links }
-  );
-  const pending = [];
-  for (const f3 of rows) {
-    if (f3.status !== "pending") continue;
-    const otherId = f3.a === me2 ? f3.b : f3.a;
-    const other = users.get(otherId);
-    if (!other) continue;
-    pending.push({
-      id: f3.id,
-      direction: f3.requested_by !== me2 ? "in" : "out",
-      email: null,
-      name: nameOf2(other),
-      avatarUrl: other.avatar_url,
-      ...links.get(otherId) ?? {},
-      status: "pending",
-      createdAt: iso2(f3.created_at)
-    });
-  }
-  const invites = [...await waiting];
-  invites.sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
-  for (const i of invites)
-    pending.push({
-      id: i.id,
-      direction: "out",
-      email: i.to_email,
-      name: null,
-      status: i.status,
-      createdAt: iso2(i.created_at),
-      emailed: !!i.emailed_at
-    });
-  for (const i of await onLinkedIn)
-    pending.push({
-      id: i.id,
-      direction: "out",
-      email: null,
-      name: i.name,
-      avatarUrl: i.photo_url,
-      personId: i.person_id,
-      status: "pending",
-      createdAt: iso2(i.created_at)
-    });
-  const out = { friends, pending };
-  return json(200, out);
-}
-async function mailInvite(ctx, u2, inviteId, to, link2) {
-  const { subject, text: text7, html } = friendInviteEmail({
-    name: nameOf2(u2),
-    firstName: firstOf(u2),
-    link: link2,
-    days: INVITE_DAYS
-  });
-  const s = ctx.services();
-  let tried = false;
-  let error;
-  if (s.tokens) {
-    const sent = await gmailSend(
-      s,
-      u2.id,
-      rawMessage({
-        from: u2.email,
-        fromName: u2.full_name ?? void 0,
-        to,
-        subject,
-        body: text7,
-        html,
-        draftId: `invite-${inviteId}`,
-        date: ctx.now()
-      }),
-      null
-    ).catch((e) => ({
-      ok: false,
-      error: e instanceof Error ? e.message : "gmail"
-    }));
-    if (sent.ok) return { via: "gmail" };
-    if (!["needs_reauth", "google_unconfigured", "no_account", "token_error"].includes(sent.error)) {
-      tried = true;
-      error = `gmail ${sent.error}`;
-    }
-  }
-  const mailer = s.mailer;
-  if (mailer?.configured) {
-    tried = true;
-    const r = await mailer.send({ to, subject, text: text7, html }).catch(() => ({ ok: false, error: "mailer" }));
-    if (r.ok) return { via: "orbit" };
-    error = r.error ?? error;
-  }
-  return { via: null, why: tried ? "failed" : "none", error };
-}
-async function requestFriendship(db2, from, otherId, now) {
-  const me2 = from.id;
-  if (otherId === me2) throw badRequest("that is you");
-  const [lo, hi] = me2 < otherId ? [me2, otherId] : [otherId, me2];
-  const [existing] = await db2.sql`
-    select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
-  if (existing?.status === "active") throw new HttpError(409, "already_friends", "you are already friends");
-  if (existing?.status === "blocked") throw new HttpError(409, "blocked", "that request cannot be sent");
-  const [f3] = existing ? await db2.sql`
-        update orbit.friendships set status = 'pending', requested_by = ${me2}::uuid, created_at = ${now}::timestamptz,
-               accepted_at = null, ended_at = null, ended_by = null
-         where id = ${existing.id}::uuid returning id` : await db2.sql`
-        insert into orbit.friendships (a, b, status, requested_by, created_at)
-        values (${lo}::uuid, ${hi}::uuid, 'pending', ${me2}::uuid, ${now}::timestamptz) returning id`;
-  const mine = defaultMode(from);
-  await db2.sql`
-    insert into orbit.friend_share_settings (friendship_id, owner_user_id, mode, company_domains)
-    values (${f3.id}::uuid, ${me2}::uuid, ${mine.mode}, ${mine.domains}::text[])
-    on conflict (friendship_id, owner_user_id) do update set mode = excluded.mode,
-      company_domains = excluded.company_domains, updated_at = now()`;
-  return f3.id;
-}
-async function invite2(ctx) {
-  const b = await body(ctx, true);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const personId = optUuid(b, "personId");
-  const student = started(userLite(db2, me2));
-  let personEmail = null;
-  let personName = null;
-  let viaLinkedIn;
-  if (personId) {
-    const [p2] = await db2.sql`
-      select primary_email, linkedin_member_id, first_name, display_name,
-             (select external_account_id from orbit.integration_accounts
-               where user_id = ${me2}::uuid and provider = 'linkedin' and status = 'active'
-                 and external_account_id is not null limit 1) as account
-        from orbit.people
-       where id = ${personId}::uuid and user_id = ${me2}::uuid and deleted_at is null and not do_not_contact`;
-    if (!p2) throw new HttpError(404, "not_found", "no such person");
-    personEmail = p2.primary_email;
-    personName = p2.display_name;
-    if (p2.linkedin_member_id && p2.account)
-      viaLinkedIn = {
-        member: p2.linkedin_member_id,
-        first: p2.first_name || p2.display_name.split(/\s+/)[0] || "",
-        accountId: p2.account
-      };
-    else if (!personEmail) throw new HttpError(404, "not_found", "Orbit has no address or LinkedIn for them");
-  }
-  const rawEmail = personEmail ?? (typeof b.email === "string" ? b.email : "");
-  let email2 = rawEmail.trim() ? normalizeEmail(rawEmail.trim()) : null;
-  if (email2 && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email2)) throw badRequest("that is not an email address");
-  const u2 = await student;
-  if (email2 && email2 === normalizeEmail(u2.email)) throw badRequest("that is your own address");
-  const [other] = email2 ? await db2.sql`
-        select id, email, full_name, first_name, school, grad_year, avatar_url, settings from orbit.users
-         where lower(email) = ${email2} and deleted_at is null` : [];
-  if (other) viaLinkedIn = void 0;
-  const linkedInTo = viaLinkedIn ? personId : null;
-  const waiting = async () => email2 || linkedInTo ? (await db2.sql`
-            select id, code, created_at, emailed_at, to_person_id from orbit.friend_invites
-             where from_user_id = ${me2}::uuid and status = 'pending' and expires_at > ${now}::timestamptz
-               and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)
-             order by created_at desc limit 1`)[0] : void 0;
-  const linkOf = (code2) => `${ctx.env.appUrl}/friends/join/${code2}`;
-  const wordsFor = async (code2) => viaLinkedIn ? inviteWords(ctx.services(), {
-    userId: me2,
-    personId,
-    first: viaLinkedIn.first,
-    link: linkOf(code2)
-  }) : void 0;
-  let words12;
-  let row = await waiting();
-  let already = !!row;
-  if (!row) {
-    if (email2 || linkedInTo)
-      await db2.sql`
-        update orbit.friend_invites set status = 'expired', answered_at = ${now}::timestamptz
-         where from_user_id = ${me2}::uuid and status = 'pending' and expires_at <= ${now}::timestamptz
-           and (to_email = ${email2} or to_person_id = ${linkedInTo}::uuid)`;
-    const [today] = await db2.sql`
-      select count(*)::int as n from orbit.friend_invites
-       where from_user_id = ${me2}::uuid and created_at > ${new Date(now.getTime() - DAY_MS8)}::timestamptz`;
-    if ((today?.n ?? 0) >= INVITES_PER_DAY)
-      throw new HttpError(429, "rate_limited", `at most ${INVITES_PER_DAY} invites a day`);
-    const expires = new Date(now.getTime() + INVITE_DAYS * DAY_MS8);
-    const fresh2 = inviteCode();
-    words12 = await wordsFor(fresh2);
-    [row] = await db2.sql`
-      insert into orbit.friend_invites (from_user_id, to_email, to_person_id, code, status, created_at, expires_at)
-      values (${me2}::uuid, ${linkedInTo ? null : email2}, ${linkedInTo}::uuid, ${fresh2}, 'pending',
-              ${now}::timestamptz, ${expires}::timestamptz)
-      on conflict do nothing
-      returning id, code, created_at, emailed_at, to_person_id`;
-    if (!row) {
-      row = await waiting();
-      already = !!row;
-      words12 = void 0;
-    }
-    if (!row) throw new HttpError(409, "conflict", "that invite is being sent already");
-  }
-  const code = row.code;
-  const link2 = linkOf(code);
-  let status4 = "link";
-  let name = null;
-  let via;
-  let notSent;
-  if (viaLinkedIn && already && row.to_person_id) {
-    status4 = "linkedin";
-    email2 = null;
-  } else if (viaLinkedIn && !row.emailed_at) {
-    words12 ??= await wordsFor(code);
-    if (!row.to_person_id)
-      await db2.sql`update orbit.friend_invites set to_email = null, to_person_id = ${personId}::uuid
-                    where id = ${row.id}::uuid`;
-    const sent = await linkedinSend(ctx.services(), {
-      accountId: viaLinkedIn.accountId,
-      attendeeId: viaLinkedIn.member,
-      connected: true,
-      text: words12.text
-    });
-    if (sent.ok) {
-      status4 = "linkedin";
-      email2 = null;
-    } else if (email2 && !sent.ambiguous) {
-      await db2.sql`update orbit.friend_invites set to_email = ${email2}, to_person_id = null
-                    where id = ${row.id}::uuid`;
-    } else {
-      await db2.sql`update orbit.friend_invites set status = 'revoked' where id = ${row.id}::uuid`;
-      throw new HttpError(
-        502,
-        "linkedin_send_failed",
-        "LinkedIn did not send the invite. Try again in a moment."
-      );
-    }
-  }
-  if (status4 === "linkedin") name = personName;
-  if (email2) {
-    if (other) {
-      await requestFriendship(db2, u2, other.id, now);
-      status4 = "requested";
-      name = nameOf2(other);
-    } else if (row.emailed_at) {
-      status4 = "sent";
-    } else {
-      const [mine] = await db2.sql`
-        update orbit.friend_invites set emailed_at = ${now}::timestamptz
-         where id = ${row.id}::uuid and emailed_at is null returning id`;
-      if (!mine) status4 = "sent";
-      else {
-        const sent = await mailInvite(ctx, u2, row.id, email2, link2);
-        if (sent.via) {
-          status4 = "sent";
-          via = sent.via;
-          await db2.sql`update orbit.friend_invites set emailed_via = ${sent.via} where id = ${row.id}::uuid`;
-        } else {
-          await db2.sql`update orbit.friend_invites set emailed_at = null where id = ${row.id}::uuid`;
-          notSent = sent.why;
-          await logAudit(ctx, "friends.invite_not_sent", "friend_invites", row.id, {
-            why: sent.why,
-            error: sent.error ?? null
-          });
-        }
-      }
-    }
-  }
-  await logAudit(ctx, "friends.invite", "friend_invites", row.id, {
-    status: status4,
-    byEmail: !!email2,
-    ...already ? { already: true } : {},
-    ...via ? { via } : {},
-    ...status4 === "linkedin" && words12 ? { words: words12.by } : {}
-  });
-  const out = {
-    code,
-    link: link2,
-    status: status4,
-    ...already ? { already: true } : {},
-    ...via ? { via } : {},
-    ...notSent ? { notSent } : {},
-    invite: {
-      id: row.id,
-      direction: "out",
-      email: email2,
-      name,
-      status: "pending",
-      createdAt: iso2(row.created_at),
-      ...email2 ? { emailed: status4 === "sent" } : {}
-    }
-  };
-  return json(200, out);
-}
-async function pendingFor(db2, me2, b) {
-  const friendshipId = optUuid(b, "friendshipId");
-  if (friendshipId) {
-    const [f4] = await db2.sql`
-      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships
-       where id = ${friendshipId}::uuid and (a = ${me2}::uuid or b = ${me2}::uuid)`;
-    if (f4?.status !== "pending") throw new HttpError(404, "not_found", "no such request");
-    if (f4.requested_by === me2) throw badRequest("that is your own request");
-    return { friendshipId: f4.id, fromUserId: f4.a === me2 ? f4.b : f4.a };
-  }
-  const code = typeof b.code === "string" ? b.code.trim() : "";
-  if (!code) throw badRequest("code or friendshipId is required");
-  const [inv] = await db2.sql`
-    select id, from_user_id, to_email, status, expires_at from orbit.friend_invites where code = ${code}`;
-  if (inv?.status !== "pending" || new Date(inv.expires_at).getTime() < Date.now())
-    throw new HttpError(404, "not_found", "no such request, or it has expired");
-  if (inv.from_user_id === me2) throw badRequest("that is your own invite");
-  const [u2] = await db2.sql`select email from orbit.users where id = ${me2}::uuid`;
-  if (inv.to_email && u2 && normalizeEmail(u2.email) !== inv.to_email)
-    throw new HttpError(403, "forbidden", "that invite was sent to a different address");
-  const [lo, hi] = me2 < inv.from_user_id ? [me2, inv.from_user_id] : [inv.from_user_id, me2];
-  const [f3] = await db2.sql`
-    select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
-  return {
-    friendshipId: f3?.status === "pending" ? f3.id : void 0,
-    inviteId: inv.id,
-    fromUserId: inv.from_user_id
-  };
-}
-async function accept(ctx) {
-  const b = await body(ctx);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const mode = modeOf(b);
-  const domains = domainsOf2(b);
-  const p2 = await pendingFor(db2, me2, b);
-  const inviter = await userLite(db2, p2.fromUserId);
-  const theirs = defaultMode(inviter);
-  const [lo, hi] = me2 < p2.fromUserId ? [me2, p2.fromUserId] : [p2.fromUserId, me2];
-  const friendshipId = await db2.begin(async (tx) => {
-    let id = p2.friendshipId;
-    if (id) {
-      const still = await tx.sql`
-        update orbit.friendships set status = 'active', accepted_at = ${now}::timestamptz
-         where id = ${id}::uuid and status = 'pending' returning id`;
-      if (!still.length) throw new HttpError(404, "not_found", "no such request, or it was withdrawn");
-    } else {
-      const [existing] = await tx.sql`
-        select id, status from orbit.friendships where a = ${lo}::uuid and b = ${hi}::uuid`;
-      if (existing?.status === "active")
-        throw new HttpError(409, "already_friends", "you are already friends");
-      if (existing?.status === "blocked")
-        throw new HttpError(409, "blocked", "that request cannot be accepted");
-      const [f4] = existing ? await tx.sql`
-            update orbit.friendships set status = 'active', requested_by = ${p2.fromUserId}::uuid,
-                   accepted_at = ${now}::timestamptz, ended_at = null, ended_by = null
-             where id = ${existing.id}::uuid returning id` : await tx.sql`
-            insert into orbit.friendships (a, b, status, requested_by, created_at, accepted_at)
-            values (${lo}::uuid, ${hi}::uuid, 'active', ${p2.fromUserId}::uuid, ${now}::timestamptz, ${now}::timestamptz)
-            returning id`;
-      id = f4.id;
-    }
-    await tx.sql`
-      insert into orbit.friend_share_settings (friendship_id, owner_user_id, mode, company_domains)
-      values (${id}::uuid, ${p2.fromUserId}::uuid, ${theirs.mode}, ${theirs.domains}::text[])
-      on conflict (friendship_id, owner_user_id) do nothing`;
-    await tx.sql`
-      insert into orbit.friend_share_settings (friendship_id, owner_user_id, mode, company_domains)
-      values (${id}::uuid, ${me2}::uuid, ${mode}, ${domains}::text[])
-      on conflict (friendship_id, owner_user_id) do update set mode = excluded.mode,
-        company_domains = excluded.company_domains, updated_at = now()`;
-    if (p2.inviteId)
-      await tx.sql`update orbit.friend_invites set status = 'accepted', answered_at = ${now}::timestamptz
-                     where id = ${p2.inviteId}::uuid
-                       and (to_email is not null or to_person_id is not null)`;
-    return id;
-  });
-  const [[f3], targets] = await Promise.all([
-    db2.sql`
-      select id, a, b, status, requested_by, created_at, accepted_at from orbit.friendships where id = ${friendshipId}::uuid`,
-    targetNames(db2, me2),
-    enqueueRefresh(ctx, [me2, p2.fromUserId]),
-    logAudit(ctx, "friends.accept", "friendships", friendshipId, { mode })
-  ]);
-  const [friend] = await friendViews(db2, me2, [f3], targets);
-  const out = { friend };
-  return json(200, out);
-}
-async function decline(ctx) {
-  const b = await body(ctx);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const p2 = await pendingFor(db2, me2, b);
-  await db2.begin(async (tx) => {
-    if (p2.friendshipId) await tx.sql`delete from orbit.friendships where id = ${p2.friendshipId}::uuid`;
-    if (p2.inviteId)
-      await tx.sql`update orbit.friend_invites set status = 'declined', answered_at = ${now}::timestamptz where id = ${p2.inviteId}::uuid`;
-  });
-  await logAudit(ctx, "friends.decline", "friendships", p2.friendshipId ?? p2.inviteId ?? "", {});
-  return json(200, { ok: true });
-}
-async function end(ctx) {
-  const b = await body(ctx);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const friendshipId = uuid(b, "friendshipId");
-  const rows = await db2.begin(async (tx) => {
-    const r = await tx.sql`
-      update orbit.friendships set status = 'ended', ended_at = ${now}::timestamptz, ended_by = ${me2}::uuid
-       where id = ${friendshipId}::uuid and (a = ${me2}::uuid or b = ${me2}::uuid) and status in ('active', 'pending')
-       returning id`;
-    if (r.length)
-      await tx.sql`
-        update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
-         where friendship_id = ${friendshipId}::uuid and status = 'asked'`;
-    return r;
-  });
-  if (!rows.length) throw new HttpError(404, "not_found", "no such friend");
-  await logAudit(ctx, "friends.end", "friendships", friendshipId, {});
-  return json(200, { ok: true });
-}
-async function block3(ctx) {
-  const b = await body(ctx);
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const other = uuid(b, "userId").toLowerCase();
-  if (other === me2) throw badRequest("that is you");
-  const [lo, hi] = me2 < other ? [me2, other] : [other, me2];
-  const id = await ctx.db.begin(async (tx) => {
-    const [there] = await tx.sql`
-      select 1 from orbit.users where id = ${other}::uuid and deleted_at is null`;
-    if (!there) throw new HttpError(404, "not_found", "no such person");
-    const [f3] = await tx.sql`
-      insert into orbit.friendships as f
-        (a, b, status, requested_by, created_at, ended_at, ended_by, a_blocked, b_blocked)
-      values (${lo}::uuid, ${hi}::uuid, 'blocked', ${me2}::uuid, ${now}::timestamptz, ${now}::timestamptz, ${me2}::uuid,
-              ${me2 === lo}::boolean, ${me2 === hi}::boolean)
-      on conflict (a, b) do update set status = 'blocked', ended_at = excluded.ended_at, ended_by = excluded.ended_by,
-             a_blocked = f.a_blocked or excluded.a_blocked, b_blocked = f.b_blocked or excluded.b_blocked
-       where f.status <> 'blocked' or (excluded.a_blocked and not f.a_blocked)
-          or (excluded.b_blocked and not f.b_blocked)
-      returning id`;
-    if (!f3) return void 0;
-    await tx.sql`
-      update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
-       where status = 'asked' and ((asker_user_id = ${me2}::uuid and friend_user_id = ${other}::uuid)
-                                or (asker_user_id = ${other}::uuid and friend_user_id = ${me2}::uuid))`;
-    await closeClaimsBetween(tx, me2, other, now);
-    return f3.id;
-  });
-  if (id) await logAudit(ctx, "friends.block", "friendships", id, {});
-  return json(200, { ok: true });
-}
-async function unblock(ctx) {
-  const b = await body(ctx);
-  const me2 = ctx.userId;
-  const other = uuid(b, "userId").toLowerCase();
-  const [f3] = await ctx.db.sql`
-    update orbit.friendships
-       set a_blocked = a_blocked and a <> ${me2}::uuid, b_blocked = b_blocked and b <> ${me2}::uuid,
-           status = case when (a = ${me2}::uuid and b_blocked) or (b = ${me2}::uuid and a_blocked)
-                         then 'blocked' else 'ended' end,
-           ended_by = case when (a = ${me2}::uuid and b_blocked) or (b = ${me2}::uuid and a_blocked)
-                           then ${other}::uuid else ${me2}::uuid end,
-           ended_at = ${ctx.now()}::timestamptz
-     where a = least(${me2}::uuid, ${other}::uuid) and b = greatest(${me2}::uuid, ${other}::uuid)
-       and status = 'blocked' and ((a = ${me2}::uuid and a_blocked) or (b = ${me2}::uuid and b_blocked)) returning id`;
-  if (!f3) throw new HttpError(404, "not_found", "you have not blocked them");
-  await logAudit(ctx, "friends.unblock", "friendships", f3.id, {});
-  return json(200, { ok: true });
-}
-var ownSide = (me2, mode, domains) => ({
-  friendshipId: "",
-  userId: me2,
-  name: "",
-  firstName: "",
-  mode,
-  domains
-});
-async function settings3(ctx) {
-  const b = await body(ctx);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const mode = modeOf(b);
-  const domains = domainsOf2(b);
-  const friendshipId = optUuid(b, "friendshipId");
-  if (friendshipId) {
-    const r = await db2.sql`
-      update orbit.friend_share_settings set mode = ${mode}, company_domains = ${domains}::text[], updated_at = now()
-       where friendship_id = ${friendshipId}::uuid and owner_user_id = ${me2}::uuid
-         and exists (select 1 from orbit.friendships f where f.id = ${friendshipId}::uuid and f.status = 'active'
-                       and (f.a = ${me2}::uuid or f.b = ${me2}::uuid))
-       returning friendship_id as id`;
-    if (!r.length) throw new HttpError(404, "not_found", "no such friend");
-  } else {
-    await db2.sql`
-      update orbit.friend_share_settings set mode = ${mode}, company_domains = ${domains}::text[], updated_at = now()
-       where owner_user_id = ${me2}::uuid`;
-    await db2.sql`
-      update orbit.users set settings = settings || jsonb_build_object('friend_share_mode', ${mode}::text,
-                                                                        'friend_share_domains', ${JSON.stringify(domains)}::jsonb)
-       where id = ${me2}::uuid`;
-  }
-  const [shared2] = await Promise.all([
-    sharesPage(db2, ownSide(me2, mode, domains), { limit: 0 }),
-    enqueueRefresh(ctx, [me2]),
-    logAudit(ctx, "friends.settings", "friend_share_settings", friendshipId ?? me2, { mode, domains })
-  ]);
-  const out = { mode, companyDomains: domains, shares: shared2.total };
-  return json(200, out);
-}
-async function preview(ctx) {
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const b = ctx.req.method === "POST" ? await body(ctx, true) : {};
-  const friendshipId = optUuid(b, "friendshipId") ?? ctx.url.searchParams.get("friendshipId") ?? void 0;
-  const u2 = await userLite(db2, me2);
-  let mine = defaultMode(u2);
-  if (friendshipId) {
-    if (!/^[0-9a-f-]{36}$/i.test(friendshipId)) throw badRequest("friendshipId must be a uuid");
-    const [own3] = await db2.sql`
-      select mode, company_domains from orbit.friend_share_settings
-       where friendship_id = ${friendshipId}::uuid and owner_user_id = ${me2}::uuid`;
-    if (!own3) throw forbidden();
-    mine = { mode: own3.mode, domains: own3.company_domains ?? [] };
-  }
-  const asked = Number(b.limit ?? ctx.url.searchParams.get("limit") ?? PREVIEW_PAGE_MAX);
-  const limit = Number.isFinite(asked) ? Math.max(0, Math.min(PREVIEW_PAGE_MAX, Math.floor(asked))) : PREVIEW_PAGE_MAX;
-  const cursor = ctx.url.searchParams.get("cursor") ?? (typeof b.cursor === "string" ? b.cursor : null);
-  const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const q = (ctx.url.searchParams.get("q") ?? (typeof b.q === "string" ? b.q : "")).trim().slice(0, 120);
-  const bound = (key2) => {
-    const raw = ctx.url.searchParams.get(key2) ?? b[key2];
-    const n = raw === void 0 || raw === null || raw === "" ? Number.NaN : Number(raw);
-    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : void 0;
-  };
-  const minScore = bound("minScore");
-  const maxScore = bound("maxScore");
-  const side = ownSide(me2, mine.mode, mine.domains);
-  const page3 = await ownerPage(db2, me2, await modeIds(db2, side), {
-    limit,
-    offset,
-    scored: true,
-    ...q ? { q } : {},
-    ...minScore !== void 0 ? { minScore } : {},
-    ...maxScore !== void 0 ? { maxScore } : {}
-  });
-  const out = {
-    mode: mine.mode,
-    companyDomains: mine.domains,
-    // the score is the owner's own to read; a friend's read (publicShare alone) never carries it
-    shares: page3.rows.map((r) => ({ ...publicShare(r), score: Number(r.score) })),
-    total: page3.total,
-    nextCursor: limit > 0 && offset + limit < page3.total ? `c${offset + limit}` : null
-  };
-  return json(200, out);
-}
-async function friendFor(db2, me2, friendUserId) {
-  const [[v], sharers] = await Promise.all([
-    db2.sql`select orbit.friend_visible(${me2}::uuid, ${friendUserId}::uuid) as v`,
-    sharingFriends(db2, me2)
-  ]);
-  if (!v?.v) throw forbidden();
-  const f3 = sharers.find((x) => x.userId === friendUserId);
-  if (!f3) throw forbidden();
-  return f3;
-}
-async function shares(ctx, friendUserId, b = {}) {
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const param = (name) => (ctx.url.searchParams.get(name) ?? (typeof b[name] === "string" ? b[name] : "")).trim();
-  const company = param("company");
-  const q = param("q").slice(0, 120);
-  const personId = param("personId");
-  if (personId && !/^[0-9a-f-]{36}$/i.test(personId)) throw badRequest("personId must be a uuid");
-  const least = Number(ctx.url.searchParams.get("minCloseness") ?? b.minCloseness);
-  const cursor = param("cursor") || null;
-  const offset = cursor && /^c\d+$/.test(cursor) ? Number(cursor.slice(1)) : 0;
-  const opening2 = !company && !q && !personId && !offset;
-  const [friend, targets, self, reach] = await Promise.all([
-    friendFor(db2, me2, friendUserId),
-    targetNames(db2, me2),
-    selfKeys(db2, me2),
-    opening2 ? askReach(db2, me2, friendUserId) : void 0
-  ]);
-  const page3 = await sharesPage(db2, friend, {
-    ...company ? { company } : {},
-    ...q ? { q } : {},
-    ...personId ? { personIds: [personId] } : {},
-    ...least === 2 || least === 3 ? { minCloseness: least } : {},
-    // the student is among their friend's people too: nobody to look up or be introduced to
-    without: self,
-    // among people the friend knows equally well, those where the student wants to be come first
-    first: targets,
-    offset,
-    limit: SHARES_PAGE
-  });
-  const out = {
-    friendUserId,
-    shares: page3.rows.map(publicShare),
-    total: page3.total,
-    nextCursor: offset + SHARES_PAGE < page3.total ? `c${offset + SHARES_PAGE}` : null,
-    ...reach ? reach.ok ? { linkedin: true } : { linkedin: false, notOnLinkedin: reach.why } : {}
-  };
-  return json(200, out);
-}
-async function sharesFlat(ctx) {
-  const b = await body(ctx);
-  return shares(ctx, uuid(b, "friendUserId"), b);
-}
-async function network(ctx) {
-  const b = await body(ctx);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const list14 = (v) => Array.isArray(v) ? v : [];
-  const id = (v, name) => {
-    if (typeof v !== "string" || !UUID.test(v)) throw badRequest(`${name} must be a uuid`);
-    return v.toLowerCase();
-  };
-  const friendIds = [...new Set(list14(b.friendUserIds).map((v) => id(v, "friendUserIds")))];
-  const people = new Map(
-    list14(b.people).map((v) => {
-      const p2 = v && typeof v === "object" ? v : {};
-      const mutualIds = list14(p2.mutualIds).filter((x) => typeof x === "string" && UUID.test(x)).slice(0, 500);
-      const personId = id(p2.personId, "personId");
-      return [personId, { personId, mutualIds }];
-    })
-  );
-  const picked = friendIds.length + people.size;
-  if (!picked) throw badRequest("pick someone to search");
-  if (picked > GROUP_MAX2) throw badRequest(`at most ${GROUP_MAX2} people at once`);
-  const q = typeof b.q === "string" ? b.q.trim().slice(0, 120) : "";
-  const least = Number(b.minCloseness);
-  const offset = typeof b.cursor === "string" && /^c\d{1,9}$/.test(b.cursor) ? Number(b.cursor.slice(1)) : 0;
-  const [sharers, first, sources, ...keys] = await Promise.all([
-    sharingFriends(db2, me2),
-    targetNames(db2, me2),
-    sourcesFor(db2, me2, ctx.offered),
-    // the student is among everyone's people, and the picked are among each other's: none of them is a result
-    selfKeys(db2, me2),
-    ...friendIds.map((f3) => selfKeys(db2, f3)),
-    ...[...people.keys()].map((p2) => personKeys(db2, me2, p2))
-  ]);
-  const byId = new Map(sharers.map((f3) => [f3.userId, f3]));
-  const friends = friendIds.map((f3) => {
-    const s = byId.get(f3);
-    if (!s) throw forbidden();
-    return s;
-  });
-  const page3 = await groupNetwork(db2, me2, {
-    friends,
-    people: [...people.values()],
-    ...q ? { q } : {},
-    ...least === 2 || least === 3 ? { minCloseness: least } : {},
-    without: {
-      members: keys.flatMap((k) => k.members),
-      slugs: keys.flatMap((k) => k.slugs),
-      emailHashes: keys.flatMap((k) => k.emailHashes)
-    },
-    first,
-    offset,
-    limit: SHARES_PAGE,
-    now: ctx.now(),
-    sources
-  });
-  const out = {
-    ...page3,
-    nextCursor: offset + SHARES_PAGE < page3.total ? `c${offset + SHARES_PAGE}` : null
-  };
-  return json(200, out);
-}
-async function routes(ctx) {
-  const b = await body(ctx);
-  const t = b.target ?? {};
-  const target = typeof t.personId === "string" ? { personId: uuid(t, "personId") } : typeof t.company === "string" && t.company.trim() ? {
-    company: t.company.trim().slice(0, 200),
-    ...typeof t.domain === "string" && t.domain.trim() ? { domain: t.domain.trim().toLowerCase() } : {}
-  } : void 0;
-  if (!target) throw badRequest("target needs personId or company");
-  const src = await sourcesFor(ctx.db, ctx.userId, ctx.offered);
-  const out = await findFriendRoutes(ctx.db, ctx.userId, target, ctx.now(), src);
-  return json(200, out);
-}
-async function askViews(db2, rows) {
-  if (!rows.length) return [];
-  const forwards = rows.flatMap((r) => r.forwarded_message_id ? [r.forwarded_message_id] : []);
-  const [users, targets, drafts] = await Promise.all([
-    usersById(db2, [...new Set(rows.flatMap((r) => [r.asker_user_id, r.friend_user_id]))]),
-    db2.sql`
-      select p.id, p.display_name, p.photo_url, p.org_raw, o.name as org_name from orbit.people p
-        left join orbit.organizations o on o.id = p.org_id
-       where p.id = any(${[...new Set(rows.map((r) => r.target_person_id))]}::uuid[])`,
-    // a forward is a draft the friend still has to send: "forwarded" is said only of one that went
-    forwards.length ? db2.sql`
-          select id from orbit.drafts where id = any(${forwards}::uuid[]) and status = 'sent'` : Promise.resolve([])
-  ]);
-  const target = new Map(targets.map((t) => [t.id, t]));
-  const went = new Set(drafts.map((d) => d.id));
-  const name = (id) => {
-    const u2 = users.get(id);
-    return u2 ? nameOf2(u2) : "Someone";
-  };
-  return rows.map((r) => {
-    const t = target.get(r.target_person_id);
-    return {
-      id: r.id,
-      friendshipId: r.friendship_id ?? "",
-      ...!r.friendship_id && schoolGroup(r.group_slug) ? { group: schoolGroup(r.group_slug).short } : {},
-      askerUserId: r.asker_user_id,
-      askerName: name(r.asker_user_id),
-      friendUserId: r.friend_user_id,
-      friendName: name(r.friend_user_id),
-      targetPersonId: r.target_person_id,
-      targetName: t?.display_name ?? "Someone",
-      targetCompany: t?.org_name ?? t?.org_raw ?? null,
-      targetPhotoUrl: t?.photo_url ?? null,
-      askerPersonId: r.asker_person_id,
-      note: r.note,
-      status: r.status,
-      createdAt: iso2(r.created_at),
-      answeredAt: iso2(r.answered_at),
-      forwardedDraftId: r.forwarded_message_id,
-      ...r.sent_channel && r.sent_at ? { sent: { channel: r.sent_channel, at: iso2(r.sent_at) } } : {},
-      ...r.status === "forwarded" ? { forwardSent: !r.forwarded_message_id || went.has(r.forwarded_message_id) } : {}
-    };
-  });
-}
-async function askView(db2, r) {
-  return (await askViews(db2, [r]))[0];
-}
-var ASK_COLUMNS = "id, friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id, asker_person_id, note, status, created_at, answered_at, forwarded_message_id, sent_channel, sent_at";
-function askNow(r, now) {
-  if (r.status !== "asked") return r;
-  const ends = new Date(r.created_at).getTime() + ASK_DAYS * DAY_MS8;
-  return ends < now.getTime() ? { ...r, status: "expired", answered_at: new Date(ends) } : r;
-}
-async function listAsks(ctx) {
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const rows = await db2.query(
-    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where asker_user_id = $1 or friend_user_id = $1
-      order by created_at desc limit 200`,
-    [me2]
-  );
-  const views = await askViews(
-    db2,
-    rows.map((r) => askNow(r, now))
-  );
-  const out = {
-    asked: views.filter((a) => a.askerUserId === me2),
-    received: views.filter((a) => a.askerUserId !== me2)
-  };
-  return json(200, out);
-}
-async function askReach(db2, me2, friendUserId) {
-  const [r] = await db2.sql`
-    select acct.account, p.id as person_id, p.linkedin_member_id, p.linkedin_slug, p.connected, p.do_not_contact
-      from orbit.users u
-      left join lateral (
-        select external_account_id as account from orbit.integration_accounts
-         where user_id = ${me2}::uuid and provider = 'linkedin' and status = 'active'
-           and external_account_id is not null
-         limit 1) acct on true
-      left join lateral (
-        select a.sync_state->'linkedin'->>'selfMemberId' as member from orbit.integration_accounts a
-         where a.user_id = u.id and a.provider = 'linkedin' and a.status = 'active'
-         limit 1) their_account on true
-      left join lateral (
-        select s.linkedin_member_id as member, lower(s.linkedin_slug) as slug from orbit.people s
-         where s.user_id = u.id and s.is_self and s.deleted_at is null
-         limit 1) their_self on true
-      left join lateral (
-        select q.id::text as id, q.linkedin_member_id, q.linkedin_slug, q.do_not_contact,
-               q.linkedin_connected_on is not null as connected
-          from orbit.people q
-         where q.user_id = ${me2}::uuid and q.deleted_at is null and q.merged_into is null and not q.is_self
-           and (q.linkedin_member_id = their_account.member
-                or q.linkedin_member_id = their_self.member
-                or lower(q.linkedin_slug) = their_self.slug
-                or exists (select 1 from orbit.person_identities pi
-                            where pi.person_id = q.id and pi.user_id = ${me2}::uuid and pi.kind = 'email'
-                              and pi.value_norm = lower(u.email)))
-         order by (q.linkedin_connected_on is not null) desc, q.updated_at desc
-         limit 1) p on true
-     where u.id = ${friendUserId}::uuid`;
-  if (!r?.account) return { ok: false, why: "linkedin_not_connected" };
-  if (!r.person_id || !r.connected || !r.linkedin_member_id && !r.linkedin_slug)
-    return { ok: false, why: "not_a_connection" };
-  if (r.do_not_contact) return { ok: false, why: "do_not_contact" };
-  return {
-    ok: true,
-    personId: r.person_id,
-    member: r.linkedin_member_id,
-    slug: r.linkedin_slug,
-    accountId: r.account
-  };
-}
-async function sendAsk(ctx, row) {
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  if (row.sent_at) return { row };
-  const reach = await askReach(db2, me2, row.friend_user_id);
-  if (!reach.ok) return { row, notSent: reach.why };
-  const [mine] = await db2.sql`
-    update orbit.friend_intro_asks set sent_channel = 'linkedin', sent_at = ${now}::timestamptz
-     where id = ${row.id}::uuid and asker_user_id = ${me2}::uuid and status = 'asked' and sent_at is null
-     returning id`;
-  if (!mine) {
-    const [as] = await db2.query(
-      `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
-      [row.id, me2]
-    );
-    return { row: as ?? row };
-  }
-  const text7 = row.note;
-  const out = await linkedinSend(ctx.services(), {
-    accountId: reach.accountId,
-    attendeeId: reach.member,
-    slug: reach.slug,
-    connected: true,
-    text: text7
-  });
-  if (!out.ok) {
-    await db2.sql`
-      update orbit.friend_intro_asks set sent_channel = null, sent_at = null where id = ${row.id}::uuid`;
-    return { row, notSent: out.ambiguous ? "linkedin_unconfirmed" : "linkedin_failed" };
-  }
-  await Promise.all([
-    logAudit(ctx, "friends.ask.send", "friend_intro_asks", row.id, { channel: "linkedin" }),
-    // kept with the friend's own history, so their answer on LinkedIn has a thread to land on. It went out whatever
-    // happens here
-    out.chatId ? db2.begin(
-      async (tx) => recordLinkedinSend(tx, me2, await loadSelf(tx, me2), {
-        chatExternalId: out.chatId,
-        messageId: out.providerMessageId,
-        personId: reach.personId,
-        text: text7,
-        at: now.toISOString()
-      })
-    ).catch((e) => console.warn("[orbit friends] ask record", e instanceof Error ? e.message : e)) : void 0
-  ]);
-  return { row: { ...row, sent_channel: "linkedin", sent_at: now } };
-}
-async function sendAskRoute(ctx, askId) {
-  const [r] = await ctx.db.query(
-    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and asker_user_id = $2`,
-    [askId, ctx.userId]
-  );
-  if (!r) throw new HttpError(404, "not_found", "no such ask");
-  if (r.status !== "asked") throw new HttpError(409, "already_answered", "that ask was answered");
-  const went = await sendAsk(ctx, r);
-  const out = {
-    ask: await askView(ctx.db, went.row),
-    ...went.notSent ? { notSent: went.notSent } : {}
-  };
-  return json(200, out);
-}
-async function sendAskFlat(ctx) {
-  const b = await body(ctx);
-  return sendAskRoute(ctx, uuid(b, "id"));
-}
-async function ask(ctx) {
-  const b = await body(ctx);
-  if (!("friendUserId" in b)) return listAsks(ctx);
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const friendUserId = uuid(b, "friendUserId");
-  const targetPersonId = uuid(b, "targetPersonId");
-  const note2 = text3(b, "note", 1200);
-  const since2 = new Date(now.getTime() - DAY_MS8);
-  const waitingSince = new Date(now.getTime() - ASK_DAYS * DAY_MS8);
-  const asked = started(
-    db2.sql`
-      select count(*) filter (where friend_user_id = ${friendUserId}::uuid and created_at > ${since2}::timestamptz)::int as n,
-             count(*) filter (where friendship_id is null and created_at > ${since2}::timestamptz)::int as classmates,
-             coalesce(bool_or(friend_user_id = ${friendUserId}::uuid and target_person_id = ${targetPersonId}::uuid
-                              and status = 'asked' and created_at >= ${waitingSince}::timestamptz), false) as open
-        from orbit.friend_intro_asks where asker_user_id = ${me2}::uuid`
-  );
-  const friend = await friendFor(db2, me2, friendUserId);
-  const target = (await sharesPage(db2, friend, { personIds: [targetPersonId], limit: 1 })).rows[0];
-  if (!target) throw new HttpError(404, "not_found", "that person is not one they share with you");
-  const [today] = await asked;
-  if (friend.friendshipId) {
-    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_FRIEND)
-      throw new HttpError(429, "rate_limited", `at most ${ASKS_PER_DAY_PER_FRIEND} asks a day per friend`);
-  } else {
-    if ((today?.n ?? 0) >= ASKS_PER_DAY_PER_CLASSMATE)
-      throw new HttpError(
-        429,
-        "rate_limited",
-        `You asked ${friend.firstName} ${ASKS_PER_DAY_PER_CLASSMATE} times today. Ask again tomorrow, or add them as a friend.`
-      );
-    if ((today?.classmates ?? 0) >= ASKS_PER_DAY_TO_CLASSMATES)
-      throw new HttpError(
-        429,
-        "rate_limited",
-        `That is ${ASKS_PER_DAY_TO_CLASSMATES} asks to classmates today. Ask again tomorrow.`
-      );
-  }
-  if (today?.open)
-    throw new HttpError(409, "already_asked", "you already asked for this intro; it is waiting on them");
-  const match = (await matchShares(db2, me2, [target])).get(target.person_id) ?? null;
-  const [row] = await db2.query(
-    `insert into orbit.friend_intro_asks (friendship_id, group_slug, asker_user_id, friend_user_id, target_person_id,
-                                          asker_person_id, note, status, created_at)
-     values ($1, $2, $3, $4, $5, $6, $7, 'asked', $8) returning ${ASK_COLUMNS}`,
-    [
-      friend.friendshipId,
-      friend.friendshipId ? null : friend.group?.slug ?? null,
-      me2,
-      friendUserId,
-      targetPersonId,
-      match,
-      note2,
-      now
-    ]
-  );
-  const went = b.linkedin === true ? await sendAsk(ctx, row) : { row };
-  const [view3] = await Promise.all([
-    askView(db2, went.row),
-    logAudit(ctx, "friends.ask", "friend_intro_asks", row.id, { friendUserId }),
-    // a card that suggested this ask, if one is still open, is done
-    settleCard(db2, me2, `friend_ask:${friendUserId}:${targetPersonId}`, "done", now),
-    // the two are in a bounty chat: a line there leads to the ask
-    noteIntroAsk(db2, row, target.display_name, now).catch(() => void 0)
-  ]);
-  const out = { ask: view3, ...went.notSent ? { notSent: went.notSent } : {} };
-  return json(200, out);
-}
-async function respond(ctx, askId, b) {
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const action = b.action;
-  if (action !== "forward" && action !== "decline") throw badRequest("action is forward or decline");
-  const [found] = await db2.query(
-    `select ${ASK_COLUMNS} from orbit.friend_intro_asks where id = $1 and friend_user_id = $2`,
-    [askId, me2]
-  );
-  if (!found) throw new HttpError(404, "not_found", "no such ask");
-  const r = askNow(found, now);
-  if (r.status !== "asked") throw new HttpError(409, "already_answered", "that ask was answered");
-  if (action === "decline") {
-    await db2.sql`
-      update orbit.friend_intro_asks set status = 'declined', answered_at = ${now}::timestamptz where id = ${askId}::uuid`;
-    const [view4] = await Promise.all([
-      askView(db2, { ...r, status: "declined", answered_at: now }),
-      logAudit(ctx, "friends.ask.decline", "friend_intro_asks", askId, {})
-    ]);
-    const out2 = { ask: view4, draft: null };
-    return json(200, out2);
-  }
-  const [target] = await db2.sql`
-    select id, display_name, first_name, primary_email, do_not_contact, hidden_at, private, deleted_at
-      from orbit.people where id = ${r.target_person_id}::uuid and user_id = ${me2}::uuid`;
-  if (!target || target.deleted_at || target.hidden_at || target.private)
-    throw new HttpError(409, "not_shared", "that person is no longer one you share");
-  if (target.do_not_contact) throw new HttpError(409, "do_not_contact", "they asked not to be contacted");
-  if (!target.primary_email)
-    throw new HttpError(
-      409,
-      "no_email",
-      `you have no email address for ${target.display_name}, so there is nothing to forward with`
-    );
-  const [asker, meRow] = await Promise.all([userLite(db2, r.asker_user_id), userLite(db2, me2)]);
-  const targetFirst = target.first_name?.trim() || target.display_name.split(/\s+/)[0];
-  const input = {
-    targetFirst,
-    askerName: nameOf2(asker),
-    askerFirst: firstOf(asker),
-    askerSchool: asker.school ? schoolShort(asker.school) || asker.school : null,
-    askerYear: asker.grad_year,
-    meFirst: firstOf(meRow)
-  };
-  const customBody = typeof b.body === "string" && b.body.trim() ? b.body.trim() : null;
-  const draftId = await db2.begin(async (tx) => {
-    const [d] = await tx.sql`
-      insert into orbit.drafts (user_id, person_id, channel, kind, subject, body, status, via, generated_by, validator)
-      values (${me2}::uuid, ${target.id}::uuid, 'gmail', 'forward_intro', ${forwardSubject(input)},
-              ${customBody ?? forwardBody(input)}, 'draft',
-              ${{ friendAskId: askId, cc: asker.email, ccName: nameOf2(asker), askerUserId: r.asker_user_id }}::jsonb,
-              'template', ${{ ok: true, issues: [], words: 0, grade: 5 }}::jsonb)
-      returning id`;
-    await tx.sql`
-      update orbit.friend_intro_asks set status = 'forwarded', answered_at = ${now}::timestamptz,
-             forwarded_message_id = ${d.id}::uuid
-       where id = ${askId}::uuid`;
-    return d.id;
-  });
-  const [view3, [draft2]] = await Promise.all([
-    askView(db2, { ...r, status: "forwarded", answered_at: now, forwarded_message_id: draftId }),
-    db2.sql`select * from orbit.drafts where id = ${draftId}::uuid`,
-    logAudit(ctx, "friends.ask.forward", "friend_intro_asks", askId, { draftId }),
-    // an intro asked for a bounty this friend is helping with: they helped, and one they were chosen for is done
-    settleBountyForAsk(db2, r, now).catch(() => void 0)
-  ]);
-  const out = {
-    ask: view3,
-    draft: toServerDraft(draft2)
-  };
-  return json(200, out);
-}
-async function respondFlat(ctx) {
-  const b = await body(ctx);
-  return respond(ctx, uuid(b, "id"), b);
-}
-function friendPatternRoute(path) {
-  const shareM = /^\/friends\/shares\/([0-9a-f-]{36})$/i.exec(path);
-  if (shareM)
-    return {
-      method: "GET|POST",
-      auth: true,
-      run: async (ctx) => shares(ctx, shareM[1].toLowerCase(), ctx.req.method === "POST" ? await body(ctx, true) : {})
-    };
-  const respondM = /^\/friends\/asks\/([0-9a-f-]{36})\/respond$/i.exec(path);
-  if (respondM)
-    return {
-      method: "POST",
-      auth: true,
-      run: async (ctx) => respond(ctx, respondM[1].toLowerCase(), await body(ctx))
-    };
-  const sendM = /^\/friends\/asks\/([0-9a-f-]{36})\/send$/i.exec(path);
-  if (sendM) return { method: "POST", auth: true, run: (ctx) => sendAskRoute(ctx, sendM[1].toLowerCase()) };
-  return void 0;
-}
-var friendRoutes = {
-  "/friends": { method: "GET|POST", auth: true, run: list5 },
-  "/friends/invite": { method: "POST", auth: true, run: invite2 },
-  "/friends/accept": { method: "POST", auth: true, run: accept },
-  "/friends/decline": { method: "POST", auth: true, run: decline },
-  "/friends/end": { method: "POST", auth: true, run: end },
-  "/friends/block": { method: "POST", auth: true, run: block3 },
-  "/friends/unblock": { method: "POST", auth: true, run: unblock },
-  "/friends/settings": { method: "POST", auth: true, run: settings3 },
-  "/friends/preview": { method: "GET|POST", auth: true, run: preview },
-  "/friends/shares": { method: "POST", auth: true, run: sharesFlat },
-  "/friends/network": { method: "POST", auth: true, run: network },
-  "/friends/routes": { method: "POST", auth: true, run: routes },
-  "/friends/asks": {
-    method: "GET|POST",
-    auth: true,
-    run: (ctx) => ctx.req.method === "GET" ? listAsks(ctx) : ask(ctx)
-  },
-  "/friends/asks/respond": { method: "POST", auth: true, run: respondFlat },
-  "/friends/asks/send": { method: "POST", auth: true, run: sendAskFlat }
 };
 
 // supabase/functions/orbit-api/routes/friendsDiscover.ts
@@ -42554,13 +42796,13 @@ async function link(ctx) {
     await db2.sql`
       update orbit.friend_invites set status = 'revoked', answered_at = ${now}::timestamptz
        where from_user_id = ${me2}::uuid and to_email is null and status = 'pending'`;
-  const [open] = await db2.sql`
+  const [open2] = await db2.sql`
     select code, expires_at from orbit.friend_invites
      where from_user_id = ${me2}::uuid and to_email is null and status = 'pending'
        and expires_at > ${new Date(now.getTime() + DAY_MS9)}::timestamptz
      order by created_at desc limit 1`;
-  let code = open?.code;
-  let expires = open ? new Date(open.expires_at) : void 0;
+  let code = open2?.code;
+  let expires = open2 ? new Date(open2.expires_at) : void 0;
   if (!code) {
     code = "";
     while (code.length < 22) code += randomToken(24).replace(/[^A-Za-z0-9]/g, "");
@@ -42593,19 +42835,19 @@ var GOAL_INFER_SYSTEM = [
   'If nothing new is stated, return {"goals": []}.'
 ].join("\n");
 var GOAL_TITLE_MAX = 60;
-var list6 = z9.array(z9.string());
+var list7 = z9.array(z9.string());
 var goalInferSchema = z9.object({
   goals: z9.array(
     z9.object({
       kind: z9.enum(GOAL_KINDS),
       title: z9.string(),
-      targets: z9.object({ organizations: list6, roles: list6, geographies: list6, people: list6 }),
+      targets: z9.object({ organizations: list7, roles: list7, geographies: list7, people: list7 }),
       criteria: z9.object({
         sector: z9.string().nullable(),
         stage: z9.string().nullable(),
-        seniority: list6.nullable(),
-        skills: list6.nullable(),
-        keywords: list6.nullable()
+        seniority: list7.nullable(),
+        skills: list7.nullable(),
+        keywords: list7.nullable()
       }),
       success_metric: z9.string().nullable(),
       due_at: z9.string().nullable(),
@@ -42762,212 +43004,6 @@ var goalRoutes = {
   "/goals/upsert": { method: "POST", auth: true, run: goalsUpsert },
   "/goals/archive": { method: "POST", auth: true, run: goalsArchive },
   "/goals/infer": { method: "POST", auth: true, run: goalsInfer }
-};
-
-// supabase/functions/orbit-api/routes/groups.ts
-var GROUP_FACES = 5;
-var GROUP_MEMBERS_MAX = 200;
-function defOf2(b) {
-  const def = schoolGroup(typeof b.slug === "string" ? b.slug : void 0);
-  if (!def) throw badRequest(`slug is one of ${SCHOOL_GROUPS.map((g) => g.slug).join(", ")}`);
-  return def;
-}
-var NOT_BLOCKED2 = `not exists (select 1 from orbit.friendships x
-                      where x.status = 'blocked' and ((x.a = u.id and x.b = $1::uuid) or (x.b = u.id and x.a = $1::uuid)))`;
-async function accountEmails(db2, userId) {
-  const rows = await db2.sql`
-    select email from orbit.users where id = ${userId}::uuid and deleted_at is null
-    union
-    select email from orbit.integration_accounts where user_id = ${userId}::uuid and provider = 'google'`;
-  return rows.map((r) => r.email ?? "").filter(Boolean);
-}
-async function groupViews(db2, me2) {
-  const [mine, sizes, people, emails, [user]] = await Promise.all([
-    db2.sql`
-      select group_slug, status, verified_by, checked_at from orbit.group_members where user_id = ${me2}::uuid`,
-    db2.sql`
-      select g.group_slug, count(*)::int as n from orbit.group_members g
-        join orbit.users u on u.id = g.user_id and u.deleted_at is null
-       where g.status = 'member' group by g.group_slug`,
-    // what joining lets the student search: the other members' shared people, counted on the projection's own key
-    db2.sql`
-      select g.group_slug, count(*)::int as n from orbit.group_members g
-        join orbit.friend_shares s on s.owner_user_id = g.user_id
-       where g.status = 'member' and g.user_id <> ${me2}::uuid group by g.group_slug`,
-    accountEmails(db2, me2),
-    db2.sql`select school from orbit.users where id = ${me2}::uuid`
-  ]);
-  const profileGroup = schoolGroupFor(user?.school)?.slug;
-  const groups = SCHOOL_GROUPS.map((def) => {
-    const row = mine.find((r) => r.group_slug === def.slug);
-    const joined = row?.status === "member";
-    const byEmail = emails.some((e) => emailInSchoolGroup(e, def));
-    const yours = joined || byEmail || profileGroup === def.slug || !!def.open;
-    return { def, row, joined, byEmail, yours };
-  });
-  const allFaces = await db2.query(
-    `select x.* from unnest($2::text[]) as wanted(slug)
-      cross join lateral (
-        select g.group_slug, u.id, u.email, u.full_name, u.first_name, u.avatar_url from orbit.group_members g
-          join orbit.users u on u.id = g.user_id and u.deleted_at is null
-         where g.group_slug = wanted.slug and g.status = 'member' and g.user_id <> $1::uuid and ${NOT_BLOCKED2}
-         order by (u.avatar_url is null), g.joined_at limit ${GROUP_FACES}) x`,
-    [me2, groups.filter((g) => g.yours).map((g) => g.def.slug)]
-  );
-  const views = [];
-  for (const { def, row, joined, byEmail, yours } of groups) {
-    const faces = allFaces.filter((f3) => f3.group_slug === def.slug);
-    views.push({
-      slug: def.slug,
-      name: def.name,
-      short: def.short,
-      joined,
-      ...joined && row?.verified_by ? { verifiedBy: row.verified_by } : {},
-      members: sizes.find((s) => s.group_slug === def.slug)?.n ?? 0,
-      people: people.find((s) => s.group_slug === def.slug)?.n ?? 0,
-      faces: faces.map((f3) => ({ userId: f3.id, name: nameOf2(f3), avatarUrl: f3.avatar_url })),
-      proof: def.open ? "open" : byEmail ? "email" : "none",
-      yours,
-      ...def.open ? { open: true } : {}
-    });
-  }
-  const rank2 = (g) => g.joined ? 0 : g.yours && !g.open ? 1 : g.open ? 2 : 3;
-  return views.sort((a, b) => rank2(a) - rank2(b));
-}
-async function groupView(db2, me2, def) {
-  return (await groupViews(db2, me2)).find((g) => g.slug === def.slug);
-}
-async function list7(ctx) {
-  const [groups, standing] = await Promise.all([
-    groupViews(ctx.db, ctx.userId),
-    standingOf2(ctx.db, ctx.userId)
-  ]);
-  const out = { groups, standing };
-  return json(200, out);
-}
-var refusal2 = (code, message, status4 = 403) => new HttpError(status4, code, message);
-async function join(ctx) {
-  const def = defOf2(await body(ctx));
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const [row] = await db2.sql`
-    select group_slug, status, verified_by, checked_at from orbit.group_members
-     where group_slug = ${def.slug} and user_id = ${me2}::uuid`;
-  if (row?.status === "member") {
-    const same = { group: await groupView(db2, me2, def) };
-    return json(200, same);
-  }
-  const domain = def.emailDomains[0] ?? "";
-  let by;
-  if (def.open) by = "open";
-  else if ((await accountEmails(db2, me2)).some((e) => emailInSchoolGroup(e, def))) by = "email";
-  else
-    throw refusal2(
-      "needs_proof",
-      `This group is for ${def.name} students and alumni. Connect your ${domain} Google account in Settings, then join.`
-    );
-  await db2.sql`
-    insert into orbit.group_members (group_slug, user_id, status, verified_by, joined_at, checked_at)
-    values (${def.slug}, ${me2}::uuid, 'member', ${by}, ${now}::timestamptz, ${now}::timestamptz)
-    on conflict (group_slug, user_id) do update set status = 'member', verified_by = excluded.verified_by,
-      joined_at = excluded.joined_at, left_at = null, checked_at = excluded.checked_at`;
-  await ctx.services().queue.enqueue({
-    kind: "friend_shares_refresh",
-    userId: me2,
-    payload: {},
-    dedupeKey: shareRefreshKey(me2, now, `group:${def.slug}`)
-  }).catch(() => void 0);
-  await db2.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${me2}::uuid, 'user', 'groups.join', 'group_members', ${def.slug}, ${{ by }}::jsonb)`;
-  const out = { group: await groupView(db2, me2, def) };
-  return json(200, out);
-}
-async function leave2(ctx) {
-  const def = defOf2(await body(ctx));
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const now = ctx.now();
-  const left = await db2.begin(async (tx) => {
-    const r = await tx.sql`
-      update orbit.group_members set status = 'left', left_at = ${now}::timestamptz
-       where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member' returning user_id`;
-    if (r.length)
-      await tx.sql`
-        update orbit.friend_intro_asks set status = 'expired', answered_at = ${now}::timestamptz
-         where group_slug = ${def.slug} and friendship_id is null and status = 'asked'
-           and (asker_user_id = ${me2}::uuid or friend_user_id = ${me2}::uuid)`;
-    if (r.length) await releaseBounties(tx, def.slug, me2, now);
-    return r.length > 0;
-  });
-  if (left)
-    await db2.sql`
-      insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-      values (${me2}::uuid, 'user', 'groups.leave', 'group_members', ${def.slug}, '{}'::jsonb)`;
-  const out = { group: await groupView(db2, me2, def) };
-  return json(200, out);
-}
-async function members(ctx) {
-  const def = defOf2(await body(ctx));
-  const db2 = ctx.db;
-  const me2 = ctx.userId;
-  const [mine] = await db2.sql`
-    select true as ok from orbit.group_members
-     where group_slug = ${def.slug} and user_id = ${me2}::uuid and status = 'member'`;
-  if (!mine) throw refusal2("not_a_member", `Join ${def.name} to see who is in it.`);
-  const rows = await db2.query(
-    `select u.id, u.email, u.full_name, u.first_name, u.avatar_url, u.grad_year,
-            (select count(*) from orbit.friend_shares s where s.owner_user_id = u.id)::int as shares,
-            -- the count kept with their marks (sync.ts statusFor), or counted here for someone who has none yet
-            coalesce(
-              (select (um.counts->>'people')::int from orbit.user_marks um where um.user_id = u.id),
-              (select count(*) from orbit.people p
-                where p.user_id = u.id and p.deleted_at is null and p.merged_into is null
-                  and not coalesce(p.is_self, false))::int) as network,
-            exists (select 1 from orbit.friendships f
-                     where f.status = 'active' and ((f.a = u.id and f.b = $1::uuid)
-                                                 or (f.b = u.id and f.a = $1::uuid))) as is_friend,
-            (count(*) over ())::int - 1 as total
-       from orbit.group_members g
-       join orbit.users u on u.id = g.user_id and u.deleted_at is null
-      where g.group_slug = $2 and g.status = 'member' and (g.user_id = $1::uuid or ${NOT_BLOCKED2})
-      order by (g.user_id = $1::uuid) desc, shares desc, u.full_name nulls last, u.id
-      limit ${GROUP_MEMBERS_MAX + 1}`,
-    [me2, def.slug]
-  );
-  const links = await friendLinks(
-    db2,
-    me2,
-    rows.map((r) => r.id)
-  );
-  const view3 = (r) => ({
-    userId: r.id,
-    name: nameOf2(r),
-    avatarUrl: r.avatar_url,
-    gradYear: r.grad_year,
-    shares: r.shares,
-    isFriend: r.is_friend,
-    network: r.network,
-    // the address shows only inside a school's group, where every member proved an address at the school; a group
-    // open to anyone on Orbit keeps it to themselves
-    ...r.email && (!def.open || r.id === me2) ? { email: r.email } : {},
-    ...links.get(r.id) ?? {}
-  });
-  const self = rows.find((r) => r.id === me2);
-  const out = {
-    slug: def.slug,
-    members: rows.filter((r) => r.id !== me2).map(view3),
-    ...self ? { self: view3(self) } : {},
-    total: Math.max(0, rows[0]?.total ?? 0)
-  };
-  return json(200, out);
-}
-var groupRoutes = {
-  "/friends/groups": { method: "GET|POST", auth: true, run: list7 },
-  "/friends/groups/join": { method: "POST", auth: true, run: join },
-  "/friends/groups/leave": { method: "POST", auth: true, run: leave2 },
-  "/friends/groups/members": { method: "POST", auth: true, run: members }
 };
 
 // supabase/functions/orbit-api/routes/history.ts
@@ -58382,10 +58418,10 @@ async function readBoard(db2, net, b, now, o = {}) {
   }
   const kept = await keepListings(db2, read3.listings, { boardId: b.id, now });
   const closed = await closeUnseen(db2, b.id, now, read3.complete);
-  const [open] = await db2.sql`
+  const [open2] = await db2.sql`
     select count(*)::int as n from orbit_private.jobs
      where board_id = ${b.id}::uuid and closed_at is null and dupe_of is null`;
-  const roles = Number(open?.n ?? 0);
+  const roles = Number(open2?.n ?? 0);
   await db2.sql`
     update orbit_private.job_boards
        set status = ${roles ? "active" : "empty"}, roles_open = ${roles}::int, last_size_bytes = ${read3.bytes}::int,
@@ -58623,7 +58659,7 @@ async function companyKnown(db2, userId, typed) {
   const [org] = await db2.sql`
     select domains[1] as domain, name from orbit.organizations
      where user_id = ${userId}::uuid and lower(name) = lower(${name}) limit 1`;
-  const open = Number(pool2?.open ?? 0);
+  const open2 = Number(pool2?.open ?? 0);
   const domain = siteOf(board?.company_domain ?? site?.website ?? org?.domain);
   return {
     key: key2,
@@ -58631,8 +58667,8 @@ async function companyKnown(db2, userId, typed) {
     ...own3 ? { own: own3 } : {},
     ...board ? { board } : {},
     ...domain ? { domain } : {},
-    open,
-    known: !!own3 || open > 0 || !!board || !!site || !!org
+    open: open2,
+    known: !!own3 || open2 > 0 || !!board || !!site || !!org
   };
 }
 async function lookKept(db2, key2, now) {
@@ -62344,12 +62380,12 @@ async function quoteXLookup(db2, userId, personId, deps2) {
   };
 }
 async function confirmXLookup(db2, queue, userId, personId, o) {
-  const [open] = await db2.sql`
+  const [open2] = await db2.sql`
     select id, status, quoted_usd::text from orbit.social_lookups
      where user_id = ${userId}::uuid and platform = 'x' and target_person_id = ${personId}::uuid
        and status in ('queued', 'running', 'waiting')
      order by created_at desc limit 1`;
-  if (open) return { lookupId: open.id, status: open.status, quoteUsd: Number(open.quoted_usd ?? 0) };
+  if (open2) return { lookupId: open2.id, status: open2.status, quoteUsd: Number(open2.quoted_usd ?? 0) };
   const [q] = await db2.sql`
     select details from orbit.audit_log
      where user_id = ${userId}::uuid and action = 'x.quote' and target_table = 'people' and target_id = ${personId}
@@ -63692,8 +63728,8 @@ async function approveWarmupComment(s, userId, input) {
   const [step] = await db2.sql`
     select id, status, due_at from orbit.warmup_steps
      where warmup_id = ${row.id}::uuid and kind = 'comment_post'`;
-  const open = row.status === "running" && !!step && step.status === "pending" && new Date(step.due_at).getTime() > now.getTime();
-  if (!open) return { ok: false, reason: "too_late", run: await run() };
+  const open2 = row.status === "running" && !!step && step.status === "pending" && new Date(step.due_at).getTime() > now.getTime();
+  if (!open2) return { ok: false, reason: "too_late", run: await run() };
   const comment2 = input.comment;
   if (comment2 === null) {
     await db2.begin(async (tx) => {

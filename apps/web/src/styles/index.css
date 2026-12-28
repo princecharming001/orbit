@@ -719,6 +719,41 @@ button.underline:focus-visible {
     stroke-dashoffset: 0;
   }
 }
+/* a button turning into the next one: the width glides, the old words fade out as the new ones come in */
+.morph {
+  transition:
+    width 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.15s ease;
+}
+@keyframes morph-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+@keyframes morph-out {
+  to {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+.morph-in {
+  animation: morph-in 0.32s ease-out 0.1s both;
+}
+.morph-out {
+  animation: morph-out 0.2s ease-in both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .morph {
+    transition: none;
+  }
+  .morph-in {
+    animation: none;
+  }
+  .morph-out {
+    display: none;
+  }
+}
 /* a menu or list that opens under a field: grows from its top edge */
 @keyframes pop-in {
   from {

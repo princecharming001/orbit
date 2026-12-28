@@ -42,6 +42,11 @@ export interface GoogleDisconnectRequest {
 /** POST /google/connect/start: mail and calendar through Composio; `from` is where Google's screen comes back to */
 export interface GoogleConnectStartRequest {
   from?: 'onboarding' | 'settings';
+  /**
+   * A school group to join by proving an address at the school, with any Google account rather than the one signed in
+   * with. Only the address is read, and the connection is let go as soon as it is.
+   */
+  group?: SchoolGroupSlug;
 }
 /** Open `url`. `service`: what it connects, both at once ('google') or one of the two */
 export interface GoogleConnectStartResponse {
@@ -56,9 +61,23 @@ export interface GoogleConnectFinishResponse {
   /**
    * 'waiting': not finished yet, ask again. 'wrong_account': another mailbox than the one signed in with (`email` is the
    * right one). 'missing_permission': reading or sending mail was left unticked. Nothing is kept unless 'connected'.
+   * For a school group: 'joined', 'wrong_school' (`email` is the address they picked, not one at the school) or 'in_use'
+   * (the address belongs to another Orbit account).
    */
-  status: 'connected' | 'waiting' | 'denied' | 'expired' | 'wrong_account' | 'missing_permission' | 'failed';
+  status:
+    | 'connected'
+    | 'waiting'
+    | 'denied'
+    | 'expired'
+    | 'wrong_account'
+    | 'missing_permission'
+    | 'failed'
+    | 'joined'
+    | 'wrong_school'
+    | 'in_use';
   email?: string;
+  /** the group a school check was for */
+  group?: SchoolGroupSlug;
   /** what is still to be connected */
   next?: 'google' | 'mail' | 'calendar';
 }
@@ -1415,6 +1434,8 @@ export interface SchoolGroup {
   members: number;
   /** how many people the other members share: what joining lets the student search */
   people: number;
+  /** how many different people the members know between them, the viewer's own included once they joined */
+  connections: number;
   /** a few members for the card; empty for a school that is not the viewer's */
   faces: { userId: string; name: string; avatarUrl: string | null }[];
   /**

@@ -31,6 +31,7 @@ type Group = {
   verifiedBy?: string;
   members: number;
   people: number;
+  connections: number;
   faces: { userId: string; name: string }[];
   proof: string;
   yours: boolean;
@@ -104,6 +105,36 @@ async function twoClassmates() {
 }
 
 describe('school groups over orbit-api', () => {
+  it('counts the different people a group knows: someone two members know is one, and the student’s own count too', async () => {
+    const { call, maya, ana } = await twoClassmates();
+    const seen = async (token: string) =>
+      groupOf((await call<{ groups: Group[] }>('/friends/groups', token, {})).body.groups, 'stanford');
+    const outsider = await signedInUser(t, { firstName: 'Ola' });
+    const before = await seen(outsider.token);
+    const shared = `https://www.linkedin.com/in/shared-${n}`;
+    for (const [i, u] of [maya, ana].entries())
+      await addPerson(t, u.userId, {
+        name: 'Kim Both',
+        title: 'Analyst',
+        org: 'Figma',
+        linkedinUrl: shared,
+        score: 60 + i,
+      });
+    await addPerson(t, maya.userId, {
+      name: 'Only Maya',
+      title: 'Analyst',
+      org: 'Figma',
+      linkedinUrl: `https://www.linkedin.com/in/only-maya-${n}`,
+      score: 60,
+    });
+    for (const u of [maya, ana]) await refreshFriendShares(t.db, u.userId, new Date());
+    const after = await seen(outsider.token);
+    expect(after.connections - before.connections).toBe(2);
+    expect(after.people - before.people).toBe(3);
+    // the same number whoever looks, a member included
+    expect((await seen(maya.token)).connections).toBe(after.connections);
+  });
+
   it('lists Berkeley and Stanford, the student’s own school first, and shows faces only there', async () => {
     const call = api(t, fakeNet(), { env: {} });
     const member = await student('Tess');

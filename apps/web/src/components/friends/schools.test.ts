@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cardLine, compactCount, facesLine, groupLine, memberLine, SCHOOL_LOOK } from './Schools';
+import { cardLine, compactCount, groupLine, memberLine, SCHOOL_LOOK } from './Schools';
 
 const group = (o: Partial<Parameters<typeof groupLine>[0]> = {}) => ({
   joined: false,
@@ -39,45 +39,17 @@ describe('school group cards', () => {
     );
   });
 
-  it('the card keeps to the one fact that matters most, short enough never to be cut', () => {
-    const lines = [
-      cardLine(group()),
-      cardLine(group({ yours: false })),
-      cardLine(group({ members: 3 })),
-      cardLine(group({ members: 3, yours: false })),
-      cardLine(group({ members: 4, people: 8449 })),
-      cardLine(group({ members: 4, people: 8449, yours: false })),
-      cardLine(group({ joined: true, members: 1 })),
-      cardLine(group({ joined: true, members: 5 })),
-      cardLine(group({ joined: true, members: 5, people: 123 })),
-    ];
-    expect(lines).toEqual([
-      'Be the first one in',
-      'Nobody in yet',
-      '3 classmates',
-      '3 members',
-      'Reach 8.4K people',
-      '4 members',
-      'Just you so far',
-      'You and 4 others',
-      'Reach 123 people',
-    ]);
-    for (const l of lines) expect(l.length, l).toBeLessThanOrEqual(19);
-  });
-
-  it('the faces are named by first name, with the rest counted', () => {
-    const faces = ['Dev Shah', 'Priya Raman', 'Leo Martins'].map((name, i) => ({
-      userId: `u${i}`,
-      name,
-      avatarUrl: null,
-    }));
-    expect(facesLine({ faces: [], members: 0, joined: false })).toBe('');
-    expect(facesLine({ faces: faces.slice(0, 1), members: 1, joined: false })).toBe('Dev');
-    expect(facesLine({ faces: faces.slice(0, 2), members: 2, joined: false })).toBe('Dev and Priya');
-    expect(facesLine({ faces, members: 3, joined: false })).toBe('Dev, Priya and 1 other');
-    expect(facesLine({ faces, members: 12, joined: false })).toBe('Dev, Priya and 10 others');
-    // joined: the student is not one of the others
-    expect(facesLine({ faces, members: 13, joined: true })).toBe('Dev, Priya and 10 others');
+  it('the card says how many people its members know, and how it stands while there is nobody to count', () => {
+    expect(cardLine({ ...group({ members: 3 }), connections: 9840 })).toBe('9,840 connections');
+    expect(cardLine({ ...group({ joined: true, members: 1 }), connections: 1 })).toBe('1 connection');
+    expect(cardLine({ ...group({ yours: false, members: 48 }), connections: 12_480 })).toBe(
+      '12,480 connections',
+    );
+    expect(cardLine(group())).toBe('Be the first one in');
+    expect(cardLine(group({ yours: false }))).toBe('Nobody in yet');
+    expect(cardLine(group({ members: 3 }))).toBe('3 members');
+    expect(cardLine(group({ joined: true, members: 1 }))).toBe('Just you so far');
+    expect(cardLine(group({ joined: true, members: 5 }))).toBe('5 members');
   });
 
   it('a member reads by class and what they share', () => {

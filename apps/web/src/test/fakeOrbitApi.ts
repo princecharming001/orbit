@@ -471,6 +471,8 @@ export interface FakeGroupMember extends SchoolGroupMember {
 
 /** A school group in the fake. */
 export interface FakeGroup {
+  /** what the card counts; the members' people when not set */
+  connections?: number;
   slug: SchoolGroupSlug;
   joined: boolean;
   verifiedBy?: 'email' | 'open';
@@ -1244,7 +1246,7 @@ export function createFakeOrbitApi(
             return error(
               403,
               'needs_proof',
-              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect your ${g.slug}.edu Google account in Settings, then join.`,
+              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect your ${g.slug}.edu Google account, then join.`,
             );
           g.joined = true;
           g.verifiedBy = g.proof;
@@ -1819,9 +1821,17 @@ export function createFakeOrbitApi(
       }
       // mail through Composio: the way out, and what the server found once the student was back
       case '/google/connect/start':
-        return json(200, { url: 'https://connect.composio.test/link/ca_1', service: 'mail' });
+        return json(200, {
+          url: 'https://connect.composio.test/link/ca_1',
+          service: body.group ? 'calendar' : 'mail',
+        });
       case '/google/connect/finish': {
         const r = state.googleConnect ?? { status: 'expired' as const };
+        const school = r.status === 'joined' ? state.groups.find((g) => g.slug === r.group) : undefined;
+        if (school) {
+          school.joined = true;
+          school.verifiedBy = 'email';
+        }
         if (r.status === 'connected')
           Object.assign(state.status.google, {
             via: 'composio',
@@ -2910,6 +2920,7 @@ function groupView(g: FakeGroup): SchoolGroup {
     ...(g.joined && g.verifiedBy ? { verifiedBy: g.verifiedBy } : {}),
     members: g.members.length + (g.joined ? 1 : 0),
     people: g.members.reduce((n, m) => n + m.people.length, 0),
+    connections: g.connections ?? g.members.reduce((n, m) => n + m.people.length, 0),
     faces:
       g.yours || g.joined
         ? g.members.slice(0, 5).map((m) => ({ userId: m.userId, name: m.name, avatarUrl: m.avatarUrl }))
@@ -3555,12 +3566,14 @@ export function withSchoolGroup(
     proof?: SchoolGroup['proof'];
     yours?: boolean;
     joined?: boolean;
+    connections?: number;
   } = {},
 ): FakeGroup {
   const g = api.state.groups.find((x) => x.slug === slug)!;
   g.proof = opts.proof ?? 'email';
   g.yours = opts.yours ?? true;
   g.joined = opts.joined ?? false;
+  g.connections = opts.connections;
   g.verifiedBy = g.joined && g.proof !== 'none' ? g.proof : undefined;
   g.members = (opts.members ?? []).map((m, i) => {
     const userId = `u_${slug}_${i + 1}`;
