@@ -37,7 +37,12 @@ export function OneByOne({ children, onDone }: { children: ReactNode[]; onDone?:
 /** the walkthrough itself: only in its own frame, or on the dev server that shows nothing else */
 const Walk = lazy(() => import('./walk/Walk'));
 /** Orbi's goal questions for students without Orbi: its window and engine load only here, after the first page */
-const GoalAskHost = lazy(() => import('./GoalAskHost').then((m) => ({ default: m.GoalAskHost })));
+const GoalAskHost = lazy(() =>
+  import('./GoalAskHost')
+    .then((m) => ({ default: m.GoalAskHost }))
+    // offline when the shell came up: nothing over the page, and the questions are asked on the next open
+    .catch(() => ({ default: () => null })),
+);
 const walking = inWalkFrame || (import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1');
 
 export default function ShellHosts() {
