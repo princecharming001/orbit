@@ -79,7 +79,17 @@ create index if not exists q_orbit_extension_user_idx on pgmq.q_orbit_extension 
 create index if not exists q_orbit_extension_dedupe_idx on pgmq.q_orbit_extension ((message->>'dedupeKey'));
 
 -- Filing connections is JavaScript CPU, as a LinkedIn sync's is, so its runs do not chain while another lane shares the
--- worker's isolate. One at a time in the box too: two jobs of one student would wait for each other.
-insert into orbit_private.worker_lanes (lane, queues, slots, pos, cpu, box_slots) values
-  ('extension', array['orbit_extension'], 1, 6, true, 1)
+-- worker's isolate.
+insert into orbit_private.worker_lanes (lane, queues, slots, pos, cpu) values
+  ('extension', array['orbit_extension'], 1, 6, true)
 on conflict (lane) do nothing;
+
+-- One at a time in the always-on worker too: two jobs of one student would wait for each other. A database without that
+-- worker (20270125_orbit_worker_box.sql) has no such column, and that migration sets it when it comes.
+do $$
+begin
+  if exists (select 1 from information_schema.columns
+              where table_schema = 'orbit_private' and table_name = 'worker_lanes' and column_name = 'box_slots') then
+    update orbit_private.worker_lanes set box_slots = 1 where lane = 'extension';
+  end if;
+end $$;

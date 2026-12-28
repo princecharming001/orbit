@@ -233,11 +233,11 @@ async function applyPhoto(personId: string, photo: LinkedInPhoto, now: Date): Pr
   const p = await db.people.get(personId);
   if (!p) return;
   const patch: Partial<Person> = {};
-  const next = freshPhoto(p.photoUrl, photo.pictureUrl);
   // a dead LinkedIn link with nothing to replace it: the initials, not a broken image
   const dead =
     isLinkedInPhoto(p.photoUrl) &&
     (linkedInImageExpired(p.photoUrl, now) || brokenPhoto(p.id) === p.photoUrl);
+  const next = freshPhoto(dead ? undefined : p.photoUrl, photo.pictureUrl) ?? p.photoUrl;
   if (next !== p.photoUrl) patch.photoUrl = next;
   else if (dead && !photo.pictureUrl) patch.photoUrl = undefined;
   if (photo.providerId && !p.linkedinMemberId) patch.linkedinMemberId = photo.providerId;

@@ -360,7 +360,8 @@ describe('the import', () => {
 
   it('a 429 says whether to wait a minute or until tomorrow, and the extension may read it', async () => {
     // one moment throughout, so every post falls in the same minute
-    const at = new Date();
+    // a minute ahead: the database drops a minute's count when the real minute ends, and a slow run may cross it
+    const at = new Date(Date.now() + 60_000);
     const { call } = extensionApi(t, { now: () => at });
     const said = (r: { status: number; headers: Headers }) => [
       r.status,

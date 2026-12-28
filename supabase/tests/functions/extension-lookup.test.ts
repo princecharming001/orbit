@@ -646,7 +646,8 @@ describe('asking the outside sources too', () => {
 
   it('six deep lookups a minute; the quick ones go on', async () => {
     const net = outside().outside;
-    const at = new Date();
+    // a minute ahead: the database drops a minute's count when the real minute ends, and a slow run may cross it
+    const at = new Date(Date.now() + 60_000);
     const { call } = extensionApi(t, { agent: agentConfig(net), now: () => at });
     const u = await student(call);
     const deep = () => call('/extension/lookup', u.ext, { profile: dana, deep: true });

@@ -7,7 +7,7 @@ import { type CompanyPerson, type CompanyReach, tieScoreOf } from './graph';
 
 /**
  * The company page's four counts, one definition for each word, the Map's: "know" is any tie of the student's own
- * (everyone the Map lists under "People you know there"), "warm" a Warm tie or closer (the Map's "2 warm"), "through
+ * (everyone the Map lights up there), "warm" a Warm tie or closer (the Map's "2 warm"), "through
  * someone" a route past the first hop (from Orbit's own records: Village's finds are not in it), "alumni" went to the
  * student's school.
  */
