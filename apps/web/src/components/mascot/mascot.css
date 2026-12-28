@@ -685,71 +685,13 @@
 .mascot-bar[hidden] {
   display: none;
 }
-/* why they are here: tiles, each with its own mark */
-.goal-tiles {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.goal-tile {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 52px;
-  padding: 0 12px;
-  border-radius: 17px;
-  background: rgb(255 255 255 / 0.66);
-  border: 1px solid rgb(15 30 20 / 0.11);
-  color: var(--color-ink-2);
-  font-size: 13.5px;
-  line-height: 1.25;
-  text-align: left;
-  text-wrap: balance;
-  transition:
-    background 0.22s,
-    border-color 0.22s,
-    color 0.22s,
-    transform 0.2s;
-}
-.goal-tile[data-wide] {
-  grid-column: 1 / -1;
-}
-.goal-tile > span,
-.goal-row > span {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: rgb(15 61 46 / 0.07);
-  color: var(--color-accent);
-  transition:
-    background 0.22s,
-    color 0.22s;
-}
-.goal-tile:hover {
-  border-color: rgb(15 30 20 / 0.26);
-  color: var(--color-ink);
-}
-.goal-tile:active,
-.goal-row:active {
-  transform: scale(0.975);
-}
-.goal-tile[aria-pressed="true"] {
-  background: var(--color-ink);
-  border-color: var(--color-ink);
-  color: #fff;
-}
-.goal-tile[aria-pressed="true"] > span {
-  background: rgb(255 255 255 / 0.15);
-  color: #fff;
-}
-.goal-tiles .goal-words {
-  grid-column: 1 / -1;
-  margin-top: 0;
+.goal-pills .goal-words {
+  margin-top: 4px;
   height: 44px;
   border-radius: 22px;
+}
+.goal-pill[aria-disabled] {
+  opacity: 0.38;
 }
 /* a reason's own choices, under its name */
 .goal-about + .goal-about {
@@ -802,83 +744,6 @@
   box-shadow:
     0 1px 3px rgb(15 40 30 / 0.14),
     0 0 0 0.5px rgb(15 30 20 / 0.08);
-}
-/* a day: lines that tick */
-.goal-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: min(300px, 40dvh);
-  margin: 0 -8px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: none;
-}
-.goal-row {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 11px;
-  min-height: 46px;
-  padding: 0 10px;
-  border-radius: 15px;
-  font-size: 14px;
-  text-align: left;
-  color: var(--color-ink-2);
-  transition:
-    background 0.15s,
-    opacity 0.2s,
-    transform 0.2s;
-}
-.goal-row:hover {
-  background: rgb(10 10 10 / 0.04);
-}
-.goal-row b {
-  flex: 1;
-  font-weight: 400;
-}
-.goal-row > span {
-  background: rgb(15 30 20 / 0.05);
-  color: var(--color-ink-3);
-}
-.goal-row > i {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px rgb(15 30 20 / 0.2);
-  color: #fff;
-  transition:
-    background 0.2s,
-    box-shadow 0.2s;
-}
-.goal-row[aria-pressed="true"] {
-  color: var(--color-ink);
-}
-.goal-row[aria-pressed="true"] b {
-  font-weight: 500;
-}
-.goal-row[aria-pressed="true"] > span {
-  background: rgb(15 61 46 / 0.09);
-  color: var(--color-accent);
-}
-.goal-row[aria-pressed="true"] > i {
-  background: var(--color-accent);
-  box-shadow: none;
-}
-.goal-row[aria-pressed="true"] > i svg {
-  animation: goal-tick 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.4);
-}
-@keyframes goal-tick {
-  from {
-    transform: scale(0.3);
-    opacity: 0;
-  }
-}
-.goal-row[aria-disabled] {
-  opacity: 0.38;
 }
 /* the day Orbi suggests: the ring as it will fill, and a number to nudge on each line */
 .goal-lines {
@@ -996,8 +861,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .goal-ring circle,
-  .goal-count b,
-  .goal-row[aria-pressed="true"] > i svg {
+  .goal-count b {
     animation: none;
   }
 }

@@ -4,26 +4,7 @@
  * different things, and both end at a day Orbi suggests with a number to nudge on each line. Every answer is kept as
  * it is given, so closing it half way loses nothing.
  */
-import {
-  ArrowUpRight,
-  Bookmark,
-  Briefcase,
-  CalendarDays,
-  Check,
-  Clock,
-  Coffee,
-  Compass,
-  CornerUpLeft,
-  Eye,
-  GraduationCap,
-  HelpCircle,
-  MessageCircle,
-  Minus,
-  Pencil,
-  Plus,
-  Rocket,
-  Users,
-} from 'lucide-react';
+import { Minus, Plus } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BLOCKS,
@@ -36,7 +17,6 @@ import {
 } from '../../engine/orbiGoals';
 import {
   ABOUT,
-  type ActIcon,
   actsFor,
   asksWhen,
   asksWho,
@@ -73,26 +53,6 @@ export function stepOf(g: DailyGoal): Step {
   return at ?? steps[1]!;
 }
 
-const WHY_ICON: Record<Reason, typeof Briefcase> = {
-  work: Briefcase,
-  explore: Compass,
-  build: Rocket,
-  research: GraduationCap,
-  people: Users,
-  look: Eye,
-  other: Plus,
-};
-const ACT_ICON: Record<ActIcon, typeof Briefcase> = {
-  write: Pencil,
-  talk: MessageCircle,
-  answer: CornerUpLeft,
-  due: Clock,
-  call: CalendarDays,
-  save: Bookmark,
-  catch: Coffee,
-  ask: HelpCircle,
-  reach: ArrowUpRight,
-};
 /** A reason in a word, in front of its date. */
 const TAG: Record<Reason, string> = {
   work: 'Job',
@@ -285,25 +245,18 @@ export function GoalTalk({
       case 'why':
         return ask(
           'Yo, what brings you to Orbit?',
-          <div className="goal-tiles">
+          <div className="goal-pills">
             {REASONS.map(([k, l]) => {
-              const Icon = WHY_ICON[k];
               const on = reasons.includes(k);
               return (
-                <button
+                <Pill
                   key={k}
-                  type="button"
-                  className="goal-tile"
-                  data-wide={k === 'other' || undefined}
-                  aria-pressed={on}
+                  id={k}
+                  on={on}
                   onClick={() => put({ reasons: on ? reasons.filter((r) => r !== k) : [...reasons, k] })}
-                  data-testid={`goal-${k}`}
                 >
-                  <span>
-                    <Icon size={16} strokeWidth={1.7} aria-hidden />
-                  </span>
                   {l}
-                </button>
+                </Pill>
               );
             })}
             {other && (
@@ -410,26 +363,21 @@ export function GoalTalk({
       case 'day':
         return ask(
           'What would you wanna get done on a normal day?',
-          <div className="goal-rows">
+          <div className="goal-pills">
             {acts.map((a) => {
-              const Icon = ACT_ICON[a.icon];
               const on = chosen.some((p) => p.k === a.k);
               const full = !on && a.counted && counted >= MOST_COUNTED;
               return (
                 <button
                   key={a.k}
                   type="button"
-                  className="goal-row"
+                  className="goal-pill"
                   aria-pressed={on}
                   aria-disabled={full || undefined}
                   onClick={() => !full && put({ acts: toggleAct(chosen, a.k, goal) })}
                   data-testid={`goal-act-${a.k}`}
                 >
-                  <span>
-                    <Icon size={16} strokeWidth={1.7} aria-hidden />
-                  </span>
-                  <b>{a.label}</b>
-                  <i>{on && <Check size={13} strokeWidth={3} aria-hidden />}</i>
+                  {a.label}
                 </button>
               );
             })}
