@@ -457,16 +457,71 @@ describe('a plan paid by the month', () => {
       plan: { months: 1, cents: 3000, manageUrl: 'https://billing.stripe.com/p/login/x' },
     });
   });
+
+  it('makes a checkout page under Orbit’s own logo, and a payment on it makes a member', async () => {
+    const asked: { url: string; form: URLSearchParams; auth: string | null }[] = [];
+    let cents = 3000;
+    const stripe = (async (url: string | URL | Request, init?: RequestInit) => {
+      asked.push({
+        url: String(url),
+        form: new URLSearchParams(String(init?.body ?? '')),
+        auth: new Headers(init?.headers).get('authorization'),
+      });
+      return Response.json(
+        String(url).includes('/prices?')
+          ? { data: [{ id: 'price_month', unit_amount: cents }] }
+          : { id: 'cs_1', url: 'https://checkout.stripe.com/c/pay/cs_1' },
+      );
+    }) as typeof fetch;
+    const { userId, token } = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id = ${userId}::uuid`;
+    const api = apiWith({ stripeKey: 'sk_placeholder' }, stripe);
+    expect(await api('/membership/checkout', token, { plan: 'month' })).toEqual({
+      status: 200,
+      body: { url: 'https://checkout.stripe.com/c/pay/cs_1' },
+    });
+    expect(asked[0]!.url).toContain('orbit_month');
+    expect(asked[1]!.auth).toBe('Bearer sk_placeholder');
+    expect(Object.fromEntries(asked[1]!.form)).toMatchObject({
+      mode: 'subscription',
+      'line_items[0][price]': 'price_month',
+      client_reference_id: userId,
+      allow_promotion_codes: 'true',
+      'metadata[app]': 'orbit',
+      'metadata[plan]': 'month',
+      'branding_settings[display_name]': 'Orbit',
+      'branding_settings[logo][url]': `${APP}/brand/orbit-checkout.png`,
+      success_url: `${APP}/onboarding/pay?paid={CHECKOUT_SESSION_ID}`,
+    });
+    // another app's page on the same account, or a plan Orbit does not have, makes nobody a member
+    for (const metadata of [{}, { app: 'other', plan: 'month' }, { app: 'orbit', plan: 'nope' }])
+      expect(await send(event(userId, { payment_link: null, metadata }))).toMatchObject({
+        result: 'not_orbit',
+      });
+    const paid = event(userId, {
+      payment_link: null,
+      metadata: { app: 'orbit', plan: 'month' },
+      subscription: 'sub_own_page',
+    });
+    expect(await send(paid)).toMatchObject({ result: 'member' });
+    expect((await api<{ plan: unknown }>('/membership', token)).body.plan).toMatchObject({ months: 1 });
+    // a price that is not the one shown, no key, or an unknown plan: no page, and the app keeps to the plan's link
+    cents = 9900;
+    expect((await api('/membership/checkout', token, { plan: 'month' })).status).toBe(503);
+    expect((await apiWith({})('/membership/checkout', token, { plan: 'month' })).status).toBe(503);
+    expect((await api('/membership/checkout', token, { plan: 'nope' })).status).toBe(404);
+  });
 });
 
 // ---- membership on the server (trust T1) and the waiver code (trust T5) -------------------------------------------
 
 /** orbit-api over the test database, with `env` added to its environment. */
-function apiWith(env: Partial<ApiEnv>) {
+function apiWith(env: Partial<ApiEnv>, fetch?: typeof globalThis.fetch) {
   const handler = makeApiHandler({
     env: { sessionSecret: API_SECRET, appUrl: APP, ...env },
     db: t.db,
     take: memoryTake(),
+    ...(fetch ? { fetch } : {}),
   });
   return async <T = Record<string, unknown>>(path: string, token: string, body: unknown = {}) => {
     const r = await handler(

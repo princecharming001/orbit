@@ -67,6 +67,8 @@ Deno.serve(
       liveKey: env('SUPABASE_ANON_KEY'),
       // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes
       waiverCodeHash: env('ORBIT_WAIVER_CODE_HASH'),
+      // a key of Orbit's own when there is one, else the one the shared Stripe account already has here
+      stripeKey: env('ORBIT_STRIPE_SECRET_KEY') ?? env('STRIPE_SECRET_KEY'),
       x: xConfigFromEnv(env),
       // Zoom's app keys; when unset here they are read from orbit_private.secrets on use
       zoom: {

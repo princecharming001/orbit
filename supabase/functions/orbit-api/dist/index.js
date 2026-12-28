@@ -39309,6 +39309,69 @@ async function status(ctx) {
     ...mine ? { plan: { months: mine.months, cents: mine.cents, manageUrl: mine.manage_url ?? void 0 } } : {}
   });
 }
+var STRIPE_VERSION = "2025-09-30.clover";
+var checkoutBranding = (appUrl) => ({
+  "branding_settings[display_name]": "Orbit",
+  "branding_settings[logo][type]": "url",
+  "branding_settings[logo][url]": `${appUrl}/brand/orbit-checkout.png`,
+  "branding_settings[icon][type]": "url",
+  "branding_settings[icon][url]": `${appUrl}/icon-192.png`,
+  "branding_settings[background_color]": "#0a0a0a",
+  "branding_settings[button_color]": "#0a0a0a",
+  "branding_settings[border_style]": "rounded",
+  "branding_settings[font_family]": "inter"
+});
+async function checkout(ctx) {
+  const userId = ctx.userId;
+  const b = await body(ctx);
+  const planId = typeof b.plan === "string" ? b.plan : "";
+  const [plan2] = await ctx.db.sql`
+    select id, cents from orbit.membership_plans where id = ${planId} and active`;
+  if (!plan2) throw new HttpError(404, "not_found", "That plan is not offered.");
+  const unavailable = new HttpError(503, "unavailable", "unavailable right now");
+  const { stripeKey, appUrl } = ctx.env;
+  if (!stripeKey || !appUrl) throw unavailable;
+  const [user] = await ctx.db.sql`select email from orbit.users where id = ${userId}::uuid`;
+  const ask3 = async (path, form) => {
+    const res = await ctx.fetch(`https://api.stripe.com/v1/${path}`, {
+      method: form ? "POST" : "GET",
+      headers: { authorization: `Bearer ${stripeKey}`, "stripe-version": STRIPE_VERSION },
+      ...form ? { body: new URLSearchParams(form) } : {},
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!res.ok) {
+      const said2 = await res.json().catch(() => ({}));
+      console.error("[membership] checkout", res.status, said2.error?.code ?? "", said2.error?.param ?? "");
+      throw unavailable;
+    }
+    return await res.json();
+  };
+  try {
+    const found = (await ask3(`prices?active=true&lookup_keys[]=orbit_${encodeURIComponent(plan2.id)}`)).data;
+    const price = found?.[0];
+    if (!price || price.unit_amount !== plan2.cents) throw unavailable;
+    const page3 = await ask3("checkout/sessions", {
+      mode: "subscription",
+      "line_items[0][price]": price.id,
+      "line_items[0][quantity]": "1",
+      client_reference_id: userId,
+      ...user?.email ? { customer_email: user.email } : {},
+      "metadata[app]": "orbit",
+      "metadata[plan]": plan2.id,
+      "subscription_data[metadata][app]": "orbit",
+      "payment_method_types[0]": "card",
+      payment_method_collection: "if_required",
+      allow_promotion_codes: "true",
+      success_url: `${appUrl}/onboarding/pay?paid={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${appUrl}/onboarding/pay`,
+      ...checkoutBranding(appUrl)
+    });
+    if (typeof page3.url !== "string") throw unavailable;
+    return json(200, { url: page3.url });
+  } catch {
+    throw unavailable;
+  }
+}
 function triesBucket(ctx) {
   const hour = ctx.now().toISOString().slice(0, 13);
   const end2 = /* @__PURE__ */ new Date(`${hour}:00:00Z`);
@@ -39344,6 +39407,7 @@ async function redeem(ctx) {
 }
 var membershipRoutes = {
   "/membership": { method: "POST", auth: true, run: status },
+  "/membership/checkout": { method: "POST", auth: true, run: checkout },
   "/membership/code": { method: "POST", auth: true, run: redeem }
 };
 
@@ -66154,6 +66218,7 @@ var FREE_ROUTES = /* @__PURE__ */ new Set([
   "/account/export",
   "/account/delete",
   "/membership",
+  "/membership/checkout",
   "/membership/code",
   "/settings/profile",
   "/settings/pause",
@@ -66488,6 +66553,8 @@ Deno.serve(
       liveKey: env("SUPABASE_ANON_KEY"),
       // the fee-waiver codes, as salted hashes (routes/membership.ts); unset, the Vault entry is read when a code comes
       waiverCodeHash: env("ORBIT_WAIVER_CODE_HASH"),
+      // a key of Orbit's own when there is one, else the one the shared Stripe account already has here
+      stripeKey: env("ORBIT_STRIPE_SECRET_KEY") ?? env("STRIPE_SECRET_KEY"),
       x: xConfigFromEnv(env),
       // Zoom's app keys; when unset here they are read from orbit_private.secrets on use
       zoom: {

@@ -1581,6 +1581,8 @@ export function createFakeOrbitApi(
           ...((state as { plans?: unknown }).plans ? { plans: (state as { plans?: unknown }).plans } : {}),
           ...((state as { plan?: unknown }).plan ? { plan: (state as { plan?: unknown }).plan } : {}),
         });
+      case '/membership/checkout':
+        return json(200, { url: `https://checkout.stripe.com/c/pay/test-${body.plan}` });
       case '/membership/code': {
         if (
           String(body.code ?? '')
