@@ -20,7 +20,15 @@ import {
   SlidersHorizontal,
   TriangleAlert,
 } from 'lucide-react';
-import { Fragment as Frag, type ReactNode, useContext, useMemo, useRef, useState } from 'react';
+import {
+  Fragment as Frag,
+  type ReactNode,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Link } from 'react-router-dom';
 import { copyText } from '../../../components/approve';
 import { InPanel } from '../../../components/BackLink';
@@ -44,7 +52,7 @@ import { contactOf } from '../../../engine/contact';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { mailAddress } from '../../../engine/mailAddress';
-import { lastTouch as lastTouchOf, lastWarmUpStep, linkedInConnectedWords } from '../../../engine/search';
+import { lastTouch as lastTouchOf, lastWarmUpStep, monthAndYear } from '../../../engine/search';
 import { connectionNoteFor } from '../../../engine/send';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
@@ -353,6 +361,45 @@ const LAST_WORDS: Record<string, string> = {
   group: 'In a group',
 };
 
+/** Who they are, two lines at first. "Show more" is there only when lines are hidden at this width. */
+function Bio({ text }: { text: string }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [open, setOpen] = useState(false);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || open) return;
+    const measure = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [open, text]);
+  return (
+    <div className="mt-3 text-[13px]">
+      <p
+        ref={ref}
+        className={cx('text-ink-2 [overflow-wrap:anywhere]', open ? 'whitespace-pre-line' : 'line-clamp-2')}
+        data-testid="person-bio"
+      >
+        {text}
+      </p>
+      {(cut || open) && (
+        <button
+          type="button"
+          className="mt-1 font-medium text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 rounded-[4px]"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          data-testid="person-bio-more"
+        >
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; actions: CardActions }) {
   const { person, chat, facts, stageLabel, questions, summary, timeline, connections, notes } = r;
   const stage = chat ? STAGE_LABELS[chat.stage] : stageLabel;
@@ -360,7 +407,7 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
   // step that was done, else the day they connected on LinkedIn (never "last contact" from a connect date, NU-13)
   const touched = lastTouchOf(person);
   const step = lastWarmUpStep(chat);
-  const connected = linkedInConnectedWords(person);
+  const connected = monthAndYear(person.linkedinConnectedOn);
   const when: [string, string] = r.nextMeeting
     ? ['Meeting', r.nextMeeting]
     : touched
@@ -371,7 +418,7 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
       : step
         ? [step.words, relDate(step.at)]
         : connected
-          ? ['LinkedIn', connected]
+          ? ['Connected', connected]
           : ['Last talked', 'Not yet'];
   const where: [string, string] | undefined = person.school
     ? ['School', person.school]
@@ -387,6 +434,8 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
   const timeFold = useFold(timeline, 3);
   const whoFold = useFold(connections, 4);
   const noteFold = useFold(notes, 2);
+  // the tool shortens its copy for the model; the person's own row holds the whole text
+  const bio = person.summary ?? summary;
   const steps = cardSteps('get_person', env);
   const score = closenessOf(person);
   const linkedin =
@@ -475,7 +524,8 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
         {strip.map(([label, value]) => (
           <div key={label} className="min-w-0 px-2 flex flex-col-reverse">
             <dt className="text-[11px] text-ink-3">{label}</dt>
-            <dd className="truncate text-[13.5px] font-semibold" title={value}>
+            {/* a long school or place takes a second line instead of being cut */}
+            <dd className="my-auto text-[13.5px] font-semibold leading-snug [overflow-wrap:anywhere]">
               {value}
             </dd>
           </div>
@@ -505,7 +555,7 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
           )}
         </div>
       ) : (
-        summary && <p className="mt-3 text-[13px] text-ink-2 line-clamp-2">{summary}</p>
+        bio && <Bio text={bio} />
       )}
       {questions.length > 0 && (
         <Section title="Questions to ask">
