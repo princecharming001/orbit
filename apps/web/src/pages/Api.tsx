@@ -2,7 +2,7 @@ import { ArrowUpRight, Check, Copy, Link2 } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigationType } from 'react-router-dom';
 import { Logo } from '../components/Logo';
-import { ClaudeIcon } from '../components/landing/AppIcons';
+import { ChatGptIcon, ClaudeIcon } from '../components/landing/AppIcons';
 import { AskClaude } from '../components/landing/AskClaude';
 import { Cables } from '../components/landing/Cables';
 import { LandingFooter, LandingHeader } from '../components/landing/Frame';
@@ -11,9 +11,9 @@ import { Faq, Reveal } from '../components/landing/parts';
 import { Spiral } from '../components/landing/Spiral';
 import { useStart } from '../components/landing/useStart';
 import { demoFace } from '../engine/demoFaces';
-import { ADD_TO_CLAUDE, MCP_URL } from '../integrations/connector';
+import { ADD_TO_CLAUDE, CHATGPT_PLUGINS, MCP_URL } from '../integrations/connector';
 import { cx, useToast } from '../ui';
-import { API_FAQ, CLAUDE_CODE_COMMAND, CODE_SAMPLE, PROMPTS, TOOL_GROUPS } from './apiCopy';
+import { API_FAQ, CODE_SAMPLE, PROMPTS, TOOL_GROUPS } from './apiCopy';
 
 /** The page's column: as far in from the sides as the footer's words, and no wider on a big screen. */
 const COLUMN = 'mx-auto max-w-[1240px] px-6 sm:px-10 lg:px-[72px]';
@@ -94,7 +94,7 @@ export function ApiPage() {
 /** Where Orbit can be used: the word the headline turns to, and the tile beside Orbit's own. */
 const PLACES: { word: string; tile: ReactNode }[] = [
   { word: 'Claude', tile: <ClaudeIcon className="h-[0.6em] w-[0.6em]" /> },
-  { word: 'Claude Code', tile: <Glyph>{'>_'}</Glyph> },
+  { word: 'ChatGPT', tile: <ChatGptIcon className="h-[0.6em] w-[0.6em]" /> },
   { word: 'your own app', tile: <Glyph>{'{}'}</Glyph> },
 ];
 const HOLD = 4000;
@@ -122,7 +122,7 @@ function ApiHero() {
     >
       <Cables section={section} />
       <h1 className="lp-enter relative w-full text-center text-[36px] leading-none font-bold tracking-[-0.04em] text-ink sm:text-[56px] lg:text-[clamp(52px,8svh,72px)]">
-        <span className="sr-only">Use Orbit in Claude, Claude Code or your own app</span>
+        <span className="sr-only">Use Orbit in Claude, ChatGPT or your own app</span>
         <span aria-hidden className="block">
           Use Orbit in
         </span>
@@ -224,25 +224,34 @@ function Address() {
 
 function AddToClaude() {
   return (
+    <Out to={ADD_TO_CLAUDE} testId="api-add">
+      Add to Claude
+    </Out>
+  );
+}
+
+/** The black button that opens the assistant in a new tab. */
+function Out({ to, testId, children }: { to: string; testId: string; children: ReactNode }) {
+  return (
     <a
-      href={ADD_TO_CLAUDE}
+      href={to}
       target="_blank"
       rel="noreferrer"
       className="inline-flex h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-[16px] font-semibold tracking-[-0.02em] whitespace-nowrap text-white transition-[background-color,transform] hover:bg-[#2a2a2a] active:scale-[0.98]"
-      data-testid="api-add"
+      data-testid={testId}
     >
-      Add to Claude
+      {children}
       <ArrowUpRight size={18} strokeWidth={2.2} aria-hidden />
     </a>
   );
 }
 
-const WAYS = ['Claude', 'Claude Code', 'Any app', 'Code'] as const;
+const WAYS = ['Claude', 'ChatGPT', 'Any app', 'Code'] as const;
 type Way = (typeof WAYS)[number];
 
 const MARKS: Record<Way, ReactNode> = {
   Claude: <ClaudeIcon className="h-[1.15em] w-[1.15em]" />,
-  'Claude Code': <Mark>{'>_'}</Mark>,
+  ChatGPT: <ChatGptIcon className="h-[1.15em] w-[1.15em]" />,
   'Any app': <Link2 size="1.15em" strokeWidth={2.2} aria-hidden />,
   Code: <Mark>{'{}'}</Mark>,
 };
@@ -267,15 +276,32 @@ const STEPS: Record<Way, { title: string; text?: string; use?: ReactNode }[]> = 
       title: 'Check it’s your account',
       text: 'Orbit shows the email it will connect. You need a membership.',
     },
-    { title: 'Ask it something', use: <Prompts /> },
-  ],
-  'Claude Code': [
-    { title: 'Run this once', use: <Code text={CLAUDE_CODE_COMMAND} wrap /> },
     {
-      title: 'Type /mcp and sign in',
-      text: 'Pick orbit, then check that the email shown is yours. You need a membership.',
+      title: 'Ask it something',
+      text: 'It works in Claude Code too, with the same Claude account.',
+      use: <Prompts />,
     },
-    { title: 'Ask it something', use: <Prompts /> },
+  ],
+  ChatGPT: [
+    {
+      title: 'Open ChatGPT’s plugins',
+      text: 'On the web, press +, then Add custom MCP server. You need a Business, Enterprise or Edu plan, and your admin may have to allow it.',
+      use: (
+        <Out to={CHATGPT_PLUGINS} testId="api-chatgpt">
+          Open ChatGPT
+        </Out>
+      ),
+    },
+    {
+      title: 'Paste this address',
+      text: 'Name it Orbit, choose OAuth, then press Create as a plugin.',
+      use: <Code text={MCP_URL} wrap />,
+    },
+    {
+      title: 'Check it’s your account',
+      text: 'Orbit shows the email it will connect. You need a membership.',
+    },
+    { title: 'Ask it something', text: 'Type @ and pick Orbit first.', use: <Prompts /> },
   ],
   'Any app': [
     {
