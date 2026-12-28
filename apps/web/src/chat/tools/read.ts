@@ -2351,7 +2351,7 @@ export const getSettings = defineTool({
             schedulingLink: settings.schedulingLink,
             briefTimeLocal: settings.briefTimeLocal,
             dismissedHints: settings.dismissedHints ?? [],
-            href: '/settings/limits#pace',
+            href: '/settings/goals#weekly-target',
           }
         : undefined;
     }
@@ -2476,7 +2476,7 @@ export const getUsage = defineTool({
       : view.keySaved
         ? `Today: ${view.today.requests} of ${view.caps.requestsPerDay} requests and ${view.today.tokens.toLocaleString('en-US')} of ${view.caps.tokensPerDay.toLocaleString('en-US')} tokens.`
         : 'No Claude key is saved. Orbit writes every draft on its own.';
-    return ok('settings', view, view, summary, '/settings/ai');
+    return ok('settings', view, view, summary, '/settings/integrations#ai-usage');
   },
   toModel,
 });
@@ -2563,7 +2563,7 @@ const PAGES = {
   settings_goals: '/settings/goals',
   settings_integrations: '/settings/integrations',
   settings_style: '/settings/style',
-  settings_limits: '/settings/limits',
+  settings_limits: '/settings/goals#weekly-target',
   settings_privacy: '/settings/privacy',
   landing: '/',
   // older names a model or a saved chat may still use: Today's cards are in Drafts, the Pipeline is the People board

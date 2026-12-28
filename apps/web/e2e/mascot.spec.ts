@@ -95,7 +95,7 @@ test('stays on what it points at while it moves, grows and scrolls, and lets go 
   page,
 }) => {
   await open(page);
-  await goto(page, '/settings/limits');
+  await goto(page, '/settings/goals');
   await expect(page.locator('main h1').first()).toBeVisible();
   await page.evaluate(() => {
     const b = document.createElement('button');
@@ -128,7 +128,7 @@ for (const path of [
   '/discover',
   '/chats',
   '/settings/integrations',
-  '/settings/limits',
+  '/settings/goals',
   '/',
 ])
   test(`circles the named controls ${path} happens to have`, async ({ page }) => {
@@ -195,7 +195,7 @@ test('takes the student to any page and any setting, and does what is asked', as
   await expect(page.getByTestId('morning-pill')).toHaveCount(0);
   for (const [said, url] of [
     ['take me to my conversations', /\/chats$/],
-    ['open sending limits', /\/settings\/limits/],
+    ['open sending limits', /\/settings\/goals#weekly-target/],
     ['go to drafts', /\/inbox$/],
     ['where do I add my resume?', /\/settings\/profile#resume/],
     ['show me the map', /\/map$/],

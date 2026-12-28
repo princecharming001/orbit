@@ -19,14 +19,12 @@ import {
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Blocks,
+  ChartNoAxesColumn,
   Check,
   ChevronDown,
-  Cpu,
   FileText,
-  Gauge,
   Link2,
   type LucideIcon,
-  OctagonX,
   PenLine,
   ShieldCheck,
   Target,
@@ -75,7 +73,6 @@ import {
 import {
   CardFields,
   FLAT_ROWS,
-  SectionHead,
   SettingsCard,
   SettingsHeader,
   SettingsRow,
@@ -152,19 +149,11 @@ import {
   isServerUser,
   startGoogleSignIn,
 } from '../integrations/orbitApi';
-import {
-  envGoogleClientId,
-  hasSavedKey,
-  NO_KEY,
-  readPrefs,
-  subscribePrefs,
-  writePrefs,
-} from '../integrations/prefs';
+import { envGoogleClientId, readPrefs, subscribePrefs, writePrefs } from '../integrations/prefs';
 import { useAccount } from '../state/account';
 import { useSession } from '../state/session';
 import {
   Button,
-  ButtonLink,
   cx,
   Drawer,
   FunctionPicker,
@@ -184,9 +173,9 @@ import {
 import { ChipsField } from '../ui/ChipsField';
 import { Suggest } from '../ui/Suggest';
 import { ProfilePage } from './profile/ProfilePage';
-import { AiSettings } from './settings/AiSettings';
-import { CostsSection } from './settings/Costs';
-import { LaunchSection, useIsOwner } from './settings/Launch';
+import { AdminSection } from './settings/Admin';
+import { AiPanel } from './settings/AiSettings';
+import { useIsOwner } from './settings/Launch';
 import { useAutosave } from './settings/useAutosave';
 import { VoiceSection } from './settings/Voice';
 
@@ -194,20 +183,17 @@ import { VoiceSection } from './settings/Voice';
 const INTEGRATIONS_LABEL = 'Integrations';
 
 /**
- * Six sections, one job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
+ * One job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
  * going for, how much it lines up for them to send, what is connected, how they write, their account); everything else
- * is a default. Goals holds what they are going for and the morning brief; Sending limits holds the pace (first
- * messages a week, the daily limits, follow-ups) on a page of its own, not at the foot of Goals; Integrations holds the
- * LinkedIn warm-ups in LinkedIn's panel; Writing holds how drafts sound and what Orbit learned of their voice. What Orbit
+ * is a default. Goals holds what they are going for, the pace (first messages a
+ * week, follow-ups) and the morning brief; Integrations holds the LinkedIn warm-ups in LinkedIn's panel; Writing holds how drafts sound and what Orbit learned of their voice. What Orbit
  * remembers from chats works behind the scenes and is not a page here. Orbit never sends on its own, so there is
  * nothing to set about it.
  */
 const BASE_SECTIONS = [
   ['profile', 'Profile'],
   ['goals', 'Goals'],
-  ['limits', 'Sending limits'],
   ['integrations', INTEGRATIONS_LABEL],
-  ['ai', 'AI'],
   ['style', 'Writing style'],
   ['privacy', 'Data & privacy'],
 ] as const;
@@ -215,25 +201,20 @@ const BASE_SECTIONS = [
 const SECTION_ICONS: Record<string, LucideIcon> = {
   profile: UserRound,
   goals: Target,
-  limits: Gauge,
   integrations: Blocks,
-  ai: Cpu,
   style: PenLine,
   privacy: ShieldCheck,
-  launch: OctagonX,
+  admin: ChartNoAxesColumn,
 };
 
-/**
- * The owner's stop buttons (sending, automatic sends, warm-ups, sign-ups) and feature switches, in the menu for the
- * owner's account only. Its address keeps the older name, `launch`; the runbook sends the owner here in an emergency.
- */
-const LAUNCH_SECTION = ['launch', 'Stop buttons'] as const;
+/** The owner's dashboard, what students said, and the stop buttons, in the menu for the owner's account only. */
+const ADMIN_SECTION = ['admin', 'Admin'] as const;
 
 function sections(owner = false): readonly (readonly [string, string])[] {
   if (!isAccountMode()) return BASE_SECTIONS;
   return [
     ...BASE_SECTIONS.map(([k, l]) => (k === 'privacy' ? ([k, 'Account'] as const) : ([k, l] as const))),
-    ...(owner ? [LAUNCH_SECTION] : []),
+    ...(owner ? [ADMIN_SECTION] : []),
   ];
 }
 
@@ -243,14 +224,14 @@ const SECTION_ALIASES: Record<string, string> = {
   // sections folded into others keep their old addresses
   voice: 'style',
   'voice-notes': 'style',
-  // the pace and the daily limits have a section of their own (they sat at the foot of Goals); autopilot itself is
-  // gone. Every old address for them lands on Sending limits
-  autopilot: 'limits',
-  outreach: 'limits',
-  autonomy: 'limits',
-  sending: 'limits',
-  schedule: 'limits',
-  pace: 'limits',
+  // the pace and the limits are a card in Goals; autopilot itself is gone. Every old address for them lands there
+  limits: 'goals',
+  autopilot: 'goals',
+  outreach: 'goals',
+  autonomy: 'goals',
+  sending: 'goals',
+  schedule: 'goals',
+  pace: 'goals',
   account: 'privacy',
   data: 'privacy',
   'warm-ups': 'integrations',
@@ -258,18 +239,41 @@ const SECTION_ALIASES: Record<string, string> = {
   linkedin: 'integrations',
   google: 'integrations',
   connectors: 'integrations',
-  // what the AI used and the student's own key
-  claude: 'ai',
-  usage: 'ai',
-  'ai-usage': 'ai',
-  'api-key': 'ai',
-  // a page that is gone: what Orbit remembers works behind the scenes; its old address opens the profile. (Anyone
-  // but the owner who opens `launch` lands on the profile too.)
+  // what the AI used and the student's own key: the AI row's panel
+  ai: 'integrations',
+  claude: 'integrations',
+  usage: 'integrations',
+  'ai-usage': 'integrations',
+  'api-key': 'integrations',
+  // the owner's page had these two addresses; anyone else who opens one, or `admin`, lands on the profile
+  launch: 'admin',
+  costs: 'admin',
+  // a page that is gone: what Orbit remembers works behind the scenes; its old address opens the profile
   memory: 'profile',
 };
 
-/** An old address that named one setting opens at it: the warm-ups open in LinkedIn's panel. */
-const ALIAS_SPOT: Record<string, string> = { 'warm-ups': 'warm-ups', warmups: 'warm-ups' };
+/**
+ * An old address that named one setting opens at it: the warm-ups open in LinkedIn's panel, the sending limits at
+ * their card in Goals, the AI in its panel.
+ */
+const ALIAS_SPOT: Record<string, string> = {
+  'warm-ups': 'warm-ups',
+  warmups: 'warm-ups',
+  ...Object.fromEntries(['ai', 'claude', 'usage', 'ai-usage', 'api-key'].map((k) => [k, 'ai-usage'])),
+  // every old address that lands in Goals was for the pace or the limits
+  ...Object.fromEntries(
+    Object.keys(SECTION_ALIASES)
+      .filter((k) => SECTION_ALIASES[k] === 'goals')
+      .map((k) => [k, 'weekly-target']),
+  ),
+};
+
+/** Where an old address goes: its section, at the setting the link named, else the one the address is for. */
+function aliasTo(section: string, search: string, hash: string): string {
+  const spot = ALIAS_SPOT[section];
+  const named = settingById(decodeURIComponent(hash.replace(/^#/, '')));
+  return `/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${spot && !named ? `#${spot}` : hash}`;
+}
 
 /**
  * A link from the chat lands on one setting (`/settings/profile#resume`): once that spot is on the page it is
@@ -331,23 +335,16 @@ export function SettingsPage() {
   // back from Zoom's sign-in (/settings?zoom=connected): the row that says how it went is under Integrations
   if (section !== 'integrations' && /[?&]zoom=/.test(search))
     return <Navigate to={`/settings/integrations${search}`} replace />;
-  // the owner's cost view (plan 34 E3) is not listed: it opens at /settings/costs in account mode
-  const hidden = section === 'costs' && isAccountMode();
-  if (!hidden && !SECTIONS.some(([k]) => k === section))
+  if (!SECTIONS.some(([k]) => k === section))
     // the words a student might guess ("writing", "tone") go to the section that has them
-    return (
-      <Navigate
-        to={`/settings/${SECTION_ALIASES[section] ?? 'profile'}${search}${hash || (ALIAS_SPOT[section] ? `#${ALIAS_SPOT[section]}` : SECTION_ALIASES[section] === 'limits' ? '#sending-limits' : '')}`}
-        replace
-      />
-    );
+    return <Navigate to={aliasTo(section, search, hash)} replace />;
   return (
     <div>
       {/* back to the page Settings was opened from, whichever section was read on the way */}
       <SettingsBackLink />
       <PageHeader title="Settings" />
       <div className="grid grid-cols-1 @3xl:grid-cols-[208px_minmax(0,1fr)] gap-x-10 gap-y-6 items-start">
-        {/* on a phone the six sections are one menu, not three rows of buttons */}
+        {/* on a phone the sections are one menu, not three rows of buttons */}
         <label className="@3xl:hidden">
           <span className="sr-only">Settings section</span>
           <Select
@@ -403,13 +400,10 @@ export function SettingsPage() {
           <div className="page-in">
             {section === 'profile' && <ProfileSection />}
             {section === 'goals' && <Goals />}
-            {section === 'limits' && <SendingLimits />}
             {section === 'integrations' && <Integrations />}
-            {section === 'ai' && <AiSettings />}
             {section === 'style' && <StyleCoach />}
             {section === 'privacy' && <Privacy />}
-            {section === 'launch' && <LaunchSection />}
-            {hidden && <CostsSection />}
+            {section === 'admin' && <AdminSection />}
           </div>
         </div>
       </div>
@@ -820,6 +814,7 @@ function Goals() {
       <>
         <SettingsHeader title="Goals" />
         <SettingsStack>
+          <SendingLimits />
           <MorningBrief />
         </SettingsStack>
       </>
@@ -1041,6 +1036,7 @@ function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
             </div>
           </CardFields>
         </SettingsCard>
+        <SendingLimits />
         <SettingsCard
           id="target-companies"
           title="Target companies"
@@ -1859,8 +1855,8 @@ function ResearchCard() {
 }
 
 /**
- * Claude is built in: the row says so, and its panel has today's use and the one switch, which shows Orbit's
- * reasoning. A key saved by an older build can be dropped for the built-in one.
+ * Orbit's AI: the row says whether it works, and its panel has this month's use, the student's own key, and the switch
+ * that shows Orbit's reasoning.
  */
 function ClaudeCard() {
   const tz = useSession().user?.timezone;
@@ -1868,7 +1864,6 @@ function ClaudeCard() {
   const [prefs, setPrefs] = useState(readPrefs);
   // Stay in step with changes made by Claude calls and by Orbit open in another tab.
   useEffect(() => subscribePrefs(setPrefs), []);
-  const keySaved = hasSavedKey(prefs);
   // one true statement about whether Claude works here, the same one the chat home and the landing page give
   const claude = claudeState();
   const on = claude === 'key' || claude === 'included';
@@ -1889,45 +1884,24 @@ function ClaudeCard() {
                 : 'Not turned on here. Drafts come from templates.'
       }
       panel={panel}
+      panelLine={on ? undefined : <span data-testid="ai-chat-row">{claudeSentence(claude)}</span>}
       state={claudeRowState(claude)}
     >
-      <PanelBody
-        status={
-          <RowStatus testId="ai-chat-row">
-            {on ? (
-              <>
-                <Check size={12} /> {keySaved ? 'Key saved.' : 'Built in.'}
-              </>
-            ) : (
-              claudeSentence(claude)
-            )}
-          </RowStatus>
-        }
-        actions={
-          <>
-            <ButtonLink size="sm" to="/settings/ai" data-testid="ai-settings-link">
-              AI settings
-            </ButtonLink>
-            {keySaved && (
-              <Button size="sm" onClick={() => setPrefs(writePrefs(NO_KEY))} data-testid="ai-remove-key">
-                {claude === 'rejected' ? 'Remove key' : 'Use built-in'}
-              </Button>
-            )}
-          </>
-        }
-      >
-        <PanelRow
-          label="Show reasoning"
-          description="Orbit's thinking, under its answers in the chat."
-          control={
-            <Switch
-              checked={!!prefs.showReasoning}
-              label="Show Orbit's reasoning"
-              onChange={(on) => setPrefs(writePrefs({ showReasoning: on }))}
-              data-testid="ai-reasoning-switch"
-            />
-          }
-        />
+      <PanelBody>
+        <AiPanel />
+        <div className="border-t border-line-2 pt-1">
+          <PanelRow
+            label="Show reasoning in the chat"
+            control={
+              <Switch
+                checked={!!prefs.showReasoning}
+                label="Show Orbit's reasoning"
+                onChange={(on) => setPrefs(writePrefs({ showReasoning: on }))}
+                data-testid="ai-reasoning-switch"
+              />
+            }
+          />
+        </div>
         {prefs.lastLlmError && (
           <p className="text-[12.5px] text-bad" data-testid="ai-last-error">
             Last problem, {fmtFailureTime(prefs.lastLlmError.at, tz)}: {prefs.lastLlmError.message} Orbit used
@@ -2098,68 +2072,59 @@ const LIMIT_FIELD = 'w-24! h-9! text-right tabular-nums';
 const limitHelp = (what: string, [lo, hi]: readonly [number, number]) => `${what}, ${lo} to ${hi}.`;
 
 /**
- * Sending limits, a section of its own (the numbers used to sit at the foot of a 2,000 px Goals page): first messages
- * a week on the slider (one line only when it runs past the daily limits), then the three limits. They have sensible
- * defaults; most students never change them. Orbit lines messages up and the student sends each one, so these are how
- * much it lines up, never how much goes out by itself.
+ * Sending limits, a card in Goals: first messages a week on the slider (one line only when it runs past the daily
+ * limits), then follow-ups. They have sensible defaults; most students never change them. Orbit lines messages up and
+ * the student sends each one, so these are how much it lines up, never how much goes out by itself.
  */
 function SendingLimits() {
-  const { user, settings, upd } = useLimitSettings();
-  if (!settings) return <FormLoading fields={4} />;
+  const { settings, upd } = useLimitSettings();
+  if (!settings) return null;
   return (
-    <>
-      <SettingsHeader
-        title="Sending limits"
-        description="How much Orbit lines up for you to send. The defaults suit most students."
+    <SettingsCard id="pace" title="Sending limits" data-testid="limits-advanced">
+      <SettingsRow stack label="First messages a week">
+        <WeeklyTargetSlider
+          id="lim-week"
+          value={settings.weeklyOutreachTarget}
+          onChange={(v) => upd({ weeklyOutreachTarget: v })}
+          testId="settings-weekly"
+          plain
+        />
+      </SettingsRow>
+      {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
+      {/* the daily caps fed pacing's plans; with pacing off (PACING_ENABLED in core) Gmail's and LinkedIn's own
+          limits hold and these stay stored but unshown */}
+      {PACING_ENABLED && (
+        <LimitRow
+          id="lim-gmail"
+          label="Emails a day"
+          range={LIMIT_RANGES.dailySendCapGmail}
+          help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapGmail)}
+          value={settings.dailySendCapGmail}
+          onChange={(v) => upd({ dailySendCapGmail: v })}
+          className={LIMIT_FIELD}
+        />
+      )}
+      {PACING_ENABLED && (
+        <LimitRow
+          id="lim-li"
+          label="LinkedIn messages a day"
+          range={LIMIT_RANGES.dailySendCapLinkedin}
+          help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapLinkedin)}
+          value={settings.dailySendCapLinkedin}
+          onChange={(v) => upd({ dailySendCapLinkedin: v })}
+          className={LIMIT_FIELD}
+        />
+      )}
+      <LimitRow
+        id="lim-bumps"
+        label="Follow-ups when nobody replies"
+        range={LIMIT_RANGES.maxBumps}
+        help={limitHelp('How many nudges Orbit suggests', LIMIT_RANGES.maxBumps)}
+        value={settings.maxBumps}
+        onChange={(v) => upd({ maxBumps: v })}
+        className={LIMIT_FIELD}
       />
-      <SettingsStack>
-        <SettingsCard id="pace" data-testid="limits-advanced">
-          <SettingsRow stack label="First messages a week">
-            <WeeklyTargetSlider
-              id="lim-week"
-              value={settings.weeklyOutreachTarget}
-              onChange={(v) => upd({ weeklyOutreachTarget: v })}
-              testId="settings-weekly"
-              plain
-            />
-          </SettingsRow>
-          {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
-          {/* the daily caps fed pacing's plans; with pacing off (PACING_ENABLED in core) Gmail's and LinkedIn's own
-              limits hold and these stay stored but unshown */}
-          {PACING_ENABLED && (
-            <LimitRow
-              id="lim-gmail"
-              label="Emails a day"
-              range={LIMIT_RANGES.dailySendCapGmail}
-              help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapGmail)}
-              value={settings.dailySendCapGmail}
-              onChange={(v) => upd({ dailySendCapGmail: v })}
-              className={LIMIT_FIELD}
-            />
-          )}
-          {PACING_ENABLED && (
-            <LimitRow
-              id="lim-li"
-              label="LinkedIn messages a day"
-              range={LIMIT_RANGES.dailySendCapLinkedin}
-              help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapLinkedin)}
-              value={settings.dailySendCapLinkedin}
-              onChange={(v) => upd({ dailySendCapLinkedin: v })}
-              className={LIMIT_FIELD}
-            />
-          )}
-          <LimitRow
-            id="lim-bumps"
-            label="Follow-ups when nobody replies"
-            range={LIMIT_RANGES.maxBumps}
-            help={limitHelp('How many nudges Orbit suggests', LIMIT_RANGES.maxBumps)}
-            value={settings.maxBumps}
-            onChange={(v) => upd({ maxBumps: v })}
-            className={LIMIT_FIELD}
-          />
-        </SettingsCard>
-      </SettingsStack>
-    </>
+    </SettingsCard>
   );
 }
 
@@ -2200,7 +2165,7 @@ function Privacy() {
   return (
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />
-      <SettingsStack>
+      <SettingsStack className="-mt-4 space-y-6!">
         <DataActions policy={policy} showEmail={isAccountMode()} />
       </SettingsStack>
     </>

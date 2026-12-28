@@ -1,5 +1,5 @@
 /**
- * The Voice page, the owner's cost digest and the feature switches open with what they showed last time and are read
+ * The Voice page, the owner's dashboard and the feature switches open with what they showed last time and are read
  * again behind. The stop buttons are not kept at all: what they say is always the server's own.
  */
 import type { User } from '@orbit/core';
@@ -9,14 +9,13 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../../db/repo';
 import { db, wipeDatabase } from '../../db/schema';
-import { resetLastAnswersForTests } from '../../lib/lastAnswer';
 import { SessionProvider } from '../../state/session';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import type { FakeOrbitApi } from '../../test/fakeOrbitApi';
 import { holdAnswers } from '../../test/held';
 import { ToastProvider } from '../../ui';
-import { CostsSection } from './Costs';
-import { LaunchSection } from './Launch';
+import { AdminSection } from './Admin';
+import { ControlRows } from './Launch';
 import { VoiceSection } from './Voice';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -59,11 +58,6 @@ const open = (ui: ReactNode) =>
     ),
   );
 const close = () => act(async () => root.render(null));
-const digest = (day: string, usd: number) => ({
-  at: `${day}T07:50:00Z`,
-  details: { day, providers: [{ provider: 'anthropic', usd, units: 0, calls: 4 }] },
-});
-
 describe('the Voice page opens with what it showed last time', () => {
   it('shows the voice at once the second time, and the server’s answer takes its place', async () => {
     api.state.voice = {
@@ -96,48 +90,33 @@ describe('the Voice page opens with what it showed last time', () => {
 });
 
 describe('the owner’s pages open with what they showed last time', () => {
-  it('costs: the digest is there at once, after a reload too, and the new one takes its place', async () => {
-    api.state.costs = [digest('2026-11-09', 1.25)];
-    await open(<CostsSection />);
-    await until(() => all('costs-day').length === 1);
+  it('the dashboard is there at once in the same visit, and never written to the browser', async () => {
+    await open(<AdminSection />);
+    await until(() => !!q('admin-chart'));
     await close();
-    await settle(30);
-
-    // a reload: nothing in memory, the digest comes from this browser's database
-    resetLastAnswersForTests();
-    expect((await db.kv.toArray()).some((r) => r.key.startsWith('last:costs:'))).toBe(true);
+    expect((await db.kv.toArray()).some((r) => r.key.includes('admin:'))).toBe(false);
     const held = holdAnswers(api);
-    api.state.costs = [digest('2026-11-10', 2.5), digest('2026-11-09', 1.25)];
-    await open(<CostsSection />);
-    await until(() => all('costs-day').length === 1);
-    expect(q('costs-day')!.textContent).toContain('$1.25');
-    expect(held.asked()).toContain('/admin/costs');
+    await open(<AdminSection />);
+    expect(q('admin-chart')).not.toBeNull();
+    expect(held.asked()).toContain('/admin/overview');
     held.release();
-    await until(() => all('costs-day').length === 2);
-    expect(q('costs-day')!.textContent).toContain('$2.50');
-  });
-
-  it('costs that cannot be read are not shown from last time', async () => {
-    api.state.costs = [digest('2026-11-09', 1.25)];
-    await open(<CostsSection />);
-    await until(() => all('costs-day').length === 1);
     await close();
+
+    // no longer the owner's: what was kept is dropped
     api.state.isOwner = false;
-    await open(<CostsSection />);
-    await until(() => !!q('costs-empty'));
-    expect(all('costs-day')).toHaveLength(0);
-    expect(q('costs-empty')!.textContent).toContain('Only the owner of this Orbit can see its costs.');
+    await open(<AdminSection />);
+    await until(() => !q('admin-chart'));
   });
 
   it('feature switches are there at once in the same visit; the stop buttons wait for the server', async () => {
     api.state.features = ['roles'];
-    await open(<LaunchSection />);
+    await open(<ControlRows />);
     await until(() => !!q('launch-feature-roles-switch') && !!q('launch-stop-sends-switch'));
     await close();
 
     const held = holdAnswers(api);
     api.state.features = [];
-    await open(<LaunchSection />);
+    await open(<ControlRows />);
     expect(q('launch-feature-roles-switch')?.getAttribute('aria-checked')).toBe('true');
     // the stop buttons say nothing until the server has
     expect(q('launch-stops')).toBeNull();
@@ -151,11 +130,11 @@ describe('the owner’s pages open with what they showed last time', () => {
 
     // no longer the owner: the server refuses and the switches are gone, now and at the next opening
     api.state.isOwner = false;
-    await open(<LaunchSection />);
+    await open(<ControlRows />);
     await until(() => !q('launch-features'));
     await close();
     const again = holdAnswers(api);
-    await open(<LaunchSection />);
+    await open(<ControlRows />);
     expect(q('launch-features')).toBeNull();
     again.release();
   });

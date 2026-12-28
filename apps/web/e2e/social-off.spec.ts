@@ -4,7 +4,7 @@ import { withFakeApi } from './fakeApi';
 /**
  * Orbit reads LinkedIn, Gmail and Google Calendar only. No Instagram, X or Texts row in Settings, no step in setup,
  * nothing on a person's page; and a server that still lists Instagram as offered changes nothing. A Mac browser, so
- * Texts would show if they were ever offered. The owner's Stop buttons section (/settings/launch) is in Settings for
+ * Texts would show if they were ever offered. The owner's Admin section (/settings/admin) is in Settings for
  * the owner alone, and has no source switch.
  */
 test.use({
@@ -61,7 +61,7 @@ test('setup has no Instagram, X or Texts step', async ({ page }) => {
   }
 });
 
-test('no row, card or Stop buttons; a server that lists Instagram as offered changes nothing', async ({
+test('no row, card or Admin section; a server that lists Instagram as offered changes nothing', async ({
   page,
 }) => {
   test.setTimeout(150_000);
@@ -76,15 +76,17 @@ test('no row, card or Stop buttons; a server that lists Instagram as offered cha
   await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('settings-linkedin').or(page.getByText('LinkedIn').first())).toBeVisible();
   await noOptional(page);
-  // a student has no Stop buttons section, and its address opens the profile
+  // a student has no Admin section, and its addresses open the profile
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).toContainText('Integrations');
-  await expect(page.getByRole('link', { name: 'Stop buttons' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
   expect(await page.getByTestId('settings-section-select').locator('option').allTextContents()).not.toContain(
-    'Stop buttons',
+    'Admin',
   );
   await page.goto('settings/launch');
   await expect(page).toHaveURL(/\/settings\/profile$/, { timeout: 20_000 });
-  await expect(page.getByTestId('settings-launch')).toHaveCount(0);
+  await page.goto('settings/admin');
+  await expect(page).toHaveURL(/\/settings\/profile$/, { timeout: 20_000 });
+  await expect(page.getByTestId('settings-admin')).toHaveCount(0);
   expect(api.routes().filter((r) => r.startsWith('/admin/'))).toEqual([]);
   await page.goto(`people/${PERSON}`);
   await expect(page.getByTestId('person-header')).toContainText('Priya Shah', { timeout: 20_000 });
@@ -102,7 +104,7 @@ test('no row, card or Stop buttons; a server that lists Instagram as offered cha
   await expect(page.locator('body')).not.toContainText(/Instagram|Texts/);
 });
 
-test('the owner has a Stop buttons section in Settings, with its stop switches and no source row', async ({
+test('the owner has an Admin section in Settings, with its numbers, its stop switches and no source row', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -115,19 +117,27 @@ test('the owner has a Stop buttons section in Settings, with its stop switches a
   await page.goto('settings/profile');
   const link = page
     .getByRole('navigation', { name: 'Settings sections' })
-    .getByRole('link', { name: 'Stop buttons' });
+    .getByRole('link', { name: 'Admin' });
   await expect(link).toBeVisible({ timeout: 20_000 });
   await link.click();
-  await expect(page).toHaveURL(/\/settings\/launch$/);
-  await expect(page.getByTestId('settings-launch')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Stop buttons' })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/admin$/);
+  await expect(page.getByRole('heading', { name: 'Admin' })).toBeVisible();
+  // six numbers, and the one pressed is the one drawn
+  await expect(page.getByTestId('admin-day')).toHaveCount(30, { timeout: 20_000 });
+  await page.getByTestId('admin-metric-signups').click();
+  await expect(page.getByTestId('admin-bars')).toContainText('Got a reply');
+  await page.getByTestId('admin-tab-controls').click();
   for (const name of ['sends', 'warmups', 'signups'])
     await expect(page.getByTestId(`launch-stop-${name}-switch`)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('settings-launch')).not.toContainText(/Instagram|Texts/);
-  // its address opens it straight away too
+  // its address opens it straight away too, and so does the one it had before
+  await page.goto('settings/admin?tab=controls');
+  // the switches come from the server: leaving before it has answered would drop the renewed sign-in
+  await expect(page.getByTestId('launch-stop-sends-switch')).toBeVisible({ timeout: 20_000 });
   await page.goto('settings/launch');
-  await expect(page.getByTestId('settings-launch')).toBeVisible({ timeout: 20_000 });
-  await expect(page).toHaveURL(/\/settings\/launch$/);
+  await expect(page.getByTestId('settings-admin')).toBeVisible({ timeout: 20_000 });
+  await expect(page).toHaveURL(/\/settings\/admin$/);
+  await expect(page.getByTestId('admin-chart')).toBeVisible({ timeout: 20_000 });
   api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
   await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible({ timeout: 20_000 });

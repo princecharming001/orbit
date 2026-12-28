@@ -1919,7 +1919,7 @@ export function routeMore(
     return h.viaTool(
       'get_usage',
       {},
-      'Here is what the AI used today. Change your limits under Settings, AI.',
+      'Here is what the AI used today. Change your limits under Settings, Integrations.',
       'show the Claude usage',
     );
 

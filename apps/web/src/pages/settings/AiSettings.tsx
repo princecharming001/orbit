@@ -1,12 +1,12 @@
 /**
- * Settings, AI: what Orbit's AI has used this month, the student's own key (Claude, OpenAI, Gemini or any
- * OpenAI-compatible service), and the monthly limit Orbit keeps to on that key. The key stays on this device, in the
- * local prefs, like every other key Orbit holds.
+ * The AI row's panel in Integrations: how much of this month's AI is used, the student's own key (Claude, OpenAI,
+ * Gemini or any OpenAI-compatible service), and, once a key is saved, the monthly limit Orbit keeps to on it. The key
+ * stays on this device, in the local prefs, like every other key Orbit holds.
  */
-import { AlertCircle, Check, ChevronDown, ExternalLink, Eye, EyeOff, Plug } from 'lucide-react';
+import { AlertCircle, Check, ChevronDown, ExternalLink, Eye, EyeOff } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import { AppMark } from '../../components/IntegrationRow';
-import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../../components/settings/kit';
+import { PanelSection, TextAction } from '../../components/settings/Connector';
+import { Segmented } from '../../components/settings/kit';
 import { type LlmFailureReason, saveAndTestKey, testApiKey } from '../../integrations/anthropic';
 import { currentAccessToken } from '../../integrations/orbitApi';
 import {
@@ -23,7 +23,7 @@ import {
 } from '../../integrations/prefs';
 import { baseUrlProblem, PROVIDER_ORDER, PROVIDERS, providerModel } from '../../integrations/providers';
 import { fetchSharedUsage, type SharedUsage, sharedClaudeUrl } from '../../integrations/shared-claude';
-import { Button, cx, Input, Skeleton, Spinner } from '../../ui';
+import { Button, cx, Input, Skeleton } from '../../ui';
 
 /** "1.2M", "950K", "800": a token count in a few characters. */
 export function fmtTokens(n: number): string {
@@ -57,28 +57,13 @@ export function monthlyStepIndex(cap: number | undefined): number {
 const resetDay = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 
-/** The first of next month on this device, said as a date. */
-function nextMonthOnDevice(now = new Date()): string {
-  return new Date(now.getFullYear(), now.getMonth() + 1, 1).toLocaleDateString('en-US', {
-    month: 'long',
-    day: 'numeric',
-  });
-}
-
-export function AiSettings() {
+export function AiPanel() {
   const [prefs, setPrefs] = useState<LocalPrefs>(readPrefs);
   useEffect(() => subscribePrefs(setPrefs), []);
   return (
-    <div data-testid="settings-ai">
-      <SettingsHeader
-        title="AI"
-        description="Orbit uses AI to chat with you and write your drafts. See what you've used, or bring your own key."
-      />
-      <SettingsStack>
-        <UsageSection prefs={prefs} />
-        <KeySection prefs={prefs} />
-        <MonthlyLimitSection prefs={prefs} />
-      </SettingsStack>
+    <div className="space-y-5" data-testid="settings-ai">
+      <Usage prefs={prefs} />
+      <OwnKey prefs={prefs} />
     </div>
   );
 }
@@ -100,19 +85,16 @@ function Meter({
 }) {
   const p = pct === undefined ? undefined : Math.max(0, Math.min(100, pct));
   return (
-    <div className="py-3.5" data-testid={testId}>
+    <div data-testid={testId}>
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[14px] text-ink">{label}</span>
-        <span
-          className="text-[14px] font-medium tabular-nums text-ink"
-          data-testid={testId && `${testId}-value`}
-        >
+        <span className="text-ink">{label}</span>
+        <span className="font-medium tabular-nums text-ink" data-testid={testId && `${testId}-value`}>
           {value}
         </span>
       </div>
       {p !== undefined && (
         <div
-          className="mt-2 h-2 w-full overflow-hidden rounded-full bg-canvas-2"
+          className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-canvas-2"
           role="meter"
           aria-label={label}
           aria-valuemin={0}
@@ -128,12 +110,15 @@ function Meter({
           />
         </div>
       )}
-      {note && <p className="mt-1.5 text-[12.5px] text-ink-3">{note}</p>}
+      {note && <p className="mt-1.5 text-ink-3">{note}</p>}
     </div>
   );
 }
 
-function UsageSection({ prefs }: { prefs: LocalPrefs }) {
+/** The daily amount is worth a line only once it is nearly gone: it is what would stop the AI today. */
+const DAY_NEARLY = 0.8;
+
+function Usage({ prefs }: { prefs: LocalPrefs }) {
   const own = ownKey(prefs);
   const included = !!sharedClaudeUrl();
   const month = monthsLlmUsage(prefs);
@@ -149,70 +134,59 @@ function UsageSection({ prefs }: { prefs: LocalPrefs }) {
 
   if (own) {
     const cap = prefs.ownKeyMonthlyTokens;
-    const name = PROVIDERS[savedAiKey(prefs)!.provider].name;
     return (
-      <SettingsCard title="This month" data-testid="ai-usage">
+      <div data-testid="ai-usage">
         <Meter
-          label={`Your ${name === 'Other' ? '' : `${name} `}key`}
+          label="Used this month"
           value={
             cap
               ? `${fmtTokens(month.own.tokens)} of ${fmtTokens(cap)}`
               : `${fmtTokens(month.own.tokens)} tokens`
           }
           pct={cap ? (month.own.tokens / cap) * 100 : undefined}
-          note={`${month.own.requests} ${month.own.requests === 1 ? 'request' : 'requests'} on this device. Resets ${nextMonthOnDevice()}.`}
           testId="ai-usage-own"
         />
-      </SettingsCard>
+      </div>
     );
   }
-  if (!included)
-    return (
-      <SettingsCard title="This month" data-testid="ai-usage">
-        <p className="py-3.5 text-[13.5px] text-ink-3" data-testid="ai-usage-none">
-          This copy of Orbit has no AI included. Add your own key below to turn it on.
-        </p>
-      </SettingsCard>
-    );
+  if (!included) return null;
+  const day = usage ? usage.day.spentUsd / usage.day.capUsd : 0;
   return (
-    <SettingsCard
-      title="This month"
-      description="Orbit includes AI with your account, up to a daily and a monthly amount."
-      data-testid="ai-usage"
-    >
+    <div className="space-y-4" data-testid="ai-usage">
       {usage === undefined ? (
-        <div className="py-3.5" data-testid="ai-usage-loading">
+        <div data-testid="ai-usage-loading">
           <Skeleton className="h-4 w-40 rounded" />
-          <Skeleton className="mt-3 h-2 w-full rounded-full" />
+          <Skeleton className="mt-3 h-1.5 w-full rounded-full" />
         </div>
       ) : usage ? (
         <>
           {usage.month && (
             <Meter
-              label="Included AI this month"
-              value={`${Math.round((usage.month.spentUsd / usage.month.capUsd) * 100)}% used`}
+              label="Used this month"
+              value={`${Math.round((usage.month.spentUsd / usage.month.capUsd) * 100)}%`}
               pct={(usage.month.spentUsd / usage.month.capUsd) * 100}
-              note={`Resets ${resetDay(usage.month.resetsAt)}.`}
+              note={`Resets ${resetDay(usage.month.resetsAt)}`}
               testId="ai-usage-month"
             />
           )}
-          <Meter
-            label="Today"
-            value={`${Math.round((usage.day.spentUsd / usage.day.capUsd) * 100)}% used`}
-            pct={(usage.day.spentUsd / usage.day.capUsd) * 100}
-            note={usage.month ? undefined : 'Resets every day. Sign in to see your monthly amount.'}
-            testId="ai-usage-day"
-          />
+          {(!usage.month || day >= DAY_NEARLY) && (
+            <Meter
+              label="Used today"
+              value={`${Math.round(day * 100)}%`}
+              pct={day * 100}
+              testId="ai-usage-day"
+            />
+          )}
         </>
       ) : (
+        // the server did not answer: the count kept on this device
         <Meter
-          label="Requests this month"
+          label="Requests this month, on this device"
           value={String(month.shared.requests)}
-          note="On this device. Orbit couldn't load your allowance just now, so this is the count it keeps here."
           testId="ai-usage-local"
         />
       )}
-    </SettingsCard>
+    </div>
   );
 }
 
@@ -233,46 +207,7 @@ export function failureText(
   return `Didn't work. ${r.error ?? `${who} did not answer.`}${r.kept ? ' The key is saved, so you can test it again.' : ''}`;
 }
 
-function ProviderTiles({ value, onChange }: { value: AiProvider; onChange: (p: AiProvider) => void }) {
-  return (
-    <div className="grid grid-cols-2 gap-2 @[34rem]:grid-cols-4" role="radiogroup" aria-label="AI provider">
-      {PROVIDER_ORDER.map((id) => {
-        const p = PROVIDERS[id];
-        const on = id === value;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => onChange(id)}
-            className={cx(
-              'flex min-w-0 items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
-              on
-                ? 'border-ink bg-canvas shadow-[0_0_0_1px_var(--color-ink)]'
-                : 'border-line hover:border-ink-3',
-            )}
-            data-testid={`ai-provider-${id}`}
-          >
-            <AppMark logo={p.logo}>
-              {id === 'compatible' ? <Plug size={15} strokeWidth={1.75} /> : p.name[0]}
-            </AppMark>
-            <span className="min-w-0">
-              <span className={cx('block truncate text-[14px]', on ? 'font-medium text-ink' : 'text-ink-2')}>
-                {p.name}
-              </span>
-              <span className="block truncate text-[12px] text-ink-3">
-                {id === 'compatible' ? 'OpenAI-compatible' : p.maker}
-              </span>
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function KeySection({ prefs }: { prefs: LocalPrefs }) {
+function OwnKey({ prefs }: { prefs: LocalPrefs }) {
   const saved = savedAiKey(prefs);
   const rejected = keyRejected(prefs);
   const [provider, setProvider] = useState<AiProvider>(saved?.provider ?? 'anthropic');
@@ -367,55 +302,41 @@ function KeySection({ prefs }: { prefs: LocalPrefs }) {
   };
 
   return (
-    <SettingsCard
-      title="Your own key"
-      description="Use your own AI account instead. The key stays on this device, and your provider bills you for what you use."
-      data-testid="ai-key"
-    >
-      <div className="py-4 space-y-4">
-        <ProviderTiles value={provider} onChange={pick} />
-
+    <PanelSection title="Your own key" testId="ai-key">
+      <div className="space-y-4 pt-3">
         {saved && (
           <div
-            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl bg-canvas-2 px-3.5 py-2.5"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1"
             data-testid="ai-key-saved"
           >
-            <span className="flex min-w-0 items-center gap-2 text-[13.5px] text-ink">
-              {rejected ? (
-                <AlertCircle size={15} className="shrink-0 text-bad" aria-hidden />
-              ) : (
-                <Check size={15} className="shrink-0 text-good" aria-hidden />
-              )}
-              <span className="min-w-0">
-                {PROVIDERS[saved.provider].name === 'Other'
-                  ? 'Your'
-                  : `Your ${PROVIDERS[saved.provider].name}`}{' '}
-                key ending in {saved.key.slice(-4)}
-                {rejected ? ' was not accepted.' : ' is saved.'}
-              </span>
+            <span className={cx('min-w-0', rejected ? 'text-bad' : 'text-ink')}>
+              {PROVIDERS[saved.provider].name === 'Other' ? 'Key' : `${PROVIDERS[saved.provider].name} key`}{' '}
+              ending in {saved.key.slice(-4)}
+              {rejected ? ' was not accepted' : ''}
             </span>
-            <span className="flex gap-1.5">
-              <Button
-                size="sm"
-                onClick={() => void test()}
-                loading={busy === 'test'}
-                disabled={!!busy}
-                data-testid="ai-key-test"
-              >
-                Test key
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={remove}
-                disabled={!!busy}
-                data-testid="ai-key-remove"
-              >
-                Remove key
-              </Button>
+            <span className="flex gap-4">
+              <TextAction onClick={() => void test()} disabled={!!busy} testId="ai-key-test">
+                {busy === 'test' ? 'Testing…' : 'Test'}
+              </TextAction>
+              <TextAction tone="quiet" onClick={remove} disabled={!!busy} testId="ai-key-remove">
+                Remove
+              </TextAction>
             </span>
           </div>
         )}
+
+        {saved && <MonthlyLimit prefs={prefs} />}
+
+        <Segmented
+          label="AI provider"
+          value={provider}
+          onChange={pick}
+          options={PROVIDER_ORDER.map((id) => ({
+            value: id,
+            label: PROVIDERS[id].name,
+            testId: `ai-provider-${id}`,
+          }))}
+        />
 
         <form
           className="space-y-3"
@@ -516,7 +437,7 @@ function KeySection({ prefs }: { prefs: LocalPrefs }) {
           {(provider === 'openai' || provider === 'gemini') && (
             <details className="group/adv" data-testid="ai-key-advanced">
               <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden">
-                Advanced
+                Model
                 <ChevronDown
                   size={14}
                   className="transition-transform group-open/adv:rotate-180"
@@ -524,7 +445,7 @@ function KeySection({ prefs }: { prefs: LocalPrefs }) {
                 />
               </summary>
               <div className="mt-2">
-                <label htmlFor={modelId} className="mb-1.5 block text-[13px] font-medium text-ink">
+                <label htmlFor={modelId} className="sr-only">
                   Model
                 </label>
                 <div className="flex flex-wrap gap-2">
@@ -549,17 +470,11 @@ function KeySection({ prefs }: { prefs: LocalPrefs }) {
                     </Button>
                   )}
                 </div>
-                <p className="mt-1.5 text-[12.5px] text-ink-3">Leave it empty to use {info.defaultModel}.</p>
               </div>
             </details>
           )}
         </form>
 
-        {busy === 'save' && (
-          <p className="flex items-center gap-2 text-[13px] text-ink-3" role="status">
-            <Spinner /> Sending one tiny request to check the key.
-          </p>
-        )}
         {result && (
           <p
             className={cx('flex items-start gap-2 text-[13.5px]', result.ok ? 'text-good' : 'text-bad')}
@@ -574,70 +489,53 @@ function KeySection({ prefs }: { prefs: LocalPrefs }) {
             <span>{result.text}</span>
           </p>
         )}
+        <p className="text-ink-3">It stays on this device, and your provider bills you.</p>
       </div>
-    </SettingsCard>
+    </PanelSection>
   );
 }
 
-function MonthlyLimitSection({ prefs }: { prefs: LocalPrefs }) {
+/** The most Orbit uses of the student's own key in a month. */
+function MonthlyLimit({ prefs }: { prefs: LocalPrefs }) {
   const id = useId();
   const cap = prefs.ownKeyMonthlyTokens;
   const index = monthlyStepIndex(cap);
   const last = MONTHLY_STEPS.length - 1;
   const pct = (index / last) * 100;
-  const label = cap ? `${fmtTokens(cap)} tokens a month` : 'No limit';
-  const used = monthsLlmUsage(prefs).own.tokens;
-  const hasKey = !!savedAiKey(prefs);
+  const label = cap ? `${fmtTokens(cap)} tokens` : 'No limit';
   return (
-    <SettingsCard
-      title="Monthly limit for your key"
-      description="Orbit stops using your key for the rest of the month once it reaches this, so a busy month never surprises you."
-      data-testid="ai-monthly-limit"
-    >
-      <SettingsRow
-        stack
-        label={
-          <span className="flex items-baseline justify-between gap-3">
-            <label htmlFor={id}>Limit</label>
-            <span className="text-[15px] font-medium tabular-nums" data-testid="ai-monthly-limit-value">
-              {label}
-            </span>
-          </span>
-        }
-        description={
-          hasKey
-            ? `Used so far this month: ${fmtTokens(used)} tokens.`
-            : 'Applies once you add your own key. It never limits the AI Orbit includes.'
-        }
-      >
-        <input
-          id={id}
-          type="range"
-          min={0}
-          max={last}
-          step={1}
-          value={index}
-          onChange={(e) => {
-            const v = MONTHLY_STEPS[Number(e.target.value)];
-            writePrefs({ ownKeyMonthlyTokens: v });
-          }}
-          aria-valuetext={label}
-          className={cx(
-            'w-full h-1.5 rounded-full appearance-none cursor-pointer bg-line accent-ink',
-            'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ink/15',
-            '[&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-ink [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-canvas [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_var(--color-ink)]',
-            '[&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-ink [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-canvas',
-          )}
-          style={{
-            background: `linear-gradient(to right, var(--color-ink) ${pct}%, var(--color-line) ${pct}%)`,
-          }}
-          data-testid="ai-monthly-limit-slider"
-        />
-        <div className="mt-1.5 flex justify-between text-[11px] text-ink-3 tabular-nums" aria-hidden>
-          <span>{fmtTokens(MONTHLY_STEPS[0]!)}</span>
-          <span>No limit</span>
-        </div>
-      </SettingsRow>
-    </SettingsCard>
+    <div data-testid="ai-monthly-limit">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
+        <label htmlFor={id} className="text-ink">
+          Monthly limit
+        </label>
+        <span className="font-medium tabular-nums text-ink" data-testid="ai-monthly-limit-value">
+          {label}
+        </span>
+      </div>
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={last}
+        step={1}
+        value={index}
+        onChange={(e) => {
+          const v = MONTHLY_STEPS[Number(e.target.value)];
+          writePrefs({ ownKeyMonthlyTokens: v });
+        }}
+        aria-valuetext={label}
+        className={cx(
+          'w-full h-1.5 rounded-full appearance-none cursor-pointer bg-line accent-ink',
+          'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ink/15',
+          '[&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:w-5 [&::-webkit-slider-thumb]:h-5 [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-ink [&::-webkit-slider-thumb]:border-[3px] [&::-webkit-slider-thumb]:border-canvas [&::-webkit-slider-thumb]:shadow-[0_0_0_1px_var(--color-ink)]',
+          '[&::-moz-range-thumb]:w-4 [&::-moz-range-thumb]:h-4 [&::-moz-range-thumb]:rounded-full [&::-moz-range-thumb]:bg-ink [&::-moz-range-thumb]:border-[3px] [&::-moz-range-thumb]:border-canvas',
+        )}
+        style={{
+          background: `linear-gradient(to right, var(--color-ink) ${pct}%, var(--color-line) ${pct}%)`,
+        }}
+        data-testid="ai-monthly-limit-slider"
+      />
+    </div>
   );
 }
