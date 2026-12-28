@@ -2,8 +2,10 @@ import { Upload } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { connectionsText, importLinkedInExport } from '../engine/linkedin';
+import { useMyExtension } from '../lib/extension';
 import { useSession } from '../state/session';
 import { cx, Spinner, useToast } from '../ui';
+import { ExtensionImportButton } from './ExtensionImport';
 import { fileImportLine, importProgressLine } from './onboarding/fileImportLine';
 
 const VARIANTS = {
@@ -32,6 +34,8 @@ export function LinkedInImportButton({
   const nav = useNavigate();
   const toast = useToast();
   const [busy, setBusy] = useState<string>();
+  // with Orbit's extension here, it is offered first and the file stays the other way
+  const ext = useMyExtension();
   if (!user) return null;
   const onFile = async (f: File) => {
     setBusy('Importing…');
@@ -64,7 +68,7 @@ export function LinkedInImportButton({
       setBusy(undefined);
     }
   };
-  return (
+  const file = (
     <label
       className={cx(
         'inline-flex items-center justify-center gap-1.5 rounded-full font-medium h-9 px-4 text-[14px] cursor-pointer whitespace-nowrap focus-within:ring-2 focus-within:ring-accent/40',
@@ -85,7 +89,14 @@ export function LinkedInImportButton({
           if (f) void onFile(f);
         }}
       />
-      {busy ? <Spinner /> : <Upload size={14} />} {busy ?? label}
+      {busy ? <Spinner /> : <Upload size={14} />} {busy ?? (ext.mine ? 'Upload a file' : label)}
     </label>
+  );
+  if (!ext.mine) return file;
+  return (
+    <>
+      <ExtensionImportButton testId={`${testId}-extension`} />
+      {file}
+    </>
   );
 }

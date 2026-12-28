@@ -170,10 +170,8 @@ describe('the company panel leads with the best ways in', () => {
     expect(ways.textContent).not.toMatch(/Stone/);
     // the lists and the foot come after, in this order
     const lists = [...body.querySelectorAll('[data-testid="company-list"]')];
-    expect(lists.map((l) => l.textContent!.match(/^[A-Za-z ]+/)![0])).toEqual([
-      'People you know there',
-      'Saved to contact',
-    ]);
+    // the people the student knows there are the cards above, not a second list of the same names
+    expect(lists.map((l) => l.textContent!.match(/^[A-Za-z ]+/)![0])).toEqual(['Saved to contact']);
     expect(comesBefore(ways, lists[0]!)).toBe(true);
     const plan = q('company-plan')!;
     expect(plan.textContent).toBe('Plan my way in');
@@ -182,20 +180,13 @@ describe('the company panel leads with the best ways in', () => {
     expect(body.textContent).not.toContain('Routes through people you know');
   });
 
-  it('who a card shows does not lead the list under it, and the list is short', async () => {
+  it('the people the student knows there are not listed a second time under the cards', async () => {
     await mount('/map?reach=1&company=Google');
     await settle(60);
-    const known = [...host.querySelectorAll('[data-testid="company-list"]')].find((l) =>
-      l.textContent!.startsWith('People you know there'),
-    )!;
-    expect(known.getAttribute('data-count')).toBe('6');
-    const rows = [...known.querySelectorAll('li')].map((li) => li.textContent);
-    // four names, none of them Nishita (she is the first card); the rest behind "Show all"
-    expect(rows).toHaveLength(4);
-    expect(rows.join(' ')).not.toContain('Nishita');
-    expect(known.querySelector('[data-testid="company-show-all"]')!.textContent).toBe('Show all 6');
-    // the count of warm people is still said, from the same rule as the map's legend
-    expect(known.querySelector('[data-testid="panel-label-note"]')!.textContent).toBe('1 warm');
+    expect(host.querySelector('[data-testid="ways-in"], [data-testid="way-in"]')).not.toBeNull();
+    const titles = [...host.querySelectorAll('[data-testid="company-list"]')].map((l) => l.textContent!);
+    expect(titles.some((t) => t.startsWith('People you know there'))).toBe(false);
+    expect(host.textContent).not.toContain('People you know there');
   });
 
   it('the Close ties and All connections choice sits small beside the heading, not at the top', async () => {

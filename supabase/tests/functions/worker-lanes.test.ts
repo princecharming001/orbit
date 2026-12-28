@@ -88,7 +88,7 @@ describe('the lanes', () => {
     const all = Object.values(await lanes()).flatMap((l) => l.queues);
     expect([...all].sort()).toEqual([...QUEUES].sort());
     expect(new Set(all).size).toBe(all.length);
-    expect(Object.keys(await lanes())).toEqual(['fast', 'sync', 'import', 'score', 'enrich']);
+    expect(Object.keys(await lanes())).toEqual(['fast', 'sync', 'import', 'score', 'enrich', 'extension']);
   });
 
   it('the first import of a mailbox has its own queue, which the ready notice counts as import work', () => {
@@ -96,6 +96,8 @@ describe('the lanes', () => {
     expect(KIND_QUEUE['sync.gmail.fill_bodies']).toBe('orbit_import');
     expect(KIND_QUEUE['sync.gmail.incremental']).toBe('orbit_sync');
     expect(KIND_QUEUE['sync.linkedin']).toBe('orbit_sync');
+    // what the Chrome extension sends holds up neither
+    expect(KIND_QUEUE['sync.linkedin.extension']).toBe('orbit_extension');
     expect(IMPORT_QUEUES).toContain('orbit_import');
   });
 
@@ -296,7 +298,7 @@ describe('the next run', () => {
   it('of a lane whose work is CPU waits for the minute while another lane is at work, so their isolate is not used up', async () => {
     const [cpu] = await t.db.sql<{ lanes: string[] }>`
       select array_agg(lane order by pos) as lanes from orbit_private.worker_lanes where cpu`;
-    expect(cpu!.lanes).toEqual(['sync', 'score']);
+    expect(cpu!.lanes).toEqual(['sync', 'score', 'extension']);
     await send('orbit_sync', noop('next linkedin sync'));
     // a mail import is running
     await t.pg.exec(`insert into orbit_private.worker_ticks (lane) values ('import')`);
@@ -469,6 +471,7 @@ describe('a lane in a function of its own', () => {
       import: 'orbit-worker',
       score: 'orbit-worker-score',
       enrich: 'orbit-worker',
+      extension: 'orbit-worker',
     });
     await send('orbit_send', noop('1'));
     await send('orbit_score', noop('2'));

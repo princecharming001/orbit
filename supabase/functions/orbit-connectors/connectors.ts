@@ -77,6 +77,7 @@ import {
   isLinkedInImage,
   keepProfileLogos,
   LOOKUP_RULES,
+  largestLinkedInImage,
   lookupCompany,
   pickAnswer,
   rowSettled,
@@ -1644,9 +1645,7 @@ export function mapRelation(r: Record<string, unknown>) {
   const first = str(r.first_name) ?? full.split(/\s+/)[0];
   const last = str(r.last_name) ?? (full ? full.split(/\s+/).slice(1).join(' ') : undefined);
   const slug = str(r.public_identifier);
-  const picture = [r.profile_picture_url, r.profile_picture_url_large]
-    .map(str)
-    .find((u): u is string => !!u && isLinkedInImage(u));
+  const picture = largestLinkedInImage(r.profile_picture_url_large, r.profile_picture_url);
   return {
     first_name: first,
     last_name: last,
@@ -1888,9 +1887,7 @@ async function unipileMutuals(
       url: m.public_profile_url ?? m.profile_url,
       member_id: m.member_id ?? m.id,
       // LinkedIn's own photo link, for showing (it expires after a few weeks)
-      picture_url: [m.profile_picture_url, m.profile_picture_url_large].find(
-        (u): u is string => typeof u === 'string' && isLinkedInImage(u),
-      ),
+      picture_url: largestLinkedInImage(m.profile_picture_url_large, m.profile_picture_url),
     })),
   };
   // a whole answer is kept; one cut short by today's allowance is asked again tomorrow
@@ -2795,9 +2792,7 @@ async function unipileSearch(deps: ConnectorDeps, body: Record<string, unknown>,
           (n): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0,
         ),
         // LinkedIn's own photo link (it expires after a few weeks, so it is for showing, not keeping)
-        pictureUrl: [p.profile_picture_url, p.profile_picture_url_large]
-          .map((u) => text(u, 1000))
-          .find((u): u is string => !!u && isLinkedInImage(u)),
+        pictureUrl: largestLinkedInImage(p.profile_picture_url_large, p.profile_picture_url),
         // where they work now, when LinkedIn says (their company's id and logo come with it): a search page names
         // ten people's employers for one call, where a profile read names one
         positions: currentPositions(p.current_positions),

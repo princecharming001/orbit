@@ -79,6 +79,10 @@ Deno.serve(
       extraSources,
       // plan 44 §9.4: features offered whatever the owner's switch says, read once; unset is none
       features: featuresFromEnv(env('ORBIT_FEATURES')),
+      // someone without a membership gets the routes that cost nothing; unset, every one of them stays paid
+      freeTier: env('ORBIT_FREE_TIER') === '1',
+      // the Chrome extension's reader: its pace, and the switch that stops every import
+      extensionReader: env('ORBIT_EXTENSION_READER'),
     },
     db,
     // a session signed out elsewhere, or a membership refunded, reaches a warm instance within this long

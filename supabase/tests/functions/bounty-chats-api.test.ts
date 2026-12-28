@@ -975,6 +975,22 @@ describe('the email someone away gets', () => {
     ]);
   });
 
+  it('the switch for the email about inviting friends is kept beside it, and only off is written down', async () => {
+    const { net } = mail();
+    const s = await scene([], { env }, net);
+    const set = (friendsEmails: unknown) => s.call('/settings/profile', s.asker.token, { friendsEmails });
+    const kept = async () =>
+      (
+        await t.db.sql<{ v: unknown }>`
+          select settings->'friends_emails' as v from orbit.users where id = ${s.asker.userId}::uuid`
+      )[0]!.v;
+    expect((await set('no')).status).toBe(400);
+    expect((await set(false)).status).toBe(200);
+    expect(await kept()).toBe(false);
+    expect((await set(true)).status).toBe(200);
+    expect(await kept()).toBeNull();
+  });
+
   it('one that did not go does not use up the stretch', async () => {
     const { net, sent } = mail();
     const s = await scene(['Maya'], { env }, net);
