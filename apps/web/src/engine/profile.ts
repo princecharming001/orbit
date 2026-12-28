@@ -408,6 +408,18 @@ export async function loadProfile(userId: string, now = new Date(), maxAgeMs = P
 export type ProfileView = Awaited<ReturnType<typeof loadProfile>>;
 
 /**
+ * The page from the server's record as it was last read, however old, to show while the new one is on its way.
+ * Undefined when there is nothing to show early: no record kept yet, one new enough for `loadProfile` to use as it
+ * is, or a browser-only student. Only for showing: medals are recorded from the fresh page.
+ */
+export async function keptProfile(userId: string, now = new Date()): Promise<ProfileView | undefined> {
+  if (!isServerUser(userId)) return undefined;
+  const kept = (await db.kv.get(historyKey(userId)))?.value as { at: number } | undefined;
+  if (!kept || Date.now() - kept.at < PAGE_HISTORY_MS) return undefined;
+  return loadProfile(userId, now, Number.POSITIVE_INFINITY);
+}
+
+/**
  * The background check: new medals are recorded; returned for a toast unless this is the student's first check, when
  * what they already had is recorded quietly.
  */

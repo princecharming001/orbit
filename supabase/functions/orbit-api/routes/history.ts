@@ -158,7 +158,7 @@ async function profileHistory(ctx: Ctx): Promise<Response> {
       where m.sent_at > now() - interval '366 days' and coalesce(m.category, '') <> 'transactional'
         and exists (select 1 from unnest(m.to_person_ids) x where x <> all($2::uuid[]))
         and not (m.provider = 'linkedin' and m.opens and exists (
-              select 1 from orbit.people p where m.to_person_ids @> array[p.id]
+              select 1 from orbit.people p where p.id = any(m.to_person_ids)
                  and abs(extract(epoch from m.sent_at - p.linkedin_connected_on)) <= 120))
      union all
      select true, extract(epoch from e.start_at)::float8 from orbit.calendar_events e

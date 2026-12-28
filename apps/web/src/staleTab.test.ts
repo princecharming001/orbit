@@ -76,4 +76,18 @@ describe('a newer version is live', () => {
     await away(1);
     expect(asked).not.toHaveBeenCalled();
   });
+
+  it('looks by itself soon after opening, without the tab being left', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'setInterval'] });
+    // its own spy: the tabs of the tests above are still listening
+    const mine = vi.fn();
+    watchForNewVersion(mine);
+    go();
+    vi.advanceTimersByTime(15_000);
+    for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
+    expect(mine).not.toHaveBeenCalled();
+    go();
+    expect(mine).toHaveBeenCalledTimes(1);
+  });
 });

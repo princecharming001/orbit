@@ -22,6 +22,7 @@ import { type PointerEvent, useEffect, useMemo, useState } from 'react';
 import { CompanyLogo } from '../../components/CompanyLogo';
 import { Logo } from '../../components/Logo';
 import {
+  keptProfile,
   liveMarks,
   loadProfile,
   MOMENT_IDS,
@@ -44,20 +45,38 @@ const fmt = new Intl.NumberFormat('en-US');
 const shortDay = (iso?: string) =>
   iso ? dateText(new Date(iso), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : undefined;
 
+/** The page as it was last worked out in this visit: opening it again shows it at once. */
+let shown: { userId: string; view: ProfileView } | undefined;
+
 export function ProfilePage({ onEdit }: { onEdit: () => void }) {
   const user = useSession().user!;
-  const [view, setView] = useState<ProfileView>();
+  const [view, setView] = useState<ProfileView | undefined>(() =>
+    shown?.userId === user.id ? shown.view : undefined,
+  );
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const marks = useLiveQuery(() => liveMarks(user.id), [user.id]);
   useEffect(() => {
     let stale = false;
+    let fresh = false;
+    const show = (v: ProfileView) => {
+      shown = { userId: user.id, view: v };
+      setView(v);
+    };
+    // what the page said last time, while the server is asked for the rest
+    if (shown?.userId !== user.id)
+      void keptProfile(user.id)
+        .then((v) => {
+          if (v && !stale && !fresh) show(v);
+        })
+        .catch(() => undefined);
     void (async () => {
       const v = await loadProfile(user.id).catch(() => undefined);
       if (stale) return;
       setFailed(!v);
       if (!v) return;
-      setView(v);
+      fresh = true;
+      show(v);
       // opening the page records what is earned and counts it as seen: the dot on the nav goes out
       await recordEarned(user.id, v.medals);
       await markAllSeen(user.id);

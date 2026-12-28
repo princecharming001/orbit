@@ -13,7 +13,14 @@ vi.mock('../integrations/orbitApi', async (orig) => ({
 }));
 
 import { db } from '../db/schema';
-import { liveMarks, loadProfile, markAllSeen, ProfileHistoryError, recordEarned } from './profile';
+import {
+  keptProfile,
+  liveMarks,
+  loadProfile,
+  markAllSeen,
+  ProfileHistoryError,
+  recordEarned,
+} from './profile';
 
 const NOW = new Date('2026-12-16T15:00:00Z');
 const DAY = 86_400_000;
@@ -90,6 +97,18 @@ describe('loadProfile for an Orbit account', () => {
       [0, 1],
     ]);
     expect(stats.headline.meetings).toBe(2);
+  });
+
+  it('shows the last record at once while a new one is fetched, and nothing early when there is none', async () => {
+    expect(await keptProfile('u', NOW)).toBeUndefined();
+    const history = { self: [], people: [['a', sec(400)]], touches: [[0, 3, sec(10)]] };
+    await db.kv.put({ key: 'profile-history:u', value: { at: Date.now() - 86_400_000, history } });
+    // a day old: shown without asking the server
+    expect((await keptProfile('u', NOW))?.stats.headline.people).toBe(1);
+    expect(server.calls).toBe(0);
+    // new enough: the page itself uses it, so there is nothing to show before
+    await db.kv.put({ key: 'profile-history:u', value: { at: Date.now(), history } });
+    expect(await keptProfile('u', NOW)).toBeUndefined();
   });
 
   it('says it could not load instead of counting from a part', async () => {
