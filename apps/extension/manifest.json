@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "Orbit",
+  "version": "0.1.0",
+  "description": "See who can introduce you to the person on your screen, and ask them.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAky6+e1upK+RCkLsLkJ3KTQNWUMhwB3DXy4pUAwbyCjcB03BoCQlcdSpe/xjzxX0x92Ot1iiDqX47s2l1DpqP+3yg31+yVZQLWDASC15TBt7++28IhxAHH/jSAf/035S285rV+yfcCu8MBEfTNbmyp2g9FIjAYTbEtUOn9p7CYB4HiAJ5Gd69ig7TVFKSFL8SDU+gtdnWCuin2Mw0DOLgEPWzasASxCvq59hjERN6qRQXNdQ/I4BIHfckPBOSWIvI2LYhU8eTe9BehYixBB/illOZZkOkVXWzW2TXs5axgbKRy2kVohblYQ0t7JjUm/t8GmbAOB7W2vldVo5NsY9c6wIDAQAB",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "sidePanel", "alarms", "scripting"],
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "host_permissions": ["https://www.linkedin.com/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.linkedin.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "side_panel": {
+    "default_path": "panel.html"
+  },
+  "action": {
+    "default_title": "Orbit",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "externally_connectable": {
+    "matches": ["https://tryorbit.today/*", "https://www.tryorbit.today/*"]
+  }
+}
