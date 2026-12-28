@@ -118,8 +118,13 @@ export function paletteActions({
       id: 'settings-goals',
       label: 'Settings: Goals',
       to: '/settings/goals',
-      words:
-        'goals roles companies industries locations morning brief sending limits pace week follow-ups cap how many',
+      words: 'goals roles companies industries locations morning brief',
+    },
+    {
+      id: 'settings-limits',
+      label: 'Settings: Sending limits',
+      to: '/settings/goals#weekly-target',
+      words: 'sending limits pace week emails day linkedin follow-ups cap how many',
     },
     {
       id: 'settings-integrations',

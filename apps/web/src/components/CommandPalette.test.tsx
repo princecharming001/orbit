@@ -44,7 +44,7 @@ describe('the palette actions', () => {
     expect(ids('scheduled actions')).toEqual(['scheduled']);
     expect(ids('import')).toContain('import');
     expect(ids('connections')).toContain('import');
-    expect(ids('sending limits')).toEqual(['settings-goals']);
+    expect(ids('sending limits')).toEqual(['settings-limits']);
     expect(ids('writing style')).toContain('settings-style');
     // each one leads somewhere that exists
     const byId = Object.fromEntries(all.map((a) => [a.id, a]));
@@ -52,7 +52,7 @@ describe('the palette actions', () => {
     expect(byId['send-many']?.to).toBe('/send');
     expect(byId.scheduled?.to).toBe('/inbox?tab=scheduled');
     expect(byId.import?.to).toBe('/settings/integrations#linkedin');
-    expect(byId['settings-limits']).toBeUndefined();
+    expect(byId['settings-limits']?.to).toBe('/settings/goals#weekly-target');
     expect(byId['settings-goals']?.label).toBe('Settings: Goals');
   });
 
