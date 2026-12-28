@@ -8,6 +8,7 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { idle } from '../lib/afterOpen';
 import { inWalkFrame } from '../walkFrame';
 import { RatePrompt } from './account/RatePrompt';
+import { GoalAskHost } from './GoalAskHost';
 import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { MorningBrief } from './MorningBrief';
 import { OutboxScheduler } from './OutboxScheduler';
@@ -59,8 +60,9 @@ export default function ShellHosts() {
           <OutboxScheduler key="outbox" />,
           <WarmUpPlanSheet key="plan" />,
           <LinkedInProgressBanner key="linkedin" />,
-          <MorningBrief key="morning" />,
           <WalkHost key="tour" />,
+          <GoalAskHost key="goals" />,
+          <MorningBrief key="morning" />,
           <WeekReviewLauncher key="week" />,
           <RatePrompt key="rate" />,
         ]}

@@ -472,7 +472,8 @@ export interface ApiRoutes {
   '/comments/more': [Record<string, never>, CommentsMoreResponse];
   // membership: $30 once on Stripe's page, or a code (both post)
   '/membership': [
-    Record<string, never>,
+    // `paid`: Stripe's checkout session id, back from Stripe's page
+    { paid?: string },
     {
       member: boolean;
       payUrl: string;
@@ -1592,7 +1593,7 @@ export function googleSignInUrl(appUrl = appBaseUrl(), choose = false): string |
 
 const RETURN_PAGE = 'orbit.afterSignIn';
 /** An app's request to connect is open this long (_shared/connect/apps.ts); later the page would only say it expired. */
-const RETURN_PAGE_MS = 30 * 60_000;
+const RETURN_PAGE_MS = 2 * 60 * 60_000;
 
 /**
  * The page to come back to once signed in, or once a member, for this tab only: an app asking to connect, or messages to

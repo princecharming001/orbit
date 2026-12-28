@@ -72,7 +72,6 @@ test.describe('Setup', () => {
     await prep(page);
     await startSetup(page);
     await fillYou(page, 'Sam Okafor', 'sam@cornell.edu');
-    await page.getByTestId('ob-aim').fill('A summer internship at a bank or a startup');
     await page.getByTestId('ob-fn-pm').click();
     await page.getByRole('button', { name: /^continue$/i }).click();
     const company = page.getByTestId('ob-company');
@@ -121,11 +120,6 @@ test.describe('Setup', () => {
     await prep(page);
     await startSetup(page);
     await fillYou(page, 'Sam Okafor', 'sam@cornell.edu');
-    await page
-      .getByTestId('ob-aim')
-      .fill(
-        'I am looking for a summer internship in consulting or finance, ideally in New York, with a return offer',
-      );
     await page.getByTestId('ob-fn-pm').click();
     await page.getByRole('button', { name: /^continue$/i }).click();
     await page.getByRole('button', { name: /^continue$/i }).click(); // companies

@@ -5,6 +5,7 @@ import { peopleToRate } from '../../engine/closeness';
 import { useAccount } from '../../state/account';
 import { useSession } from '../../state/session';
 import { Button, Modal } from '../../ui';
+import { useFirstStepsDone } from '../firstSteps';
 import { RatePeople } from './RatePeople';
 
 /** How long after setup the question waits: by then the email and LinkedIn reads have brought people in. */
@@ -34,9 +35,12 @@ export function RatePrompt() {
     return { seen: !!seen, rated, people };
   }, [user?.id]);
   const signedIn = account.signedIn && account.user?.id === user?.id;
+  // a new student meets Orbi first: the walkthrough, then its questions
+  const firstDone = useFirstStepsDone();
   useEffect(() => {
     if (
       !user?.onboardingCompletedAt ||
+      !firstDone ||
       !signedIn ||
       !state ||
       state.seen ||
@@ -64,7 +68,7 @@ export function RatePrompt() {
       clearInterval(t);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [user?.id, user?.onboardingCompletedAt, signedIn, state, open]);
+  }, [user?.id, user?.onboardingCompletedAt, firstDone, signedIn, state, open]);
   if (!open || !user) return null;
   const close = () => {
     closed.current = true;

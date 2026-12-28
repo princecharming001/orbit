@@ -1,4 +1,4 @@
-import { countryForTimeZone, isPersonalEmailDomain, OWN_WORDS_MAX, ownWordsOf } from '@orbit/core';
+import { countryForTimeZone, isPersonalEmailDomain } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Plus, Upload, X } from 'lucide-react';
 import {
@@ -36,14 +36,8 @@ import { WEEKLY_TARGET_DEFAULT } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import { defaultCycle, gradYearChoices, yearChoiceLabel } from '../data/options';
-import {
-  companyNameProblem,
-  emailProblem,
-  goalTextProblem,
-  NAME_MAX,
-  nameProblem,
-} from '../data/profileInput';
-import { schoolDomainFor, suggestSchools } from '../data/schools';
+import { companyNameProblem, emailProblem, NAME_MAX, nameProblem } from '../data/profileInput';
+import { schoolDomainFor, schoolForEmail, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
 import { DEMO_USER_ID } from '../engine/demoUser';
@@ -67,12 +61,12 @@ import {
 } from '../engine/membership';
 import { bestPlan, planPrice } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
-import { saveOwnWords } from '../engine/ownWords';
 import { googleSignedOut, pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
 import { isFreeStudent } from '../engine/tier';
 import { startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
+import { takeAfterSetup } from '../lib/afterSetup';
 import { track } from '../lib/analytics';
 import { useMyExtension } from '../lib/extension';
 import { useAccount } from '../state/account';
@@ -223,8 +217,9 @@ export function Onboarding() {
     // pulled first) and shows up on Home as soon as it is ready
     const fresh = await markOnboardingDone(user.id);
     void clearSetupDrafts(user.id).catch(() => undefined);
-    // the free tier is friends, the network and the Map: it opens on the first of them
-    nav(isFreeStudent() ? '/friends' : '/');
+    // a page they set out for before setup (an app being connected, a friend's invite) first; else the free tier is
+    // friends, the network and the Map, and opens on the first of them
+    nav(takeReturnPage() ?? takeAfterSetup() ?? (isFreeStudent() ? '/friends' : '/'));
     if (!fresh) return;
     if (!done) track('onboarding_finished');
     void (async () => {
@@ -247,21 +242,19 @@ export function Onboarding() {
     body = () => <StepGoals onNext={() => go(after(STEP.goals))} beforeBack={beforeBack} />;
   else if (step === STEP.companies)
     body = () => <StepCompanies onNext={() => go(after(STEP.companies))} beforeBack={beforeBack} />;
-  // sent here while connecting an app: once a member, back to that. Set up already (sent here by a paid feature the
-  // server refused): back to Orbit
+  // set up already and sent here while connecting an app: once a member, back to that; sent here by a paid feature the
+  // server refused: back to Orbit. Someone new goes on through setup (the page waits until setup is done)
   else if (step === STEP.pay)
     body = () => (
       <StepPay
         onNext={() => {
-          const back = takeReturnPage();
-          if (back) nav(back, { replace: true });
-          else if (done) nav('/');
-          else go(after(STEP.pay));
+          if (!done) return go(after(STEP.pay));
+          nav(takeReturnPage() ?? '/', { replace: true });
         }}
         onFree={() => {
+          if (!done) return go(after(STEP.pay));
           takeReturnPage();
-          if (done) nav(refused?.refusedAt ?? '/friends', { replace: true });
-          else go(after(STEP.pay));
+          nav(refused?.refusedAt ?? '/friends', { replace: true });
         }}
         // sent here by something a page asked for by itself, before this browser knew of the free tier: back to the page
         passFree={done && !!refused?.refusedAt && !refused.pressed}
@@ -419,6 +412,15 @@ function StepYou({ onNext, signedIn }: { onNext: () => void; signedIn?: boolean 
     await draft.discard();
     onNext();
   };
+  // a school email with the school still empty: the school it belongs to is filled in, once, and can be changed
+  const schoolFilled = useRef(false);
+  useEffect(() => {
+    if (!draft.ready || schoolFilled.current || f.school.trim() || !autoDomain(f.email)) return;
+    schoolFilled.current = true;
+    void schoolForEmail(f.email).then((name) => {
+      if (name) setF((cur) => (cur.school.trim() ? cur : { ...cur, school: name }));
+    });
+  }, [draft.ready, f.email, f.school]);
   const now = new Date();
   // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
   const degree = user.degree || undefined;
@@ -563,33 +565,27 @@ function ambitionFor(weekly: number): 1 | 2 | 3 {
   return weekly <= 3 ? 1 : weekly <= 7 ? 2 : 3;
 }
 
-/** The kind of work, and the goal in the student's own words. (The other goals, and the pace, are in Settings.) */
+/** The kind of work. One way to name your own: the picker's "Add your own". (The other goals, and the pace, are in Settings.) */
 function StepGoals({ onNext, beforeBack }: { onNext: () => void; beforeBack: BeforeBack }) {
   const user = useSession().user!;
   // null once read and absent; undefined only while loading
   const goals = useLiveQuery(async () => (await db.goals.get(user.id)) ?? null, [user.id]);
   const [fns, setFns] = useState<string[]>([]);
-  // what they want, in their words
-  const [aim, setAim] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
-  // what was picked and typed is kept as it is, so a reload or the browser's Back brings it back; a draft wins over
-  // what is stored, whichever of the two arrives first
+  // what was picked is kept as it is, so a reload or the browser's Back brings it back; a draft wins over what is
+  // stored, whichever of the two arrives first
   const draftFound = useRef(false);
-  const draft = useStepDraft(user.id, 'goals', { fns, aim }, (saved) => {
+  const draft = useStepDraft(user.id, 'goals', { fns }, (saved) => {
     draftFound.current = true;
     if (saved.fns) setFns(saved.fns);
-    if (typeof saved.aim === 'string') setAim(saved.aim);
   });
   const loaded = useRef(false);
   useEffect(() => {
     // fill the form once from what is stored; later saves (Back, Continue) must not reset what is being chosen
     if (goals === undefined || loaded.current) return;
     loaded.current = true;
-    if (goals && !draftFound.current) {
-      setFns(goals.targetFunctions);
-      setAim(ownWordsOf(goals).aim ?? '');
-    }
+    if (goals && !draftFound.current) setFns(goals.targetFunctions);
   }, [goals]);
   /** Keep what is on screen, whichever way the student leaves the step. */
   const persist = async () => {
@@ -601,8 +597,6 @@ function StepGoals({ onNext, beforeBack }: { onNext: () => void; beforeBack: Bef
       targetFunctions: fns,
       ambition: ambitionFor(weekly),
     });
-    // the goal is words: a link is not saved here (the line under the box says where it goes)
-    if (!goalTextProblem(aim)) await saveOwnWords(user, { aim });
     await updateLimits(user.id, { weeklyOutreachTarget: weekly });
   };
   useBeforeBack(beforeBack, async () => {
@@ -610,35 +604,12 @@ function StepGoals({ onNext, beforeBack }: { onNext: () => void; beforeBack: Bef
     await draft.discard();
   });
   if (!draft.ready) return null;
-  const aimProblem = goalTextProblem(aim);
   return (
     <div {...draft.touch}>
       <ObHeader title="What work do you want?" />
       <FunctionPicker value={fns} onChange={setFns} testIdPrefix="ob-fn" variant="pill" />
-      <ObInput
-        id="ob-aim"
-        value={aim}
-        onChange={(e) => setAim(e.target.value)}
-        placeholder="Or say it in your own words"
-        aria-label="Your goal, in your own words"
-        maxLength={OWN_WORDS_MAX}
-        aria-invalid={!!aimProblem}
-        aria-describedby={aimProblem ? 'ob-aim-error' : undefined}
-        className="mt-4"
-        data-testid="ob-aim"
-      />
-      {aimProblem ? (
-        <p
-          id="ob-aim-error"
-          className="mt-1.5 px-1 text-[12.5px] text-bad"
-          role="alert"
-          data-testid="ob-aim-error"
-        >
-          {aimProblem}
-        </p>
-      ) : null}
       <ObPrimary
-        disabled={!!aimProblem || busy}
+        disabled={busy}
         onClick={async () => {
           setBusy(true);
           setError(undefined);
@@ -902,6 +873,8 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
     () => db.integrations.where('userId').equals(user.id).filter(isLinkedIn).first(),
     [user.id],
   );
+  // a sign-in that did not finish: the button says Try again
+  const [tried, setTried] = useState(false);
   const connectLive = async () => {
     setError(undefined);
     setNote(undefined);
@@ -917,7 +890,10 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
             : 'LinkedIn is connected. Your connections are coming in the background.',
         );
       else if (r.reason === 'unconfigured') setNote(r.message);
-      else if (r.reason === 'error') setError(r.message);
+      else if (r.reason === 'error' || r.reason === 'cancelled') {
+        setError(r.message);
+        setTried(true);
+      }
     } catch (e) {
       setError(String((e as Error).message ?? e));
     } finally {
@@ -1023,7 +999,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
               </>
             ) : (
               <>
-                <LinkedInMark /> Connect LinkedIn
+                <LinkedInMark /> {tried ? 'Try again' : 'Connect LinkedIn'}
               </>
             )}
           </ObPrimary>
@@ -1117,8 +1093,22 @@ function StepPhone({ onNext }: { onNext: () => void }) {
  * Gmail and Calendar, connected through Composio. Google's own screen names Composio, so the step says so first. The
  * student leaves for it and comes back here; a second trip connects the calendar when it is a connection of its own.
  */
+/** Students the Gmail step already passed by itself in this visit: Back to it shows it, and does not skip again. */
+const mailPassed = new Set<string>();
+
 function StepMail({ onNext }: { onNext: () => void }) {
   const c = useGoogleConnect('onboarding');
+  const userId = useSession().user!.id;
+  // Gmail and the calendar are both in already (the Google sign-in connected them): nothing to ask, on at once
+  const pass = !c.next && c.known && !mailPassed.has(userId);
+  const next = useRef(onNext);
+  next.current = onNext;
+  useEffect(() => {
+    if (!pass) return;
+    mailPassed.add(userId);
+    next.current();
+  }, [pass, userId]);
+  if (pass) return null;
   if (!c.next && c.known)
     return (
       <div data-testid="ob-mail">
@@ -1177,7 +1167,9 @@ function StepPay({
   passFree?: boolean;
 }) {
   const location = useLocation();
-  const back = new URLSearchParams(location.search).has('paid');
+  const nav = useNavigate();
+  const paidSession = new URLSearchParams(location.search).get('paid') ?? undefined;
+  const back = paidSession !== undefined;
   const [state, setState] = useState<MembershipState>();
   const [picked, setPicked] = useState<string>();
   const [waiting, setWaiting] = useState(back);
@@ -1200,7 +1192,7 @@ function StepPay({
     let live = true;
     let tries = 0;
     const look = async () => {
-      const s = await membershipStatus();
+      const s = await membershipStatus(paidSession);
       if (!live) return;
       if (s.member) {
         // paid just now, not a member who only passes through
@@ -1210,15 +1202,16 @@ function StepPay({
       }
       if (s.freeTier && passFree) return free.current();
       setState(s);
-      // back from Stripe: the webhook takes a few seconds; ask again for about a minute
-      if (back && ++tries < 30) setTimeout(() => void look(), 2000);
+      // back from Stripe: ask every second at first, so the step moves on the moment the server knows; then every
+      // two seconds, for about a minute in all
+      if (back && ++tries < 40) setTimeout(() => void look(), tries < 15 ? 700 : 2000);
       else setWaiting(false);
     };
     void look();
     return () => {
       live = false;
     };
-  }, [back, passFree]);
+  }, [back, paidSession, passFree]);
   const redeem = async () => {
     if (!code.trim() || busy) return;
     setBusy(true);
@@ -1240,6 +1233,22 @@ function StepPay({
         <Spinner /> {waiting ? 'Confirming your payment…' : 'One moment…'}
       </div>
     );
+  // back from Stripe and not confirmed yet: no second way to pay on this screen, only a way to look again
+  if (back && !state.member)
+    return (
+      <div data-testid="ob-pay-pending">
+        <ObHeader
+          title="Confirming your payment"
+          subtitle="Stripe has not confirmed it yet. That can take a minute."
+        />
+        <ObPrimary onClick={() => window.location.reload()} data-testid="ob-pay-refresh">
+          Refresh
+        </ObPrimary>
+        <ObQuiet onClick={() => nav(location.pathname, { replace: true })} data-testid="ob-pay-not-paid">
+          I didn't pay
+        </ObQuiet>
+      </div>
+    );
   const plans = state.plans ?? [];
   const plan = plans.find((p) => p.id === picked) ?? bestPlan(plans);
   const payUrl = plan?.payUrl ?? state.payUrl;
@@ -1259,11 +1268,6 @@ function StepPay({
       {state.error && (
         <p className="mt-3 text-center text-[13px] text-bad" role="alert">
           {state.error}
-        </p>
-      )}
-      {back && !state.member && (
-        <p className="mt-3 text-center text-[13px] text-ink-3" data-testid="ob-pay-pending">
-          Stripe has not confirmed yet. If you paid, give it a minute and refresh.
         </p>
       )}
       <ObPrimary

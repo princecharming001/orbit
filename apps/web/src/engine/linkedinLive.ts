@@ -194,6 +194,8 @@ export async function refreshLinkedInFromServer(
 // how the hosted sign-in is waited on; tests shorten it. LinkedIn may ask the student to approve the sign-in in its
 // app, and Unipile reports the new account a while after its window closes, so Orbit keeps waiting for 15 minutes.
 let poll = { everyMs: 2000, tries: 450 };
+/** how long the window may stay closed with nothing from LinkedIn before the student is offered to try again */
+const CLOSED_WAIT_MS = 20_000;
 export function setLivePollForTests(p: { everyMs: number; tries: number } | undefined): void {
   poll = p ?? { everyMs: 2000, tries: 450 };
 }
@@ -369,13 +371,17 @@ export async function connectLinkedInLive(
       };
     savePending(user.id, start.value.ref);
     setProgress({ phase: 'signin' });
+    let closedAt: number | undefined;
     for (let i = 0; i < poll.tries && !accountId; i++) {
+      // closed for a while with nothing from LinkedIn: the student gets a way to try again, not an endless wait
+      if (closedAt !== undefined && Date.now() - closedAt > CLOSED_WAIT_MS) break;
       // every two seconds for the first half minute, then every ten: the sign-in takes a while once the window closes
       await sleep(i < 15 ? poll.everyMs : poll.everyMs * 5, opts.signal);
       if (opts.signal?.aborted) break;
       // the window closed: LinkedIn may still be waiting on the student's approval in its app, and Unipile reports
       // the new account a little after its success page closes, so Orbit keeps waiting
       if (win.closed && progress?.phase === 'signin') setProgress({ phase: 'finishing' });
+      if (win.closed) closedAt ??= Date.now();
       const st = await linkedInConnectStatus(start.value.ref, { signal: opts.signal, ...reconnect });
       if (st.ok && st.value.status === 'connected' && st.value.accountId) {
         accountId = st.value.accountId;
@@ -475,7 +481,7 @@ async function connectViaServer(
       reason: 'error',
       message: 'Your browser blocked the LinkedIn window. Allow pop-ups for Orbit and try again.',
     };
-  let closedChecks = 0;
+  let closedAt: number | undefined;
   for (let i = 0; i < poll.tries; i++) {
     await sleep(poll.everyMs, opts.signal);
     if (opts.signal?.aborted)
@@ -513,7 +519,9 @@ async function connectViaServer(
       closeQuietly(win);
       return { ok: false, reason: 'error', message: 'LinkedIn sign-in did not finish. Try again.' };
     }
-    if (win.closed && ++closedChecks > 2)
+    // closed: LinkedIn may still be waiting on an approval in its app, so a little longer, then a way to try again
+    if (win.closed) closedAt ??= Date.now();
+    if (closedAt !== undefined && Date.now() - closedAt > CLOSED_WAIT_MS)
       return {
         ok: false,
         reason: 'cancelled',

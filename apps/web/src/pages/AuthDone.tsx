@@ -44,8 +44,9 @@ export function AuthDone() {
       if (newAccount) markTold(user.id);
       await setUserId(user.id);
       track('signed_in', { new_account: newAccount });
-      // signed in from a page that asked for it (an app being connected): back there first
-      nav(takeReturnPage() ?? (user.onboardingCompletedAt ? '/' : onboardingPath(user.onboardingStep)), {
+      // someone new always goes through setup first: a page that asked for the sign-in (an app being connected) waits
+      // until setup is done (Onboarding's finish); someone set up goes back there first
+      nav(user.onboardingCompletedAt ? (takeReturnPage() ?? '/') : onboardingPath(user.onboardingStep), {
         replace: true,
       });
     })();

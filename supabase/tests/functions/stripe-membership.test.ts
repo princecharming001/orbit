@@ -516,6 +516,29 @@ describe('a plan paid by the month', () => {
 // ---- membership on the server (trust T1) and the waiver code (trust T5) -------------------------------------------
 
 /** orbit-api over the test database, with `env` added to its environment. */
+describe('back from Stripe with the session id', () => {
+  it('reads the session at once and makes the student a member, only for their own completed session', async () => {
+    const sessions: Record<string, Record<string, unknown>> = {};
+    const stripe = (async (url: string | URL | Request) => {
+      const id = String(url).split('/').pop()!;
+      return sessions[id] ? Response.json(sessions[id]) : new Response('{}', { status: 404 });
+    }) as typeof fetch;
+    const { userId, token } = await signedInUser(t);
+    const other = await signedInUser(t);
+    await t.db.sql`delete from orbit.memberships where user_id in (${userId}::uuid, ${other.userId}::uuid)`;
+    const base = { payment_link: MEMBERSHIP_LINK, payment_status: 'paid', amount_total: 3000 };
+    sessions.cs_someone_else_000 = { ...base, id: 'cs_someone_else_000', status: 'complete', client_reference_id: userId };
+    sessions.cs_open_session_0000 = { ...base, id: 'cs_open_session_0000', status: 'open', client_reference_id: other.userId };
+    sessions.cs_mine_complete_000 = { ...base, id: 'cs_mine_complete_000', status: 'complete', client_reference_id: other.userId };
+    const api = apiWith({ stripeKey: 'sk_placeholder' }, stripe);
+    // another student's session, or one not finished, makes nobody a member
+    expect((await api<{ member: boolean }>('/membership', other.token, { paid: 'cs_someone_else_000' })).body.member).toBe(false);
+    expect((await api<{ member: boolean }>('/membership', other.token, { paid: 'cs_open_session_0000' })).body.member).toBe(false);
+    expect((await api<{ member: boolean }>('/membership', other.token, { paid: 'cs_mine_complete_000' })).body.member).toBe(true);
+    expect((await api<{ member: boolean }>('/membership', token)).body.member).toBe(false);
+  });
+});
+
 function apiWith(env: Partial<ApiEnv>, fetch?: typeof globalThis.fetch) {
   const handler = makeApiHandler({
     env: { sessionSecret: API_SECRET, appUrl: APP, ...env },

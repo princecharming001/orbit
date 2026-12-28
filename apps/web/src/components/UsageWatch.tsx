@@ -14,6 +14,7 @@ import {
 import { useSession } from '../state/session';
 import { useAccount } from '../state/useAccount';
 import { useToast } from '../ui';
+import { useFirstStepsDone } from './firstSteps';
 
 export const USAGE_NOTICE = 'Orbit now counts which features get used. Never what you write, or who to.';
 
@@ -49,7 +50,10 @@ export function UsageWatch() {
     const page = kind === 'visitor' && pathname === '/' ? '/welcome' : pageOf(pathname);
     if (page) track('$pageview', { page });
   }, [on, kind, pathname]);
-  const tell = on && kind === 'account' && !!user?.onboardingCompletedAt && usageOn() && !wasTold(userId!);
+  // said after Orbi's walkthrough and its questions, never over them
+  const firstDone = useFirstStepsDone();
+  const tell =
+    on && kind === 'account' && !!user?.onboardingCompletedAt && firstDone && usageOn() && !wasTold(userId!);
   // said once for each student, whatever the page draws since
   useEffect(() => {
     if (!tell || !userId) return;

@@ -19,12 +19,16 @@ export type MembershipState = {
 };
 
 /** Whether the student is a member, and the Stripe page to pay on (their id rides along). */
-export async function membershipStatus(): Promise<MembershipState> {
+/**
+ * `paid`: Stripe's checkout session id, back from Stripe's page. The server may check that session with Stripe itself
+ * instead of waiting for Stripe's webhook to arrive.
+ */
+export async function membershipStatus(paid?: string): Promise<MembershipState> {
   // no accounts in this build: there is nothing to pay for
   if (!isAccountMode()) return { member: true };
   // signed out is not paid: only the server knows who is a member
   if (!isSignedIn()) return { member: false, error: 'Sign in with Google first.' };
-  const r = await callApi('/membership', {});
+  const r = await callApi('/membership', paid ? { paid } : {});
   if (!r.ok) return { member: false, error: r.message };
   rememberTier(r.value);
   return r.value;

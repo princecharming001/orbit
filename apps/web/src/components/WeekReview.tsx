@@ -25,6 +25,7 @@ import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast } from '../ui';
 import { DeckLayer, DeckProgress, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
 import { runApproval } from './approve';
+import { useFirstStepsDone } from './firstSteps';
 import { onOpenWeekReview } from './weekReviewAsk';
 
 const CARDS = ['week', 'moved', 'waiting', 'next'] as const;
@@ -41,6 +42,8 @@ const POSITION_KEY = 'orbit.weekReview.card';
 export function WeekReviewLauncher() {
   const { user, settings } = useSession();
   const on = useFlag('weekReview');
+  // a new student meets Orbi first: the walkthrough, then its questions
+  const firstDone = useFirstStepsDone();
   const [open, setOpen] = useState(false);
   // closed once in this visit: it never opens again by itself until the next load (the settings row catches up later)
   const closed = useRef(false);
@@ -55,7 +58,15 @@ export function WeekReviewLauncher() {
   );
   useEffect(() => onOpenWeekReview(() => setOpen(true)), []);
   useEffect(() => {
-    if (!on || !user?.onboardingCompletedAt || open || closed.current || firstBrief === undefined) return;
+    if (
+      !on ||
+      !firstDone ||
+      !user?.onboardingCompletedAt ||
+      open ||
+      closed.current ||
+      firstBrief === undefined
+    )
+      return;
     // a browser driven by tests only gets it when the test asks, so it covers nothing else
     const g = globalThis as { __ORBIT_REVIEW__?: unknown };
     if (typeof navigator !== 'undefined' && navigator.webdriver && g.__ORBIT_REVIEW__ !== 'on') return;
@@ -73,7 +84,7 @@ export function WeekReviewLauncher() {
       clearInterval(t);
       document.removeEventListener('visibilitychange', check);
     };
-  }, [on, user?.id, settings?.weekReviewSeenOn, firstBrief, open]);
+  }, [on, firstDone, user?.id, settings?.weekReviewSeenOn, firstBrief, open]);
   if (!open || !user) return null;
   const close = () => {
     closed.current = true;

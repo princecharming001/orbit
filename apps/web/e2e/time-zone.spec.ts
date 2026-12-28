@@ -52,7 +52,6 @@ async function setUpStudent(page: Page, school: string, email: string) {
   await page.getByTestId('ob-school').press('Escape');
   await page.getByTestId('ob-year').selectOption({ index: 4 });
   await page.getByRole('button', { name: /^continue$/i }).click();
-  await page.getByTestId('ob-aim').fill('A summer internship at a bank or a startup');
   await page.getByTestId('ob-fn-pm').click();
   await page.getByRole('button', { name: /^continue$/i }).click();
   await page.getByRole('button', { name: /^continue$/i }).click(); // companies

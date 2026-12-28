@@ -24,6 +24,7 @@ import { HttpError, json } from '../../_shared/http.ts';
 import { isMember as memberInDb } from '../../_shared/membership.ts';
 import { resolveSecret } from '../../_shared/secrets.ts';
 import type { Ctx, Route } from '../api.ts';
+import { stripeEvent } from '../../orbit-webhooks/stripe.ts';
 import { body } from './body.ts';
 
 /** Stripe's page for the first $30 membership, paid once: offered only while orbit.membership_plans names no plan. */
@@ -82,8 +83,34 @@ export function isMember(ctx: Pick<Ctx, 'db' | 'env'>, userId: string): Promise<
   return memberInDb(ctx.db, userId, ctx.env.ownerId);
 }
 
+/**
+ * Back from Stripe with `{paid: <checkout session id>}`: the session is read from Stripe at once and kept as the
+ * webhook would keep it, so the student moves on without waiting for the webhook. Only this student's own session
+ * (client_reference_id) counts; anything else, or Stripe failing, leaves it to the webhook.
+ */
+async function confirmPaid(ctx: Ctx, userId: string, sessionId: string): Promise<void> {
+  const key = ctx.env.stripeKey;
+  if (!key || !/^cs_[A-Za-z0-9_]{10,200}$/.test(sessionId)) return;
+  try {
+    const r = await ctx.fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
+      headers: { authorization: `Bearer ${key}` },
+    });
+    if (!r.ok) {
+      await r.body?.cancel();
+      return;
+    }
+    const s = (await r.json()) as { client_reference_id?: string | null; status?: string };
+    if (s.client_reference_id !== userId || s.status !== 'complete') return;
+    await stripeEvent(ctx.db, { type: 'checkout.session.completed', data: { object: s } } as never);
+  } catch (e) {
+    console.error('[membership] confirm', e instanceof Error ? e.message : 'failed');
+  }
+}
+
 async function status(ctx: Ctx): Promise<Response> {
   const userId = ctx.userId!;
+  const b = await body(ctx, true).catch(() => ({}) as Record<string, unknown>);
+  if (typeof b.paid === 'string' && !(await isMember(ctx, userId))) await confirmPaid(ctx, userId, b.paid);
   const member = await isMember(ctx, userId);
   const email = (
     await ctx.db.sql<{ email: string }>`select email from orbit.users where id = ${userId}::uuid`
