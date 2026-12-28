@@ -203,9 +203,9 @@ test('stays with a page title that is drawn again as the page loads', async ({ p
   await page.waitForTimeout(2200);
   await expect(ring(page)).toBeVisible();
   // two readings a moment apart, on a page that may still be settling: it is on it once they agree
-  await expect(async () =>
-    near(await box(ring(page)), await box(page.locator('main h1').first())),
-  ).toPass({ timeout: 5000 });
+  await expect(async () => near(await box(ring(page)), await box(page.locator('main h1').first()))).toPass({
+    timeout: 5000,
+  });
 });
 
 test('takes the student to any page and any setting, and does what is asked', async ({ page }) => {
