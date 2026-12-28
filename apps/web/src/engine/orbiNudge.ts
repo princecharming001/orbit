@@ -86,7 +86,10 @@ export type Nudge =
 export interface Waiting {
   replies: { who: Person; at: string }[];
   followUps: { who: Person; draftId?: string; days?: number; accepted?: boolean }[];
+  /** first messages to people they have not written to */
   drafts: { who: Person; draftId?: string }[];
+  /** messages to people they know and have not talked to in a while */
+  catchUps?: { who: Person; draftId?: string }[];
   calls: { who: Person }[];
 }
 
@@ -115,7 +118,10 @@ export function nudgeFor(
   const writes = left.some((h) => h === 'one' || h === 'three' || h === 'write');
   if (writes && write) return { kind: 'write', ...write };
   if (left.includes('prep') && w.calls[0]) return { kind: 'prep', who: w.calls[0].who };
-  if (left.includes('catch')) return { kind: 'catch' };
+  if (left.includes('catch')) {
+    const known = w.catchUps?.find((x) => x.draftId);
+    return known ? { kind: 'write', ...known } : { kind: 'catch' };
+  }
   // answers and follow ups come up by themselves when there are any
   if (g.acts?.length) return writes || left.includes('find') ? { kind: 'find' } : undefined;
   // nobody to write to yet is a reason to find someone
@@ -123,7 +129,6 @@ export function nudgeFor(
   return undefined;
 }
 
-const FIRSTS = new Set<Suggestion['kind']>(['new_outreach', 'reconnect']);
 const OPEN = new Set<OutboundMessage['status']>(['draft']);
 
 /** What there is to bring up right now, newest replies and best people first. */
@@ -185,7 +190,8 @@ export async function readWaitingFor(user: Pick<User, 'id'>, now = new Date()): 
         ...(at && !x.accepted ? { days: Math.floor((now.getTime() - Date.parse(at)) / DAY) } : {}),
       };
     }),
-    drafts: from(FIRSTS),
+    drafts: from(new Set<Suggestion['kind']>(['new_outreach'])),
+    catchUps: from(new Set<Suggestion['kind']>(['reconnect'])),
     calls: events
       .filter((e) => people.has(e.attendeePersonIds[0]!))
       .map((e) => ({ who: people.get(e.attendeePersonIds[0]!)! })),
@@ -206,8 +212,9 @@ export function firstStep(g: Pick<DailyGoal, 'acts'>, w: Waiting): FirstStep {
   const ready = <T extends { draftId?: string }>(all: T[]) =>
     all.find((x): x is T & { draftId: string } => !!x.draftId);
   for (const k of acts) {
-    const kind = BY_WRITING.has(k) ? 'write' : k === 'followUp' ? 'followUp' : undefined;
-    const x = kind && ready(kind === 'write' ? w.drafts : w.followUps);
+    const kind = BY_WRITING.has(k) || BY_KNOWING.has(k) ? 'write' : k === 'followUp' ? 'followUp' : undefined;
+    const from = BY_KNOWING.has(k) ? (w.catchUps ?? []) : kind === 'write' ? w.drafts : w.followUps;
+    const x = kind && ready(from);
     if (kind && x) return { kind, who: x.who, draftId: x.draftId };
   }
   return { kind: acts[0] && BY_KNOWING.has(acts[0]) ? 'catch' : 'find' };

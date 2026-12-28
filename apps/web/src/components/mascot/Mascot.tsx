@@ -292,7 +292,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   /** today's goal, and what there is to bring up */
   const [today, setToday] = useState<TodayLook>();
   /** the five questions, while they are up */
-  const [asking, setAsking] = useState<{ from: Step; again: boolean; n: number }>();
+  const [asking, setAsking] = useState<{ from: Step; again: boolean; whole: boolean; n: number }>();
   const [goal, setGoal] = useState<DailyGoal>();
   const awake = open || !!line || !!check || working || (mood !== 'sleep' && mood !== 'peek');
 
@@ -1009,9 +1009,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (!userId) return;
     setOpener(undefined);
     const g = readGoal(userId);
-    // one from before the numbers is set again from the start, and is not a goal until it is
-    setGoal(!again && g.setAt ? changeGoal(userId, { setAt: undefined }) : g);
-    setAsking({ from, again, n: ++lineId.current });
+    setGoal(g);
+    // one that is set, from before the numbers too, stands until the new one is saved
+    setAsking({ from, again, whole: again || !!g.setAt, n: ++lineId.current });
   };
   const manner = (m: Manner) => {
     if (!userId) return;
@@ -1083,13 +1083,12 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
               acts: [{ label: 'Pick one', run: () => (setLog([]), setOut(stepOf(readGoal(userId!)))) }],
             });
           if (!t.on) return void say(says('todayOff'));
-          if (t.done || t.stopped || !t.parts.length) return void say(says('todayDone'));
+          const guess = guessOf(t);
+          if (t.done || t.stopped || !t.parts.length)
+            return void say([says('todayDone'), guess].filter(Boolean).join(' '));
           const next = l.nudge ? nudgeWords(l.nudge, l.goal).acts.slice(0, 1) : [];
           // each number and how far it is, in the words of its card
           const far = t.parts.flatMap((p) => (p.name ? [`${p.name}: ${p.did} of ${p.of}.`] : [])).join(' ');
-          const guess = t.unsure
-            ? says('notSure', { who: t.unsure.name, what: AS_ONE[t.unsure.k] ?? 'who you mean' })
-            : '';
           const first = t.ahead
             ? says('todayAhead')
             : far && t.share
@@ -1429,7 +1428,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (shouldAsk(g) && !goalsHeldBack() && Date.now() - skipAsk.current > ASK_AGAIN_MS)
       return setOut(stepOf(g));
     if (fresh?.today.done && fresh.today.on && !saidToday(userId, 'goalDone', now))
-      return setOpener({ text: says('goalDone'), kind: 'goalDone' });
+      return setOpener({
+        text: [says('goalDone'), guessOf(fresh.today)].filter(Boolean).join(' '),
+        kind: 'goalDone',
+      });
     const st = status.current.find((x) => !saidToday(userId, x.id, now, x.once));
     if (st) {
       const act = st.act;
@@ -2012,7 +2014,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   from={asking.from}
                   // a goal that is set is changed as a whole, once they say it is right: left half way, the old one stands
                   onGoal={(patch) =>
-                    setGoal((g) => (asking.again && g ? { ...g, ...patch } : changeGoal(user.id, patch)))
+                    setGoal((g) => (asking.whole && g ? { ...g, ...patch } : changeGoal(user.id, patch)))
                   }
                   onFunctions={(next) => void saveGoals(user.id, { targetFunctions: next })}
                   onDone={async () => {
@@ -2293,6 +2295,10 @@ const AS_ONE: Record<string, string> = {
   grads: 'a grad student',
   program: 'in the program',
 };
+/** Who was counted today without being sure, said out loud. */
+const guessOf = (t: { unsure?: { name: string; k: string } }): string =>
+  t.unsure ? says('notSure', { who: t.unsure.name, what: AS_ONE[t.unsure.k] ?? 'who you mean' }) : '';
+
 function looksFor(href: string, names: string[]): Look[] {
   const spot = settingById(href.split('#')[1]);
   return [...(spot ? settingLooks(spot).filter((l) => !l.title) : []), ...names.map((words) => ({ words }))];

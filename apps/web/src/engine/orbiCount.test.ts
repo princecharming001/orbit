@@ -50,7 +50,9 @@ const of = async (...a: Parameters<typeof count>) =>
   Object.fromEntries((await count(...a)).parts.map((p) => [p.k, [p.did, p.of]]));
 
 beforeEach(async () => {
-  await Promise.all([db.people, db.outbound, db.chats, db.stageEvents].map((t) => t.clear()));
+  await Promise.all(
+    [db.people, db.outbound, db.chats, db.stageEvents, db.events, db.threads].map((t) => t.clear()),
+  );
 });
 
 describe('a number a day', () => {
@@ -76,6 +78,17 @@ describe('a number a day', () => {
     expect(await of(['work'], acts)).toEqual({ connect: [2, 5], write: [0, 3] });
     // with no number for requests, its note is a message to someone new
     expect(await of(['work'], [{ k: 'write', n: 3 }])).toEqual({ write: [2, 3] });
+  });
+  it('knows a request the server sent, before and after they accept', async () => {
+    const acts = [
+      { k: 'connect', n: 5 },
+      { k: 'write', n: 3 },
+    ];
+    await person('a');
+    await person('b', { linkedinConnectedOn: '2026-12-16T17:00:00Z' });
+    await person('c', { linkedinConnectedOn: '2026-01-05' });
+    for (const id of ['a', 'b', 'c']) await sent(id, TODAY, { channel: 'linkedin' });
+    expect(await of(['work'], acts)).toEqual({ connect: [2, 5], write: [1, 3] });
   });
   it('counts people saved, not ones written to straight away or brought in by an import', async () => {
     await person('a');
@@ -126,6 +139,58 @@ describe('a number a week', () => {
       createdAt: TODAY,
     });
     expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [1, 3] });
+  });
+  it('does not count a move to Scheduled that was taken back', async () => {
+    await person('a');
+    await chat('a', { stage: 'replied' });
+    const move = (id: string, over: object) =>
+      db.stageEvents.put({
+        id,
+        userId: 'u',
+        chatId: 'ca',
+        status: 'applied',
+        actor: 'user',
+        reason: '',
+        ...over,
+      } as never);
+    await move('s1', { toStage: 'scheduled', createdAt: TODAY });
+    expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [1, 3] });
+    await move('s2', {
+      fromStage: 'scheduled',
+      toStage: 'replied',
+      reason: 'user:undo',
+      createdAt: '2026-12-16T15:01:00Z',
+    });
+    expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [0, 3] });
+  });
+  it('counts an invite that reached the calendar, not a class or a calendar being read in', async () => {
+    const event = (id: string, createdAt: string, over: object = {}) =>
+      db.events.put({
+        id,
+        userId: 'u',
+        externalEventId: id,
+        startAt: '2026-12-18T15:00:00Z',
+        endAt: '2026-12-18T15:30:00Z',
+        status: 'confirmed',
+        attendees: [],
+        attendeePersonIds: [id],
+        createdAt,
+        ...over,
+      } as never);
+    await event('a', TODAY);
+    await event('b_20261218T150000Z', TODAY, { attendeePersonIds: ['b'] });
+    await event('c', TODAY, { attendeePersonIds: ['c', 'd'] });
+    for (const id of ['p', 'q', 'r', 's']) await event(id, MONDAY);
+    expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [1, 3] });
+  });
+  it('keeps what a number had when another one is added later in the week', async () => {
+    await person('a', { isAlumni: true });
+    await sent('a', MONDAY);
+    const acts = [
+      { k: 'alumni', n: 4, since: '2026-11-01T00:00:00Z' },
+      { k: 'calls', n: 4, since: TODAY },
+    ];
+    expect(await of(['work'], acts)).toEqual({ alumni: [0, 2], calls: [0, 1] });
   });
   it('asks nothing of today once the week is on track, and shows the week', async () => {
     await person('a', { isAlumni: true });

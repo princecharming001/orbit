@@ -27,6 +27,9 @@ describe('the first thing to do once a goal is set', () => {
     }));
   it('is someone they know for keeping up, and finding someone for the rest', () => {
     expect(firstStep(goal('catch'), none)).toEqual({ kind: 'catch' });
+    const written = { ...none, catchUps: [{ who: who('a'), draftId: 'c' }] };
+    expect(firstStep(goal('catch'), written)).toEqual({ kind: 'write', who: who('a'), draftId: 'c' });
+    expect(firstStep(goal('write'), written)).toEqual({ kind: 'find' });
     expect(firstStep(goal('write', 'calls'), none)).toEqual({ kind: 'find' });
     expect(firstStep({}, none)).toEqual({ kind: 'find' });
   });

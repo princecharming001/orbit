@@ -203,27 +203,51 @@ const HARD: Record<Block, string> = {
 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+const hardOf = (g: DailyGoal): string => cap(and(g.blocks.map((b) => HARD[b])));
+/** What "Something else" is, while it is still picked. */
+const aimOf = (g: DailyGoal): string =>
+  !g.reasons?.length || g.reasons.includes('other') ? (g.hopeWords?.trim() ?? '') : '';
+
 /** Keeps the goal, and tells the rest of Orbit the parts it plans by. */
 export async function saveGoal(user: Pick<User, 'id'>, g: DailyGoal, now = new Date()): Promise<DailyGoal> {
-  const next = changeGoal(user.id, { ...g, setAt: now.toISOString() });
+  const before = readGoal(user.id);
+  const was = before.setAt ? before : undefined;
+  const at = now.toISOString();
+  // a goal that is changed goes on counting from where it was; only a number that is new starts today
+  const next = changeGoal(user.id, {
+    ...g,
+    setAt: was?.acts?.length ? was.setAt : at,
+    acts: g.acts?.map(({ k, n }) => {
+      const had = was?.acts?.find((a) => a.k === k);
+      return { k, n, since: had ? (had.since ?? was?.setAt) : at };
+    }),
+  });
   const cur = await db.goals.get(user.id);
   const weekly = weeklyFrom(next);
   const cycle = cycleChoices(now, (await db.users.get(user.id))?.graduationYear).find(
     (c) => c.label === next.cycle,
   );
-  if (cycle || weekly)
+  // the fields they are curious about are the ones to look in, next to the ones they want work in
+  const curious = (next.reasons?.includes('explore') && next.who?.explore) || [];
+  const fields = [
+    ...new Set([...(next.reasons?.includes('work') ? (cur?.targetFunctions ?? []) : []), ...curious]),
+  ];
+  if (cycle || weekly || curious.length)
     await saveGoals(user.id, {
       // the season they picked: a finer one they typed themselves for the same season stays ("Summer 2027 research")
       ...(cycle && !cur?.cycleLabel?.startsWith(cycle.label) ? { cycleLabel: cycle.value } : {}),
+      ...(curious.length ? { targetFunctions: fields } : {}),
       ...(weekly ? { ambition: weekly <= 3 ? 1 : weekly <= 7 ? 2 : 3 } : {}),
     });
   if (weekly) await updateLimits(user.id, { weeklyOutreachTarget: weekly });
-  // in their own words only where they wrote nothing themselves
+  // only where they wrote nothing themselves: what an earlier answer put there makes way for the new one
+  const mine = (had: string | undefined, then: string, words: string) =>
+    words !== (had?.trim() ?? '') && (!had?.trim() || had.trim() === then);
+  const aim = aimOf(next);
+  const hard = hardOf(next);
   const words = {
-    ...(next.hopeWords?.trim() && !cur?.aim?.trim() ? { aim: next.hopeWords.trim() } : {}),
-    ...(next.blocks.length && !cur?.networkingHard?.trim()
-      ? { networkingHard: cap(and(next.blocks.map((b) => HARD[b]))) }
-      : {}),
+    ...(mine(cur?.aim, was ? aimOf(was) : '', aim) ? { aim } : {}),
+    ...(mine(cur?.networkingHard, was ? hardOf(was) : '', hard) ? { networkingHard: hard } : {}),
   };
   if (Object.keys(words).length) await saveOwnWords(user, words);
   return next;

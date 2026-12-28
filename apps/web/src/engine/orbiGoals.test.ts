@@ -126,6 +126,60 @@ describe('asking', () => {
       targetFunctions: ['pm'],
     });
   });
+
+  it('takes back its own words when the answer changes, and leaves out what is not picked any more', async () => {
+    const g = goal({
+      habits: [],
+      reasons: ['work', 'other'],
+      hopeWords: 'a podcast',
+      acts: [{ k: 'write', n: 1 }],
+    });
+    await saveGoal(user, g, NOW);
+    expect(await db.goals.get('u')).toMatchObject({ aim: 'a podcast', networkingHard: 'Nerves' });
+    await saveGoal(user, { ...g, reasons: ['work'], blocks: ['time'] }, NOW);
+    const now = await db.goals.get('u');
+    expect(now?.aim ?? '').toBe('');
+    expect(now?.networkingHard).not.toBe('Nerves');
+    await saveGoal(user, { ...g, reasons: ['work'], blocks: [] }, NOW);
+    expect((await db.goals.get('u'))?.networkingHard ?? '').toBe('');
+  });
+  it('gives the fields they are curious about to the rest of Orbit', async () => {
+    const g = goal({
+      habits: [],
+      reasons: ['explore'],
+      who: { explore: ['pm'] },
+      acts: [{ k: 'ask', n: 1 }],
+    });
+    await saveGoal(user, g, NOW);
+    expect((await db.goals.get('u'))?.targetFunctions).toEqual(['pm']);
+  });
+  it('goes on counting from where it was when it is changed', async () => {
+    const first = '2026-12-01T10:00:00.000Z';
+    await saveGoal(
+      user,
+      goal({ setAt: undefined, reasons: ['work'], acts: [{ k: 'alumni', n: 5 }] }),
+      new Date(first),
+    );
+    const g = readGoal('u');
+    await saveGoal(
+      user,
+      {
+        ...g,
+        acts: [
+          { k: 'alumni', n: 9 },
+          { k: 'calls', n: 2 },
+        ],
+      },
+      NOW,
+    );
+    expect(readGoal('u')).toMatchObject({
+      setAt: first,
+      acts: [
+        { k: 'alumni', n: 9, since: first },
+        { k: 'calls', n: 2, since: NOW.toISOString() },
+      ],
+    });
+  });
 });
 
 describe('how far today has come', () => {

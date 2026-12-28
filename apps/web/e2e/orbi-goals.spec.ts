@@ -98,8 +98,9 @@ test('asks its questions the first time it is pressed, one at a time, and ends o
     blocks: ['nerves'],
   });
   // one thing to start with, and then they are left to it
-  await page.getByRole('button', { name: 'Find someone' }).click();
-  await expect(page).toHaveURL(/\/discover/);
+  // (a message that is written by now, else someone to find)
+  await page.getByRole('button', { name: /^(Take a look|Find someone)$/ }).click();
+  await expect(page).toHaveURL(/\/(inbox\?draft=|discover)/);
   await expect(page.getByTestId('mascot-line')).toContainText(/All yours|You got it from here/);
   // the pinned day is one they picked: the ring shows what is done of it
   await expect(page.getByTestId('mascot-button')).toHaveAttribute('data-share', /^0\.\d\d$/, {

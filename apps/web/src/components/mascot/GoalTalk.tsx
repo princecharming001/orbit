@@ -197,7 +197,7 @@ export function GoalTalk({
             Back
           </button>
         )}
-        {at === 0 && onLater && (
+        {onLater && (
           <button type="button" className="goal-quiet" onClick={onLater} data-testid="goal-later">
             Later
           </button>
