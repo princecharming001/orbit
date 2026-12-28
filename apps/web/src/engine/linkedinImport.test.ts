@@ -53,6 +53,37 @@ describe('what the import says it did', () => {
     expect(await db.people.count()).toBe(3);
   });
 
+  it('a file with employers is not marked as missing them', async () => {
+    expect((await importLinkedInExport(user, csv)).noEmployers).toBe(false);
+  });
+
+  // LinkedIn's export since 20 December 2026: name, profile link and date, no Company or Position column
+  it('reads the export without Company and Position, and says nobody in it has an employer', async () => {
+    const thin =
+      'Notes:\n"When exporting your connection data, some details may be missing."\n\n' +
+      'First Name,Last Name,URL,Connected On\n' +
+      'Priya,Raman,https://www.linkedin.com/in/priya-raman-a1,12 Mar 2026\n' +
+      'Aisha,Khan,https://www.linkedin.com/in/aishak,28 Oct 2026\n';
+    const r = await importLinkedInExport(user, thin);
+    expect(r).toMatchObject({ imported: 2, updated: 0, skipped: 0, noEmployers: true });
+    const priya = (await db.people.toArray()).find((p) => p.displayName === 'Priya Raman')!;
+    expect(priya.linkedinSlug).toBe('priya-raman-a1');
+  });
+
+  it('keeps the employer an older file gave when the newer file has none', async () => {
+    await importLinkedInExport(user, csv);
+    const thin =
+      'First Name,Last Name,URL,Connected On\n' +
+      'Priya,Raman,https://www.linkedin.com/in/priya-raman-a1,12 Mar 2026\n';
+    const r = await importLinkedInExport(user, thin);
+    expect(r).toMatchObject({ imported: 0, updated: 1, noEmployers: true });
+    const jobs = await db.affiliations.toArray();
+    const priya = (await db.people.toArray()).find((p) => p.displayName === 'Priya Raman')!;
+    expect(jobs.filter((a) => a.personId === priya.id && a.isCurrent).map((a) => a.nameRaw)).toEqual([
+      'Stripe',
+    ]);
+  });
+
   it('records as many connections as there are people, so setup and People agree', async () => {
     await importLinkedInExport(user, csv);
     const row = await db.integrations.where('userId').equals(user.id).first();

@@ -1,6 +1,6 @@
 /** Imports, integrations and the account: every one of these needs the student's approval. */
 
-import { hiddenNames } from '../../components/onboarding/fileImportLine';
+import { hiddenNames, NO_EMPLOYERS_LINE } from '../../components/onboarding/fileImportLine';
 import { setCurrentUserId } from '../../db/repo';
 import { db } from '../../db/schema';
 import { deleteAllData, exportAllData, exportFilename, leaveDemoForOwnSetup } from '../../engine/account';
@@ -128,8 +128,10 @@ export const importLinkedin = defineTool({
       out,
       r.recommended
         ? `${added} ${r.recommended} worth a coffee chat are on Discover.`
-        : `${added} Add your target companies so Orbit can say who to meet first.`,
-      r.recommended ? '/discover' : '/settings/goals',
+        : r.noEmployers
+          ? `${added} ${NO_EMPLOYERS_LINE}`
+          : `${added} Add your target companies so Orbit can say who to meet first.`,
+      r.recommended ? '/discover' : r.noEmployers ? '/settings/integrations' : '/settings/goals',
     );
   },
   toModel,

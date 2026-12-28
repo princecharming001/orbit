@@ -9,7 +9,11 @@ import { Check, TriangleAlert, Upload } from 'lucide-react';
 import { type DragEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ExtensionImportButton } from '../../../components/ExtensionImport';
-import { hiddenNames, importProgressLine } from '../../../components/onboarding/fileImportLine';
+import {
+  hiddenNames,
+  importProgressLine,
+  NO_EMPLOYERS_LINE,
+} from '../../../components/onboarding/fileImportLine';
 import { connectAndSyncGoogle, markGoogleNeedsReauth } from '../../../engine/integrations';
 import { connectionsText, importLinkedInExport } from '../../../engine/linkedin';
 import { connectLinkedInLive, LIVE_SOON, syncLinkedInLive } from '../../../engine/linkedinLive';
@@ -260,6 +264,8 @@ interface ImportDone {
   /** people kept but not shown, for want of a usable name */
   hidden?: number;
   recommended: number;
+  /** the file named nobody's employer (LinkedIn's export since 20 December 2026) */
+  noEmployers?: boolean;
   /** a live sync rather than an export upload */
   live?: boolean;
 }
@@ -398,9 +404,9 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
   );
   const exportHow = (
     <p className="text-[13.5px] text-ink-2">
-      On LinkedIn: Settings &gt; Data privacy &gt; Get a copy of your data &gt; Connections. LinkedIn emails
-      you a file; drop Connections.csv or the whole ZIP here. Uploading again later is safe, people already in
-      Orbit are updated, not doubled.
+      On LinkedIn: Settings &gt; Data privacy &gt; Download your data &gt; Connections. LinkedIn emails you a
+      file; drop Connections.csv or the whole ZIP here. Uploading again later is safe, people already in Orbit
+      are updated, not doubled.
     </p>
   );
   return (
@@ -489,7 +495,9 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
               ? ` ${done.recommended} worth a coffee chat ${done.recommended === 1 ? 'is' : 'are'} on Discover.`
               : done.live
                 ? ' Orbit keeps them in sync from now on.'
-                : ' Add your target companies so Orbit can say who to meet first.'}
+                : done.noEmployers
+                  ? ` ${NO_EMPLOYERS_LINE}`
+                  : ' Add your target companies so Orbit can say who to meet first.'}
           </Good>
           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
             <Link to="/map" className={linkClass}>
