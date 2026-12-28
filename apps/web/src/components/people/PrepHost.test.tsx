@@ -159,6 +159,6 @@ it('an email kept without its words is read again, and its words shown', async (
 it('says plainly that they talked when the words cannot be had', async () => {
   vi.mocked(api.callApi).mockResolvedValue({ ok: false } as never);
   await open();
-  await until(() => expect(all('prep-note')[0]?.textContent).toMatch(/You messaged on LinkedIn/));
+  await until(() => expect(all('prep-note')[0]?.textContent).toMatch(/Dana messaged you on LinkedIn/));
   expect(bubbles()).toEqual([]);
 });
