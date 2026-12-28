@@ -38,6 +38,8 @@ const RINGS = [
     colors: '275894 2b60a2 2f68ad 336fb9 3573c0 387acb 4a88da 86b8f7',
   },
 ];
+/** The colors of each circle's strings, for other drawings in the same strings. */
+export const STRING_COLORS = RINGS.map((r) => r.colors.split(' ').map((c) => `#${c}`));
 const STRANDS_EACH = 60;
 
 /** Who rides which circle, and where on it they start (radians, anticlockwise from the right). Made-up people. */

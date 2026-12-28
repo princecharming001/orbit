@@ -14,6 +14,7 @@ import { Skeleton, SkeletonCards, SkeletonRows, Spinner } from '../ui';
  */
 const load = {
   Landing: whenOnline(() => import('./Landing').then((m) => ({ default: m.Landing })), 'Landing'),
+  ApiPage: whenOnline(() => import('./Api').then((m) => ({ default: m.ApiPage })), 'Api'),
   LogInPage: whenOnline(() => import('./LogIn').then((m) => ({ default: m.LogInPage })), 'LogIn'),
   RemoveMePage: whenOnline(() => import('./RemoveMe').then((m) => ({ default: m.RemoveMePage })), 'RemoveMe'),
   ConnectPage: whenOnline(() => import('./Connect').then((m) => ({ default: m.ConnectPage })), 'Connect'),
@@ -40,9 +41,12 @@ const load = {
 };
 /** What shows in a page's place until its code is here: the outline of the page the address asks for. */
 const PageComing = () => <PageLoading path={useLocation().pathname} />;
+/** A public page's place while its code comes: the page's own background, not the outline of an app page. */
+const PublicComing = () => <div className="min-h-screen bg-canvas-2" role="status" aria-label="Loading" />;
 export const Landing = soon(load.Landing, PageComing);
 /** Start the landing page's download without drawing it (main.tsx does, beside the page starting). */
 export const loadLanding = load.Landing;
+export const ApiPage = soon(load.ApiPage, PublicComing);
 export const LogInPage = soon(load.LogInPage, PageComing);
 export const RemoveMePage = soon(load.RemoveMePage, PageComing);
 export const ConnectPage = soon(load.ConnectPage, PageComing);
