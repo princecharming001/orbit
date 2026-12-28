@@ -556,6 +556,15 @@ describe('Orbit’s own mailer hands Resend both parts', () => {
     });
   });
 
+  it('says where a reply goes when an inbox is set, since the sending domain receives no mail', async () => {
+    const mailer = makeMailer(
+      { resendKey: 'test-key-placeholder', resendReplyTo: ' sam@founder.example ' } as never,
+      doFetch,
+    );
+    await mailer.send({ to: 'me@example.com', subject: 's', text: 't' });
+    expect(calls.at(-1)!.body).toMatchObject({ to: ['me@example.com'], reply_to: 'sam@founder.example' });
+  });
+
   it('says why Resend refused, with addresses blanked, and stays short', async () => {
     const answer = (status: number, body: unknown) =>
       makeMailer(

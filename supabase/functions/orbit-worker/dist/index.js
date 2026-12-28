@@ -3273,7 +3273,8 @@ function makeMailer(env, doFetch) {
           to: [m.to],
           subject: m.subject,
           text: m.text,
-          ...m.html ? { html: m.html } : {}
+          ...m.html ? { html: m.html } : {},
+          ...env.resendReplyTo?.trim() ? { reply_to: env.resendReplyTo.trim() } : {}
         })
       });
       if (!res.ok) return { ok: false, error: `resend ${res.status}${await resendReason(res)}` };
@@ -3391,6 +3392,7 @@ var AGENT_SECRET_NAMES = [
   "VILLAGE_BASE_URL",
   "RESEND_API_KEY",
   "RESEND_FROM",
+  "RESEND_REPLY_TO",
   "SERPER_API_KEY",
   "PARALLEL_API_KEY",
   "COMPOSIO_API_KEY",
@@ -3433,6 +3435,7 @@ function agentEnvFrom(get) {
     googleRedirectUri: get("ORBIT_GOOGLE_REDIRECT_URI") ?? (supabaseUrl ? `${supabaseUrl}/functions/v1/orbit-api/auth/google/callback` : void 0),
     resendKey: get("RESEND_API_KEY"),
     resendFrom: get("RESEND_FROM"),
+    resendReplyTo: get("RESEND_REPLY_TO"),
     serperKey: get("SERPER_API_KEY"),
     parallelKey: get("PARALLEL_API_KEY"),
     composioKey: get("COMPOSIO_API_KEY"),
