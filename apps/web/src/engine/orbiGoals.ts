@@ -11,6 +11,7 @@ import { db } from '../db/schema';
 import { dailyLinkedInCap, linkedInToday, studentZone } from './linkedinPace';
 import { keepHere, readHere } from './onDevice';
 import { dayOf } from './orbiMind';
+import { newPeopleIn, type Picked, type Reason } from './orbiPaths';
 import { saveOwnWords } from './ownWords';
 import { saveGoals, updateLimits } from './settings';
 import { isFirstMessage, stillTrue } from './today';
@@ -45,6 +46,18 @@ export type Block = (typeof BLOCKS)[number][0];
 export const NOT_SURE = 'Not sure yet';
 
 export interface DailyGoal {
+  /** why they are on Orbit; several at once give a day with a piece for each (orbiPaths.ts) */
+  reasons?: Reason[];
+  /** who they are after, by reason */
+  who?: Partial<Record<Reason, string[]>>;
+  /** by when, by reason */
+  when?: Partial<Record<Reason, string>>;
+  /** what a day holds, and how many of each */
+  acts?: Picked[];
+  /** new people a day, all pieces together */
+  perDay?: number;
+  /** how far the questions got */
+  at?: string;
   hope?: Hope;
   /** what "Something else" is, in their words */
   hopeWords?: string;
@@ -94,6 +107,41 @@ export function changeGoal(userId: string, patch: Partial<DailyGoal>): DailyGoal
   return next;
 }
 
+/**
+ * The parts Orbit already reads (the hope, the cycle, the habits it counts), kept in step with the reasons and the
+ * day that were picked.
+ */
+export function inStep(g: DailyGoal): Partial<DailyGoal> {
+  if (!g.reasons?.length) return {};
+  const r = g.reasons;
+  const when = g.when?.work;
+  const perDay = newPeopleIn(g.acts);
+  const has = (k: string) => !!g.acts?.some((a) => a.k === k);
+  const habits: Habit[] = HABITS.map(([k]) => k).filter(
+    (k) =>
+      (k === 'one' && perDay > 0 && perDay < 3) ||
+      (k === 'three' && perDay >= 3) ||
+      (k === 'answer' && has('answer')) ||
+      (k === 'followUp' && has('followUp')) ||
+      (k === 'find' && has('save')) ||
+      (k === 'prep' && has('prep')),
+  );
+  return {
+    hope: r.includes('work')
+      ? when?.startsWith('Full-time')
+        ? 'job'
+        : 'internship'
+      : r.includes('explore')
+        ? 'exploring'
+        : r.includes('people')
+          ? 'people'
+          : 'other',
+    cycle: r.includes('work') ? (when && when !== 'Ongoing' ? when : NOT_SURE) : NOT_SURE,
+    habits,
+    perDay,
+  };
+}
+
 /** Whether to ask: not once it is set, and not after it was put off twice. */
 export const shouldAsk = (g: DailyGoal): boolean => !g.setAt && g.putOff < 2;
 
@@ -104,10 +152,10 @@ export function toggleHabit(habits: Habit[], h: Habit): Habit[] {
   return HABITS.map(([k]) => k).filter((k) => k === h || (habits.includes(k) && k !== other));
 }
 
-export const newPeopleADay = (g: Pick<DailyGoal, 'habits'>): number =>
-  g.habits.includes('three') ? 3 : g.habits.includes('one') ? 1 : 0;
+export const newPeopleADay = (g: Pick<DailyGoal, 'habits' | 'perDay'>): number =>
+  g.perDay ?? (g.habits.includes('three') ? 3 : g.habits.includes('one') ? 1 : 0);
 /** First messages a week, the number the rest of Orbit plans by; nothing when writing is not part of the goal. */
-export const weeklyFrom = (g: Pick<DailyGoal, 'habits' | 'days'>): number | undefined =>
+export const weeklyFrom = (g: Pick<DailyGoal, 'habits' | 'days' | 'perDay'>): number | undefined =>
   newPeopleADay(g) * g.days.length || undefined;
 
 /**

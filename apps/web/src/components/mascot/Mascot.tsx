@@ -1028,7 +1028,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         return void say(says('down'));
       case 'goal':
         setLog([]);
-        return setOut('hope', true);
+        return setOut('why', true);
       case 'week':
         leaveAlone(userId!, 7);
         return void say(says('nudgeWeek'));
@@ -2013,7 +2013,13 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 ))}
               </div>
             </div>
-            <form className="mascot-bar" data-shots={shots.tiles.length > 0 || undefined} onSubmit={submit}>
+            <form
+              className="mascot-bar"
+              data-shots={shots.tiles.length > 0 || undefined}
+              // a question card is only for answering it: nothing to type under it
+              hidden={!!(asking && goal && user)}
+              onSubmit={submit}
+            >
               {commands.length > 0 && (
                 <CommandMenu
                   id="mascot-commands"

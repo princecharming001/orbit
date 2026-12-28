@@ -1,38 +1,109 @@
 /**
- * The five questions Orbi asks once: taps, one thing on screen at a time, in the same window it always talks in. What
- * is picked fills, then the next one slides in. Every answer is kept as it is given, so closing it half way loses
- * nothing.
+ * The questions Orbi asks once: taps, one thing on screen at a time, in the same window it always talks in. They
+ * follow from why somebody is here (orbiPaths.ts), so a founder and a student after an internship are asked
+ * different things, and both end at a day Orbi suggests with a number to nudge on each line. Every answer is kept as
+ * it is given, so closing it half way loses nothing.
  */
+import {
+  ArrowUpRight,
+  Bookmark,
+  Briefcase,
+  CalendarDays,
+  Check,
+  Clock,
+  Coffee,
+  Compass,
+  CornerUpLeft,
+  Eye,
+  GraduationCap,
+  HelpCircle,
+  MessageCircle,
+  Minus,
+  Pencil,
+  Plus,
+  Rocket,
+  Users,
+} from 'lucide-react';
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BLOCKS,
   cycleChoices,
   DAY_NAMES,
   type DailyGoal,
-  fieldWords,
-  HABITS,
-  HOPES,
+  daysWords,
+  inStep,
   likelyCycle,
-  NOT_SURE,
-  readBack,
-  toggleHabit,
 } from '../../engine/orbiGoals';
+import {
+  ABOUT,
+  type ActIcon,
+  actsFor,
+  asksWhen,
+  asksWho,
+  keepActs,
+  MOST_A_DAY,
+  MOST_COUNTED,
+  ONGOING,
+  PICKS_FIELDS,
+  REASON_KEYS,
+  REASONS,
+  type Reason,
+  toggleAct,
+  WHO,
+  whenChoices,
+} from '../../engine/orbiPaths';
 import { cx, FunctionPicker } from '../../ui';
 import { reduced } from './useMotion';
 
 const FILL_MS = 280;
-export const GOAL_STEPS = ['hope', 'field', 'habits', 'days', 'blocks', 'back'] as const;
+export const GOAL_STEPS = ['why', 'who', 'when', 'day', 'days', 'blocks', 'goal'] as const;
 type Step = (typeof GOAL_STEPS)[number];
 
+const picked = (g: DailyGoal): Reason[] => REASON_KEYS.filter((r) => g.reasons?.includes(r));
+/** The questions this person gets: who and when are left out where nothing they picked has one. */
+export function stepsOf(g: DailyGoal): Step[] {
+  const r = picked(g);
+  return GOAL_STEPS.filter((s) => (s === 'who' ? r.some(asksWho) : s === 'when' ? r.some(asksWhen) : true));
+}
 /** The first thing not answered yet. */
 export function stepOf(g: DailyGoal): Step {
-  if (!g.hope) return 'hope';
-  if (!g.cycle) return 'field';
-  if (!g.habits.length) return 'habits';
-  if (!g.days.length) return 'days';
-  if (!g.blocks.length) return 'blocks';
-  return 'back';
+  if (!g.reasons?.length) return 'why';
+  const steps = stepsOf(g);
+  const at = steps.find((s) => s === g.at);
+  return at ?? steps[1]!;
 }
+
+const WHY_ICON: Record<Reason, typeof Briefcase> = {
+  work: Briefcase,
+  explore: Compass,
+  build: Rocket,
+  research: GraduationCap,
+  people: Users,
+  look: Eye,
+  other: Plus,
+};
+const ACT_ICON: Record<ActIcon, typeof Briefcase> = {
+  write: Pencil,
+  talk: MessageCircle,
+  answer: CornerUpLeft,
+  due: Clock,
+  call: CalendarDays,
+  save: Bookmark,
+  catch: Coffee,
+  ask: HelpCircle,
+  reach: ArrowUpRight,
+};
+/** A reason in a word, in front of its date. */
+const TAG: Record<Reason, string> = {
+  work: 'Job',
+  explore: 'Exploring',
+  build: 'Building',
+  research: 'Research',
+  people: 'People',
+  look: 'Looking',
+  other: 'Yours',
+};
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 const Pill = ({
   on,
@@ -49,6 +120,30 @@ const Pill = ({
     {children}
   </button>
 );
+
+/** The ring as it will fill: a stretch for each piece of the day. */
+function DayRing({ pieces }: { pieces: number }) {
+  const n = Math.max(pieces, 1);
+  const round = 2 * Math.PI * 24;
+  const gap = n > 1 ? 9 : 0;
+  const len = round / n - gap;
+  return (
+    <svg className="goal-ring" viewBox="0 0 60 60" aria-hidden>
+      {Array.from({ length: n }, (_, i) => (
+        <circle
+          // biome-ignore lint/suspicious/noArrayIndexKey: the pieces have no other name here
+          key={i}
+          cx="30"
+          cy="30"
+          r="24"
+          strokeDasharray={`${len} ${round - len}`}
+          strokeDashoffset={-(i * (round / n)) - gap / 2}
+          style={{ '--i': i, opacity: 1 - (i / n) * 0.62 } as CSSProperties}
+        />
+      ))}
+    </svg>
+  );
+}
 
 export function GoalTalk({
   goal,
@@ -76,34 +171,43 @@ export function GoalTalk({
   /** put off; without it (changing a goal) there is nothing to put off */
   onLater?: () => void;
 }) {
-  const [step, setStep] = useState<Step>(from);
+  const steps = stepsOf(goal);
+  const [step, setStep] = useState<Step>(steps.includes(from) ? from : 'why');
   const [back, setBack] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  /** the field is said back; to change it, it is picked first and the cycle asked after, never both in one long list */
-  const had = useRef(functions.length > 0);
-  const [view, setView] = useState<'said' | 'picking' | 'picked'>(functions.length ? 'said' : 'picking');
   const [now] = useState(() => new Date());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
 
-  const at = GOAL_STEPS.indexOf(step);
-  const go = (by: 1 | -1) => {
-    clearTimeout(timer.current);
-    setBack(by < 0);
-    setStep(GOAL_STEPS[at + by]!);
-    onStep(GOAL_STEPS[at + by]!);
-  };
-  /** the pill is seen to fill before the next question comes */
-  const thenNext = () => {
-    clearTimeout(timer.current);
-    timer.current = setTimeout(() => go(1), reduced() ? 0 : FILL_MS);
+  /** each answer, with what the rest of Orbit reads kept in step */
+  const put = (patch: Partial<DailyGoal>) => {
+    const next = { ...goal, ...patch };
+    const acts = keepActs(next.acts, next);
+    onGoal({ ...patch, acts, ...inStep({ ...next, acts }) });
   };
 
-  const cycles = cycleChoices(now, gradYear);
-  const cycle = goal.cycle ?? likelyCycle(cycles, savedCycle, goal.hope);
-  const field = fieldWords({ targetFunctions: functions });
-  const other = step === 'hope' && goal.hope === 'other';
+  const at = Math.max(steps.indexOf(step), 0);
+  const go = (by: 1 | -1) => {
+    clearTimeout(timer.current);
+    const to = steps[at + by];
+    if (!to) return;
+    setBack(by < 0);
+    setStep(to);
+    onStep(to);
+    put({ at: to });
+  };
+
+  const reasons = picked(goal);
+  const cycles = cycleChoices(now, gradYear).map((c) => c.label);
+  const other = reasons.includes('other');
+  const acts = actsFor(goal);
+  const chosen = goal.acts ?? [];
+  const counted = chosen.filter((p) => acts.find((a) => a.k === p.k)?.counted).length;
+  /** what is picked when the card comes up: the season that fits them for work, going on for the rest */
+  const whenOf = (r: Reason): string =>
+    goal.when?.[r] ??
+    (r === 'work' ? likelyCycle(cycleChoices(now, gradYear), savedCycle, goal.hope) : ONGOING);
 
   // the window grows and shrinks with the question instead of jumping, and the new question is what has the keys
   const inner = useRef<HTMLDivElement>(null);
@@ -127,20 +231,15 @@ export function GoalTalk({
     // on a short screen the window scrolls: a new question starts at its top
     const scroller = inner.current?.closest('.mascot-talk');
     if (scroller) scroller.scrollTop = 0;
-  }, [step, view]);
+  }, [step]);
 
-  const turn = (to: typeof view, by: 1 | -1) => {
-    setBack(by < 0);
-    setView(to);
-  };
-
-  const ask = (
-    words: string,
-    body: ReactNode,
-    next?: { on: boolean; run?: () => void; label?: string },
-    before: () => void = () => go(-1),
-  ) => (
+  const ask = (words: string, body: ReactNode, next: { on: boolean; run?: () => void; label?: string }) => (
     <>
+      <div className="goal-far" aria-hidden>
+        {steps.map((s, i) => (
+          <i key={s} data-at={i < at ? 'done' : i === at ? 'now' : undefined} />
+        ))}
+      </div>
       <h2 ref={title} id="goal-question" tabIndex={-1} data-testid="goal-question">
         {words}
       </h2>
@@ -150,20 +249,18 @@ export function GoalTalk({
         </div>
       )}
       <div className="goal-foot">
-        {next && (
-          <button
-            type="button"
-            className="mascot-go"
-            disabled={!next.on || saving}
-            onClick={next.run ?? (() => go(1))}
-            data-testid="goal-next"
-          >
-            {next.label ?? 'Next'}
-          </button>
-        )}
+        <button
+          type="button"
+          className="mascot-go"
+          disabled={!next.on || saving}
+          onClick={next.run ?? (() => go(1))}
+          data-testid="goal-next"
+        >
+          {next.label ?? 'Next'}
+        </button>
         {at > 0 && (
-          <button type="button" className="goal-quiet" onClick={before} data-testid="goal-back">
-            {step === 'back' ? 'Change it' : 'Back'}
+          <button type="button" className="goal-quiet" onClick={() => go(-1)} data-testid="goal-back">
+            Back
           </button>
         )}
         {at === 0 && onLater && (
@@ -175,28 +272,40 @@ export function GoalTalk({
     </>
   );
 
+  /** one reason's choices under its own name, the name left out when it is the only one */
+  const under = (r: Reason, many: boolean, inside: ReactNode) => (
+    <section key={r} className="goal-about">
+      {many && <h3>{r === 'other' && goal.hopeWords?.trim() ? cap(goal.hopeWords.trim()) : ABOUT[r]}</h3>}
+      {inside}
+    </section>
+  );
+
   const body = () => {
     switch (step) {
-      case 'hope':
+      case 'why':
         return ask(
-          'What are you hoping this gets you?',
-          <>
-            <div className="goal-pills">
-              {HOPES.map(([k, l]) => (
-                <Pill
+          'Yo, what brings you to Orbit?',
+          <div className="goal-tiles">
+            {REASONS.map(([k, l]) => {
+              const Icon = WHY_ICON[k];
+              const on = reasons.includes(k);
+              return (
+                <button
                   key={k}
-                  id={k}
-                  on={goal.hope === k}
-                  onClick={() => {
-                    onGoal({ hope: k });
-                    if (k !== 'other') thenNext();
-                    else clearTimeout(timer.current);
-                  }}
+                  type="button"
+                  className="goal-tile"
+                  data-wide={k === 'other' || undefined}
+                  aria-pressed={on}
+                  onClick={() => put({ reasons: on ? reasons.filter((r) => r !== k) : [...reasons, k] })}
+                  data-testid={`goal-${k}`}
                 >
+                  <span>
+                    <Icon size={16} strokeWidth={1.7} aria-hidden />
+                  </span>
                   {l}
-                </Pill>
-              ))}
-            </div>
+                </button>
+              );
+            })}
             {other && (
               <input
                 // biome-ignore lint/a11y/noAutofocus: opened by the student's own press on "Something else"
@@ -205,81 +314,127 @@ export function GoalTalk({
                 value={goal.hopeWords ?? ''}
                 maxLength={200}
                 placeholder="Like what?"
-                aria-label="What you are hoping for"
-                onChange={(e) => onGoal({ hopeWords: e.target.value })}
+                aria-label="What brings you here"
+                onChange={(e) => put({ hopeWords: e.target.value })}
                 onKeyDown={(e) => e.key === 'Enter' && !e.nativeEvent.isComposing && go(1)}
                 data-testid="goal-words"
               />
             )}
-          </>,
-          other ? { on: true } : undefined,
+          </div>,
+          { on: reasons.length > 0 && (!other || !!goal.hopeWords?.trim() || reasons.length > 1) },
         );
-      case 'field':
-        if (view === 'picking')
-          return ask(
-            'What kind of work are you going for?',
-            <div className="goal-field">
-              <FunctionPicker
-                value={functions}
-                onChange={onFunctions}
-                testIdPrefix="goal-fn"
-                variant="pill"
-              />
-            </div>,
-            { on: true, run: () => turn('picked', 1) },
-            had.current ? () => turn('said', -1) : undefined,
-          );
+      case 'who': {
+        // the short lists first: a long list of fields under them never hides one
+        const asked = [...reasons.filter(asksWho)].sort(
+          (a, b) => Number(PICKS_FIELDS.includes(a)) - Number(PICKS_FIELDS.includes(b)),
+        );
+        const many = asked.length > 1;
         return ask(
-          view === 'said' && field ? `You said ${field}. Still right? And which cycle?` : 'And which cycle?',
-          <>
-            {view === 'said' && field && (
-              <div className="goal-pills">
-                <Pill id="field-yes" on onClick={() => undefined}>
-                  Yes
-                </Pill>
-                <Pill id="field-change" on={false} onClick={() => turn('picking', 1)}>
-                  Change
-                </Pill>
-              </div>
+          !many && asked[0] === 'work'
+            ? 'What kind of work are you going for?'
+            : !many && asked[0] === 'explore'
+              ? 'What are you curious about?'
+              : 'Who do you wanna reach?',
+          <div className="goal-field">
+            {asked.map((r) =>
+              under(
+                r,
+                many,
+                PICKS_FIELDS.includes(r) ? (
+                  <FunctionPicker
+                    value={r === 'work' ? functions : (goal.who?.[r] ?? [])}
+                    onChange={r === 'work' ? onFunctions : (next) => put({ who: { ...goal.who, [r]: next } })}
+                    testIdPrefix={`goal-fn-${r}`}
+                    variant="pill"
+                  />
+                ) : (
+                  <div className="goal-pills">
+                    {WHO[r]!.map(([k, l]) => {
+                      const had = goal.who?.[r] ?? [];
+                      const on = had.includes(k);
+                      return (
+                        <Pill
+                          key={k}
+                          id={`who-${k}`}
+                          on={on}
+                          onClick={() =>
+                            put({ who: { ...goal.who, [r]: on ? had.filter((x) => x !== k) : [...had, k] } })
+                          }
+                        >
+                          {l}
+                        </Pill>
+                      );
+                    })}
+                  </div>
+                ),
+              ),
             )}
-            <div
-              className="goal-pills"
-              data-second={(view === 'said' && !!field) || undefined}
-              role="group"
-              aria-label="Which cycle"
-            >
-              {[...cycles.map((c) => c.label), NOT_SURE].map((l) => (
-                <Pill key={l} id={`cycle-${l}`} on={cycle === l} onClick={() => onGoal({ cycle: l })}>
-                  {l}
-                </Pill>
-              ))}
-            </div>
-          </>,
+          </div>,
+          { on: true },
+        );
+      }
+      case 'when': {
+        const asked = reasons.filter(asksWhen);
+        return ask(
+          'By when?',
+          asked.map((r) =>
+            under(
+              r,
+              asked.length > 1,
+              <div className="goal-seg" role="radiogroup" aria-label={ABOUT[r]}>
+                {whenChoices(r, now, cycles).map((w) => (
+                  // biome-ignore lint/a11y/useSemanticElements: one of a few to tap, drawn as a track
+                  <button
+                    key={w}
+                    type="button"
+                    role="radio"
+                    aria-checked={whenOf(r) === w}
+                    onClick={() => put({ when: { ...goal.when, [r]: w } })}
+                    data-testid={`goal-when-${r}-${w}`}
+                  >
+                    {w}
+                  </button>
+                ))}
+              </div>,
+            ),
+          ),
           {
             on: true,
             run: () => {
-              onGoal({ cycle });
+              put({ when: Object.fromEntries(asked.map((r) => [r, whenOf(r)])) });
               go(1);
             },
           },
-          view === 'picked' ? () => turn('picking', -1) : undefined,
         );
-      case 'habits':
+      }
+      case 'day':
         return ask(
-          'What would you wanna accomplish on a normal day?',
-          <div className="goal-pills">
-            {HABITS.map(([k, l]) => (
-              <Pill
-                key={k}
-                id={k}
-                on={goal.habits.includes(k)}
-                onClick={() => onGoal({ habits: toggleHabit(goal.habits, k) })}
-              >
-                {l}
-              </Pill>
-            ))}
+          'What would you wanna get done on a normal day?',
+          <div className="goal-rows">
+            {acts.map((a) => {
+              const Icon = ACT_ICON[a.icon];
+              const on = chosen.some((p) => p.k === a.k);
+              const full = !on && a.counted && counted >= MOST_COUNTED;
+              return (
+                <button
+                  key={a.k}
+                  type="button"
+                  className="goal-row"
+                  aria-pressed={on}
+                  aria-disabled={full || undefined}
+                  onClick={() => !full && put({ acts: toggleAct(chosen, a.k, goal) })}
+                  data-testid={`goal-act-${a.k}`}
+                >
+                  <span>
+                    <Icon size={16} strokeWidth={1.7} aria-hidden />
+                  </span>
+                  <b>{a.label}</b>
+                  <i>{on && <Check size={13} strokeWidth={3} aria-hidden />}</i>
+                </button>
+              );
+            })}
           </div>,
-          { on: goal.habits.length > 0 },
+          { on: chosen.length > 0 },
         );
       case 'days':
         return ask(
@@ -293,7 +448,7 @@ export function GoalTalk({
                 aria-label={d}
                 aria-pressed={goal.days.includes(i)}
                 onClick={() =>
-                  onGoal({
+                  put({
                     days: goal.days.includes(i)
                       ? goal.days.filter((x) => x !== i)
                       : [...goal.days, i].sort((a, b) => a - b),
@@ -309,7 +464,7 @@ export function GoalTalk({
         );
       case 'blocks':
         return ask(
-          'Biggest problems?',
+          'What usually gets in the way?',
           <div className="goal-pills">
             {BLOCKS.map(([k, l]) => (
               <Pill
@@ -317,7 +472,7 @@ export function GoalTalk({
                 id={k}
                 on={goal.blocks.includes(k)}
                 onClick={() =>
-                  onGoal({
+                  put({
                     blocks: goal.blocks.includes(k)
                       ? goal.blocks.filter((x) => x !== k)
                       : BLOCKS.map(([b]) => b).filter((b) => b === k || goal.blocks.includes(b)),
@@ -327,17 +482,75 @@ export function GoalTalk({
                 {l}
               </Pill>
             ))}
+            <Pill id="nothing" on={false} onClick={() => (put({ blocks: [] }), go(1))}>
+              Nothing really
+            </Pill>
           </div>,
           { on: goal.blocks.length > 0 },
         );
-      case 'back':
+      case 'goal': {
+        const lines = acts.flatMap((a) => {
+          const p = chosen.find((x) => x.k === a.k);
+          return p ? [{ a, n: p.n }] : [];
+        });
+        const set = (k: string, n: number) =>
+          put({
+            acts: chosen.map((p) => (p.k === k ? { ...p, n: Math.min(Math.max(n, 1), MOST_A_DAY) } : p)),
+          });
+        const dated = reasons.filter(asksWhen);
         return ask(
-          readBack(goal, field),
-          failed ? (
-            <p className="goal-failed" role="alert">
-              That didn't save. Try again?
-            </p>
-          ) : null,
+          "Okay so, here's a day I think you can actually do. That right?",
+          <>
+            <div className="goal-lines">
+              <DayRing pieces={lines.length} />
+              <ul>
+                {lines.map(({ a, n }) => (
+                  <li key={a.k}>
+                    <span>{a.label}</span>
+                    {a.counted ? (
+                      <span className="goal-count" role="group" aria-label={a.label}>
+                        <button
+                          type="button"
+                          aria-label="One less"
+                          disabled={n <= 1}
+                          onClick={() => set(a.k, n - 1)}
+                          data-testid={`goal-less-${a.k}`}
+                        >
+                          <Minus size={14} strokeWidth={2.2} aria-hidden />
+                        </button>
+                        <b key={n} aria-live="polite" data-testid={`goal-n-${a.k}`}>
+                          {n}
+                        </b>
+                        <button
+                          type="button"
+                          aria-label="One more"
+                          disabled={n >= MOST_A_DAY}
+                          onClick={() => set(a.k, n + 1)}
+                          data-testid={`goal-more-${a.k}`}
+                        >
+                          <Plus size={14} strokeWidth={2.2} aria-hidden />
+                        </button>
+                      </span>
+                    ) : (
+                      <em>{a.whenever}</em>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="goal-when">
+              <span>{cap(daysWords(goal.days).replace(/([A-Z][a-z]{2})[a-z]*day/g, '$1'))}</span>
+              {dated.map((r) => {
+                const w = whenOf(r) === ONGOING ? 'ongoing' : whenOf(r);
+                return <span key={r}>{dated.length > 1 ? `${TAG[r]}: ${w}` : cap(w)}</span>;
+              })}
+            </div>
+            {failed && (
+              <p className="goal-failed" role="alert">
+                That didn't save. Try again?
+              </p>
+            )}
+          </>,
           {
             on: true,
             label: "That's right",
@@ -353,6 +566,7 @@ export function GoalTalk({
             },
           },
         );
+      }
     }
   };
 
@@ -364,7 +578,7 @@ export function GoalTalk({
       data-step={step}
     >
       <div ref={inner}>
-        <div key={`${step}-${view}`} className={cx('goal-step', back && 'goal-step-back')}>
+        <div key={step} className={cx('goal-step', back && 'goal-step-back')}>
           {body()}
         </div>
       </div>

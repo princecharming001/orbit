@@ -485,6 +485,11 @@
   display: flex;
   flex-direction: column;
   width: min(364px, calc(100vw - 24px));
+  transition: width 0.34s cubic-bezier(0.3, 0, 0.2, 1);
+}
+/* the questions get a little more room than talk does */
+.mascot-panel:has(.goal-talk) {
+  width: min(408px, calc(100vw - 24px));
 }
 /* one pane of glass: what was said, and the bar to say more set into its foot */
 .mascot-window {
@@ -588,7 +593,7 @@
   outline: none;
 }
 /* what they picked, said back, is something to read rather than a heading */
-.goal-talk[data-step="back"] h2 {
+.goal-talk[data-step="goal"] h2 {
   font-weight: 450;
 }
 .goal-pills {
@@ -657,6 +662,344 @@
   outline: none !important;
   box-shadow: inset 0 0 0 1px rgb(15 61 46 / 0.4);
   animation: mascot-command 0.2s;
+}
+/* how far along: a fine mark for each question */
+.goal-far {
+  display: flex;
+  gap: 5px;
+  margin: 2px 0 18px;
+}
+.goal-far i {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgb(15 30 20 / 0.1);
+  transition: background 0.3s;
+}
+.goal-far i[data-at="done"] {
+  background: var(--color-accent);
+}
+.goal-far i[data-at="now"] {
+  background: linear-gradient(90deg, var(--color-accent) 45%, rgb(15 30 20 / 0.1) 45%);
+}
+.mascot-bar[hidden] {
+  display: none;
+}
+/* why they are here: tiles, each with its own mark */
+.goal-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.goal-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 0 12px;
+  border-radius: 17px;
+  background: rgb(255 255 255 / 0.66);
+  border: 1px solid rgb(15 30 20 / 0.11);
+  color: var(--color-ink-2);
+  font-size: 13.5px;
+  line-height: 1.25;
+  text-align: left;
+  text-wrap: balance;
+  transition:
+    background 0.22s,
+    border-color 0.22s,
+    color 0.22s,
+    transform 0.2s;
+}
+.goal-tile[data-wide] {
+  grid-column: 1 / -1;
+}
+.goal-tile > span,
+.goal-row > span {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgb(15 61 46 / 0.07);
+  color: var(--color-accent);
+  transition:
+    background 0.22s,
+    color 0.22s;
+}
+.goal-tile:hover {
+  border-color: rgb(15 30 20 / 0.26);
+  color: var(--color-ink);
+}
+.goal-tile:active,
+.goal-row:active {
+  transform: scale(0.975);
+}
+.goal-tile[aria-pressed="true"] {
+  background: var(--color-ink);
+  border-color: var(--color-ink);
+  color: #fff;
+}
+.goal-tile[aria-pressed="true"] > span {
+  background: rgb(255 255 255 / 0.15);
+  color: #fff;
+}
+.goal-tiles .goal-words {
+  grid-column: 1 / -1;
+  margin-top: 0;
+  height: 44px;
+  border-radius: 22px;
+}
+/* a reason's own choices, under its name */
+.goal-about + .goal-about {
+  margin-top: 18px;
+}
+.goal-about h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 9px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.goal-about h3::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+.goal-about .flex {
+  gap: 7px;
+}
+/* by when: one to tap, on a track */
+.goal-seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 19px;
+  background: rgb(15 30 20 / 0.055);
+}
+.goal-seg button {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 5px;
+  border-radius: 16px;
+  font-size: 13px;
+  white-space: nowrap;
+  color: var(--color-ink-2);
+  transition:
+    background 0.22s,
+    color 0.22s,
+    box-shadow 0.22s;
+}
+.goal-seg button[aria-checked="true"] {
+  background: #fff;
+  color: var(--color-ink);
+  font-weight: 600;
+  box-shadow:
+    0 1px 3px rgb(15 40 30 / 0.14),
+    0 0 0 0.5px rgb(15 30 20 / 0.08);
+}
+/* a day: lines that tick */
+.goal-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(300px, 40dvh);
+  margin: 0 -8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.goal-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 11px;
+  min-height: 46px;
+  padding: 0 10px;
+  border-radius: 15px;
+  font-size: 14px;
+  text-align: left;
+  color: var(--color-ink-2);
+  transition:
+    background 0.15s,
+    opacity 0.2s,
+    transform 0.2s;
+}
+.goal-row:hover {
+  background: rgb(10 10 10 / 0.04);
+}
+.goal-row b {
+  flex: 1;
+  font-weight: 400;
+}
+.goal-row > span {
+  background: rgb(15 30 20 / 0.05);
+  color: var(--color-ink-3);
+}
+.goal-row > i {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px rgb(15 30 20 / 0.2);
+  color: #fff;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
+}
+.goal-row[aria-pressed="true"] {
+  color: var(--color-ink);
+}
+.goal-row[aria-pressed="true"] b {
+  font-weight: 500;
+}
+.goal-row[aria-pressed="true"] > span {
+  background: rgb(15 61 46 / 0.09);
+  color: var(--color-accent);
+}
+.goal-row[aria-pressed="true"] > i {
+  background: var(--color-accent);
+  box-shadow: none;
+}
+.goal-row[aria-pressed="true"] > i svg {
+  animation: goal-tick 0.26s cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+@keyframes goal-tick {
+  from {
+    transform: scale(0.3);
+    opacity: 0;
+  }
+}
+.goal-row[aria-disabled] {
+  opacity: 0.38;
+}
+/* the day Orbi suggests: the ring as it will fill, and a number to nudge on each line */
+.goal-lines {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.goal-ring {
+  flex: none;
+  width: 54px;
+  height: 54px;
+  transform: rotate(-90deg);
+}
+.goal-ring circle {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 5;
+  stroke-linecap: round;
+  animation: goal-arc 0.5s calc(var(--i) * 0.08s) cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+@keyframes goal-arc {
+  from {
+    stroke-dasharray: 0 151;
+  }
+}
+.goal-lines ul {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-radius: 19px;
+  background: rgb(255 255 255 / 0.7);
+  border: 1px solid rgb(15 30 20 / 0.1);
+}
+.goal-lines li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 6px 7px 6px 13px;
+  font-size: 13.5px;
+  line-height: 1.3;
+}
+.goal-lines li + li {
+  border-top: 1px solid rgb(15 30 20 / 0.07);
+}
+.goal-lines li > span:first-child {
+  flex: 1;
+}
+.goal-lines em {
+  padding-right: 7px;
+  font-size: 13px;
+  font-style: normal;
+  white-space: nowrap;
+  color: var(--color-ink-3);
+}
+.goal-count {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 34px;
+  border-radius: 17px;
+  background: rgb(15 30 20 / 0.055);
+}
+.goal-count button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  transition:
+    background 0.15s,
+    transform 0.15s;
+}
+.goal-count button:hover:not(:disabled) {
+  background: rgb(15 30 20 / 0.08);
+}
+.goal-count button:active:not(:disabled) {
+  transform: scale(0.88);
+}
+.goal-count button:disabled {
+  color: rgb(15 30 20 / 0.25);
+}
+.goal-count b {
+  min-width: 18px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  animation: goal-n 0.22s cubic-bezier(0.2, 0.8, 0.3, 1.3);
+}
+@keyframes goal-n {
+  from {
+    transform: translateY(5px);
+    opacity: 0;
+  }
+}
+.goal-when {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+.goal-when span {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: rgb(15 61 46 / 0.07);
+  color: var(--color-accent);
+  font-size: 13px;
+  font-weight: 500;
+}
+@media (prefers-reduced-motion: reduce) {
+  .goal-ring circle,
+  .goal-count b,
+  .goal-row[aria-pressed="true"] > i svg {
+    animation: none;
+  }
 }
 .goal-failed {
   margin: -6px 0 0;
