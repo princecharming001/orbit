@@ -24,13 +24,7 @@ import {
 import { setMeetingLink } from '../engine/settings';
 import { Button, cx, relDate, Spinner, useToast } from '../ui';
 import { AppMark, RowStatus } from './IntegrationRow';
-import {
-  ConnectorRow,
-  PanelBody,
-  TextAction,
-  useConnectorPanel,
-  useConnectorReport,
-} from './settings/Connector';
+import { ConnectorRow, PanelBody, TextAction, useConnectorPanel } from './settings/Connector';
 
 const LINE: Record<CallApp, string> = { zoom: ZOOM_ROW_LINE, google_meet: MEET_ROW_LINE };
 
@@ -70,10 +64,6 @@ export function CallAppRow({ user, app, settings }: { user: User; app: CallApp; 
     params.delete('zoom');
     setParams(params, { replace: true });
   }, [back]);
-  useConnectorReport(
-    panelId,
-    status ? { name: meta.name, connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
-  );
   if (!status) return null;
   // Zoom and Meet need an Orbit account and its set-up: where neither is there, no row, not "Needs an Orbit account"
   if (
@@ -136,8 +126,7 @@ export function CallAppRow({ user, app, settings }: { user: User; app: CallApp; 
       testId={testId}
       mark={<AppMark logo={meta.logo}>{meta.name[0]}</AppMark>}
       name={meta.name}
-      line={<span data-testid={`${testId}-line`}>{LINE[app]}</span>}
-      panelLine={LINE[app]}
+      panelLine={<span data-testid={`${testId}-line`}>{LINE[app]}</span>}
       panel={panel}
       state={
         status.connected

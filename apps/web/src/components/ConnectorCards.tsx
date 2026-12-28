@@ -34,7 +34,6 @@ import {
   PanelBody,
   TextAction,
   useConnectorPanel,
-  useConnectorReport,
 } from './settings/Connector';
 
 export function LinkedInLiveCard({ user, settings }: { user: User; settings?: ReactNode }) {
@@ -72,14 +71,6 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
   const csvRows = csv ? Number((csv.syncState as { rows?: number }).rows ?? 0) : 0;
   // people the file brought that People leaves out, for want of a usable name
   const csvHidden = csv ? Number((csv.syncState as { hidden?: number }).hidden ?? 0) : 0;
-  useConnectorReport(
-    'linkedin',
-    status && csv !== undefined
-      ? status.available
-        ? { name: 'LinkedIn', connected: status.connected, lastSyncedAt: status.lastSyncedAt }
-        : { name: 'LinkedIn', connected: !!csv, lastSyncedAt: csv?.lastSyncedAt }
-      : undefined,
-  );
   if (!status) return null;
   const connect = async () => {
     setError(undefined);
@@ -195,7 +186,6 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
           </AppMark>
         }
         name="LinkedIn"
-        line="Your connections, so Orbit knows who you know."
         panelLine="Orbit reads your first-degree connections and your LinkedIn messages, so it knows who you know and how well."
         panel={panel}
         state={state}

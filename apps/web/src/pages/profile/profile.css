@@ -1,0 +1,257 @@
+/* Profile: the header card and the ELO levels. Sizes on the card follow its own width, so it keeps its shape. */
+.pf-card-box {
+  container-type: inline-size;
+  perspective: 1100px;
+}
+.pf-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 712 / 272;
+  overflow: hidden;
+  padding: min(5.8cqw, 29px) min(6.2cqw, 31px);
+  border-radius: min(4.6cqw, 23px);
+  background: linear-gradient(135deg, #fff, #f5f3f0);
+  box-shadow:
+    0 0 0 1px #0a0a0a12,
+    0 1px 2px #0a0a0a0a,
+    0 14px 30px -14px #0a0a0a26;
+  transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg));
+  transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pf-card.on {
+  transition-duration: 0.15s;
+}
+.pf-rings {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.13;
+}
+.pf-who {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: min(3.4cqw, 17px);
+}
+.pf-name {
+  font-size: min(4.9cqw, 24.5px);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.pf-school {
+  display: flex;
+  align-items: center;
+  gap: min(1.5cqw, 7.5px);
+  margin-top: min(0.9cqw, 4.5px);
+  font-size: max(13px, min(3.2cqw, 16px));
+  color: #4f4b45;
+}
+.pf-facts {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  margin-top: auto;
+}
+.pf-facts b {
+  display: block;
+  font-size: min(5.6cqw, 28px);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.pf-facts span {
+  display: block;
+  margin-top: min(1cqw, 5px);
+  font-size: max(13px, min(3cqw, 15px));
+  color: #4f4b45;
+}
+.pf-facts > :last-child {
+  text-align: right;
+}
+
+.pf-elo {
+  position: relative;
+  transition: height 0.7s cubic-bezier(0.22, 0.8, 0.2, 1);
+}
+.pf-level {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  border-radius: 12px;
+  transition:
+    transform 0.7s cubic-bezier(0.22, 0.8, 0.2, 1),
+    opacity 0.4s 0.12s;
+}
+.pf-level img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.pf-level:hover img {
+  transform: scale(1.06);
+}
+.pf-level-name {
+  position: absolute;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.35;
+  opacity: 0;
+  transition: opacity 0.25s;
+  pointer-events: none;
+}
+.pf-open .pf-level-name {
+  opacity: 1;
+  transition: opacity 0.4s 0.38s;
+}
+.pf-moves {
+  position: absolute;
+  transition:
+    left 0.7s cubic-bezier(0.22, 0.8, 0.2, 1),
+    top 0.7s cubic-bezier(0.22, 0.8, 0.2, 1);
+}
+
+.pf-medal img {
+  transition:
+    transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.4s;
+}
+.pf-medal:hover img {
+  transform: translateY(-4px) scale(1.05);
+}
+.pf-how {
+  display: block;
+  max-height: 0;
+  overflow: hidden;
+  opacity: 0;
+  font-size: 13.5px;
+  font-weight: 400;
+  color: #4f4b45;
+  transition:
+    max-height 0.35s,
+    opacity 0.3s;
+}
+.pf-medal[aria-expanded="true"] .pf-how {
+  max-height: 110px;
+  opacity: 1;
+}
+.pf-more {
+  animation: pf-in 0.45s both;
+}
+@keyframes pf-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.pf-records {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 200px 150px 150px;
+  gap: 10px;
+}
+.pf-record {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  padding: 18px 20px;
+  border-radius: 24px;
+  background: #f3f1ee;
+}
+.pf-record p {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+.pf-record b {
+  padding-right: 0.05em;
+  font-size: 58px;
+  font-weight: 500;
+  letter-spacing: -0.065em;
+  line-height: 0.9;
+  font-variant-numeric: tabular-nums;
+}
+.pf-record i {
+  font-size: 19px;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: #6b6660;
+}
+.pf-record > span {
+  font-size: 15px;
+  line-height: 1.35;
+  color: #4f4b45;
+}
+.pf-record:nth-child(1) {
+  grid-column: 1 / -1;
+  color: #fff;
+  background: linear-gradient(150deg, #1b5542, #0f3d2e 50%, #0a2b20);
+}
+.pf-record:nth-child(1) b {
+  font-size: 92px;
+}
+.pf-record:nth-child(1) :is(i, span) {
+  color: #ffffffc4;
+}
+.pf-record:nth-child(2) {
+  grid-column: 1 / -1;
+}
+.pf-record:nth-child(2) b {
+  font-size: 76px;
+}
+@container (min-width: 36rem) {
+  .pf-records {
+    grid-template-columns: 1.18fr 1fr 1fr;
+    grid-template-rows: 168px 168px;
+    gap: 12px;
+  }
+  .pf-record {
+    padding: 22px 24px;
+  }
+  .pf-record b {
+    font-size: 68px;
+  }
+  .pf-record:nth-child(1) {
+    grid-row: 1 / 3;
+    grid-column: auto;
+  }
+  .pf-record:nth-child(2) {
+    grid-column: 2 / 4;
+  }
+  .pf-record:nth-child(2) b {
+    font-size: 88px;
+  }
+}
+@container (max-width: 35.99rem) {
+  .pf-photo {
+    zoom: 0.89;
+  }
+  .pf-card {
+    aspect-ratio: 85.6 / 53.98;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pf-card,
+  .pf-elo,
+  .pf-level,
+  .pf-level img,
+  .pf-level-name,
+  .pf-moves,
+  .pf-medal img,
+  .pf-how {
+    transition: none;
+  }
+  .pf-more {
+    animation: none;
+  }
+}

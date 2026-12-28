@@ -1,24 +1,16 @@
 /**
- * Settings, Integrations, drawn the way a connectors page reads: one row per app (its tile, its name, one plain line
- * on what connecting it does) with a single word on the right, Connect, or where it stands and Manage. Everything
- * else about the app (where it stands in full, Sync now, sign in again, its own settings, disconnect) opens in the
- * side panel the rest of Orbit uses, one at a time.
+ * Settings, Integrations, drawn like a phone's home screen: one tile per app, its logo with its name under it, a green
+ * tick when it is connected and an amber mark when it needs the student. Pressing a tile that is not connected
+ * connects it; any other tile opens the app's side panel, where everything else about it lives (where it stands in
+ * full, Sync now, sign in again, its own settings, disconnect), one panel at a time.
  *
- * The page wraps its rows in `<ConnectorPanels>`, which keeps which panel is open and what each row reported (whether
- * it is connected, its last sync) for the count and the activity line. A row drawn on its own, as the tests draw
- * them, keeps its own panel.
+ * The page wraps its tiles in `<ConnectorPanels>`, which keeps which panel is open. A tile drawn on its own, as the
+ * tests draw them, keeps its own panel.
  */
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { Check } from 'lucide-react';
+import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 import { cx, Drawer, Spinner } from '../../ui';
+import { MarkSize } from './TileMark';
 
 export type ConnectorTone = 'good' | 'warn' | 'off';
 
@@ -28,18 +20,9 @@ export interface ConnectorState {
   label: string;
 }
 
-/** What a row tells the page: whether it is connected, and when it last synced. */
-export interface ConnectorReport {
-  name: string;
-  connected: boolean;
-  lastSyncedAt?: string;
-}
-
 interface Panels {
   open?: string;
   setOpen: (id: string | undefined) => void;
-  report: (id: string, r: ConnectorReport | undefined) => void;
-  reports: Record<string, ConnectorReport>;
 }
 
 const PanelsCtx = createContext<Panels | null>(null);
@@ -54,27 +37,8 @@ export function ConnectorPanels({
   onOpen: (id: string | undefined) => void;
   children: ReactNode;
 }) {
-  const [reports, setReports] = useState<Record<string, ConnectorReport>>({});
-  const report = useCallback((id: string, r: ConnectorReport | undefined) => {
-    setReports((cur) => {
-      const had = cur[id];
-      if (!r) {
-        if (!had) return cur;
-        const { [id]: _, ...rest } = cur;
-        return rest;
-      }
-      if (had && had.connected === r.connected && had.lastSyncedAt === r.lastSyncedAt && had.name === r.name)
-        return cur;
-      return { ...cur, [id]: r };
-    });
-  }, []);
-  const value = useMemo(() => ({ open, setOpen: onOpen, report, reports }), [open, onOpen, report, reports]);
+  const value = useMemo(() => ({ open, setOpen: onOpen }), [open, onOpen]);
   return <PanelsCtx.Provider value={value}>{children}</PanelsCtx.Provider>;
-}
-
-/** What every row on the page reported, by its id. */
-export function useConnectorReports(): Record<string, ConnectorReport> {
-  return useContext(PanelsCtx)?.reports ?? {};
 }
 
 export interface PanelControl {
@@ -98,20 +62,7 @@ export function useConnectorPanel(id: string): PanelControl {
   };
 }
 
-/** Tell the page whether this app is connected and when it last synced (nothing while it is still loading). */
-export function useConnectorReport(id: string, r: ConnectorReport | undefined) {
-  const ctx = useContext(PanelsCtx);
-  const key = r ? `${r.name}|${r.connected}|${r.lastSyncedAt ?? ''}` : '';
-  const latest = useRef(r);
-  latest.current = r;
-  // an app that stops being offered (or is still loading) takes its report back
-  useEffect(() => {
-    ctx?.report(id, latest.current);
-  }, [key]);
-  useEffect(() => () => ctx?.report(id, undefined), []);
-}
-
-/** A word on the right of a row, or at the foot of a panel: Connect, Manage, Disconnect. */
+/** A word that acts, on the right of a setting or at the foot of a panel: Disconnect, Remove. */
 export function TextAction({
   children,
   onClick,
@@ -144,7 +95,7 @@ export function TextAction({
   );
 }
 
-/** "• Connected": a small dot and a word, green when all is well, amber when it needs the student. */
+/** "• Connected": a small dot and a word, green when all is well, amber when it needs someone. */
 export function StateLabel({ state, testId }: { state: ConnectorState; testId?: string }) {
   return (
     <span
@@ -167,10 +118,31 @@ export function StateLabel({ state, testId }: { state: ConnectorState; testId?: 
   );
 }
 
+/** The mark on a tile's corner: a tick when all is well, amber when it needs the student. */
+function Corner({ tone, busy }: { tone?: ConnectorTone; busy?: boolean }) {
+  if (!busy && (!tone || tone === 'off')) return null;
+  return (
+    <span
+      className={cx(
+        'tile-badge absolute -right-[7px] -bottom-[7px] flex h-6 w-6 items-center justify-center rounded-full ring-[3px] ring-canvas',
+        busy ? 'bg-white text-ink-2' : tone === 'good' ? 'bg-accent text-white' : 'bg-warn text-white',
+      )}
+      aria-hidden
+    >
+      {busy ? (
+        <Spinner className="h-3.5 w-3.5 border-[1.5px]" />
+      ) : tone === 'good' ? (
+        <Check size={14} strokeWidth={2.5} />
+      ) : (
+        <span className="text-[14px] font-semibold leading-none">!</span>
+      )}
+    </span>
+  );
+}
+
 /**
- * One app on the page. `state` is where a connected app stands (it then offers Manage); without it the row offers
- * Connect, or says why it cannot (`unavailable`). `busy` shows what is under way in place of either. The name and its
- * line open the panel too, so an app's own settings are reachable before it is connected.
+ * One app on the page. `state` is where a connected app stands; without it the tile connects (`onConnect`), or opens
+ * the panel when there is nothing to connect or a choice to make first (`choose`). `busy` is what is under way.
  */
 export function ConnectorRow({
   testId,
@@ -181,86 +153,66 @@ export function ConnectorRow({
   busy,
   unavailable,
   onConnect,
-  connectLabel = 'Connect',
-  manage,
+  choose,
   panel,
-  panelTitle,
   panelLine,
   children,
 }: {
   testId: string;
   mark: ReactNode;
   name: string;
-  line: ReactNode;
+  /** what connecting it does, at the top of its panel */
+  line?: string;
   state?: ConnectorState;
   busy?: string;
+  /** why it cannot be connected here */
   unavailable?: ReactNode;
   onConnect?: () => void;
-  connectLabel?: string;
-  /** a row that is a setting, not an app: Manage alone, with no state beside it */
-  manage?: boolean;
+  /** there is more than one way to connect it: the panel shows them */
+  choose?: boolean;
   panel: PanelControl;
-  /** the panel's heading, when it is not the name */
-  panelTitle?: string;
-  /** the line at the top of the panel; the row's own line when it is plain words */
+  /** said in the panel instead of `line` */
   panelLine?: ReactNode;
   /** what the panel holds */
   children: ReactNode;
 }) {
-  let right: ReactNode;
-  if (busy)
-    right = (
-      <span
-        className="inline-flex max-w-[11rem] items-center gap-1.5 text-[13px] text-ink-3"
-        role="status"
-        data-testid={`${testId}-busy`}
-      >
-        <Spinner className="h-3 w-3 shrink-0 border-[1.5px]" />
-        <span className="truncate">{busy}</span>
-      </span>
-    );
-  else if (state)
-    right = (
-      <>
-        <StateLabel state={state} testId={`${testId}-state`} />
-        <TextAction onClick={panel.show} testId={`${testId}-manage`}>
-          Manage
-        </TextAction>
-      </>
-    );
-  else if (manage)
-    right = (
-      <TextAction onClick={panel.show} testId={`${testId}-manage`}>
-        Manage
-      </TextAction>
-    );
-  else if (unavailable) right = <span className="text-[13px] text-ink-3">{unavailable}</span>;
-  else if (onConnect)
-    right = (
-      <TextAction onClick={onConnect} testId={`${testId}-connect`}>
-        {connectLabel}
-      </TextAction>
-    );
+  const connects = !busy && !state && !unavailable && !choose && !!onConnect;
+  const act = state ? 'manage' : connects ? 'connect' : 'open';
   return (
-    <>
-      <div className="flex items-center gap-4 py-3.5" data-testid={testId}>
-        <button
-          type="button"
-          onClick={panel.show}
-          aria-haspopup="dialog"
-          className="group -my-1 flex min-w-0 flex-1 items-center gap-3.5 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-          data-testid={`${testId}-open`}
+    <div className="flex justify-center" data-testid={testId}>
+      <button
+        type="button"
+        onClick={connects ? onConnect : panel.show}
+        aria-haspopup={connects ? undefined : 'dialog'}
+        className="group flex w-[104px] flex-col items-center rounded-[17px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-4 focus-visible:ring-offset-canvas"
+        data-testid={`${testId}-${act}`}
+      >
+        <span
+          className={cx(
+            'relative transition-transform duration-200 ease-out group-hover:-translate-y-0.5 group-active:translate-y-0 group-active:scale-[.97] motion-reduce:transform-none',
+            !!unavailable && !state && 'opacity-45',
+          )}
         >
-          {mark}
-          <span className="min-w-0">
-            <span className="block text-[14px] font-medium leading-5 text-ink group-hover:underline underline-offset-4 decoration-line">
-              {name}
-            </span>
-            <span className="mt-0.5 line-clamp-2 text-[13px] leading-[18px] text-ink-3">{line}</span>
+          <MarkSize.Provider value="tile">{mark}</MarkSize.Provider>
+          <Corner tone={state?.tone} busy={!!busy} />
+        </span>
+        <span className="mt-[13px] text-center text-[14px] font-medium leading-5 text-ink">
+          {connects && <span className="sr-only">Connect </span>}
+          {name}
+        </span>
+        {/* the words behind the corner mark, for someone who cannot see it */}
+        {busy ? (
+          <span className="sr-only" role="status" data-testid={`${testId}-busy`}>
+            {busy}
           </span>
-        </button>
-        {right && <div className="flex shrink-0 items-center gap-4">{right}</div>}
-      </div>
+        ) : state ? (
+          <span className="sr-only" data-testid={`${testId}-state`}>
+            {state.label}
+          </span>
+        ) : unavailable ? (
+          <span className="sr-only">{unavailable}</span>
+        ) : null}
+      </button>
       <Drawer
         open={panel.open}
         onClose={panel.hide}
@@ -268,17 +220,38 @@ export function ConnectorRow({
         title={
           <span className="flex items-center gap-2.5">
             {mark}
-            {panelTitle ?? name}
+            {name}
           </span>
         }
         testId={`${testId}-panel`}
       >
-        {(panelLine ?? (typeof line === 'string' ? line : undefined)) && (
-          <p className="mb-4 text-[13.5px] leading-[1.5] text-ink-2">{panelLine ?? line}</p>
+        {(panelLine ?? line) && (
+          <p className="mb-4 text-[14px] leading-[1.5] text-ink-2">{panelLine ?? line}</p>
         )}
         {children}
       </Drawer>
-    </>
+    </div>
+  );
+}
+
+/** One group of tiles under its heading: five across, three on a phone. */
+export function TileGroup({
+  title,
+  children,
+  testId,
+}: {
+  title: string;
+  children: ReactNode;
+  testId?: string;
+}) {
+  return (
+    // a copy of Orbit that offers none of these apps has no heading for them either
+    <section className="has-[>div:empty]:hidden" data-testid={testId}>
+      <h2 className="text-[15px] font-semibold leading-6 text-ink">{title}</h2>
+      <div className="mt-5 grid grid-cols-3 gap-y-7 sm:grid-cols-[repeat(auto-fill,104px)] sm:gap-x-[60px]">
+        {children}
+      </div>
+    </section>
   );
 }
 

@@ -48,7 +48,6 @@ import {
   PanelBody,
   TextAction,
   useConnectorPanel,
-  useConnectorReport,
 } from './settings/Connector';
 
 /** This copy of Orbit can sign in to the app (its OAuth client is set), so Connect opens the app's own sign-in. */
@@ -168,10 +167,6 @@ export function FathomRow({ user }: { user: User }) {
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const canSignIn = useCanSignIn('fathom', user.id);
-  useConnectorReport(
-    'fathom',
-    status ? { name: 'Fathom', connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
-  );
   if (!status) return null;
   // an app nothing here can turn on is left out, not listed as "Not available yet"; one already connected always shows
   if (!status.available && !status.connected && !status.needsKey) return null;
@@ -229,6 +224,7 @@ export function FathomRow({ user }: { user: User }) {
       name="Fathom"
       line="Notes from recorded calls, filed on each person."
       panel={panel}
+      choose={canSignIn && !usesMockConnectors(user.id)}
       state={notesState(status, 'Key expired')}
       busy={busy}
       unavailable={status.available ? undefined : 'Not available yet'}
@@ -345,10 +341,6 @@ export function MeetingAppRow({ user, app }: { user: User; app: MeetingApp }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
-  useConnectorReport(
-    app,
-    status ? { name: meta.name, connected: status.connected, lastSyncedAt: status.lastSyncedAt } : undefined,
-  );
   if (!status) return null;
   // an app nothing here can turn on is left out, not listed as "Not available yet"; one already connected always shows
   if (!status.available && !status.connected && !status.needsKey) return null;
@@ -572,7 +564,6 @@ export function SchedulingRow({ user, app, settings }: { user: User; app: SchedA
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const canSignIn = useCanSignIn(app, user.id);
-  useConnectorReport(app, status ? { name: SCHED_NAME[app], connected: status.connected } : undefined);
   if (!status) return null;
   // an app nothing here can turn on is left out, not listed as "Not available yet"; one already connected always shows
   if (!status.available && !status.connected && !status.needsKey) return null;
@@ -629,6 +620,7 @@ export function SchedulingRow({ user, app, settings }: { user: User; app: SchedA
       name={name}
       line="Your booking page, so drafts can offer times."
       panel={panel}
+      choose={canSignIn && !usesMockConnectors(user.id)}
       state={
         status.connected
           ? { tone: 'good', label: 'Connected' }

@@ -46,6 +46,21 @@ import { callApi, isServerUser } from '../integrations/orbitApi';
 import { pushProfileSettings } from './settings';
 import { currentStyleCard, learnStyle } from './style';
 
+/**
+ * The style as the server has it now, taken here when this browser has none, or only a learned one that the server's
+ * goes past (more messages read, or set by hand on another device). What the student set here always stays.
+ */
+export async function catchUpStyle(user: Pick<User, 'id'>, now = new Date()): Promise<void> {
+  if (!isServerUser(user.id)) return;
+  const r = await callApi('/voice', {});
+  const theirs = r.ok ? r.value.card : undefined;
+  if (!theirs) return;
+  const mine = await db.styles.get(user.id);
+  if (mine?.card.custom) return;
+  if (mine && !theirs.custom && theirs.builtFromCount <= mine.card.builtFromCount) return;
+  await db.styles.put({ ...mine, userId: user.id, card: theirs, updatedAt: now.toISOString() });
+}
+
 const sendsKey = (userId: string) => `voice.sends:${userId}`;
 
 /** Give the card this browser drafts with to the server (account mode only); resolves to whether it took it. */

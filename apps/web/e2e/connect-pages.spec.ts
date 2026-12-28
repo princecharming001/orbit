@@ -259,7 +259,8 @@ test('Settings lists what is connected, and Disconnect ends it', async ({ page }
   await signIn(page);
   await expect(page).not.toHaveURL(/login|auth/);
   await page.goto('settings/integrations');
-  const group = page.getByTestId('settings-assistants');
+  await page.getByTestId('settings-assistants').getByRole('button').click();
+  const group = page.getByTestId('settings-assistants-panel');
   await expect(group.getByText('Last used Dec 20')).toBeVisible();
   await expect(group.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);
   await group.getByRole('button', { name: 'Disconnect' }).click();
@@ -285,7 +286,8 @@ test('Settings says connecting is part of the membership, and what was connected
   await signIn(page);
   await expect(page).not.toHaveURL(/login|auth/);
   await page.goto('settings/integrations');
-  const group = page.getByTestId('settings-assistants');
+  await page.getByTestId('settings-assistants').getByRole('button').click();
+  const group = page.getByTestId('settings-assistants-panel');
   await expect(group.getByText('Paused until you are a member again')).toBeVisible();
   await expect(group.getByRole('button', { name: 'Disconnect' })).toBeVisible();
   await expect(group.getByRole('button', { name: 'Connect', exact: true })).toHaveCount(0);

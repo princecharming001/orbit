@@ -1,29 +1,26 @@
 /**
- * Settings → Profile: who the student is and how their search is going, on one quiet column. A header with a thin
- * level ring on the avatar; six headline numbers; a six-axis shape of how they network; a year of activity; the path
- * from a first message to keeping in touch; personal records; who is in their network; and a trophy case of medals.
+ * Settings → Profile: who the student is and how their search is going, on one calm column. A header card (name,
+ * school, tier, ELO, connections); the ELO with its level and four months of the score; the year's progress; a
+ * six-point shape of how they network; a year of activity; who is in their network; personal records; and the medals.
  *
- * Every number comes from core profile/stats.ts (one pure function) over the student's own rows, read once when the
- * page opens (engine/profile.ts). The form that edits the profile is unchanged; it opens in a sheet from the header.
- * Private: nothing here is shown to anyone else.
+ * Every number comes from core profile/stats.ts and elo.ts over the student's own rows, read once when the page opens
+ * (engine/profile.ts). The form that edits the profile opens in a sheet from the header. Private: nothing here is
+ * shown to anyone else.
  */
-
-import { dateText, ownWordsOf } from '@orbit/core';
+import { dateText } from '@orbit/core';
 import {
   type Attributes,
   type HeatDay,
   MEDAL_BY_ID,
   MEDALS,
-  type MedalGroup,
   type MedalProgress,
+  type PersonalElo,
   profileSummary,
-  REPLY_RATE_MIN_SENT,
 } from '@orbit/core/profile';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowUpRight, Pencil, Pin, PinOff } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { db } from '../../db/schema';
+import { type PointerEvent, useEffect, useMemo, useState } from 'react';
+import { CompanyLogo } from '../../components/CompanyLogo';
+import { Logo } from '../../components/Logo';
 import {
   liveMarks,
   loadProfile,
@@ -34,15 +31,16 @@ import {
   type ProfileView,
   recordEarned,
   setMoment,
-  togglePin,
 } from '../../engine/profile';
 import { useSession } from '../../state/session';
 import { Avatar, Button, cx, Drawer, Input, Label, Skeleton } from '../../ui';
-import { MedalBadge, medalTitle, TIER_COLOR, TIER_LABEL } from './medals';
+import { Elo } from './Elo';
+import { Growth } from './Growth';
+import { MedalBadge } from './medals';
+import { Section } from './Section';
+import './profile.css';
 
 const fmt = new Intl.NumberFormat('en-US');
-const monthYear = (iso?: string) =>
-  iso ? dateText(new Date(iso), 'en-US', { month: 'short', year: 'numeric' }) : undefined;
 const shortDay = (iso?: string) =>
   iso ? dateText(new Date(iso), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : undefined;
 
@@ -51,7 +49,6 @@ export function ProfilePage({ onEdit }: { onEdit: () => void }) {
   const [view, setView] = useState<ProfileView>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const goals = useLiveQuery(() => db.goals.get(user.id), [user.id]);
   const marks = useLiveQuery(() => liveMarks(user.id), [user.id]);
   useEffect(() => {
     let stale = false;
@@ -69,29 +66,15 @@ export function ProfilePage({ onEdit }: { onEdit: () => void }) {
       stale = true;
     };
   }, [user.id, attempt]);
-  // a big moment marked here changes the medals and XP at once, without reading every row again
+  // a big moment marked here changes the medals at once, without reading every row again
   const summary = useMemo(
     () => (view && marks ? profileSummary(view.input, view.stats, momentsOf(marks)) : view),
     [view, marks],
   );
-  const firstSeen = useMemo(
-    () => new Map((marks ?? []).filter((m) => m.kind === 'earned').map((m) => [m.markKey, m.at])),
-    [marks],
-  );
-  const pins = useMemo(
-    () =>
-      (marks ?? [])
-        .filter((m) => m.kind === 'pinned')
-        .sort((a, b) => (a.rank ?? 9) - (b.rank ?? 9))
-        .map((m) => m.markKey),
-    [marks],
-  );
-  const [open, setOpen] = useState<string>();
-  const aim = goals ? ownWordsOf(goals).aim?.trim() : undefined;
 
   if (failed && !view)
     return (
-      <div className="mx-auto max-w-[720px] py-10 text-center" data-testid="profile-failed">
+      <div className="mx-auto max-w-[712px] py-10 text-center" data-testid="profile-failed">
         <p className="text-[14px] text-ink-2">
           Your full history did not load, and numbers from part of it would be wrong.
         </p>
@@ -106,315 +89,174 @@ export function ProfilePage({ onEdit }: { onEdit: () => void }) {
       </div>
     );
   if (!view || !summary) return <ProfileLoading />;
-  const { stats } = view;
-  const { level, medals, next } = summary;
-  const byId = new Map(medals.map((m) => [m.id, m]));
-  const earnedCount = medals.filter((m) => m.earned).length;
-  const openMedal = open ? byId.get(open) : undefined;
-  const toNext = level.span - level.into;
+  const { stats, elo } = view;
+  const active = stats.heatmap.filter((d) => d.count > 0).length;
 
   return (
-    <div className="mx-auto max-w-[720px]" data-testid="profile-page">
-      {/* ---- header ---- */}
-      <header className="flex items-start gap-5 pb-8">
-        <LevelAvatar name={user.fullName} src={user.avatarUrl} id={user.id} share={level.into / level.span} />
-        <div className="min-w-0 flex-1 pt-1">
-          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-            <div className="min-w-0">
-              <h1
-                className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-ink"
-                data-testid="profile-name-heading"
-              >
-                {user.fullName || 'Your name'}
-              </h1>
-              <p className="mt-0.5 text-[14px] text-ink-2">
-                {[user.school, user.graduationYear ? `Class of ${user.graduationYear}` : undefined]
-                  .filter(Boolean)
-                  .join(' · ') || 'Add your school'}
-              </p>
-            </div>
-            <Button size="sm" onClick={onEdit} data-testid="profile-edit">
-              <Pencil size={13} aria-hidden /> Edit profile
-            </Button>
-          </div>
-          <p className="mt-3 text-[13.5px] text-ink" data-testid="profile-level">
-            <span className="font-medium">
-              Level {level.level} · {level.tier}
-            </span>
-            <span className="text-ink-3 tabular-nums">
-              {' '}
-              · {level.level >= 50 ? 'top level' : `${fmt.format(toNext)} XP to level ${level.level + 1}`}
-            </span>
-          </p>
-          {aim && <p className="mt-1.5 line-clamp-2 text-[13.5px] text-ink-2">{aim}</p>}
-          <p className="mt-1.5 text-[12.5px] text-ink-3">
-            Member since {monthYear(user.createdAt) ?? 'today'}
-          </p>
-        </div>
-      </header>
+    <div className="@container mx-auto max-w-[712px] pb-10" data-testid="profile-page">
+      <Card people={stats.headline.people} elo={elo} onEdit={onEdit} />
 
-      {/* ---- headline numbers ---- */}
-      <section
-        aria-label="Your numbers"
-        className="grid grid-cols-2 @[34rem]:grid-cols-3 gap-px overflow-hidden rounded-[14px] border border-line bg-line"
-      >
-        <BigStat
-          label="People in your orbit"
-          value={fmt.format(stats.headline.people)}
-          testId="stat-people"
-        />
-        <BigStat label="Close ties" value={fmt.format(stats.headline.closeTies)} testId="stat-close" />
-        <BigStat
-          label="Coffee chats done"
-          value={fmt.format(stats.headline.chatsDone)}
-          hint="Logged in Orbit"
-          testId="stat-chats"
-        />
-        <BigStat
-          label="Reply rate"
-          value={stats.headline.replyRate === undefined ? 'Not yet' : `${stats.headline.replyRate}%`}
-          hint={
-            stats.headline.replyRate === undefined
-              ? `After ${REPLY_RATE_MIN_SENT} first messages`
-              : `${fmt.format(stats.headline.firstMessages)} first messages, past year`
-          }
-          muted={stats.headline.replyRate === undefined}
-          testId="stat-reply"
-        />
-        <BigStat
-          label="Weekly streak"
-          value={`${stats.headline.weeklyStreak} ${stats.headline.weeklyStreak === 1 ? 'week' : 'weeks'}`}
-          hint={`${view.input.weeklyTarget} first messages a week`}
-          testId="stat-streak"
-        />
-        <BigStat label="Warm intros" value={fmt.format(stats.headline.warmIntros)} testId="stat-intros" />
-      </section>
+      <Elo elo={elo} />
 
-      {/* ---- shape and funnel ---- */}
+      <Section title="Your progress">
+        <Growth progress={stats.progress} />
+      </Section>
+
       <Section title="How you network">
-        <div className="grid grid-cols-1 @[34rem]:grid-cols-2 items-center gap-8">
+        <div className="flex flex-wrap items-center justify-between gap-6">
           <Hexagon a={stats.attributes} />
-          <FunnelBars f={stats.funnel} />
+          <div
+            className="flex w-full gap-14 @[36rem]:w-[200px] @[36rem]:flex-col @[36rem]:gap-7"
+            data-testid="funnel"
+          >
+            <Count value={stats.funnel.reachedOut} label="Reached out" />
+            <Count value={stats.funnel.replied} label="Replied" />
+          </div>
         </div>
       </Section>
 
-      <Section title="Your year" aside={<YearTotal days={stats.heatmap} />}>
+      <Section
+        title="Your year"
+        aside={
+          <span className="text-[15px] text-ink-3 tabular-nums" data-testid="active-days">
+            {active} active {active === 1 ? 'day' : 'days'}
+          </span>
+        }
+      >
         <Heatmap days={stats.heatmap} />
       </Section>
+
+      <Network makeup={stats.makeup} />
 
       <Section title="Personal records">
         <Records stats={stats} />
       </Section>
 
-      <Section title="Your network">
-        <Makeup stats={stats} />
-      </Section>
+      <Medals medals={summary.medals} userId={user.id} />
+    </div>
+  );
+}
 
-      {/* ---- trophy case ---- */}
-      <Section
-        title="Trophy case"
-        aside={
-          <span className="text-[12.5px] text-ink-3 tabular-nums" data-testid="medal-count">
-            {earnedCount} of {MEDALS.length} earned
+/** The header, with the calm of a good card: one surface, who they are on top, three facts along the bottom. */
+function Card({ people, elo, onEdit }: { people: number; elo: PersonalElo; onEdit: () => void }) {
+  const user = useSession().user!;
+  // the card leans a little toward the mouse
+  const lean = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType !== 'mouse' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const r = e.currentTarget.parentElement!.getBoundingClientRect();
+    e.currentTarget.classList.add('on');
+    e.currentTarget.style.setProperty('--ry', `${((e.clientX - r.left) / r.width - 0.5) * 5}deg`);
+    e.currentTarget.style.setProperty('--rx', `${-((e.clientY - r.top) / r.height - 0.5) * 4}deg`);
+  };
+  const rest = (e: PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.classList.remove('on');
+    e.currentTarget.style.removeProperty('--rx');
+    e.currentTarget.style.removeProperty('--ry');
+  };
+  return (
+    <div className="pf-card-box">
+      <div className="pf-card" onPointerMove={lean} onPointerLeave={rest}>
+        <Rings />
+        <header className="pf-who">
+          <span className="pf-photo">
+            <Avatar name={user.fullName || 'You'} src={user.avatarUrl} id={user.id} size={72} />
           </span>
-        }
-      >
-        <div className="grid grid-cols-3 gap-3" data-testid="pinned">
-          {[0, 1, 2].map((i) => {
-            const m = pins[i] ? byId.get(pins[i]!) : undefined;
-            return m ? (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setOpen(m.id)}
-                className="flex flex-col items-center gap-2 rounded-[14px] border border-line px-2 py-4 text-center hover:bg-canvas-2"
-                data-testid={`pinned-${m.id}`}
-              >
-                <MedalBadge medal={m} size={64} />
-                <span className="text-[13px] font-medium text-ink">{medalTitle(m)}</span>
-                <span className="text-[11.5px] text-ink-3">
-                  {shortDay(firstSeen.get(m.id) ?? m.earnedAt)}
-                </span>
-              </button>
-            ) : (
-              <div
-                key={`empty-${i}`}
-                className="flex flex-col items-center justify-center gap-2 rounded-[14px] border border-dashed border-line px-2 py-4 text-center"
-              >
-                <span className="h-16 w-16 rounded-full border border-dashed border-[#dcd8d2]" aria-hidden />
-                <span className="text-[12px] text-ink-3">Pin a medal</span>
+          <div className="min-w-0 flex-1">
+            <h1 className="pf-name truncate text-ink" data-testid="profile-name-heading">
+              {user.fullName || 'Your name'}
+            </h1>
+            {user.school && (
+              <div className="pf-school">
+                <CompanyLogo name={user.school} domain={user.schoolDomain} size={20} decorative />
+                <span className="truncate">{user.school}</span>
               </div>
-            );
-          })}
-        </div>
-
-        {next.length > 0 && (
-          <div className="mt-6">
-            <h3 className="mb-2 text-[13px] font-medium text-ink">Next up</h3>
-            <ul className="divide-y divide-line-2 rounded-[14px] border border-line" data-testid="next-up">
-              {next.map((m) => (
-                <li key={m.id}>
-                  <button
-                    type="button"
-                    onClick={() => setOpen(m.id)}
-                    className="flex w-full items-center gap-3 px-3.5 py-3 text-left hover:bg-canvas-2"
-                  >
-                    <MedalBadge medal={{ ...m, earned: false }} size={36} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13.5px] text-ink">
-                        {MEDAL_BY_ID.get(m.id)?.name}
-                        {MEDAL_BY_ID.get(m.id)?.tiers && m.earned && (
-                          <span className="text-ink-3">
-                            {' '}
-                            · {TIER_LABEL[m.tier === 'bronze' ? 'silver' : 'gold']}
-                          </span>
-                        )}
-                      </span>
-                      <span className="block truncate text-[12px] text-ink-3">
-                        {MEDAL_BY_ID.get(m.id)?.how}
-                      </span>
-                    </span>
-                    <span className="flex w-28 shrink-0 flex-col items-end gap-1">
-                      <span className="text-[11.5px] text-ink-3 tabular-nums">
-                        {m.need !== undefined
-                          ? `${Math.min(m.have ?? 0, m.need)} of ${m.need}`
-                          : `${Math.round(m.progress * 100)}%`}
-                      </span>
-                      <span className="h-1 w-full overflow-hidden rounded-full bg-canvas-2">
-                        <span
-                          className="block h-full rounded-full bg-accent"
-                          style={{ width: `${Math.round(m.progress * 100)}%` }}
-                        />
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            )}
           </div>
-        )}
-
-        <div className="mt-6 flex flex-col gap-5" data-testid="medal-grid">
-          {GROUPS.map(([g, label]) => (
-            <div key={g}>
-              <h3 className="mb-2 text-[13px] font-medium text-ink">{label}</h3>
-              <div className="grid grid-cols-3 @[30rem]:grid-cols-5 gap-x-2 gap-y-4">
-                {MEDALS.filter((d) => d.group === g).map((d) => {
-                  const m = byId.get(d.id)!;
-                  return (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => setOpen(d.id)}
-                      className="flex flex-col items-center gap-1.5 rounded-[10px] px-1 py-2 text-center hover:bg-canvas-2"
-                      data-testid={`medal-${d.id}`}
-                    >
-                      <MedalBadge medal={m} size={52} />
-                      <span className={cx('text-[12px] leading-tight', m.earned ? 'text-ink' : 'text-ink-3')}>
-                        {d.hidden && !m.earned ? 'Hidden' : d.name}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+          <button
+            type="button"
+            onClick={onEdit}
+            className="shrink-0 rounded-md p-2 text-[15px] font-medium text-ink hover:text-accent"
+            data-testid="profile-edit"
+          >
+            Edit
+          </button>
+          <Logo size={34} />
+        </header>
+        <div className="pf-facts">
+          <div data-testid="profile-level">
+            <b>{elo.level.name}</b>
+            <span>Tier</span>
+          </div>
+          <div>
+            <b>{fmt.format(elo.elo)}</b>
+            <span>ELO</span>
+          </div>
+          <div data-testid="stat-people">
+            <b>{fmt.format(people)}</b>
+            <span>Connections</span>
+          </div>
         </div>
-      </Section>
-
-      <MedalSheet
-        medal={openMedal}
-        onClose={() => setOpen(undefined)}
-        firstSeen={openMedal ? firstSeen.get(openMedal.id) : undefined}
-        pinned={!!openMedal && pins.includes(openMedal.id)}
-        userId={user.id}
-      />
+      </div>
     </div>
   );
 }
 
-const GROUPS: [MedalGroup, string][] = [
-  ['start', 'Getting started'],
-  ['outreach', 'Outreach'],
-  ['chats', 'Coffee chats'],
-  ['relationships', 'Relationships'],
-  ['consistency', 'Consistency'],
-  ['moments', 'Big moments'],
-  ['hidden', 'Hidden'],
-];
+/** Five loose bands of thread behind the card's words, the same every time. */
+const RINGS = (() => {
+  let seed = 7;
+  const near = (a: number) => {
+    seed = (seed * 16807) % 2147483647;
+    return ((seed / 2147483647) * 2 - 1) * a;
+  };
+  return [
+    [120, 40, 5],
+    [185, 64, 7],
+    [262, 94, 8],
+    [350, 130, 9],
+    [450, 172, 9],
+  ].flatMap(([rx, ry, n]) =>
+    Array.from({ length: n! }, (_, j) => ({
+      cx: 398 + near(1.5),
+      cy: 150 + near(1.5),
+      rx: rx! + j * 2.3 + near(1),
+      ry: ry! + j * 2.1 + near(1),
+      turn: -24 + near(1.6),
+    })),
+  );
+})();
 
-function Section({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+function Rings() {
   return (
-    <section className="mt-10">
-      <div className="mb-4 flex items-baseline justify-between gap-3 border-b border-line-2 pb-2">
-        <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">{title}</h2>
-        {aside}
-      </div>
-      {children}
-    </section>
+    <svg
+      className="pf-rings"
+      viewBox="0 0 500 315"
+      preserveAspectRatio="xMidYMid slice"
+      fill="none"
+      stroke="#0f3d2e"
+      strokeWidth={0.7}
+      aria-hidden
+    >
+      {RINGS.map((r) => (
+        <ellipse
+          key={`${r.rx}`}
+          cx={r.cx}
+          cy={r.cy}
+          rx={r.rx}
+          ry={r.ry}
+          transform={`rotate(${r.turn} 398 150)`}
+        />
+      ))}
+    </svg>
   );
 }
 
-function BigStat({
-  label,
-  value,
-  hint,
-  muted,
-  testId,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  muted?: boolean;
-  testId?: string;
-}) {
+function Count({ value, label }: { value: number; label: string }) {
   return (
-    <div className="bg-canvas px-4 py-4" data-testid={testId}>
-      <div
-        className={cx(
-          'flex h-[30px] items-end tabular-nums font-semibold tracking-[-0.03em] leading-none',
-          muted ? 'text-[20px] text-ink-3' : 'text-[30px] text-ink',
-        )}
-      >
-        {value}
+    <div>
+      <div className="text-[34px] font-medium leading-none tracking-[-0.045em] tabular-nums text-ink">
+        {fmt.format(value)}
       </div>
-      <div className="mt-2 text-[12.5px] text-ink-2">{label}</div>
-      {hint && <div className="mt-0.5 text-[11.5px] text-ink-3">{hint}</div>}
-    </div>
-  );
-}
-
-/** The avatar with a thin ring that fills as the level does. */
-function LevelAvatar({ name, src, id, share }: { name: string; src?: string; id: string; share: number }) {
-  const size = 84;
-  const r = size / 2 - 2;
-  const c = 2 * Math.PI * r;
-  const filled = Math.max(0.02, Math.min(1, share));
-  return (
-    <div className="relative shrink-0" style={{ width: size, height: size }} data-testid="level-ring">
-      <svg width={size} height={size} className="absolute inset-0 -rotate-90" aria-hidden>
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="var(--color-line, #e5e5e5)"
-          strokeWidth={2}
-        />
-        <circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke="#0f3d2e"
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeDasharray={`${c * filled} ${c}`}
-        />
-      </svg>
-      <div className="absolute inset-[7px]">
-        <Avatar name={name || 'You'} src={src} id={id} size={size - 14} />
-      </div>
+      <div className="mt-2.5 text-[15px] text-ink-2">{label}</div>
     </div>
   );
 }
@@ -453,24 +295,24 @@ function Hexagon({ a }: { a: Attributes }) {
       .join(','),
   ).join(' ');
   return (
-    <figure className="mx-auto w-full max-w-[380px]" data-testid="hexagon">
+    <figure className="w-full max-w-[430px]" data-testid="hexagon">
       <svg
-        viewBox={`-70 0 ${W + 140} 240`}
-        className="w-full"
+        viewBox="-42 6 344 226"
+        className="block w-full overflow-visible"
         role="img"
         aria-label={AXES.map(([k, l]) => `${l} ${a[k]}`).join(', ')}
       >
         {[0.25, 0.5, 0.75, 1].map((f) => (
-          <polygon key={f} points={ring(f)} fill="none" stroke="#e7e4df" strokeWidth={f === 1 ? 1 : 0.75} />
+          <polygon key={f} points={ring(f)} fill="none" stroke="#e7e4df" strokeWidth={0.8} />
         ))}
         {AXES.map((_, i) => {
           const [x, y] = pt(i, 1);
-          return <line key={i} x1={cx0} y1={cy0} x2={x} y2={y} stroke="#eeebe6" strokeWidth={0.75} />;
+          return <line key={i} x1={cx0} y1={cy0} x2={x} y2={y} stroke="#eeebe6" strokeWidth={0.8} />;
         })}
-        <polygon points={shape} fill="#0f3d2e14" stroke="#0f3d2e" strokeWidth={1.25} strokeLinejoin="round" />
+        <polygon points={shape} fill="#0f3d2e14" stroke="#0f3d2e" strokeWidth={1.3} strokeLinejoin="round" />
         {AXES.map(([k], i) => {
           const [x, y] = pt(i, Math.max(0.04, a[k] / 100));
-          return <circle key={k} cx={x} cy={y} r={2} fill="#0f3d2e" />;
+          return <circle key={k} cx={x} cy={y} r={2.4} fill="#0f3d2e" />;
         })}
         {AXES.map(([k, label], i) => {
           const [x, y] = pt(i, 1.22);
@@ -483,7 +325,7 @@ function Hexagon({ a }: { a: Attributes }) {
               textAnchor={anchor}
               dominantBaseline="middle"
               className="fill-[#6b655e]"
-              fontSize={11}
+              fontSize={11.5}
             >
               <title>{AXES[i]![2]}</title>
               {label}
@@ -498,156 +340,59 @@ function Hexagon({ a }: { a: Attributes }) {
   );
 }
 
-function FunnelBars({ f }: { f: ProfileView['stats']['funnel'] }) {
-  const steps: [string, number][] = [
-    ['Reached out', f.reachedOut],
-    ['Replied', f.replied],
-    ['Met', f.met],
-    ['Kept in touch', f.keptInTouch],
-  ];
-  const top = Math.max(1, f.reachedOut, f.replied, f.met, f.keptInTouch);
-  return (
-    <ol className="flex flex-col gap-3" data-testid="funnel">
-      {steps.map(([label, n], i) => {
-        // each step is a part of the people reached out to, so each share is of them
-        const rate = i > 0 && f.reachedOut ? Math.round((100 * n) / f.reachedOut) : undefined;
-        return (
-          <li key={label}>
-            <div className="mb-1 flex items-baseline justify-between gap-2 text-[13px]">
-              <span className="text-ink-2">{label}</span>
-              <span className="tabular-nums">
-                <span className="font-semibold text-ink">{fmt.format(n)}</span>
-                {rate !== undefined && <span className="ml-1.5 text-[11.5px] text-ink-3">{rate}%</span>}
-              </span>
-            </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-canvas-2">
-              <div
-                className="h-full rounded-full bg-accent"
-                style={{ width: `${(100 * n) / top}%`, opacity: 1 - i * 0.18 }}
-              />
-            </div>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function YearTotal({ days }: { days: { count: number }[] }) {
-  const active = days.filter((d) => d.count > 0).length;
-  return (
-    <span className="text-[12.5px] text-ink-3 tabular-nums" data-testid="active-days">
-      {active} active {active === 1 ? 'day' : 'days'}
-    </span>
-  );
-}
-
 const HEAT = ['#f3f1ee', '#cfe0d7', '#8db5a2', '#3f7a62', '#0f3d2e'];
 
 function Heatmap({ days }: { days: HeatDay[] }) {
   // columns are weeks starting Monday; the first column is padded so each row is one weekday
   const first = new Date(`${days[0]?.day ?? '2026-01-01'}T12:00:00`);
   const pad = (first.getDay() + 6) % 7;
-  const cells: (HeatDay | undefined)[] = [...Array(pad).fill(undefined), ...days];
-  const weeks: (typeof cells)[] = [];
-  for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
-  const months: { at: number; label: string }[] = [];
-  weeks.forEach((w, i) => {
-    const d = w.find(Boolean);
-    if (!d) return;
-    const dt = new Date(`${d.day}T12:00:00`);
-    if (dt.getDate() <= 7) months.push({ at: i, label: dateText(dt, 'en-US', { month: 'short' }) });
+  const weeks = Math.ceil((pad + days.length) / 7);
+  const step = 712 / weeks;
+  const top = 30;
+  // a month is named over the first week that starts in it
+  const months = days.flatMap((d, i) => {
+    const at = pad + i;
+    const date = new Date(`${d.day}T12:00:00`);
+    // (not over the last two, where its name would run off the side)
+    return at % 7 === 0 && date.getDate() <= 7 && at / 7 <= weeks - 2
+      ? [{ week: at / 7, label: dateText(date, 'en-US', { month: 'short' }) }]
+      : [];
   });
   return (
-    <div className="overflow-x-auto scroll-thin" data-testid="heatmap">
-      <div className="inline-flex flex-col gap-1.5">
-        <div className="relative h-3 text-[10.5px] text-ink-3">
-          {months.map((m) => (
-            <span key={`${m.at}-${m.label}`} className="absolute" style={{ left: m.at * 13 }}>
-              {m.label}
-            </span>
-          ))}
-        </div>
-        <div className="flex gap-[3px]">
-          {weeks.map((w, i) => (
-            <div key={i} className="flex flex-col gap-[3px]">
-              {w.map((d, j) => (
-                <span
-                  key={d?.day ?? `pad-${i}-${j}`}
-                  className="h-[10px] w-[10px] rounded-[2px]"
-                  style={{ background: d ? HEAT[d.level] : 'transparent' }}
-                  title={d ? `${d.count} sent or met on ${shortDay(`${d.day}T12:00:00`)}` : undefined}
-                />
-              ))}
-            </div>
-          ))}
-        </div>
-        <div className="flex items-center justify-end gap-1 text-[10.5px] text-ink-3">
-          Less
-          {HEAT.map((c) => (
-            <span key={c} className="h-[10px] w-[10px] rounded-[2px]" style={{ background: c }} />
-          ))}
-          More
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function duration(min: number): string {
-  if (min < 60) return `${min} min`;
-  if (min < 60 * 48) return `${Math.round(min / 60)} hr`;
-  return `${Math.round(min / 1440)} days`;
-}
-
-function Records({ stats }: { stats: ProfileView['stats'] }) {
-  const r = stats.records;
-  const rows: [string, string | undefined, string | undefined][] = [
-    [
-      'Fastest reply',
-      r.fastestReplyMin === undefined
-        ? undefined
-        : r.fastestReplyMin < 1
-          ? 'Under a minute'
-          : duration(r.fastestReplyMin),
-      'from your message to their answer',
-    ],
-    [
-      'Busiest week',
-      r.busiestWeek ? `${fmt.format(r.busiestWeek.count)} sent messages and calls` : undefined,
-      r.busiestWeek ? `week of ${shortDay(`${r.busiestWeek.start}T12:00:00`)}` : undefined,
-    ],
-    [
-      'Longest relationship',
-      r.longestRelationship ? `${fmt.format(r.longestRelationship.days)} days` : undefined,
-      r.longestRelationship?.name ? `${r.longestRelationship.name}, first message to latest` : undefined,
-    ],
-    [
-      'Most coffee chats in a month',
-      r.mostChatsInMonth ? `${r.mostChatsInMonth.count}` : undefined,
-      r.mostChatsInMonth ? monthYear(`${r.mostChatsInMonth.month}-15T12:00:00`) : undefined,
-    ],
-  ];
-  return (
-    <dl
-      className="grid grid-cols-1 @[34rem]:grid-cols-2 gap-px overflow-hidden rounded-[14px] border border-line bg-line"
-      data-testid="records"
+    <div
+      // on a phone the year scrolls sideways: it opens on the latest weeks
+      ref={(el) => {
+        if (el) el.scrollLeft = el.scrollWidth;
+      }}
+      className="overflow-x-auto scroll-thin"
+      data-testid="heatmap"
     >
-      {rows.map(([label, value, sub]) => (
-        <div key={label} className="bg-canvas px-4 py-3.5">
-          <dt className="text-[12.5px] text-ink-3">{label}</dt>
-          <dd
-            className={cx(
-              'mt-1 tabular-nums',
-              value ? 'text-[17px] font-semibold text-ink' : 'text-[14px] text-ink-3',
-            )}
+      <svg
+        viewBox={`0 0 712 ${(top + 7 * step).toFixed(0)}`}
+        className="block w-full min-w-[640px]"
+        role="img"
+        aria-label={`Your year, ${days.filter((d) => d.count > 0).length} active days`}
+      >
+        {months.map((m) => (
+          <text key={m.week} x={m.week * step} y={13} fontSize={13} className="fill-ink-3">
+            {m.label}
+          </text>
+        ))}
+        {days.map((d, i) => (
+          <rect
+            key={d.day}
+            x={Math.floor((pad + i) / 7) * step + 1.2}
+            y={top + ((pad + i) % 7) * step + 1.2}
+            width={step - 2.4}
+            height={step - 2.4}
+            rx={4}
+            fill={HEAT[d.level]}
           >
-            {value ?? 'Not set yet'}
-          </dd>
-          {value && sub && <dd className="mt-0.5 truncate text-[12px] text-ink-3">{sub}</dd>}
-        </div>
-      ))}
-    </dl>
+            <title>{`${d.count} sent or met on ${shortDay(`${d.day}T12:00:00`)}`}</title>
+          </rect>
+        ))}
+      </svg>
+    </div>
   );
 }
 
@@ -661,288 +406,217 @@ const FIRM_LABEL: Record<string, string> = {
   startup: 'Startups',
   tech: 'Tech',
   academic: 'Academia',
-  other: 'Other',
 };
+const SHADES = ['#0f3d2e', '#3f7a62', '#7fab98', '#a9c7ba', '#c6dad1', '#dde9e3'];
 
-function Makeup({ stats }: { stats: ProfileView['stats'] }) {
-  const m = stats.makeup;
-  const topCo = Math.max(1, ...m.companies.map((c) => c.count));
+function Network({ makeup: m }: { makeup: ProfileView['stats']['makeup'] }) {
   const kinds = m.firmKinds.filter((k) => k.kind !== 'other');
-  const kindTotal = Math.max(
-    1,
-    kinds.reduce((n, k) => n + k.count, 0),
-  );
+  const total = kinds.reduce((n, k) => n + k.count, 0);
   return (
-    <div className="grid grid-cols-1 @[34rem]:grid-cols-[minmax(0,1fr)_200px] gap-6" data-testid="makeup">
-      <div className="flex min-w-0 flex-col gap-6">
-        <div>
-          <h3 className="mb-2 text-[13px] font-medium text-ink">
-            Top companies{' '}
-            <span className="font-normal text-ink-3 tabular-nums">
-              · {fmt.format(m.distinctCompanies)} in all
-            </span>
-          </h3>
-          {m.companies.length ? (
-            <ul className="flex flex-col gap-2">
-              {m.companies.map((c) => (
-                <li
-                  key={c.name}
-                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 text-[13px]"
-                >
-                  <span className="truncate text-ink">{c.name}</span>
-                  <span className="tabular-nums text-ink-3">{fmt.format(c.count)}</span>
-                  <span className="col-span-2 h-1 overflow-hidden rounded-full bg-canvas-2">
-                    <span
-                      className="block h-full rounded-full bg-ink/70"
-                      style={{ width: `${(100 * c.count) / topCo}%` }}
-                    />
-                  </span>
-                </li>
-              ))}
-            </ul>
+    <Section
+      title="Your network"
+      aside={
+        <span className="text-[15px] text-ink-3 tabular-nums">
+          {fmt.format(m.distinctCompanies)} {m.distinctCompanies === 1 ? 'company' : 'companies'}
+        </span>
+      }
+    >
+      <div data-testid="makeup">
+        <div className="flex h-[22px] gap-[3px]">
+          {kinds.length ? (
+            kinds.map((k, i) => (
+              <span
+                key={k.kind}
+                className="rounded-[5px]"
+                style={{ flex: k.count, background: SHADES[i % SHADES.length] }}
+              />
+            ))
           ) : (
-            <p className="text-[13px] text-ink-3">Connect LinkedIn to see where your people work.</p>
+            <span className="flex-1 rounded-[5px] bg-canvas-2" />
           )}
         </div>
         {kinds.length > 0 && (
-          <div>
-            <h3 className="mb-2 text-[13px] font-medium text-ink">Kinds of firms</h3>
-            <div className="flex h-2 overflow-hidden rounded-full bg-canvas-2">
-              {kinds.map((k, i) => (
+          <ul className="mt-[18px] grid grid-cols-2 gap-2.5 text-[15px] text-ink @[36rem]:flex @[36rem]:flex-wrap @[36rem]:justify-between">
+            {kinds.map((k, i) => (
+              <li key={k.kind} className="flex items-center gap-2">
                 <span
-                  key={k.kind}
-                  style={{
-                    width: `${(100 * k.count) / kindTotal}%`,
-                    background: KIND_TONES[i % KIND_TONES.length],
-                  }}
-                  title={`${FIRM_LABEL[k.kind]}: ${k.count}`}
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: SHADES[i % SHADES.length] }}
                 />
-              ))}
-            </div>
-            <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-2">
-              {kinds.map((k, i) => (
-                <li key={k.kind} className="inline-flex items-center gap-1.5">
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{ background: KIND_TONES[i % KIND_TONES.length] }}
-                  />
-                  {FIRM_LABEL[k.kind] ?? k.kind}
-                  <span className="tabular-nums text-ink-3">{Math.round((100 * k.count) / kindTotal)}%</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {m.schools.length > 0 && (
-          <div>
-            <h3 className="mb-2 text-[13px] font-medium text-ink">Schools</h3>
-            <ul className="flex flex-col gap-1 text-[13px]">
-              {m.schools.map((s) => (
-                <li key={s.name} className="flex justify-between gap-3">
-                  <span className="truncate text-ink">{s.name}</span>
-                  <span className="tabular-nums text-ink-3">{fmt.format(s.count)}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+                {FIRM_LABEL[k.kind] ?? k.kind}
+                <span className="text-ink-3 tabular-nums">{Math.round((100 * k.count) / total)}%</span>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
-      <Link
-        to="/map"
-        className="group flex flex-col overflow-hidden rounded-[14px] border border-line hover:border-ink/20 self-start"
-        data-testid="profile-map-link"
-      >
-        <MapThumb people={stats.headline.people} />
-        <span className="flex items-center justify-between px-3 py-2.5 text-[13px] text-ink">
-          Open your map <ArrowUpRight size={14} className="text-ink-3 group-hover:text-ink" aria-hidden />
-        </span>
-      </Link>
+    </Section>
+  );
+}
+
+/** A length of time as one number and its unit. */
+function inUnits(sec: number): [number, string] {
+  if (sec < 90) return [sec, 'sec'];
+  if (sec < 90 * 60) return [Math.round(sec / 60), 'min'];
+  if (sec < 48 * 3600) return [Math.round(sec / 3600), 'hr'];
+  return [Math.round(sec / 86_400), 'days'];
+}
+
+function Records({ stats }: { stats: ProfileView['stats'] }) {
+  const r = stats.records;
+  const days = (n: number) => (n === 1 ? 'day' : 'days');
+  const long = r.longestRelationship;
+  const fast = r.fastestReplySec === undefined ? undefined : inUnits(r.fastestReplySec);
+  const tiles: [string, number, string, string][] = [
+    [
+      'long',
+      long?.days ?? 0,
+      days(long?.days ?? 0),
+      long?.name ? `Longest relationship, ${long.name}` : 'Longest relationship',
+    ],
+    ['run', r.longestRun ?? 0, days(r.longestRun ?? 0), 'Active in a row'],
+    ['fast', fast?.[0] ?? 0, fast?.[1] ?? '', fast ? 'Fastest reply' : 'Replies timed so far'],
+    ['day', r.busiestDay?.count ?? 0, '', 'Sent in a day'],
+  ];
+  return (
+    <div className="pf-records" data-testid="records">
+      {tiles.map(([key, n, unit, label]) => (
+        <div key={key} className="pf-record">
+          <p>
+            <b>{fmt.format(n)}</b>
+            {unit && <i>{unit}</i>}
+          </p>
+          <span>{label}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
-const KIND_TONES = [
-  '#0f3d2e',
-  '#3f7a62',
-  '#8db5a2',
-  '#b48a5a',
-  '#9aa0a8',
-  '#d8c9a8',
-  '#6b655e',
-  '#cfe0d7',
-  '#e5e5e5',
-];
+/** How many medals show before the rest are opened. */
+const SHOWN = 15;
 
-/** A small orbit drawing: you at the middle, rings, and dots for people (more dots for a bigger network). */
-function MapThumb({ people }: { people: number }) {
-  const dots = Math.min(42, Math.max(6, Math.round(Math.sqrt(people) * 1.4)));
-  let seed = 7;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return seed / 2147483647;
-  };
-  const pts = Array.from({ length: dots }, (_, i) => {
-    const ring = [26, 44, 62][i % 3]!;
-    const a = rand() * Math.PI * 2;
-    return {
-      x: 100 + Math.cos(a) * ring,
-      y: 70 + Math.sin(a) * ring * 0.62,
-      r: i % 3 === 0 ? 2.4 : 1.8,
-      near: i % 3 === 0,
-    };
-  });
+function Medals({ medals, userId }: { medals: MedalProgress[]; userId: string }) {
+  const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<string>();
+  const [moment, setOpenMoment] = useState<string>();
+  const byId = new Map(medals.map((m) => [m.id, m]));
+  const list = MEDALS.map((d) => byId.get(d.id)!).sort((a, b) => Number(b.earned) - Number(a.earned));
+  const earned = medals.filter((m) => m.earned).length;
   return (
-    <svg viewBox="0 0 200 140" className="block w-full bg-canvas-2" aria-hidden>
-      {[26, 44, 62].map((r) => (
-        <ellipse
-          key={r}
-          cx={100}
-          cy={70}
-          rx={r}
-          ry={r * 0.62}
-          fill="none"
-          stroke="#dedad4"
-          strokeWidth={0.75}
-        />
-      ))}
-      {pts.map((p, i) => (
-        <circle key={i} cx={p.x} cy={p.y} r={p.r} fill={p.near ? '#0f3d2e' : '#9aa59f'} />
-      ))}
-      <circle cx={100} cy={70} r={5} fill="#0a0a0a" />
-    </svg>
+    <Section
+      title="Medals"
+      aside={
+        <button
+          type="button"
+          onClick={() => setAll((x) => !x)}
+          aria-expanded={all}
+          className="rounded-md text-[15px] text-ink-3 tabular-nums hover:text-ink"
+          data-testid="medal-count"
+        >
+          {earned} of {MEDALS.length}
+        </button>
+      }
+    >
+      <div className="grid grid-cols-3 gap-x-2 gap-y-[34px] @[36rem]:grid-cols-5" data-testid="medal-grid">
+        {list.slice(0, all ? undefined : SHOWN).map((m, i) => {
+          const def = MEDAL_BY_ID.get(m.id)!;
+          const mystery = def.hidden && !m.earned;
+          const marked = (MOMENT_IDS as readonly string[]).includes(m.id);
+          const left = m.need !== undefined && (m.have ?? 0) < m.need;
+          return (
+            <button
+              key={m.id}
+              type="button"
+              className={cx(
+                'pf-medal flex flex-col items-center gap-2 rounded-xl text-center text-[14.5px] font-medium leading-[1.3]',
+                m.earned ? 'text-ink' : 'text-ink-3',
+                i >= SHOWN && 'pf-more',
+              )}
+              aria-expanded={marked ? undefined : open === m.id}
+              aria-haspopup={marked ? 'dialog' : undefined}
+              onClick={() => (marked ? setOpenMoment(m.id) : setOpen((o) => (o === m.id ? undefined : m.id)))}
+              data-testid={`medal-${m.id}`}
+            >
+              <MedalBadge medal={m} className="w-[104px] max-w-[92%]" />
+              <span>
+                {mystery ? 'Hidden' : def.name}
+                {!marked && (
+                  <span className="pf-how">
+                    {mystery ? 'It shows itself when you earn it' : def.how}
+                    {!mystery && left && `, ${fmt.format(m.have ?? 0)} of ${fmt.format(m.need!)}`}
+                  </span>
+                )}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <MomentSheet
+        medal={moment ? byId.get(moment) : undefined}
+        onClose={() => setOpenMoment(undefined)}
+        userId={userId}
+      />
+    </Section>
   );
 }
 
-function MedalSheet({
+/** A big moment (a referral, an interview, an offer) is the student's own to mark, with its day. */
+function MomentSheet({
   medal,
   onClose,
-  firstSeen,
-  pinned,
   userId,
 }: {
   medal?: MedalProgress;
   onClose: () => void;
-  firstSeen?: string;
-  pinned: boolean;
   userId: string;
 }) {
-  const def = medal ? MEDAL_BY_ID.get(medal.id) : undefined;
+  const today = dateText(new Date(), 'en-CA', {});
   const [day, setDay] = useState('');
   useEffect(() => {
-    setDay(
-      medal?.earnedAt && def?.selfReported ? medal.earnedAt.slice(0, 10) : dateText(new Date(), 'en-CA', {}),
-    );
+    setDay(medal?.earnedAt ? medal.earnedAt.slice(0, 10) : today);
   }, [medal?.id]);
-  if (!medal || !def) return null;
-  const mystery = def.hidden && !medal.earned;
-  const isMoment = (MOMENT_IDS as readonly string[]).includes(def.id);
+  if (!medal) return null;
+  const id = medal.id as MomentId;
   return (
-    <Drawer
-      open
-      onClose={onClose}
-      title={mystery ? 'Hidden medal' : def.name}
-      width={420}
-      testId="medal-sheet"
-    >
-      <div className="flex flex-col items-center gap-3 pt-2 text-center">
-        <MedalBadge medal={medal} size={96} />
-        <div>
-          <p className="text-[17px] font-semibold text-ink">{medalTitle(medal)}</p>
-          <p className="mt-1 text-[13.5px] text-ink-2">
-            {mystery ? 'Keep going. This one shows itself when you earn it.' : def.how}
-          </p>
-          {def.selfReported && (
-            <p className="mt-1 text-[12px] text-ink-3" data-testid="self-reported">
-              Self-reported
-            </p>
-          )}
+    <Drawer open onClose={onClose} title={MEDAL_BY_ID.get(id)!.name} width={420} testId="medal-sheet">
+      <div className="flex justify-center pt-2">
+        <MedalBadge medal={medal} size={132} />
+      </div>
+      <div className="mt-8">
+        <Label htmlFor="moment-day">When it happened</Label>
+        <Input id="moment-day" type="date" value={day} onChange={(e) => setDay(e.target.value)} max={today} />
+        <div className="mt-4 flex gap-2">
+          <Button
+            variant="dark"
+            size="sm"
+            onClick={() => void setMoment(userId, id, day || undefined)}
+            data-testid="moment-save"
+          >
+            {medal.earned ? 'Change the day' : 'Mark it'}
+          </Button>
           {medal.earned && (
-            <p className="mt-2 text-[12.5px] text-ink-3">
-              Earned {shortDay(def.selfReported ? medal.earnedAt : (firstSeen ?? medal.earnedAt))}
-            </p>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void setMoment(userId, id, undefined)}
+              data-testid="moment-clear"
+            >
+              Take it back
+            </Button>
           )}
         </div>
       </div>
-      {def.tiers && (
-        <ol className="mt-6 grid grid-cols-3 gap-2">
-          {(['bronze', 'silver', 'gold'] as const).map((t, i) => {
-            const reached = medal.earned && ['bronze', 'silver', 'gold'].indexOf(medal.tier ?? 'bronze') >= i;
-            return (
-              <li
-                key={t}
-                className="flex flex-col items-center gap-1 rounded-[10px] border border-line py-2.5"
-                style={
-                  reached ? { background: TIER_COLOR[t].wash, borderColor: TIER_COLOR[t].ring } : undefined
-                }
-              >
-                <span className="text-[12px] text-ink-2">{TIER_LABEL[t]}</span>
-                <span className="text-[15px] font-semibold tabular-nums text-ink">{def.tiers![i]}</span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      {!medal.earned && !mystery && medal.need !== undefined && (
-        <p className="mt-4 text-center text-[13px] text-ink-2 tabular-nums">
-          {Math.min(medal.have ?? 0, medal.need)} of {medal.need} so far
-        </p>
-      )}
-      {isMoment && (
-        <div className="mt-6 rounded-[12px] border border-line p-4">
-          <Label htmlFor="moment-day">When it happened</Label>
-          <Input
-            id="moment-day"
-            type="date"
-            value={day}
-            onChange={(e) => setDay(e.target.value)}
-            max={dateText(new Date(), 'en-CA', {})}
-          />
-          <div className="mt-3 flex gap-2">
-            <Button
-              variant="dark"
-              size="sm"
-              onClick={() => void setMoment(userId, def.id as MomentId, day || undefined)}
-              data-testid="moment-save"
-            >
-              {medal.earned ? 'Change the day' : 'Mark it'}
-            </Button>
-            {medal.earned && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => void setMoment(userId, def.id as MomentId, undefined)}
-                data-testid="moment-clear"
-              >
-                Take it back
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-      {medal.earned && (
-        <div className="mt-6 flex justify-center">
-          <Button size="sm" onClick={() => void togglePin(userId, medal.id)} data-testid="medal-pin">
-            {pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
-            {pinned ? 'Unpin' : 'Pin to trophy case'}
-          </Button>
-        </div>
-      )}
     </Drawer>
   );
 }
 
 function ProfileLoading() {
   return (
-    <div className="mx-auto max-w-[720px]" data-testid="profile-loading">
-      <div className="flex items-center gap-5 pb-8">
-        <Skeleton className="h-[84px] w-[84px] rounded-full" />
-        <div className="flex flex-1 flex-col gap-2">
-          <Skeleton className="h-6 w-48" />
-          <Skeleton className="h-4 w-64" />
-          <Skeleton className="h-4 w-40" />
-        </div>
-      </div>
-      <Skeleton className="h-[190px] w-full rounded-[14px]" />
+    <div className="mx-auto max-w-[712px]" data-testid="profile-loading">
+      <Skeleton className="aspect-[712/272] w-full rounded-[23px]" />
+      <Skeleton className="mt-[68px] h-6 w-24" />
+      <Skeleton className="mt-6 h-[232px] w-full rounded-[14px]" />
     </div>
   );
 }
