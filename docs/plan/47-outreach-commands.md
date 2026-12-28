@@ -97,7 +97,7 @@ stands). Release 2: a few each weekday at a picked time, versions for groups, "a
 - LinkedIn is never scheduled. The follow-up after an accepted request is the one exception that already exists, and
   its exact words are approved on the press that sends the request.
 - Going past the safe amount (section 8) lifts only the daily and weekly numbers, only for a send-now press. It never
-  lifts do-not-contact, a reply since, the 72-hour cooldown, three unanswered, the fresh tap, or the approval hash.
+  lifts do-not-contact, a reply since, three unanswered, the fresh tap, or the approval hash.
   (Verified: on the server those run before `capReached`, `S/_shared/sending/send.ts:794-905` then `:933`.)
 - No change to the chat's system prompt or playbook, and none to any core tool's description (one cached prefix).
 - `/send` stays a full page, not a side-panel tab. Chat code never imports `W/pages/SendMany*`

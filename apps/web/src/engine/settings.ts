@@ -217,7 +217,6 @@ export type LimitsPatch = Partial<
   Pick<
     UserSettings,
     | 'weeklyOutreachTarget'
-    | 'perPersonCooldownHours'
     | 'dailySendCapGmail'
     | 'dailySendCapLinkedin'
     | 'maxBumps'
@@ -231,7 +230,6 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 /** The ranges the Limits page allows for each setting; the daily caps never go above the cap table (plan 29 §B2.1). */
 export const LIMIT_RANGES = {
   weeklyOutreachTarget: [1, 350],
-  perPersonCooldownHours: [0, 24 * 90],
   dailySendCapGmail: [1, SEND_CAPS.gmailPerDay],
   dailySendCapLinkedin: [1, SEND_CAPS.linkedinPerDay],
   maxBumps: [0, 2],

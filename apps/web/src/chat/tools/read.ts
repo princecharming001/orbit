@@ -2275,7 +2275,7 @@ export const getSettings = defineTool({
   name: 'get_settings',
   kind: 'read',
   description:
-    'Call this when the student asks about their profile, goals, target companies, writing style, weekly goal, cooldown, daily limits, scheduling link, warm-up settings, which integrations are connected (Google, LinkedIn import, resume on file, Claude key), what Orbit stores, their setup progress, or whether they are in the demo. Returns the current values by section.',
+    'Call this when the student asks about their profile, goals, target companies, writing style, weekly goal, daily limits, scheduling link, warm-up settings, which integrations are connected (Google, LinkedIn import, resume on file, Claude key), what Orbit stores, their setup progress, or whether they are in the demo. Returns the current values by section.',
   input: z.object({
     section: z.enum(SETTINGS_SECTIONS).optional().describe('One section, or all (default).'),
   }),
@@ -2342,7 +2342,6 @@ export const getSettings = defineTool({
       out.limits = settings
         ? {
             weeklyOutreachTarget: settings.weeklyOutreachTarget,
-            perPersonCooldownHours: settings.perPersonCooldownHours,
             dailySendCapGmail: settings.dailySendCapGmail,
             dailySendCapLinkedin: settings.dailySendCapLinkedin,
             maxBumps: settings.maxBumps,

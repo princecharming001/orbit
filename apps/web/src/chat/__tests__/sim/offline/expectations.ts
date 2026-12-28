@@ -179,7 +179,6 @@ export const CAP_EXPECT: Record<string, Expect> = Object.fromEntries([
   also('target_company_deadline', ['manage_target_company'], ANSWER),
   also('target_company_remove', ['delete_target_company'], ANSWER),
   also('limits_weekly_target', ['update_limits', 'get_settings']),
-  also('limits_cooldown', ['update_limits', 'get_settings']),
   also('limits_daily_caps', ['update_limits', 'get_settings']),
   also('limits_scheduling_link', ['update_settings']),
   also('account_sign_out', [], ANSWER),

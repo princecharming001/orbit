@@ -428,7 +428,7 @@ export function DraftEditor({
       live = false;
     };
   }, [draft]);
-  // the send rules (daily cap, cooldown, declined) checked up front, so the button says why before anyone clicks
+  // the send rules (daily cap, declined) checked up front, so the button says why before anyone clicks
   useEffect(() => {
     if (!user || draft.status === 'sent') return;
     let live = true;

@@ -547,10 +547,6 @@ const LIMIT_WORDS: Record<string, (v: number | boolean) => [ask: string, done: s
     `Set your goal to ${v} first messages a week`,
     `Your goal is ${v} first messages a week.`,
   ],
-  perPersonCooldownHours: (v) => [
-    `Wait at least ${v} hours before writing to the same person again`,
-    `Orbit waits at least ${v} hours before writing to the same person again.`,
-  ],
   dailySendCapGmail: (v) => [`Send at most ${v} emails a day`, `Orbit sends at most ${v} emails a day.`],
   dailySendCapLinkedin: (v) => [
     `Send at most ${v} LinkedIn messages a day`,
@@ -581,14 +577,9 @@ export const updateLimitsTool = defineTool({
   name: 'update_limits',
   kind: 'risky',
   description:
-    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), hours between messages to the same person, emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), warm-ups on or off and whether Orbit runs them itself (a warm-up is always two days at most), or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
+    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), warm-ups on or off and whether Orbit runs them itself (a warm-up is always two days at most), or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
   input: z.object({
     weeklyOutreachTarget: z.number().int().optional().describe('First messages a week, 1 to 350.'),
-    perPersonCooldownHours: z
-      .number()
-      .int()
-      .optional()
-      .describe('Hours between unanswered messages to the same person.'),
     dailySendCapGmail: z.number().int().optional().describe('Emails per day, at most.'),
     dailySendCapLinkedin: z.number().int().optional().describe('LinkedIn messages per day, at most.'),
     maxBumps: z.number().int().optional().describe('Follow-ups when someone has not replied (0 to 2).'),
@@ -604,7 +595,6 @@ export const updateLimitsTool = defineTool({
   }),
   capabilities: [
     'limits_weekly_target',
-    'limits_cooldown',
     'limits_daily_caps',
     'limits_max_bumps',
     'limits_warmup_toggle',
@@ -637,7 +627,6 @@ export const updateLimitsTool = defineTool({
       limits: settings
         ? {
             weeklyOutreachTarget: settings.weeklyOutreachTarget,
-            perPersonCooldownHours: settings.perPersonCooldownHours,
             dailySendCapGmail: settings.dailySendCapGmail,
             dailySendCapLinkedin: settings.dailySendCapLinkedin,
             maxBumps: settings.maxBumps,

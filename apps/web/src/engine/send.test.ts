@@ -537,7 +537,7 @@ describe('approval ordering and idempotency (SND-04, SND-06)', () => {
   });
 });
 
-describe('cooldown and declined rules (SND-05, SND-13)', () => {
+describe('writing again and declined rules (SND-05, SND-13)', () => {
   async function sentOutreach(hoursAgo: number) {
     const p = await freshPerson(user, { email: true });
     const { draft } = await startWarmUpOrOutreach(user, p.id, 'gmail');
@@ -566,31 +566,19 @@ describe('cooldown and declined rules (SND-05, SND-13)', () => {
     return { p, chat };
   }
 
-  it('holds back every unanswered ask but never replies, scheduling, thank-yous or congratulations', async () => {
+  it('lets the student write again right away, whatever the message is', async () => {
     const { p } = await sentOutreach(0.5);
-    const bump = await checkSendAllowed(user.id, p.id, 'gmail', 'bump');
-    expect(bump.allowed).toBe(false);
-    expect(bump.reason).toMatch(/You wrote to \w+ 30 minutes ago and they have not replied yet\./);
-    expect((await checkSendAllowed(user.id, p.id, 'gmail', 'outreach')).allowed).toBe(false);
-    for (const kind of ['reply', 'thank_you', 'schedule', 'congratulate'] as const)
-      expect((await checkSendAllowed(user.id, p.id, 'gmail', kind)).allowed).toBe(true);
-    // every other ask waits too: a referral or intro ask, a check-in or an update minutes after a cold email
-    for (const kind of ['referral_ask', 'intro_request', 'nurture', 'report_back'] as const)
-      expect((await checkSendAllowed(user.id, p.id, 'gmail', kind)).allowed).toBe(false);
-    const later = await checkSendAllowed(
-      user.id,
-      p.id,
-      'gmail',
-      'bump',
-      new Date(Date.now() + 20 * 3_600_000),
-    );
-    expect(later.reason).toMatch(/21 hours ago/);
+    for (const channel of ['gmail', 'linkedin'] as const)
+      for (const kind of ['outreach', 'bump', 'nurture', 'referral_ask', 'intro_request', 'reply'] as const)
+        expect((await checkSendAllowed(user.id, p.id, channel, kind)).allowed).toBe(true);
   });
 
-  it('a chat moved to Replied by hand (no Gmail inbound) counts as an answer', async () => {
-    const { p, chat } = await sentOutreach(20);
-    await db.chats.update(chat.id, { stage: 'replied', stageEnteredAt: new Date().toISOString() });
-    expect((await checkSendAllowed(user.id, p.id, 'gmail', 'bump')).allowed).toBe(true);
+  it('still stops after two follow-ups nobody answered', async () => {
+    const { p, chat } = await sentOutreach(0.5);
+    await db.chats.update(chat.id, { bumpCount: 2 });
+    const r = await checkSendAllowed(user.id, p.id, 'gmail', 'bump');
+    expect(r.allowed).toBe(false);
+    expect(r.reason).toMatch(/already followed up/);
   });
 
   it('an old declined chat does not block a fresh outreach started later', async () => {

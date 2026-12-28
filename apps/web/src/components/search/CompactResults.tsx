@@ -490,10 +490,10 @@ export function CompactResults({
                       <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
                       {/* the photo turns into the number, so whose it is cannot be mistaken */}
                       <span
-                        className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/85 text-[10.5px] font-semibold tabular-nums text-white opacity-0 transition-opacity duration-150 group-hover/face:opacity-100 group-focus/face:opacity-100"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-full bg-ink/85 text-[9px] font-medium tabular-nums text-white opacity-0 transition-opacity duration-150 group-hover/face:opacity-100 group-focus/face:opacity-100"
                         data-testid="find-match"
                       >
-                        {r.match}%
+                        {r.match}
                       </span>
                     </button>
                   )}

@@ -4,7 +4,7 @@
  * "Send all 3 now" sends each one at once, one after another, with no spacing and no schedule.
  *
  * Every send is the student's own click, and goes through send_draft's confirmation and approval like a draft card's
- * own Send (CardActions.sendDraft), so the daily limits, cooldowns and the LinkedIn rules hold the same. The drafts
+ * own Send (CardActions.sendDraft), so the daily limits and the LinkedIn rules hold the same. The drafts
  * already live in Drafts: one not sent simply stays there, with the edits made here.
  */
 import type { OutboundMessage } from '@orbit/core';
