@@ -8,6 +8,7 @@ import { notVolunteeredAmong } from '../../engine/coldPitch';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { thankedOn } from '../../engine/drafts';
 import { activeGoals } from '../../engine/goals';
+import { broughtByExtension } from '../../engine/linkedinExtension';
 import { recentPaths } from '../../engine/paths';
 import { readWaiting } from '../../engine/waiting';
 import { waitingOnYou } from '../../engine/waitingOn';
@@ -143,7 +144,7 @@ async function routerExtras(userId: string, now: Date) {
     })),
     // what is connected, the same way the snapshot's Setup line counts it
     setup: {
-      linkedin: live || integrations.some((i) => i.provider === 'linkedin_csv'),
+      linkedin: live || integrations.some((i) => i.provider === 'linkedin_csv' || broughtByExtension(i)),
       linkedinLive: live,
       google: integrations.some((i) => i.provider === 'google' && i.status !== 'revoked'),
       demo: userId === DEMO_USER_ID,

@@ -36,6 +36,7 @@ export const PAGES = [
   '/settings/:section',
   '/connect',
   '/connect/send/:id',
+  '/extension',
   '/other',
 ] as const;
 export type Page = (typeof PAGES)[number];

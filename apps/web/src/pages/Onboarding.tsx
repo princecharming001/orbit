@@ -7,7 +7,6 @@ import {
   type ReactNode,
   type RefObject,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -16,6 +15,8 @@ import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
 import { CompanyLogo } from '../components/CompanyLogo';
 import { EmailTypoHint } from '../components/EmailTypoHint';
+import { EXTENSION_SILENT, IMPORT_WITH_EXTENSION, useExtensionImport } from '../components/ExtensionImport';
+import type { RefusedFrom } from '../components/MembershipRedirect';
 import { fileImportLine, importProgressLine, readyImportLine } from '../components/onboarding/fileImportLine';
 import {
   ObHeader,
@@ -28,6 +29,7 @@ import {
   RevealText,
 } from '../components/onboarding/OnboardingLayout';
 import { PayFeatures, PayPlans } from '../components/onboarding/PayOffer';
+import { useAgeTerms } from '../components/onboarding/useAgeTerms';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
 import { NotifyLine } from '../components/sync/ReadyChecklist';
 import { WEEKLY_TARGET_DEFAULT } from '../components/WeeklyTargetSlider';
@@ -44,7 +46,6 @@ import {
 import { schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engine/account';
-import { adultConfirmation, adultConfirmedAt, confirmAdult } from '../engine/ageTerms';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
 import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
@@ -56,6 +57,7 @@ import {
   importLinkedInExport,
   isEmptyLinkedInImport,
 } from '../engine/linkedin';
+import { broughtByExtension } from '../engine/linkedinExtension';
 import { connectLinkedInLive, liveLinkedInAvailable } from '../engine/linkedinLive';
 import {
   checkoutUrl,
@@ -69,8 +71,10 @@ import { saveOwnWords } from '../engine/ownWords';
 import { googleSignedOut, pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
+import { isFreeStudent } from '../engine/tier';
 import { startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
 import { track } from '../lib/analytics';
+import { useMyExtension } from '../lib/extension';
 import { useAccount } from '../state/account';
 import { useReadiness, watchReadiness } from '../state/readiness';
 import { useSession } from '../state/session';
@@ -114,8 +118,13 @@ function connectionsImported(n: number): string {
 }
 
 /** A LinkedIn connection that holds something: an export record with nobody in it (a wrong file) is not one. */
-function isLinkedIn(i: Pick<IntegrationAccount, 'provider' | 'syncState'>): boolean {
-  return (i.provider === 'linkedin_csv' || i.provider === 'linkedin_live') && !isEmptyLinkedInImport(i);
+function isLinkedIn(
+  i: Pick<IntegrationAccount, 'provider' | 'status' | 'syncState' | 'lastSyncedAt'>,
+): boolean {
+  return (
+    broughtByExtension(i) ||
+    ((i.provider === 'linkedin_csv' || i.provider === 'linkedin_live') && !isEmptyLinkedInImport(i))
+  );
 }
 
 export function Onboarding() {
@@ -208,12 +217,14 @@ export function Onboarding() {
   // a step reached from a later one (Back, or an Add on Ready) slides in from the left
   const from = (location.state as { fromStep?: number } | null)?.fromStep;
   const direction = from !== undefined && from > step ? 'back' : 'forward';
+  const refused = location.state as Partial<RefusedFrom> | null;
   const finish = async () => {
     // Orbit opens at once; the first brief is built behind it (account mode: from what the server has read so far,
     // pulled first) and shows up on Home as soon as it is ready
     const fresh = await markOnboardingDone(user.id);
     void clearSetupDrafts(user.id).catch(() => undefined);
-    nav('/');
+    // the free tier is friends, the network and the Map: it opens on the first of them
+    nav(isFreeStudent() ? '/friends' : '/');
     if (!fresh) return;
     if (!done) track('onboarding_finished');
     void (async () => {
@@ -247,6 +258,13 @@ export function Onboarding() {
           else if (done) nav('/');
           else go(after(STEP.pay));
         }}
+        onFree={() => {
+          takeReturnPage();
+          if (done) nav(refused?.refusedAt ?? '/friends', { replace: true });
+          else go(after(STEP.pay));
+        }}
+        // sent here by something a page asked for by itself, before this browser knew of the free tier: back to the page
+        passFree={done && !!refused?.refusedAt && !refused.pressed}
       />
     );
   else if (step === STEP.mail) body = () => <StepMail onNext={() => go(after(STEP.mail))} />;
@@ -281,63 +299,6 @@ function useBeforeBack(ref: BeforeBack, save: () => Promise<void>) {
       ref.current = undefined;
     };
   });
-}
-
-/**
- * "I am 18 or older and agree to the Terms and Privacy Policy" (engine/ageTerms.ts): one small box on the first step a
- * student sees, required to go on, and never shown again once ticked. `box` is undefined when there is nothing to
- * ask (already confirmed, or still being read); `ok` is false until it is ticked.
- */
-function useAgeTerms(userId: string) {
-  // null: read, and not confirmed yet; undefined: still reading
-  const stored = useLiveQuery(async () => (await adultConfirmation(userId)) ?? null, [userId]);
-  // a tick carried through Google sign-in is kept on this profile once it is read, outside the live query: a live
-  // query only reads (a write inside one throws, and the page would crash)
-  useEffect(() => {
-    if (stored) void adultConfirmedAt(userId).catch(() => undefined);
-  }, [userId, stored]);
-  const [ticked, setTicked] = useState(false);
-  // never the made-up demo student: nobody is signing up there
-  const asking = stored === null && userId !== DEMO_USER_ID;
-  const id = useId();
-  const link = 'font-medium text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink';
-  const box = asking ? (
-    <label
-      htmlFor={id}
-      className="flex items-start gap-2.5 text-left text-[12.5px] leading-[1.5] text-ink-2 cursor-pointer"
-    >
-      <input
-        id={id}
-        type="checkbox"
-        required
-        aria-required="true"
-        checked={ticked}
-        onChange={(e) => setTicked(e.target.checked)}
-        className="mt-[1.5px] h-4 w-4 shrink-0 rounded-[4px] border-line accent-[#0a0a0a]"
-        data-testid="ob-age-terms"
-      />
-      <span>
-        I am 18 or older and agree to the{' '}
-        <a className={link} href={`${import.meta.env.BASE_URL}terms/`} target="_blank" rel="noopener">
-          Terms
-        </a>{' '}
-        and{' '}
-        <a className={link} href={`${import.meta.env.BASE_URL}privacy/`} target="_blank" rel="noopener">
-          Privacy Policy
-        </a>
-        .
-      </span>
-    </label>
-  ) : undefined;
-  return {
-    box,
-    ok: stored !== undefined && (!asking || ticked),
-    reading: stored === undefined,
-    waiting: asking && !ticked ? 'Tick the box to continue.' : undefined,
-    confirm: async (opts: { carry?: boolean } = {}) => {
-      if (asking && ticked) await confirmAdult(userId, opts);
-    },
-  };
 }
 
 function StepWelcome({
@@ -926,8 +887,11 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
   const user = useSession().user!;
   // LinkedIn connects through Unipile's sign-in; the file upload is only for a build with no live LinkedIn at all
   // (the tests' and a copy run without Orbit's server), never offered beside the live sign-in
-  const live = signedIn || liveLinkedInAvailable(user);
-  const showUpload = !live;
+  // The live connection is a member's: on the free tier the file is the way in, and the extension where it is here
+  const free = isFreeStudent();
+  const live = !free && (signedIn || liveLinkedInAvailable(user));
+  const ext = useMyExtension();
+  const showUpload = !live && !(free && ext.mine);
   const [busy, setBusy] = useState<string>();
   const [upBusy, setUpBusy] = useState<string>();
   const [result, setResult] = useState<string>();
@@ -960,6 +924,11 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
       setBusy(undefined);
     }
   };
+  const extImport = useExtensionImport((started) => {
+    setError(undefined);
+    if (started) setResult('Your connections are coming in from LinkedIn.');
+    else setError(EXTENSION_SILENT);
+  });
   const onFile = async (f: File) => {
     setUpBusy('Reading the file. Keep this tab open.');
     setError(undefined);
@@ -980,11 +949,13 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
       setUpBusy(undefined);
     }
   };
+  // the one way in on the free tier, the second one beside the live connection
+  const ImportHere = live ? ObQuiet : ObPrimary;
   const doneBefore = !result && earlier ? linkedinLine(earlier) : '';
   const done = !!(result || doneBefore);
   return (
     <div>
-      <ObHeader title={live ? 'Bring in your LinkedIn' : 'Upload your LinkedIn connections file'} />
+      <ObHeader title={showUpload ? 'Upload your LinkedIn connections file' : 'Bring in your LinkedIn'} />
       {done ? (
         <div
           className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3.5 text-[14px]"
@@ -1060,6 +1031,16 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
             )}
           </ObPrimary>
         ) : null}
+        {extImport.notice}
+        {!done && ext.mine && (
+          <ImportHere
+            onClick={extImport.press}
+            disabled={!!busy || !!upBusy}
+            data-testid="ob-linkedin-extension"
+          >
+            {IMPORT_WITH_EXTENSION}
+          </ImportHere>
+        )}
         {!done && (
           <ObQuiet onClick={onNext} disabled={!!upBusy} data-testid="ob-skip">
             Skip for now
@@ -1187,7 +1168,17 @@ function StepMail({ onNext }: { onNext: () => void }) {
  * this, the owner, someone who already paid) goes straight on. Back from Stripe the address carries `?paid=`, and the
  * step waits a little for Stripe's word to reach the server.
  */
-function StepPay({ onNext }: { onNext: () => void }) {
+function StepPay({
+  onNext,
+  onFree,
+  passFree,
+}: {
+  onNext: () => void;
+  /** on without paying, where the server offers it */
+  onFree: () => void;
+  /** nobody pressed for this step: a student who may go on free goes straight back */
+  passFree?: boolean;
+}) {
   const location = useLocation();
   const back = new URLSearchParams(location.search).has('paid');
   const [state, setState] = useState<MembershipState>();
@@ -1206,6 +1197,8 @@ function StepPay({ onNext }: { onNext: () => void }) {
   const [codeError, setCodeError] = useState<string>();
   const next = useRef(onNext);
   next.current = onNext;
+  const free = useRef(onFree);
+  free.current = onFree;
   useEffect(() => {
     let live = true;
     let tries = 0;
@@ -1218,6 +1211,7 @@ function StepPay({ onNext }: { onNext: () => void }) {
         next.current();
         return;
       }
+      if (s.freeTier && passFree) return free.current();
       setState(s);
       // back from Stripe: the webhook takes a few seconds; ask again for about a minute
       if (back && ++tries < 30) setTimeout(() => void look(), 2000);
@@ -1227,7 +1221,7 @@ function StepPay({ onNext }: { onNext: () => void }) {
     return () => {
       live = false;
     };
-  }, [back]);
+  }, [back, passFree]);
   const redeem = async () => {
     if (!code.trim() || busy) return;
     setBusy(true);
@@ -1332,6 +1326,11 @@ function StepPay({ onNext }: { onNext: () => void }) {
         <p className="mt-2 text-center text-[13px] text-bad" role="alert" data-testid="ob-pay-code-error">
           {codeError}
         </p>
+      )}
+      {state.freeTier && (
+        <ObQuiet onClick={onFree} data-testid="ob-pay-free">
+          Continue free
+        </ObQuiet>
       )}
     </div>
   );

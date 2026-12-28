@@ -62,6 +62,7 @@ import {
 } from '../components/settings/Connector';
 import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
 import { DataActions } from '../components/settings/DataActions';
+import { ExtensionRow } from '../components/settings/ExtensionRow';
 import {
   activeKinds,
   DEFAULT_KINDS,
@@ -1568,7 +1569,7 @@ function ReplyToneRow() {
 }
 
 /** The apps under Sources (the count line counts these) and under More sources (any connected opens the fold). */
-const SOURCE_IDS = ['google', 'linkedin'];
+const SOURCE_IDS = ['google', 'linkedin', 'extension'];
 const MORE_IDS = ['fathom', 'granola', 'fireflies', 'wispr', 'zoom', 'meet', 'calcom', 'calendly'];
 
 /**
@@ -1642,6 +1643,7 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
               </>
             }
           />
+          <ExtensionRow user={user} />
         </SettingsCard>
         <details
           open={more}

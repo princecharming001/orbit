@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Button, cx } from './index';
+import { Button, cx } from './basics';
 
 export interface RowMenuItem {
   label: string;

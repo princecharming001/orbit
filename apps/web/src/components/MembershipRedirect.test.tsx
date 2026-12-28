@@ -1,8 +1,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { rememberTier } from '../engine/tier';
 import { announceMembershipRequired } from '../integrations/membershipRequired';
+import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import { MembershipRedirect, PAY_STEP_PATH } from './MembershipRedirect';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -56,6 +58,12 @@ describe('a paid feature refused for want of a membership', () => {
     expect(shown()).toBe('somewhere else');
   });
 
+  it('leaves the page the Chrome extension connects on', () => {
+    at('/extension');
+    act(() => announceMembershipRequired());
+    expect(shown()).toBe('somewhere else');
+  });
+
   it('takes no other address for one of those', () => {
     at('/connections');
     act(() => announceMembershipRequired());
@@ -66,5 +74,40 @@ describe('a paid feature refused for want of a membership', () => {
     at('/onboarding/2');
     act(() => announceMembershipRequired());
     expect(shown()).toBe('somewhere else');
+  });
+});
+
+describe('a student on the free tier', () => {
+  beforeEach(async () => {
+    await signInToFakeApi();
+    rememberTier({ member: false, freeTier: true });
+  });
+  afterEach(async () => {
+    localStorage.clear();
+    await leaveFakeApi();
+  });
+
+  it('is not sent to pay by what a page asks for itself', () => {
+    at('/map');
+    act(() => announceMembershipRequired('/search/read'));
+    act(() => announceMembershipRequired('/drafts/compose'));
+    act(() => announceMembershipRequired());
+    expect(shown()).toBe('somewhere else');
+  });
+
+  it('gets the pay step from something they pressed', () => {
+    at('/people/p1');
+    act(() => host!.click());
+    act(() => announceMembershipRequired('/replies/list'));
+    expect(shown()).toBe('somewhere else');
+    act(() => announceMembershipRequired('/drafts/compose'));
+    expect(shown()).toBe('pay step');
+  });
+
+  it('is sent as before once the free tier is over', () => {
+    rememberTier({ member: false });
+    at('/map');
+    act(() => announceMembershipRequired('/search/read'));
+    expect(shown()).toBe('pay step');
   });
 });

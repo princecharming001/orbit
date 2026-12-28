@@ -304,6 +304,10 @@ export interface FakeState {
     told: string[];
     runs: WarmUpRun[];
   };
+  /** what the Chrome extension brought; undefined is a server that does not say */
+  extension?: { connections: number; lastImportAt: string | null } | null;
+  /** /membership offers going on without paying */
+  freeTier?: boolean;
   /** `sendError`: what the server's LinkedIn send answers with instead of sending (`linkedin_note_too_long`, ...) */
   linkedin: {
     status: string;
@@ -1643,6 +1647,21 @@ export function createFakeOrbitApi(
                   },
                 ]
               : []),
+            ...(state.extension
+              ? [
+                  {
+                    provider: 'linkedin_extension',
+                    status: 'active',
+                    email: null,
+                    scopes: [],
+                    linked: true,
+                    lastSyncedAt: state.extension.lastImportAt,
+                    lastError: null,
+                    watchExpiresAt: null,
+                    backfill: null,
+                  },
+                ]
+              : []),
           ],
           jobs: { pending: 0 },
           ...(state.status.marks ? { marks: state.status.marks } : {}),
@@ -1663,6 +1682,7 @@ export function createFakeOrbitApi(
           payUrl: 'https://buy.stripe.com/test?client_reference_id=fake',
           ...((state as { plans?: unknown }).plans ? { plans: (state as { plans?: unknown }).plans } : {}),
           ...((state as { plan?: unknown }).plan ? { plan: (state as { plan?: unknown }).plan } : {}),
+          ...(state.freeTier ? { freeTier: true } : {}),
         });
       case '/membership/checkout':
         return json(200, { url: `https://checkout.stripe.com/c/pay/test-${body.plan}` });
@@ -1854,7 +1874,21 @@ export function createFakeOrbitApi(
           accountId: state.linkedin.status === 'active' ? 'acc_1' : null,
           lastSyncedAt: null,
           relations: state.linkedin.relations,
+          ...(state.extension === undefined ? {} : { extension: state.extension }),
         });
+      // the Chrome extension: a one-time code, and taking out what only it brought
+      case '/extension/pair':
+        return json(200, {
+          code: 'pair-code-1',
+          expiresAt: iso(clock + 120_000),
+        });
+      case '/extension/keep':
+        return json(200, { kept: (body as { personIds?: string[] })?.personIds?.length ?? 0 });
+      case '/extension/remove': {
+        const removed = state.extension?.connections ?? 0;
+        state.extension = null;
+        return json(200, { removed });
+      }
       case '/linkedin/sync':
         return json(200, { queued: true });
       // people on LinkedIn a typed name finds, from the account linked on the server

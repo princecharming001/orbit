@@ -22,6 +22,10 @@ const load = {
     () => import('./ConnectSend').then((m) => ({ default: m.ConnectSendPage })),
     'ConnectSend',
   ),
+  ExtensionPage: whenOnline(
+    () => import('./Extension').then((m) => ({ default: m.ExtensionPage })),
+    'Extension',
+  ),
   Onboarding: whenOnline(() => import('./Onboarding').then((m) => ({ default: m.Onboarding })), 'Onboarding'),
   MapPage: whenOnline(() => import('./MapPage').then((m) => ({ default: m.MapPage })), 'MapPage'),
   SettingsPage: whenOnline(() => import('./Settings').then((m) => ({ default: m.SettingsPage })), 'Settings'),
@@ -51,6 +55,7 @@ export const LogInPage = soon(load.LogInPage, PageComing);
 export const RemoveMePage = soon(load.RemoveMePage, PageComing);
 export const ConnectPage = soon(load.ConnectPage, PageComing);
 export const ConnectSendPage = soon(load.ConnectSendPage, PageComing);
+export const ExtensionPage = soon(load.ExtensionPage, PageComing);
 export const Onboarding = soon(load.Onboarding, PageComing);
 export const MapPage = soon(load.MapPage, PageComing);
 export const SettingsPage = soon(load.SettingsPage, PageComing);

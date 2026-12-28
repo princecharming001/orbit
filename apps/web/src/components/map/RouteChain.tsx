@@ -3,11 +3,12 @@
  * Orbit has none) and a name that links to their profile. The Map's route cards and the company panel's routes both
  * draw a route this way. Names are first names; `fullLast` writes the last person's whole name, a little heavier,
  * where the row is about them (a route to someone at a company).
+ * Like the card, it takes who is a friend and where a name leads from the route host.
  */
 import type { Person, ReachHop } from '@orbit/core';
 import { ChevronRight } from 'lucide-react';
-import { cx } from '../../ui';
-import { RouteAvatar, RouteName } from './RoutePerson';
+import { cx } from '../../ui/basics';
+import { RouteAvatar, RouteName } from './routeHost';
 
 export const firstOf = (p: Person | undefined) => p?.firstName || p?.displayName || '…';
 

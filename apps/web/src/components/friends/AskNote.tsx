@@ -4,13 +4,9 @@
  * As there, the box holds the whole message and the friend gets it word for word.
  */
 import type { Friend, FriendShare } from '@orbit/core';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { askText } from '../../engine/askText';
-import { Button, Textarea } from '../../ui';
-import { useFitHeight } from '../useFitHeight';
-import { ASK_NOTE_MAX } from './AskIntroBox';
-
-const TAP = 'pointer-coarse:min-h-11';
+import { AskNoteView } from './AskNoteView';
 
 export function AskNote({
   friend,
@@ -26,46 +22,23 @@ export function AskNote({
   onSend: (target: FriendShare, note: string, linkedin: boolean) => Promise<boolean>;
   onClose: () => void;
 }) {
-  const noteId = useId();
   const first = friend.name.split(' ')[0]!;
   const them = target.displayName.split(' ')[0];
   const [note, setNote] = useState(() => askText(first, target));
-  // the whole message shows, never a scroll inside the box
-  useFitHeight(noteId, [note]);
   return (
-    <div className="mt-3 space-y-2.5" data-testid="friend-ask-box">
-      <Textarea
-        id={noteId}
-        autoFocus
-        value={note}
-        onChange={(e) => setNote(e.target.value.slice(0, ASK_NOTE_MAX))}
-        rows={4}
-        className="resize-none overflow-hidden"
-        placeholder={`Your message to ${first}`}
-        aria-label={`Your message to ${first}`}
-        data-testid="friend-ask-note"
-      />
-      <div className="flex items-center gap-2 text-[12px] text-ink-3">
-        <span>
+    <AskNoteView
+      to={first}
+      note={note}
+      onNote={setNote}
+      goes={
+        <>
           Sent to {first} exactly as written, in Orbit and on LinkedIn if you two are connected there. Nothing
           is sent to {them}.
-        </span>
-        <span className="ml-auto flex items-center gap-2">
-          <Button size="sm" variant="ghost" className={TAP} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            className={TAP}
-            disabled={!note.trim()}
-            onClick={() => void onSend(target, note.trim(), true).then((ok) => ok && onClose())}
-            data-testid="friend-ask-send"
-          >
-            Ask {first}
-          </Button>
-        </span>
-      </div>
-    </div>
+        </>
+      }
+      send={<>Ask {first}</>}
+      onSend={(text) => void onSend(target, text, true).then((ok) => ok && onClose())}
+      onClose={onClose}
+    />
   );
 }

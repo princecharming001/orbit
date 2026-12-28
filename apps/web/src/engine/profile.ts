@@ -28,6 +28,7 @@ import type { ProfileMarkRow } from '../db/schema';
 import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { savedStanding } from './community';
+import { broughtByExtension } from './linkedinExtension';
 import { googleSignedOut, pulledOnce } from './serverSync';
 
 export const TIER_NUM: Record<MedalTier, number> = { bronze: 1, silver: 2, gold: 3 };
@@ -192,7 +193,11 @@ export async function loadProfileInput(
     groups: standing ? { elo: standing.elo, reach: standing.reach, helped: standing.helped } : undefined,
     targetCompanies: targets.map((t) => ({ name: t.nameRaw, status: t.status })),
     weeklyTarget: settings?.weeklyOutreachTarget ?? 4,
-    linkedinConnected: active('linkedin_live') || active('linkedin_csv') || active('linkedin'),
+    linkedinConnected:
+      active('linkedin_live') ||
+      active('linkedin_csv') ||
+      integrations.some(broughtByExtension) ||
+      active('linkedin'),
     // an Orbit account signs in with Google: the server holds that connection, and this browser keeps no row for it
     gmailConnected: isServerUser(userId) ? !googleSignedOut() : active('google'),
     goalsWritten: !!goals && !!ownWordsOf(goals).aim?.trim(),

@@ -23,6 +23,7 @@ import {
   ConnectPage,
   ConnectSendPage,
   Discover,
+  ExtensionPage,
   FriendsPage,
   InboxPage,
   Landing,
@@ -184,6 +185,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                   {/* an assistant asks to use this student's Orbit, and messages it wrote wait for a press */}
                   <Route path="/connect" element={<ConnectPage />} />
                   <Route path="/connect/send/:id" element={<ConnectSendPage />} />
+                  {/* Orbit's Chrome extension asks to sign in (core extension/api.ts CONNECT_PATH) */}
+                  <Route path="/extension" element={<ExtensionPage />} />
                   {/* Google sign-in comes back here in account mode (orbit-api redirects with #code or #error) */}
                   <Route path="/auth/done" element={<AuthDone />} />
                   <Route path="/auth/app" element={<AuthApp />} />
