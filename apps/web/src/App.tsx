@@ -12,6 +12,7 @@ import { isAccountMode } from './integrations/orbitApi';
 import { LegacyRedirect } from './legacyRoutes';
 import {
   AccountSync,
+  ApiPage,
   AppShellRoot,
   AuthApp,
   AuthDone,
@@ -169,6 +170,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                 <Routes>
                   {/* the landing page stays reachable for someone signed in (a bookmark, the demo's way back) */}
                   <Route path="/welcome" element={<Landing />} />
+                  {/* public: using Orbit from Claude, another assistant or a program */}
+                  <Route path="/api" element={<ApiPage />} />
                   <Route path="/walkthrough" element={<Walkthrough />} />
                   {/* Log in: Google with Orbit accounts, the profiles saved in this browser without them */}
                   <Route path="/login" element={<LogInPage />} />

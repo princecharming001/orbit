@@ -15,6 +15,7 @@ import type { CaptureResult } from './postHogSdk';
 export const PAGES = [
   '/',
   '/welcome',
+  '/api',
   '/login',
   '/remove-me',
   '/onboarding/:step',
