@@ -923,9 +923,9 @@ test.describe('Manual onboarding', () => {
     ).toBeVisible();
     await page.goto('discover');
     await expect(page.getByTestId('rec-card').first()).toBeVisible();
-    // the goal typed in setup is in Settings, under Goals, with the questions setup no longer asks, to fill in later
+    // Settings, under Goals, has the questions setup no longer asks, to fill in later (setup has no own-words box)
     await page.goto('settings/goals');
-    await expect(page.getByTestId('goals-aim')).toHaveValue(/summer internship at a design tool company/);
+    await expect(page.getByTestId('goals-aim')).toHaveValue('');
     await expect(page.getByTestId('goals-story')).toHaveValue('');
     await expect(page.getByTestId('goals-currentJob')).toHaveValue('');
     // Coming back to the landing page never offers to wipe this profile, not even while it is being read.
