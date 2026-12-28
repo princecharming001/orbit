@@ -1,27 +1,29 @@
 /**
  * Discover's cards: a new person a LinkedIn search found (FoundCardView), a person already in the network
- * (NetworkCardView), and the compact proactive pick in "Suggested for you" (SuggestionCard). Every card leads with
- * its most specific reason, shows Match, Closeness and Reply odds as segmented meters, and has one main action.
+ * (NetworkCardView), and the proactive pick in "Suggested for you" (SuggestionCard). Every card is a photo, a name
+ * and the one most telling fact (engine/discoverLines discoverFact). The feed's cards add Match, Closeness and Reply
+ * odds as thin bars and one glass button; a pick has neither, and is pressed anywhere.
  */
 import type { Person } from '@orbit/core';
 import { linkedInProfileUrl } from '@orbit/core';
-import { Bookmark, X } from 'lucide-react';
+import { Bookmark, PenLine, X } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { contactOf } from '../../engine/contact';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
-import { discoverLines } from '../../engine/discoverLines';
+import { discoverFact, discoverLines } from '../../engine/discoverLines';
 import { displayTitle } from '../../engine/headlineParts';
 import {
   isColdRecommendation,
   outreachChannelFor,
   type RecommendationDismissReason,
 } from '../../engine/recommend';
-import { Avatar, Button, buttonLook, cx, LinkedInMark, Working } from '../../ui';
+import { Button, buttonLook, cx, LinkedInMark, Working } from '../../ui';
 import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
-import { CompanyLogo } from '../CompanyLogo';
 import { RoleLine } from '../SuggestionCard';
-import { DegreeBadge, DismissMenu, ScoreBars } from './parts';
+import { CardPhoto } from './CardPhoto';
+import { DismissMenu, ScoreBars } from './parts';
 
 /** Someone the student has already been in touch with gets a message, not a first one. */
 const writeLabel = (p: Person) => {
@@ -49,7 +51,40 @@ const cardBusy = (h: { isBusy?: (key: string) => boolean }, id: string) =>
   CARD_ACTIONS.some((a) => !!h.isBusy?.(actionKey(id, a)));
 
 const cardShell =
-  'group/card relative bg-canvas border rounded-[var(--radius-card)] p-3.5 fade-up flex flex-col gap-2.5 h-full transition-shadow hover:shadow-[var(--shadow-card)] min-w-0';
+  'group/card relative bg-canvas border rounded-[16px] fade-up flex items-stretch h-full min-h-[236px] transition-shadow hover:shadow-[0_8px_24px_rgba(0,0,0,0.07)] min-w-0';
+/** The words beside the photo: who, the one fact, the scores, and the action at the foot, level across a row. */
+const cardBody = 'min-w-0 flex-1 flex flex-col p-4';
+/** The photo fills the card's left edge. It rounds its own corners: the card cannot clip, its menu opens over it. */
+const cardPhoto = 'w-[34%] max-w-[138px] shrink-0 rounded-l-[15px]';
+/** Quiet until the card is pointed at or reached by the keyboard; always there on a touch screen. */
+const onHover =
+  'opacity-0 transition-opacity group-hover/card:opacity-100 focus-within:opacity-100 open:opacity-100 pointer-coarse:opacity-100';
+const cardRole = 'mt-0.5 [&>span>span:last-child]:line-clamp-2';
+
+/** The one thing the card says about them; everything else on record is its hover text. */
+function Fact({
+  card,
+  room,
+  testId,
+  className,
+}: {
+  card: DiscoverCard;
+  room?: number;
+  testId: string;
+  className?: string;
+}) {
+  const fact = discoverFact(card, room);
+  if (!fact) return null;
+  return (
+    <p
+      className={cx('text-[15px] leading-[1.42] text-ink text-pretty line-clamp-3', className)}
+      title={discoverLines(card).join('\n')}
+      data-testid={testId}
+    >
+      {fact}
+    </p>
+  );
+}
 
 export interface FoundHandlers {
   onAct: (card: FoundCard, action: FoundAction) => void;
@@ -67,72 +102,83 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
   const headId = `found-${e.memberId}`;
   return (
     <article className={cx(cardShell, 'border-line')} data-testid="found-card" aria-labelledby={headId}>
-      <div className="flex items-start gap-2.5">
-        <span className="shrink-0">
-          <Avatar name={card.name} src={e.pictureUrl} id={e.memberId} size={40} />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <LinkedInName url={e.profileUrl} name={card.name} id={headId} className="font-medium truncate" />
-            <DegreeBadge distance={e.distance} />
-            {e.schoolEvidence && card.scored.parts.school > 0 && (
-              <span className="sr-only">Went to your school</span>
-            )}
+      <CardPhoto src={e.pictureUrl} id={e.memberId} className={cardPhoto} />
+      <div className={cardBody}>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <LinkedInName
+                url={e.profileUrl}
+                name={card.name}
+                id={headId}
+                className="text-[15px] font-medium truncate"
+              />
+              {e.schoolEvidence && card.scored.parts.school > 0 && (
+                <span className="sr-only">Went to your school</span>
+              )}
+            </div>
+            <div className={cardRole}>
+              <RoleLine title={card.role} company={e.company} />
+            </div>
           </div>
-          <RoleLine title={card.role} company={e.company} />
-          {e.location && <p className="text-[12px] text-ink-3 truncate">{e.location}</p>}
+          {card.action !== 'save' && (
+            <button
+              type="button"
+              className="shrink-0 -mr-1 -mt-1 w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
+              aria-label={`Save ${first}`}
+              title="Add them to To contact, to write to later. Nothing is sent"
+              disabled={busy}
+              aria-busy={loading('save') || undefined}
+              onClick={() => h.onAct(card, 'save')}
+              data-testid="found-save"
+            >
+              {loading('save') ? <Working /> : <Bookmark size={16} />}
+            </button>
+          )}
         </div>
-        {card.action !== 'save' && (
-          <button
-            type="button"
-            className="shrink-0 -mr-1 -mt-1 w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
-            aria-label={`Save ${first}`}
-            title="Add them to To contact, to write to later. Nothing is sent"
-            disabled={busy}
-            aria-busy={loading('save') || undefined}
-            onClick={() => h.onAct(card, 'save')}
-            data-testid="found-save"
-          >
-            {loading('save') ? <Working /> : <Bookmark size={16} />}
-          </button>
-        )}
-      </div>
-      <PickLines bullets={discoverLines(card)} testId="found-reason" />
-      {/* the meters and the actions sit at the foot, so across a row every card's meters are level */}
-      <div className="mt-auto pt-3">
-        <ScoreBars
-          fit={card.metrics.match}
-          reach={card.metrics.reach}
-          odds={card.metrics.odds}
-          testId="found-scores"
-        />
-      </div>
-      <div className="pt-2.5 border-t border-line-2 flex items-center gap-1 min-w-0">
-        <Button
-          variant="primary"
-          size="sm"
-          className="min-w-0 max-w-full truncate"
-          disabled={busy}
-          loading={loading(card.action)}
-          onClick={() => h.onAct(card, card.action)}
-          data-testid="found-primary"
-        >
-          {foundActionLabel(card)}
-        </Button>
-        {card.action !== 'write' && (
+        <Fact card={card} testId="found-reason" className="mt-3" />
+        {/* the scores and the actions sit at the foot, so across a row every card's scores are level */}
+        <div className="mt-auto pt-4">
+          <ScoreBars
+            fit={card.metrics.match}
+            reach={card.metrics.reach}
+            odds={card.metrics.odds}
+            testId="found-scores"
+          />
+        </div>
+        <div className="pt-4 flex items-center gap-1 min-w-0">
           <Button
+            variant="glass"
             size="sm"
-            variant="ghost"
+            className="min-w-0 max-w-full truncate"
             disabled={busy}
-            loading={loading('write')}
-            onClick={() => h.onAct(card, 'write')}
-            data-testid="found-write"
-            title="Add them and write the first message now"
+            loading={loading(card.action)}
+            onClick={() => h.onAct(card, card.action)}
+            data-testid="found-primary"
           >
-            Write now
+            {foundActionLabel(card)}
           </Button>
-        )}
-        <DismissMenu onPick={(r, l) => h.onDismiss(card, r, l)} testId="found-dismiss" />
+          {card.action !== 'write' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              loading={loading('write')}
+              onClick={() => h.onAct(card, 'write')}
+              data-testid="found-write"
+              title="Add them and write the first message now"
+              aria-label="Write now"
+              className="shrink-0 !px-2"
+            >
+              {card.action === 'intro' ? <PenLine size={16} /> : 'Write now'}
+            </Button>
+          )}
+          <DismissMenu
+            onPick={(r, l) => h.onDismiss(card, r, l)}
+            testId="found-dismiss"
+            className={onHover}
+          />
+        </div>
       </div>
     </article>
   );
@@ -173,107 +219,120 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
       className={cx(cardShell, r.status === 'saved' ? 'border-accent/40' : 'border-line')}
       data-testid="rec-card"
     >
-      <div className="flex items-start gap-2.5">
-        {/* the name beside it is the link to read and tab to: the photo is the same link, so it is not a second stop */}
-        <Link to={`/people/${p.id}`} className="shrink-0" aria-hidden tabIndex={-1}>
-          <Avatar name={card.name} src={p.photoUrl} id={p.id} size={40} />
-        </Link>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <Link
-              to={`/people/${p.id}`}
-              className="font-medium hover:underline truncate"
-              data-testid="rec-name"
-            >
-              {card.name}
-            </Link>
-            <PersonLinkedIn card={card} />
-            {/* an alum: their school's logo, named on hover */}
-            {p.isAlumni && p.school && <CompanyLogo name={p.school} label={`${p.school} alum`} size={16} />}
+      {/* the name beside it is the link to read and tab to: the photo is the same link, so it is not a second stop */}
+      <Link to={`/people/${p.id}`} className={cx(cardPhoto, 'flex')} aria-hidden tabIndex={-1}>
+        <CardPhoto src={p.photoUrl} id={p.id} className="w-full rounded-l-[15px]" />
+      </Link>
+      <div className={cardBody}>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Link
+                to={`/people/${p.id}`}
+                className="text-[15px] font-medium hover:underline truncate"
+                data-testid="rec-name"
+              >
+                {card.name}
+              </Link>
+              <PersonLinkedIn card={card} />
+            </div>
+            <div className={cardRole}>
+              <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
+            </div>
           </div>
-          <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
+          <button
+            type="button"
+            className={cx(
+              'shrink-0 -mr-1 -mt-1 w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
+              r.status === 'saved' ? 'text-accent' : 'text-ink-3 hover:text-ink hover:bg-canvas-2',
+            )}
+            aria-label={r.status === 'saved' ? `Unsave ${p.firstName}` : 'Save'}
+            aria-pressed={r.status === 'saved'}
+            title={
+              r.status === 'saved'
+                ? 'Saved: stays at the top of Discover. Click to unsave.'
+                : 'Save: add them to To contact. Nothing is sent'
+            }
+            onClick={() => h.onToggleSave(card)}
+            data-testid="rec-save"
+          >
+            <Bookmark size={16} fill={r.status === 'saved' ? 'currentColor' : 'none'} />
+          </button>
         </div>
-        <button
-          type="button"
-          className={cx(
-            'shrink-0 -mr-1 -mt-1 w-8 h-8 rounded-full inline-flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25',
-            r.status === 'saved' ? 'text-accent' : 'text-ink-3 hover:text-ink hover:bg-canvas-2',
+        <Fact card={card} testId="rec-why" className="mt-3" />
+        <div className="mt-auto pt-4">
+          <ScoreBars
+            fit={card.metrics.match}
+            reach={card.metrics.reach}
+            odds={card.metrics.odds}
+            testId="rec-scores"
+          />
+        </div>
+        <div className="pt-4 flex items-center gap-1 min-w-0">
+          {card.action === 'intro' && introducer ? (
+            // the card names who would introduce them, and the button says the same: ask that person
+            <Link
+              to={`/map?reach=${p.id}`}
+              data-testid="rec-intro"
+              className={cx(buttonLook('glass', 'sm'), 'min-w-0 max-w-full truncate')}
+              onClick={(e) => {
+                if (!h.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                e.preventDefault();
+                h.onIntro(card);
+              }}
+            >
+              Ask {introducer.firstName} for an intro
+            </Link>
+          ) : (
+            <Button
+              variant="glass"
+              size="sm"
+              disabled={busy}
+              loading={!!h.isBusy?.(actionKey(p.id, 'start'))}
+              onClick={() => h.onStart(p.id)}
+              data-testid="rec-start"
+              data-channel={outreachChannelFor(p)}
+            >
+              {h.isWarming?.(p.id)
+                ? 'Warming up'
+                : card.action === 'warm_up'
+                  ? 'Warm up'
+                  : writeLabel(card.person)}
+            </Button>
           )}
-          aria-label={r.status === 'saved' ? `Unsave ${p.firstName}` : 'Save'}
-          aria-pressed={r.status === 'saved'}
-          title={
-            r.status === 'saved'
-              ? 'Saved: stays at the top of Discover. Click to unsave.'
-              : 'Save: add them to To contact. Nothing is sent'
-          }
-          onClick={() => h.onToggleSave(card)}
-          data-testid="rec-save"
-        >
-          <Bookmark size={16} fill={r.status === 'saved' ? 'currentColor' : 'none'} />
-        </button>
-      </div>
-      <PickLines bullets={discoverLines(card)} testId="rec-why" />
-      <div className="mt-auto pt-3">
-        <ScoreBars
-          fit={card.metrics.match}
-          reach={card.metrics.reach}
-          odds={card.metrics.odds}
-          testId="rec-scores"
-        />
-      </div>
-      <div className="pt-2.5 border-t border-line-2 flex items-center gap-1 min-w-0">
-        {card.action === 'intro' && introducer ? (
-          // the card names who would introduce them, and the button says the same: ask that person
-          <Link
-            to={`/map?reach=${p.id}`}
-            data-testid="rec-intro"
-            className={cx(buttonLook('primary', 'sm'), 'min-w-0 max-w-full truncate')}
-            onClick={(e) => {
-              if (!h.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-              e.preventDefault();
-              h.onIntro(card);
-            }}
-          >
-            Ask {introducer.firstName} for an intro
-          </Link>
-        ) : (
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={busy}
-            loading={!!h.isBusy?.(actionKey(p.id, 'start'))}
-            onClick={() => h.onStart(p.id)}
-            data-testid="rec-start"
-            data-channel={outreachChannelFor(p)}
-          >
-            {h.isWarming?.(p.id)
-              ? 'Warming up'
-              : card.action === 'warm_up'
-                ? 'Warm up'
-                : writeLabel(card.person)}
-          </Button>
-        )}
-        {cold && (
-          // the same choice Today and the person page give: a student who already knows them writes now
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy}
-            loading={!!h.isBusy?.(actionKey(p.id, 'write'))}
-            onClick={() => h.onStart(p.id, { skipWarmUp: true })}
-            data-testid="rec-write-now"
-            title="Skip the warm-up and write the first message now"
-          >
-            Write now
-          </Button>
-        )}
-        <DismissMenu onPick={(reason, label) => h.onDismiss(card, reason, label)} />
+          {cold && (
+            // the same choice Today and the person page give: a student who already knows them writes now
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              loading={!!h.isBusy?.(actionKey(p.id, 'write'))}
+              onClick={() => h.onStart(p.id, { skipWarmUp: true })}
+              data-testid="rec-write-now"
+              title="Skip the warm-up and write the first message now"
+              aria-label="Write now"
+              className="shrink-0 !px-2"
+            >
+              {card.action === 'intro' ? <PenLine size={16} /> : 'Write now'}
+            </Button>
+          )}
+          <DismissMenu onPick={(reason, label) => h.onDismiss(card, reason, label)} className={onHover} />
+        </div>
       </div>
     </div>
   );
 }
 
-/** One proactive pick: who, the reason to write now, and one action. */
+/** The most characters a pick's fact has: one row under its photo. */
+const PICK_ROOM = 36;
+/** What the whole of a pick is pressed for lies over it; the name, LinkedIn's mark and the X sit above that. */
+const pickPress =
+  'absolute inset-0 z-[1] rounded-[16px] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/40 focus-visible:ring-offset-2';
+
+/**
+ * One proactive pick: their photo with the name and role on it, and one fact. The whole card is the action: it opens
+ * a message to them, or to the person who would introduce them. Nothing is sent, and no warm-up starts, by pressing it.
+ */
 export function SuggestionCard({
   card,
   found,
@@ -283,132 +342,138 @@ export function SuggestionCard({
   found: FoundHandlers;
   network: NetworkHandlers;
 }) {
-  const bullets = discoverLines(card);
   if (card.kind === 'found') {
     const e = card.entry;
+    const act: FoundAction = card.action === 'intro' ? 'intro' : 'write';
+    const label = act === 'intro' ? foundActionLabel(card, act) : `Write a message to ${card.name}`;
     return (
-      <li className="snap-start shrink-0 w-[min(280px,82vw)] @3xl:w-auto min-w-0" data-testid="suggest-card">
-        <div className="relative h-full bg-canvas border border-line rounded-[var(--radius-card)] p-3.5 flex flex-col gap-2.5">
-          <div className="flex items-start gap-2.5 pr-6">
-            <Avatar name={card.name} src={e.pictureUrl} id={e.memberId} size={36} />
-            <div className="min-w-0">
-              <LinkedInName
-                url={e.profileUrl}
-                name={card.name}
-                className="font-medium text-[14px]"
-                testId="suggest-linkedin"
-              />
-              <RoleLine title={card.role} company={e.company} />
-            </div>
-          </div>
-          <PickLines bullets={bullets} />
-          <div className="mt-auto">
-            <Button
-              size="sm"
-              variant="primary"
-              className="max-w-full truncate"
-              disabled={cardBusy(found, card.id)}
-              loading={!!found.isBusy?.(actionKey(card.id, card.action))}
-              onClick={() => found.onAct(card, card.action)}
-              data-testid="suggest-action"
-            >
-              {foundActionLabel(card)}
-            </Button>
-          </div>
-          <button
-            type="button"
-            className="absolute top-2 right-2 w-7 h-7 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
-            aria-label={`Not now: hide ${firstName(card.name)}`}
-            title="Not now"
-            onClick={() => found.onDismiss(card, 'not_now', 'Not now')}
-            data-testid="suggest-dismiss"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      </li>
+      <PickShell
+        card={card}
+        photo={{ src: e.pictureUrl, id: e.memberId }}
+        name={
+          <LinkedInName
+            url={e.profileUrl}
+            name={card.name}
+            className="relative z-[2] font-medium"
+            testId="suggest-linkedin"
+          />
+        }
+        role={<RoleLine title={card.role} company={e.company} />}
+        busy={!!found.isBusy?.(actionKey(card.id, act))}
+        dismissLabel={`Not now: hide ${firstName(card.name)}`}
+        onDismiss={() => found.onDismiss(card, 'not_now', 'Not now')}
+      >
+        <button
+          type="button"
+          className={pickPress}
+          aria-label={label}
+          title={label}
+          disabled={cardBusy(found, card.id)}
+          onClick={() => found.onAct(card, act)}
+          data-testid="suggest-action"
+        />
+      </PickShell>
     );
   }
   const { person: p, introducer } = card;
+  const intro = card.action === 'intro' && introducer;
+  const label = intro ? `Ask ${introducer.firstName} for an intro` : `Write a message to ${card.name}`;
   return (
-    <li className="snap-start shrink-0 w-[min(280px,82vw)] @3xl:w-auto min-w-0" data-testid="suggest-card">
-      <div className="relative h-full bg-canvas border border-line rounded-[var(--radius-card)] p-3.5 flex flex-col gap-2.5">
-        <div className="flex items-start gap-2.5 pr-6">
-          <Avatar name={card.name} src={p.photoUrl} id={p.id} size={36} />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Link to={`/people/${p.id}`} className="font-medium text-[14px] truncate hover:underline">
-                {card.name}
-              </Link>
-              <PersonLinkedIn card={card} />
-            </div>
-            <RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />
-          </div>
-        </div>
-        <PickLines bullets={bullets} />
-        <div className="mt-auto">
-          {card.action === 'intro' && introducer ? (
-            <Link
-              to={`/map?reach=${p.id}`}
-              className={cx(buttonLook('primary', 'sm'), 'max-w-full truncate')}
-              data-testid="suggest-action"
-              onClick={(e) => {
-                if (!network.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-                e.preventDefault();
-                network.onIntro(card);
-              }}
-            >
-              Ask {introducer.firstName} for an intro
-            </Link>
-          ) : (
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={cardBusy(network, p.id) || !!network.isWarming?.(p.id)}
-              loading={!!network.isBusy?.(actionKey(p.id, 'start'))}
-              onClick={() => network.onStart(p.id)}
-              data-testid="suggest-action"
-            >
-              {network.isWarming?.(p.id)
-                ? 'Warming up'
-                : card.action === 'warm_up'
-                  ? 'Warm up'
-                  : writeLabel(card.person)}
-            </Button>
-          )}
-        </div>
+    <PickShell
+      card={card}
+      photo={{ src: p.photoUrl, id: p.id }}
+      name={
+        <>
+          <Link to={`/people/${p.id}`} className="relative z-[2] font-medium truncate hover:underline">
+            {card.name}
+          </Link>
+          <span className="relative z-[2] inline-flex">
+            <PersonLinkedIn card={card} />
+          </span>
+        </>
+      }
+      role={<RoleLine title={displayTitle(p)} company={p.currentOrganizationRaw} person={p} />}
+      busy={!!network.isBusy?.(actionKey(p.id, 'start')) || !!network.isBusy?.(actionKey(p.id, 'write'))}
+      dismissLabel={`Not now: hide ${p.firstName}`}
+      onDismiss={() => network.onDismiss(card, 'not_now', 'Not now')}
+    >
+      {intro ? (
+        <Link
+          to={`/map?reach=${p.id}`}
+          className={pickPress}
+          aria-label={label}
+          title={label}
+          data-testid="suggest-action"
+          onClick={(e) => {
+            if (!network.onIntro || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+            e.preventDefault();
+            network.onIntro(card);
+          }}
+        />
+      ) : (
         <button
           type="button"
-          className="absolute top-2 right-2 w-7 h-7 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
-          aria-label={`Not now: hide ${p.firstName}`}
-          title="Not now"
-          onClick={() => network.onDismiss(card, 'not_now', 'Not now')}
-          data-testid="suggest-dismiss"
-        >
-          <X size={14} />
-        </button>
-      </div>
-    </li>
+          className={pickPress}
+          aria-label={label}
+          title={label}
+          disabled={cardBusy(network, p.id)}
+          onClick={() =>
+            card.action === 'warm_up' ? network.onStart(p.id, { skipWarmUp: true }) : network.onStart(p.id)
+          }
+          data-testid="suggest-action"
+        />
+      )}
+    </PickShell>
   );
 }
 
-/** A card's reasons as bullets (engine/discoverLines), a few words each. */
-function PickLines({ bullets, testId = 'suggest-reason' }: { bullets: string[]; testId?: string }) {
-  if (!bullets.length) return null;
+function PickShell({
+  card,
+  photo,
+  name,
+  role,
+  busy,
+  dismissLabel,
+  onDismiss,
+  children,
+}: {
+  card: DiscoverCard;
+  photo: { src?: string; id: string };
+  name: ReactNode;
+  role: ReactNode;
+  busy: boolean;
+  dismissLabel: string;
+  onDismiss: () => void;
+  /** what the card is pressed for (pickPress) */
+  children: ReactNode;
+}) {
   return (
-    <ul className="min-w-0 space-y-1 text-[13px] leading-[1.4] text-ink-2" data-testid={testId}>
-      {bullets.map((b) => (
-        <li key={b} className="flex items-baseline gap-2 min-w-0">
-          <span
-            className="h-[3px] w-[3px] shrink-0 -translate-y-[3px] rounded-full bg-ink-3/70"
-            aria-hidden
-          />
-          <span className="min-w-0 line-clamp-3 text-pretty" title={b}>
-            {b}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <li className="snap-start shrink-0 w-[min(280px,82vw)] @4xl:w-auto min-w-0" data-testid="suggest-card">
+      <div className="relative h-full bg-canvas border border-line rounded-[16px] flex flex-col transition-shadow hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)]">
+        <div className="relative">
+          <CardPhoto src={photo.src} id={photo.id} large className="w-full aspect-[5/4] rounded-t-[15px]" />
+          <div className="absolute inset-0 rounded-t-[15px] flex flex-col justify-end p-4 text-white bg-[linear-gradient(to_top,rgba(0,0,0,0.78),rgba(0,0,0,0.5)_24%,transparent_54%)]">
+            <div className="flex items-center gap-1.5 min-w-0 text-[15px]">{name}</div>
+            <div className="mt-0.5 min-w-0 [&>span]:text-white [&>span>span:last-child]:line-clamp-1 [&_img]:rounded-[3px] [&_img]:bg-white">
+              {role}
+            </div>
+          </div>
+        </div>
+        <Fact card={card} room={PICK_ROOM} testId="suggest-reason" className="px-4 pt-3.5 pb-4" />
+        {children}
+        <button
+          type="button"
+          className="absolute z-[2] top-2.5 right-2.5 w-8 h-8 rounded-full inline-flex items-center justify-center bg-white/90 text-ink hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
+          aria-label={dismissLabel}
+          title="Not now"
+          disabled={busy}
+          onClick={onDismiss}
+          data-testid="suggest-dismiss"
+        >
+          {busy ? <Working /> : <X size={15} />}
+        </button>
+      </div>
+    </li>
   );
 }
 
@@ -431,7 +496,7 @@ export function SuggestedRow({
         Suggested for you
       </h2>
       <ul
-        className="flex gap-3 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @3xl:mx-0 @3xl:px-0 @3xl:scroll-px-0 @3xl:grid @3xl:grid-cols-2 @5xl:grid-cols-4 @3xl:overflow-visible"
+        className="flex gap-4 overflow-x-auto snap-x snap-mandatory scroll-px-4 pb-2 -mx-4 px-4 scroll-thin @4xl:mx-0 @4xl:px-0 @4xl:scroll-px-0 @4xl:grid @4xl:grid-cols-4 @4xl:overflow-visible"
         {...fade.props}
       >
         {cards.map((c) => (

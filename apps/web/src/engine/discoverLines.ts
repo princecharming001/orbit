@@ -366,3 +366,74 @@ export function discoverLines(card: DiscoverCard, now = new Date(), max = LINES_
     }
   return [...lines, ...last].slice(0, max);
 }
+
+/** "46m views" is "46M views", as money and counts are written. */
+const units = (s: string) =>
+  s.replace(/(\d)([km])(?=\+|\b)/g, (_, d: string, u: string) => d + u.toUpperCase());
+
+/** The ways to say one line, the fullest first: "At Ditto: 46m views generated" is "46M views generated at Ditto". */
+function sayings(line: string): string[] {
+  // a bracket that never closes was cut from something longer
+  const t = units(clean(line.replace(/\s*\([^)]*$/, '')));
+  const did = /^At ([^:]+): (.+)$/.exec(t);
+  if (did) {
+    const what = did[2]![0]!.toUpperCase() + did[2]!.slice(1);
+    return /\bat\b/i.test(what) || key(what).includes(key(did[1]!)) ? [what] : [`${what} at ${did[1]}`, what];
+  }
+  const founded = /^((?:Co-f|F)ounded [^:]+): .+$/.exec(t);
+  if (founded) return [t, founded[1]!];
+  const job = /^(.+ at .+?) (?:until \d{4}|for \d+ years)$/.exec(t);
+  return job ? [t, job[1]!] : [t];
+}
+
+/** How much a line says about this one person: what is true of many, or only a date, comes last. */
+function weight(line: string, deep: Set<string>, through?: string): number {
+  if (/your turn$/.test(line)) return 100;
+  // the card asks someone for an intro: how that person knows them is what to go by
+  if (through && line.startsWith(through)) return 90;
+  if (deep.has(line)) return 80;
+  if (/^(?:Joined|Promoted|New role)\b/.test(line)) return 75;
+  if (/^\d+ mutuals?$|^There since /.test(line)) return 5;
+  // a company or role the student wants is a better reason than the day they last spoke
+  if (/^(?:Top t|T)arget company$|^In the role you want$/.test(line)) return 12;
+  if (/^(?:Last in touch|Connected) /.test(line)) return 10;
+  if (/^Before(?: that)?: |^Started there as /.test(line)) return 15;
+  if (/ alum$/.test(line)) return 20;
+  return 60;
+}
+
+/** A line this telling is worth a second row; a weaker one is only used when it fits. */
+const TELLING = 40;
+
+/**
+ * The one thing a Discover card says about someone, in `room` characters: the most telling of its lines, said whole
+ * or in its shorter form, never cut. Undefined when nothing is on record.
+ */
+export function discoverFact(card: DiscoverCard, room = LINE_CHARS, now = new Date()): string | undefined {
+  const found = card.kind === 'found';
+  const deep = new Set(
+    card.profile
+      ? profileLines(
+          card.profile,
+          {
+            company: found ? card.entry.company : card.person.currentOrganizationRaw,
+            title: found ? card.role : card.person.currentTitle,
+          },
+          card.me,
+        ).deep.map((x) => clean(x).replace(/\.$/, ''))
+      : [],
+  );
+  const through =
+    card.action !== 'intro' ? undefined : found ? card.colleague?.firstName : card.introducer?.firstName;
+  const ranked = discoverLines(card, now, 8)
+    .map((line) => ({ says: sayings(line), w: weight(line, deep, through) }))
+    .sort((a, b) => b.w - a.w);
+  const fits = (max: number, least: number) => {
+    for (const r of ranked) {
+      const s = r.w >= least ? r.says.find((x) => x.length <= max) : undefined;
+      if (s) return s;
+    }
+    return undefined;
+  };
+  return fits(room, TELLING) ?? fits(LINE_CHARS, TELLING) ?? fits(LINE_CHARS, 0);
+}

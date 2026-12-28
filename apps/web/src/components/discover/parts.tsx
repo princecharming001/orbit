@@ -18,25 +18,18 @@ export const SCORE_MEANING = {
   odds: 'Reply odds: how likely they are to answer you (seniority, what you share, a warm path, who replied before).',
 } as const;
 
-/** How many segments a meter has, and the band a score falls in: one segment per fifth, like a signal meter. */
-export const METER_SEGMENTS = 5;
 const BAND_WORDS = ['Very low', 'Low', 'Fair', 'Good', 'Strong'] as const;
 
-/** The segments lit for a score out of 100: at least one for anything above zero. */
-export function litSegments(pct: number): number {
-  if (pct <= 0) return 0;
-  return Math.max(1, Math.min(METER_SEGMENTS, Math.ceil(pct / (100 / METER_SEGMENTS))));
-}
+/** The fifth a score out of 100 falls in, 0 for nothing: the word a screen reader hears with the number. */
+const scoreBand = (pct: number): number => (pct <= 0 ? 0 : Math.max(1, Math.min(5, Math.ceil(pct / 20))));
 
 /**
- * A score out of 100 as a segmented meter: five segments lit by band, like a signal-strength meter, so a row of
- * cards compares at a glance. The number is in the hover text and read out by screen readers.
+ * A score out of 100 as one thin bar under its name, so a row of cards compares at a glance. The number is in the
+ * hover text and read out by screen readers.
  */
-export function SegmentMeter({ label, value, title }: { label: string; value: number; title: string }) {
+export function ScoreBar({ label, value, title }: { label: string; value: number; title: string }) {
   const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
-  const lit = litSegments(pct);
-  const word = BAND_WORDS[Math.max(0, lit - 1)]!;
-  const tone = lit >= 4 ? 'bg-accent' : lit === 3 ? 'bg-accent/55' : 'bg-ink-3/45';
+  const word = BAND_WORDS[Math.max(0, scoreBand(pct) - 1)]!;
   return (
     <div
       title={`${title} ${pct} out of 100.`}
@@ -46,19 +39,11 @@ export function SegmentMeter({ label, value, title }: { label: string; value: nu
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuetext={`${pct} out of 100, ${word.toLowerCase()}`}
-      data-lit={lit}
       className="min-w-0"
     >
-      <div className="text-[11.5px] text-ink-3 truncate">{label}</div>
-      <div className="mt-1 grid grid-cols-5 gap-[3px]" aria-hidden>
-        {Array.from({ length: METER_SEGMENTS }, (_, i) => (
-          <span
-            key={i}
-            className={cx('h-1.5 rounded-[2px]', i < lit ? tone : 'bg-line-2')}
-            data-testid="meter-segment"
-            data-lit={i < lit}
-          />
-        ))}
+      <div className="text-[12px] leading-[1.3] text-ink-3 whitespace-nowrap">{label}</div>
+      <div className="mt-1.5 h-[3px] rounded-full bg-[#e6e3de]" aria-hidden>
+        <div className="h-full rounded-full bg-accent" style={{ width: `${pct}%` }} />
       </div>
     </div>
   );
@@ -77,10 +62,10 @@ export function ScoreBars({
   testId: string;
 }) {
   return (
-    <div className="grid grid-cols-3 gap-3 pb-3" data-testid={testId}>
-      <SegmentMeter label="Match" value={fit} title={SCORE_MEANING.match} />
-      <SegmentMeter label="Closeness" value={reach} title={SCORE_MEANING.reach} />
-      <SegmentMeter label="Reply odds" value={odds} title={SCORE_MEANING.odds} />
+    <div className="grid grid-cols-3 gap-2" data-testid={testId}>
+      <ScoreBar label="Match" value={fit} title={SCORE_MEANING.match} />
+      <ScoreBar label="Closeness" value={reach} title={SCORE_MEANING.reach} />
+      <ScoreBar label="Reply odds" value={odds} title={SCORE_MEANING.odds} />
     </div>
   );
 }
@@ -132,33 +117,18 @@ export function FeedFilters({ sort, onSort }: { sort: FeedSort; onSort: (s: Feed
   );
 }
 
-/** "2nd" or "3rd": how far out on LinkedIn they are. */
-export function DegreeBadge({ distance }: { distance?: number }) {
-  if (distance !== 2 && distance !== 3) return null;
-  return (
-    <span
-      className="shrink-0 px-1.5 h-[18px] inline-flex items-center rounded-full border border-line text-[11px] text-ink-3 tabular"
-      title={
-        distance === 2
-          ? 'Second degree: you share connections on LinkedIn'
-          : 'Third degree: further out on LinkedIn'
-      }
-    >
-      {distance === 2 ? '2nd' : '3rd'}
-    </span>
-  );
-}
-
 /** Not a fit? The reasons, folded behind a thumbs-down until the student says so. */
 export function DismissMenu({
   onPick,
   testId,
+  className,
 }: {
   onPick: (reason: RecommendationDismissReason, label: string) => void;
   testId?: string;
+  className?: string;
 }) {
   return (
-    <details className="group ml-auto" data-testid={testId}>
+    <details className={cx('group ml-auto', className)} data-testid={testId}>
       <summary
         className="list-none cursor-pointer w-8 h-8 rounded-full inline-flex items-center justify-center text-ink-3 hover:text-ink hover:bg-canvas-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 [&::-webkit-details-marker]:hidden"
         aria-label="Not a fit?"
@@ -332,21 +302,17 @@ export function WhyThem({
 export function CardSkeleton() {
   return (
     <div
-      className="bg-canvas border border-line rounded-[var(--radius-card)] p-3.5 flex flex-col gap-2.5 animate-pulse"
+      className="bg-canvas border border-line rounded-[16px] overflow-hidden flex min-h-[236px] animate-pulse"
       aria-hidden
       data-testid="discover-skeleton"
     >
-      <div className="flex items-start gap-3">
-        <div className="w-10 h-10 rounded-full bg-line-2" />
-        <div className="flex-1 space-y-2 pt-1">
-          <div className="h-3 w-2/5 rounded bg-line-2" />
-          <div className="h-3 w-3/5 rounded bg-line-2" />
-        </div>
+      <div className="w-[34%] max-w-[138px] shrink-0 bg-line-2" />
+      <div className="flex-1 p-4 flex flex-col gap-2.5">
+        <div className="h-3 w-3/5 rounded bg-line-2" />
+        <div className="h-3 w-2/5 rounded bg-line-2" />
+        <div className="h-3 w-11/12 rounded bg-line-2 mt-2" />
+        <div className="h-9 w-32 rounded-full bg-line-2 mt-auto" />
       </div>
-      <div className="h-3 w-11/12 rounded bg-line-2" />
-      <div className="h-3 w-4/5 rounded bg-line-2" />
-      <div className="h-3 w-3/5 rounded bg-line-2" />
-      <div className="h-8 w-1/3 rounded-full bg-line-2 mt-2" />
     </div>
   );
 }
