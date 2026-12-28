@@ -260,11 +260,11 @@ const ALIAS_SPOT: Record<string, string> = {
   'warm-ups': 'warm-ups',
   warmups: 'warm-ups',
   ...Object.fromEntries(['ai', 'claude', 'usage', 'ai-usage', 'api-key'].map((k) => [k, 'ai-usage'])),
+  // every old address that lands in Goals was for the pace or the limits
   ...Object.fromEntries(
-    ['limits', 'autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace'].map((k) => [
-      k,
-      'weekly-target',
-    ]),
+    Object.keys(SECTION_ALIASES)
+      .filter((k) => SECTION_ALIASES[k] === 'goals')
+      .map((k) => [k, 'weekly-target']),
   ),
 };
 
