@@ -470,6 +470,8 @@ export interface ApiRoutes {
       plan?: { months: number; cents: number; manageUrl?: string };
     },
   ];
+  // Stripe's page for a plan, under Orbit's own logo
+  '/membership/checkout': [{ plan: string }, { url: string }];
   '/membership/code': [{ code: string }, { member: true }];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
@@ -910,6 +912,8 @@ export function methodOf(route: string): HttpMethod {
 const REQUEST_TIMEOUT_MS = 25_000;
 /** routes that read the web and look up emails take longer than a normal call (seen live: a 47-second search) */
 const SLOW_ROUTES: Record<string, number> = {
+  // the words are written from their conversation before it goes out (server friends/inviteWords.ts)
+  '/friends/invite': 60_000,
   '/source/search': 75_000,
   // reads the person's posts on LinkedIn and drafts the comment before it answers
   '/warmups/preview': 60_000,
