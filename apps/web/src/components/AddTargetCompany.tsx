@@ -108,7 +108,7 @@ export function AddTargetCompany({
 }
 
 /**
- * Next to a company's name: "Add to targets", or, once it is one, "Target" with a check that takes it off again
+ * Next to a company's name: "Add to targets", or, once it is one, a check alone that takes it off again
  * (the page gives that an Undo).
  */
 export function TargetToggle({
@@ -135,13 +135,18 @@ export function TargetToggle({
     return (
       <button
         type="button"
-        className={cx(pill, 'bg-accent-soft text-accent hover:bg-[#dcebe4] pop-in')}
+        // the check alone says it is a target: no word beside it
+        className={cx(
+          'ml-auto shrink-0 size-7 inline-flex items-center justify-center rounded-full transition-colors',
+          'bg-accent-soft text-accent hover:bg-[#dcebe4] pop-in',
+        )}
         onClick={() => onDrop(tc)}
         aria-pressed
+        aria-label={`${name} is a target. Take it off your targets`}
         title={`Take ${name} off your targets`}
         data-testid="company-target-toggle"
       >
-        <Check size={12} aria-hidden /> Target
+        <Check size={14} aria-hidden />
       </button>
     );
   return (
