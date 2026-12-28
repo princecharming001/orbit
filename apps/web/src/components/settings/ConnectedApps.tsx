@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useFeature } from '../../engine/features';
+import { ADD_TO_CLAUDE } from '../../integrations/connector';
 import { type ConnectedApp, callApi, isServerUser } from '../../integrations/orbitApi';
 import { useToast } from '../../ui';
 import { useBecomeMember } from '../useBecomeMember';
 import { TextAction } from './Connector';
 import { SettingsCard, SettingsRow } from './kit';
-
-/** Claude's own "add a connector" window with Orbit filled in; nothing is added until the student confirms there. */
-export const ADD_TO_CLAUDE = `https://claude.ai/customize/connectors?${new URLSearchParams({
-  modal: 'add-custom-connector',
-  connectorName: 'Orbit',
-  connectorUrl: 'https://mcp.tryorbit.today/mcp',
-})}`;
 
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 

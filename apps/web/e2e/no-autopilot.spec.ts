@@ -39,30 +39,30 @@ test('the built app says nothing of autopilot, the trust ladder or answering rep
   }
 });
 
-test('the old Settings addresses land on Sending limits, Goals keeps the brief; warm-ups sit in LinkedIn', async ({
+test('the old Settings addresses land on the sending limits in Goals; warm-ups sit in LinkedIn', async ({
   page,
 }) => {
   test.setTimeout(240_000);
   await loadDemo(page);
-  for (const old of ['autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']) {
+  for (const old of ['limits', 'autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']) {
     await page.goto(`settings/${old}`);
-    // the pace and the daily limits have a section of their own (PL-20), shown at its card
-    await expect(page, old).toHaveURL(/\/settings\/limits#sending-limits$/);
+    // the pace and the follow-ups are a card in Goals
+    await expect(page, old).toHaveURL(/\/settings\/goals#weekly-target$/);
     await expect(page.getByTestId('limits-advanced'), old).toBeInViewport();
   }
-  // Goals keeps the goals and the morning brief, and no longer holds the limits
+  // Goals holds the limits, once, and the morning brief
   await page.goto('settings/goals');
   await expect(page.getByTestId('settings-morning')).toBeVisible();
-  await expect(page.getByTestId('limits-advanced')).toHaveCount(0);
+  await expect(page.getByTestId('limits-advanced')).toHaveCount(1);
   // no section is called Autopilot, on a wide screen or in the phone's menu
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).not.toContainText(/autopilot/i);
   const options = await page.getByTestId('settings-section-select').locator('option').allTextContents();
   expect(options).toContain('Goals');
-  expect(options).toContain('Sending limits');
+  expect(options).not.toContain('Sending limits');
   expect(options.join(' ')).not.toMatch(/autopilot/i);
-  // a link from the chat to a pace setting keeps its spot
-  await page.goto('settings/limits#sending-limits');
-  await expect(page).toHaveURL(/\/settings\/limits#sending-limits$/);
+  // an old link to one of them keeps its spot
+  await page.goto('settings/limits#follow-ups');
+  await expect(page).toHaveURL(/\/settings\/goals#follow-ups$/);
   // the warm-ups are in LinkedIn's panel; the old address opens it
   await page.goto('settings/warm-ups');
   await expect(page).toHaveURL(/\/settings\/integrations#warm-ups$/);

@@ -1,114 +1,35 @@
-import type { User } from '@orbit/core';
-import { useLiveQuery } from 'dexie-react-hooks';
-import { Minus, Plus } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { isStaleChunk, reloadOnce } from '../components/ErrorBoundary';
-import { Logo } from '../components/Logo';
-import { FadeImg } from '../components/landing/FadeImg';
+import { useEffect } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { FeatureReel } from '../components/landing/FeatureReel';
+import { LandingFooter, LandingHeader } from '../components/landing/Frame';
 import { Hero } from '../components/landing/Hero';
-import { prefersReducedMotion } from '../components/landing/motion';
 import { PlacesToMeet } from '../components/landing/PlacesToMeet';
+import { Faq, PillButton, Reveal } from '../components/landing/parts';
 import { Spiral } from '../components/landing/Spiral';
 import { Superconnectors } from '../components/landing/Superconnectors';
 import { TrustedBy } from '../components/landing/TrustedBy';
-import { db } from '../db/schema';
+import { useStart, warm } from '../components/landing/useStart';
 import { noteStorageError } from '../db/storageHealth';
-import { demoFace } from '../engine/demoFaces';
-import { DEMO_USER_ID } from '../engine/demoUser';
-import { savedProfiles } from '../engine/savedProfiles';
-import { startGoogleSignIn } from '../integrations/orbitApi';
 import { envGoogleClientId } from '../integrations/prefs';
 import { track } from '../lib/analytics';
 import { useSession } from '../state/session';
-import { useAccount } from '../state/useAccount';
-import { isOffline } from '../state/useOnline';
-import { Button, cx, Modal, Spinner, useToast } from '../ui';
+import { Spinner } from '../ui';
 import { faqItems } from './landingCopy';
 import { loadApp } from './lazyPages';
-import { onboardingPath } from './onboardingPath';
-
-// Nothing setup or the app itself need is downloaded with this page (a visitor who only reads it never pays
-// for the engine): each is fetched by `import()` the first time it is wanted, and on a good connection a little
-// ahead of that (`warm`, below)
-const loadAccountEngine = () => import('../engine/account');
-
-/** Fetch the code setup will ask for, so pressing the button finds it already here. Safe to call often. */
-function warm(): void {
-  void loadApp().catch(() => undefined);
-  void loadAccountEngine().catch(() => undefined);
-}
-
-/** Made-up faces beside the closing line. */
-const FOOTER_FACES = ['Maya', 'Omar', 'Sofia', 'Theo'];
-
-const HEADER_LINKS: [href: string, name: string][] = [
-  ['#features-reel', 'Features'],
-  ['#faq', 'FAQ'],
-];
 
 export function Landing() {
   const nav = useNavigate();
-  const account = useAccount();
-  const { loading, userId, setUserId } = useSession();
-  // The stored profile for the current session (null when there is none). Until it is known the page shows no
-  // buttons: a click in that window would start a second profile over a real one. The answer carries the id it
-  // was read for, because a live query keeps returning its previous answer (the "no user" read made while the session
-  // was loading) for a render after its key changes.
-  const stored = useLiveQuery<{ for: string | undefined; user: User | null }>(
-    async () => ({ for: userId, user: userId ? ((await db.users.get(userId)) ?? null) : null }),
-    [userId],
-  );
-  // the profiles saved in this browser (after a Log out there is one, and "Get started" must not quietly make a second)
-  const saved = useLiveQuery(() => savedProfiles(DEMO_USER_ID), []);
-  const resolving = loading || !stored || stored.for !== userId || saved === undefined;
-  const user = resolving ? undefined : (stored?.user ?? undefined);
-  const [askingNew, setAskingNew] = useState(false);
-  const [busy, setBusy] = useState<string | undefined>();
-  const wide = useWide();
-  const [menu, setMenu] = useState(false);
-  const toast = useToast();
+  const { hash } = useLocation();
+  const { setUserId } = useSession();
+  const s = useStart();
+  const { resolving, busy, user, onboarded, isDemo, start, startLabel } = s;
   useEffect(() => track('landing_viewed'), []);
-  // A visitor who stays on the page (not one who leaves within seconds) on a connection that is not slow or metered has
-  // the code behind the buttons downloaded in the background, once the browser is idle, so setup opens
-  // quickly; otherwise it waits for a press (or the pointer arriving on a button).
+  // a link from another page to a part of this one ("/welcome#features-reel"): the part is only here once this is drawn
   useEffect(() => {
-    if (!import.meta.env.PROD) return;
-    const c = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
-    if (c?.saveData || (c?.effectiveType && c.effectiveType !== '4g')) return;
-    const w = window as { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
-    const t = setTimeout(
-      () => (w.requestIdleCallback ? w.requestIdleCallback(warm, { timeout: 4000 }) : warm()),
-      6000,
-    );
-    return () => clearTimeout(t);
-  }, []);
-  /**
-   * Run a press's first step, the download of the engine. If it cannot be had (no connection, or a deploy replaced the
-   * file since this page opened) the pill clears at once and the student is told, never left on "Creating your space": a
-   * deploy loads the new page once.
-   */
-  const withEngine = async <T,>(load: () => Promise<T>): Promise<T | undefined> => {
-    try {
-      return await load();
-    } catch (e) {
-      setBusy(undefined);
-      if (isStaleChunk(e) && reloadOnce()) return undefined;
-      toast.push({
-        text: isOffline()
-          ? "You're offline. Try again when you're back online."
-          : "That didn't load. Check your connection and try again.",
-        tone: 'bad',
-      });
-      return undefined;
-    }
-  };
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView();
+  }, [hash]);
   // the page promises only what this build does: Gmail and Calendar only when this build can connect them
   const google = !!envGoogleClientId();
-  const onboarded = !!(userId && user?.onboardingCompletedAt);
-  const midSetup = !!(userId && user && !user.onboardingCompletedAt);
-  const isDemo = user?.id === DEMO_USER_ID;
   // No visitor is offered the demo. The end-to-end tests still open it, from here, and save it as it was just built and
   // before the app opens on it, to put that copy back in later tests (e2e/demoSnapshot.ts). Only under automation.
   useEffect(() => {
@@ -139,165 +60,10 @@ export function Landing() {
       w.__orbitOpenDemo = undefined;
     };
   }, [resolving, setUserId, nav]);
-  const start = async (opts: { fresh?: boolean } = {}) => {
-    if (resolving) return;
-    // the demo holds nothing of the student's: their own setup replaces it
-    if (isDemo) {
-      setBusy('Clearing the demo…');
-      const engine = await withEngine(loadAccountEngine);
-      if (!engine) return;
-      const u = await engine.leaveDemoForOwnSetup();
-      await setUserId(u.id);
-      nav(onboardingPath(2), { replace: true });
-      return;
-    }
-    // An existing user continues where they are; only a first visit creates a new local profile.
-    if (onboarded) return nav('/');
-    if (midSetup && user) return nav(onboardingPath(user.onboardingStep));
-    // Logged out of a profile saved in this browser: say so before a second, empty one is made
-    if (!opts.fresh && !account.mode && !userId && saved?.length) return setAskingNew(true);
-    setAskingNew(false);
-    setBusy('Creating your space…');
-    const engine = await withEngine(loadAccountEngine);
-    if (!engine) return;
-    const u = await engine.createLocalUser();
-    await setUserId(u.id);
-    nav(onboardingPath(2), { replace: true });
-  };
-  const startLabel = isDemo
-    ? 'Get started'
-    : onboarded
-      ? 'Open Orbit'
-      : midSetup
-        ? 'Continue setup'
-        : 'Get started';
-  // Log in is offered to everyone who is not in an account or a profile of their own (the demo is neither)
-  const logInAction =
-    account.mode && !account.signedIn
-      ? () => startGoogleSignIn()
-      : !account.mode && (!userId || isDemo)
-        ? () => nav('/login')
-        : undefined;
-  const logIn = logInAction ? (
-    <QuietButton onClick={logInAction} disabled={!!busy} testId="landing-login">
-      Log in
-    </QuietButton>
-  ) : null;
   return (
     <div className="min-h-full bg-white text-ink selection:bg-ink selection:text-white [&_*]:selection:bg-ink [&_*]:selection:text-white">
-      {busy && (
-        // whichever button was pressed, the progress shows where the student is looking
-        <div
-          className="fixed bottom-6 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-50 flex items-center justify-center gap-2 rounded-full bg-ink text-white px-4 py-2.5 text-[13px] shadow-[0_8px_30px_rgba(0,0,0,0.18)]"
-          role="status"
-          data-testid="landing-progress"
-        >
-          <Spinner className="border-white/30 border-t-white" /> {busy}
-        </div>
-      )}
-      {/* after Log out: the profile saved in this browser is the one way back; a new, empty one is a choice */}
-      <Modal open={askingNew} onClose={() => setAskingNew(false)} title="You already have a profile here">
-        <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="landing-saved-ask">
-          <p>
-            {saved?.[0]?.fullName || 'Your profile'} is saved in this browser, with everything in it. Log in
-            to pick up where you left off, or start a new, empty profile.
-          </p>
-          <div className="flex flex-wrap gap-2 pt-1">
-            <Button variant="primary" onClick={() => nav('/login')} data-testid="landing-saved-login">
-              Log in
-            </Button>
-            <Button
-              onClick={() => void start({ fresh: true })}
-              disabled={!!busy}
-              data-testid="landing-saved-new"
-            >
-              Start a new profile
-            </Button>
-          </div>
-        </div>
-      </Modal>
-      <header className="sticky top-0 z-40 h-[68px] lg:h-[92px]">
-        {/* the page fades out under the bar instead of being cut by a line */}
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-canvas-2 from-35% to-canvas-2/0 lg:h-[168px]"
-          aria-hidden
-        />
-        <div className="relative flex h-full items-center gap-3 px-4 text-[15px] font-medium tracking-[-0.01875em] lg:gap-5 lg:px-7">
-          {wide && (
-            <>
-              <a
-                href="#top"
-                className="inline-flex h-8 w-8 items-center justify-center"
-                aria-label="Orbit"
-                onPointerEnter={(e) => goRound(e.currentTarget)}
-              >
-                <Logo size={28} />
-              </a>
-              <nav className="flex items-center gap-6 text-ink-3" aria-label="Page">
-                {HEADER_LINKS.map(([href, name]) => (
-                  <a key={href} className="transition-colors hover:text-ink" href={href}>
-                    {name}
-                  </a>
-                ))}
-              </nav>
-            </>
-          )}
-          <a
-            href="#top"
-            className="text-[21px] leading-none font-semibold tracking-[-0.045em] text-ink lg:absolute lg:left-1/2 lg:-translate-x-1/2 lg:text-[23px]"
-          >
-            ORBIT
-          </a>
-          {/* a phone's bar keeps logging in and the next step: the rest is in the hero and the menu */}
-          <div className="ml-auto flex items-center lg:gap-1" data-testid="landing-actions">
-            {resolving ? null : onboarded && !isDemo ? (
-              <PillButton onClick={() => nav('/')}>Open Orbit</PillButton>
-            ) : (
-              <>
-                {logIn}
-                <PillButton onClick={() => void start()} onWarm={warm} disabled={!!busy}>
-                  {midSetup ? startLabel : 'Sign up'}
-                </PillButton>
-              </>
-            )}
-          </div>
-          {!wide && (
-            <button
-              type="button"
-              className="-mr-2 inline-flex h-11 w-9 items-center justify-center text-ink"
-              aria-label={menu ? 'Close menu' : 'Open menu'}
-              aria-expanded={menu}
-              onClick={() => setMenu((m) => !m)}
-              data-testid="landing-menu"
-            >
-              <span className="relative h-2 w-4" aria-hidden>
-                {/* two lines that cross into a close mark */}
-                {[0, 1].map((k) => (
-                  <span
-                    key={k}
-                    className={cx(
-                      'absolute left-0 h-[1.5px] w-4 rounded-full bg-current transition-[top,rotate] duration-200',
-                      menu ? cx('top-[3px]', k ? '-rotate-45' : 'rotate-45') : k ? 'top-1.5' : 'top-0',
-                    )}
-                  />
-                ))}
-              </span>
-            </button>
-          )}
-        </div>
-        {!wide && menu && (
-          <nav
-            className="fade-up absolute inset-x-3 top-[68px] flex flex-col items-start rounded-[20px] bg-white p-2 text-[17px] font-medium tracking-[-0.02em] shadow-[0_20px_60px_-10px_rgba(0,0,0,0.2)]"
-            aria-label="Menu"
-          >
-            {HEADER_LINKS.map(([href, name]) => (
-              <a key={href} className="w-full px-4 py-3" href={href} onClick={() => setMenu(false)}>
-                {name}
-              </a>
-            ))}
-          </nav>
-        )}
-      </header>
+      {s.notices}
+      <LandingHeader s={s} />
 
       <div id="top" className="-mt-[68px] bg-canvas-2 pt-[68px] lg:-mt-[92px] lg:pt-[92px]">
         <Hero
@@ -306,7 +72,7 @@ export function Landing() {
             resolving ? (
               <Spinner />
             ) : (
-              <PillButton big onClick={() => void start()} onWarm={warm} disabled={!!busy}>
+              <PillButton big onClick={() => void start()} onWarm={warm} disabled={busy}>
                 {startLabel}
               </PillButton>
             )
@@ -341,262 +107,7 @@ export function Landing() {
         </Reveal>
       </section>
 
-      <footer className="bg-canvas-2 px-4 py-16 lg:px-[72px] lg:py-20">
-        <div className="flex flex-wrap items-end justify-between gap-x-20 gap-y-12">
-          <div>
-            <h2 className="text-[48px] leading-none font-bold tracking-[-0.04em] text-ink lg:text-[72px]">
-              Meet who’s
-              <br />
-              <span className="flex items-center gap-[0.25em]">
-                next
-                <span className="flex" aria-hidden data-testid="footer-faces">
-                  {FOOTER_FACES.map((f, k) => (
-                    <span
-                      key={f}
-                      className={cx(
-                        'h-[0.889em] w-[0.889em] overflow-hidden rounded-[0.222em] border border-white bg-[#eceae7] transition-[translate] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-1',
-                        k > 0 && '-ml-[0.3em]',
-                        k % 2 ? 'rotate-6' : '-rotate-6',
-                      )}
-                    >
-                      <FadeImg
-                        src={demoFace(f)}
-                        wait={k * 80}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                    </span>
-                  ))}
-                </span>
-              </span>
-            </h2>
-            <div className="mt-8 flex min-h-14 flex-wrap gap-4">
-              {resolving ? null : (
-                <>
-                  <PillButton big wide onClick={() => void start()} onWarm={warm} disabled={!!busy}>
-                    {startLabel}
-                  </PillButton>
-                  {logInAction && !(onboarded && !isDemo) ? (
-                    <PillButton big wide grey onClick={logInAction} disabled={!!busy}>
-                      Log in
-                    </PillButton>
-                  ) : null}
-                </>
-              )}
-            </div>
-          </div>
-          <div className="flex gap-16 text-[20px] leading-[23px] font-medium tracking-[-0.02em]">
-            <nav className="flex flex-col items-start gap-6" aria-label="Product">
-              <h3 className="mb-5 tracking-[-0.04em] text-ink-3">Product</h3>
-              <a className="hover:opacity-60" href="#features-reel">
-                Features
-              </a>
-              <a className="hover:opacity-60" href="#faq">
-                FAQ
-              </a>
-            </nav>
-            <nav className="flex flex-col items-start gap-6" aria-label="Footer">
-              <h3 className="mb-5 tracking-[-0.04em] text-ink-3">Info</h3>
-              {/* static pages (public/about, public/privacy, public/terms), so Google and anyone else can read them */}
-              <a
-                className="hover:opacity-60"
-                href={`${import.meta.env.BASE_URL}about/`}
-                data-testid="landing-about"
-              >
-                About
-              </a>
-              <a className="hover:opacity-60" href={`${import.meta.env.BASE_URL}terms/`}>
-                Terms
-              </a>
-              <a
-                className="hover:opacity-60"
-                href={`${import.meta.env.BASE_URL}privacy/`}
-                data-testid="landing-privacy-policy"
-              >
-                Privacy
-              </a>
-              <Link className="hover:opacity-60" to="/remove-me" data-testid="landing-remove-me">
-                Remove me
-              </Link>
-            </nav>
-          </div>
-        </div>
-        {/* every face on this page is made up (public/demo-faces): there is nobody to credit */}
-      </footer>
-    </div>
-  );
-}
-
-/** True on a screen wide enough for the whole bar; a phone gets the short one. Where it cannot be asked, wide. */
-function useWide(): boolean {
-  const query = '(min-width: 1024px)';
-  const [wide, setWide] = useState(
-    () => typeof window.matchMedia !== 'function' || window.matchMedia(query).matches,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
-    const m = window.matchMedia(query);
-    const on = () => setWide(m.matches);
-    on();
-    m.addEventListener('change', on);
-    return () => m.removeEventListener('change', on);
-  }, []);
-  return wide;
-}
-
-/** The round button of the bar, the hero and the footer: black, or grey for the second choice. */
-function PillButton({
-  big,
-  wide,
-  grey,
-  onClick,
-  onWarm,
-  disabled,
-  children,
-}: {
-  big?: boolean;
-  wide?: boolean;
-  grey?: boolean;
-  onClick: () => void;
-  onWarm?: () => void;
-  disabled?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      onPointerEnter={onWarm}
-      onFocus={onWarm}
-      disabled={disabled}
-      className={cx(
-        'inline-flex items-center justify-center rounded-full whitespace-nowrap transition-[background-color,transform] active:scale-[0.98] disabled:opacity-60',
-        grey ? 'bg-[#e6e5e3] text-ink hover:bg-[#dcdbd8]' : 'bg-ink text-white hover:bg-[#2a2a2a]',
-        big
-          ? 'h-14 px-7 text-[16px] font-semibold tracking-[-0.02em]'
-          : 'h-10 px-4 text-[14px] font-medium lg:h-12 lg:px-6 lg:text-[15px]',
-        wide && 'min-w-[140px]',
-      )}
-    >
-      {children}
-    </button>
-  );
-}
-
-/** Sends the moon on Orbit's mark once round its orbit. The numbers are the ellipse Logo draws. */
-function goRound(link: HTMLElement) {
-  const moon = link.querySelector('circle:last-of-type');
-  if (!moon || typeof moon.animate !== 'function' || prefersReducedMotion()) return;
-  if (moon.getAnimations().some((a) => a.playState === 'running')) return;
-  const at = (turn: number) => {
-    const a = turn - 0.698;
-    const x = 13 * Math.cos(a);
-    const y = 6.2 * Math.sin(a);
-    return [0.906 * x + 0.423 * y, -0.423 * x + 0.906 * y] as const;
-  };
-  const [x0, y0] = at(0);
-  const steps = Array.from({ length: 37 }, (_, i) => {
-    const [x, y] = at((i / 36) * 2 * Math.PI);
-    return { transform: `translate(${(x - x0).toFixed(2)}px, ${(y - y0).toFixed(2)}px)` };
-  });
-  moon.animate(steps, { duration: 1100, easing: 'cubic-bezier(0.45, 0, 0.2, 1)' });
-}
-
-/** The plain-word button beside it. */
-function QuietButton({
-  onClick,
-  disabled,
-  testId,
-  children,
-}: {
-  onClick: () => void;
-  disabled?: boolean;
-  testId?: string;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      data-testid={testId}
-      className="inline-flex h-11 items-center justify-center rounded-full px-4 text-[15px] font-medium whitespace-nowrap text-ink-3 transition-colors hover:text-ink disabled:opacity-60 lg:h-12 lg:px-5"
-    >
-      {children}
-    </button>
-  );
-}
-
-/** Fades content up the first time it scrolls into view; reduced motion and old browsers show it at once. */
-function Reveal({
-  children,
-  delay = 0,
-  className,
-}: {
-  children: ReactNode;
-  delay?: number;
-  className?: string;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof IntersectionObserver === 'undefined') return setShown(true);
-    const io = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setShown(true);
-          io.disconnect();
-        }
-      },
-      { rootMargin: '0px 0px -8% 0px' },
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-  return (
-    <div
-      ref={ref}
-      className={cx('reveal', shown && 'is-in', className)}
-      style={{ transitionDelay: shown ? `${delay}ms` : undefined }}
-    >
-      {children}
-    </div>
-  );
-}
-
-function Faq({ items }: { items: [string, string][] }) {
-  const [open, setOpen] = useState(0);
-  return (
-    <div className="border-t border-line">
-      {items.map(([q, a], i) => {
-        const on = open === i;
-        return (
-          <div key={q} className="border-b border-line">
-            <button
-              type="button"
-              onClick={() => setOpen(on ? -1 : i)}
-              aria-expanded={on}
-              className="w-full py-5 flex items-center justify-between gap-4 text-left text-[16px] md:text-[17px] tracking-[-0.01em] focus-visible:outline-none focus-visible:underline"
-            >
-              {q}
-              <span className="w-6 h-6 rounded-full border border-line inline-flex items-center justify-center shrink-0 text-ink-2">
-                {on ? <Minus size={12} /> : <Plus size={12} />}
-              </span>
-            </button>
-            <div
-              className={cx(
-                'grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]',
-                on ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0',
-              )}
-            >
-              <p className="overflow-hidden text-[14.5px] leading-relaxed text-ink-3 pr-10">
-                <span className="block pb-5">{a}</span>
-              </p>
-            </div>
-          </div>
-        );
-      })}
+      <LandingFooter s={s} />
     </div>
   );
 }

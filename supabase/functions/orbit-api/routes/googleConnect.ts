@@ -17,7 +17,6 @@ import type { GoogleConnectFinishResponse, GoogleConnectStartResponse } from '@o
 import { emailInSchoolGroup, type SchoolGroupDef, schoolGroup } from '@orbit/core/text/schoolGroups';
 import {
   type ComposioConfig,
-  type ComposioEnv,
   type ConnectionIds,
   type ConnectService,
   composioConfigOf,
@@ -34,25 +33,36 @@ import { queueFirstImport } from '../../_shared/firstImport.ts';
 import { type GoogleAccountRow, googleAccounts } from '../../_shared/googleAccounts.ts';
 import { badRequest, HttpError, json, readJson } from '../../_shared/http.ts';
 import { slot } from '../../_shared/ingest/util.ts';
+import { isMember } from '../../_shared/membership.ts';
 import { sqlQueue } from '../../_shared/queue.ts';
+import { providerSecret } from '../../_shared/secrets.ts';
 import type { Ctx, Route } from '../api.ts';
 import { isOwner } from './admin.ts';
 import { heldElsewhere } from './googleAccounts.ts';
 import { admit } from './groups.ts';
 
-const PURPOSE = 'composio_connect';
+export const PURPOSE = 'composio_connect';
 const ATTEMPT_MS = 20 * 60_000;
 export const DEFAULT_MAX_STUDENTS = 300;
 
-interface Attempt {
+export interface Attempt {
   service: ConnectService;
   connectionId: string;
   /** a school check, and the group it is for */
   group?: string;
+  /** who Composio made it for, when that is not the student's Orbit id (a sign-in) */
+  owner?: string;
+  /** Composio's link, when the student goes by way of /auth/composio/go */
+  url?: string;
 }
 
+/** Composio is set to hold each connection at Orbit's callback until Orbit says who came back (composioSignIn.ts). */
+export const verifierOn = async (ctx: Ctx): Promise<boolean> =>
+  !!ctx.env.functionsUrl &&
+  (await providerSecret(() => undefined, ctx.db, 'ORBIT_COMPOSIO_VERIFIER'))?.trim().toLowerCase() === 'on';
+
 const can = (scopes: readonly string[], end: string) => scopes.some((s) => s.endsWith(end));
-const hasMail = (s: readonly string[]) => can(s, 'gmail.readonly') && can(s, 'gmail.send');
+export const hasMail = (s: readonly string[]) => can(s, 'gmail.readonly') && can(s, 'gmail.send');
 const hasCalendar = (s: readonly string[]) => can(s, 'calendar.events');
 
 /** What to connect next: both at once when Composio is set up that way, else mail and then the calendar. */
@@ -75,8 +85,8 @@ async function allowed(ctx: Ctx): Promise<ComposioConfig> {
 }
 
 /** The sign-in account, which is the only one connected this way. */
-async function primary(ctx: Ctx): Promise<GoogleAccountRow> {
-  const acct = (await googleAccounts(ctx.db, ctx.userId!))[0];
+async function primary(ctx: Ctx, userId = ctx.userId!): Promise<GoogleAccountRow> {
+  const acct = (await googleAccounts(ctx.db, userId))[0];
   if (!acct) throw new HttpError(409, 'not_connected', 'Sign in with Google first.');
   return acct;
 }
@@ -132,29 +142,46 @@ async function open(
     throw new HttpError(502, 'upstream', 'Google could not be opened. Try again in a minute.');
   }
   const now = ctx.now();
-  const details: Attempt = { service, connectionId: made.connectionId, ...(group ? { group } : {}) };
+  const byWay = await verifierOn(ctx);
+  const details: Attempt = {
+    service,
+    connectionId: made.connectionId,
+    ...(group ? { group } : {}),
+    ...(byWay ? { url: made.url } : {}),
+  };
   await ctx.db.sql`
     insert into orbit.oauth_states (state, code_verifier, redirect_to, user_id, scopes, purpose, details, created_at,
                                     expires_at)
     values (${state}, '', ${back}, ${userId}::uuid, ${[]}::text[], ${PURPOSE}, ${details}::jsonb,
             ${now}::timestamptz, ${new Date(now.getTime() + ATTEMPT_MS)}::timestamptz)`;
-  return json(200, { url: made.url, service } satisfies GoogleConnectStartResponse);
+  const url = byWay ? `${ctx.env.functionsUrl}/orbit-api/auth/composio/go?state=${state}` : made.url;
+  return json(200, { url, service } satisfies GoogleConnectStartResponse);
 }
 
 interface Identity {
   sub?: string;
   email?: string;
   scopes: string[];
+  name?: string;
+  givenName?: string;
+  familyName?: string;
+  picture?: string;
 }
 
 /** Whose Google a connection is and what it may do, from Google's own answer to the connection's token. */
-async function whose(ctx: Ctx, apiKey: string, a: Attempt): Promise<Identity | undefined> {
+export async function whose(
+  ctx: Ctx,
+  apiKey: string,
+  a: Attempt,
+  named = false,
+): Promise<Identity | undefined> {
   const ids: ConnectionIds =
-    a.service === 'calendar' ? { calendar: a.connectionId } : { mail: a.connectionId };
-  const ask = composioFetch(ctx.fetch, { apiKey, db: ctx.db });
+    a.service === 'calendar' ? { calendar: a.connectionId } : { mail: a.connectionId, mailOwner: a.owner };
+  // a sign-in is nobody's call yet, so it is not counted against anyone
+  const ask = composioFetch(ctx.fetch, { apiKey, db: ctx.userId ? ctx.db : undefined });
   const get = async (url: string) => {
     const res = await ask(url, {
-      headers: { authorization: `Bearer ${composioTicket({ userId: ctx.userId!, ids, cap: 0 })}` },
+      headers: { authorization: `Bearer ${composioTicket({ userId: ctx.userId ?? '', ids, cap: 0 })}` },
       signal: AbortSignal.timeout(15_000),
     });
     if (!res.ok) {
@@ -174,11 +201,22 @@ async function whose(ctx: Ctx, apiKey: string, a: Attempt): Promise<Identity | u
   // the main calendar's id is the account's address; reading it proves the calendar permission
   if (a.service === 'calendar')
     return { email: text(token.id), scopes: narrowScopes(['https://www.googleapis.com/auth/calendar']) };
+  const who = named
+    ? await get('https://www.googleapis.com/oauth2/v3/userinfo').catch(() => undefined)
+    : undefined;
   const verified = token.email_verified === true || token.email_verified === 'true';
   return {
     sub: text(token.sub),
     email: verified ? text(token.email) : undefined,
     scopes: narrowScopes((text(token.scope) ?? '').split(/\s+/).filter(Boolean)),
+    ...(who && who.sub === token.sub
+      ? {
+          name: text(who.name),
+          givenName: text(who.given_name),
+          familyName: text(who.family_name),
+          picture: text(who.picture),
+        }
+      : {}),
   };
 }
 
@@ -193,6 +231,77 @@ async function proveSchool(
   if (await heldElsewhere(ctx.db, ctx.userId!, id.sub ?? '', id.email)) return { status: 'in_use' };
   await admit(ctx, def, 'email');
   return { status: 'joined' };
+}
+
+/** Makes a finished connection the student's own: stored, what it replaced let go, and the first reads queued. */
+export async function attachConnection(
+  ctx: Ctx,
+  cfg: ComposioConfig,
+  userId: string,
+  attempt: Attempt,
+  granted: string[],
+): Promise<{ acct: GoogleAccountRow; scopes: string[] }> {
+  const acct = await primary(ctx, userId);
+  const was = acct.via === 'composio' ? (acct.connectionIds ?? {}) : {};
+  const ids: ConnectionIds =
+    attempt.service === 'google'
+      ? { mail: attempt.connectionId, calendar: attempt.connectionId }
+      : { ...was, [attempt.service]: attempt.connectionId };
+  if (attempt.service !== 'calendar') {
+    delete ids.mailOwner;
+    if (attempt.owner) ids.mailOwner = attempt.owner;
+  }
+  // a calendar connection that ended is what may have signed the account out: kept, it would do so again at once
+  const calendar = ids.calendar;
+  const calendarDead =
+    attempt.service === 'mail' &&
+    !!calendar &&
+    ['ended', 'gone'].includes(await connectionState(cfg.apiKey, ctx.fetch, calendar).catch(() => 'active'));
+  if (calendarDead) delete ids.calendar;
+  // a reconnected mailbox keeps the calendar it had, and the other way round
+  const isCal = (s: string) => s.includes('/auth/calendar');
+  const kept =
+    acct.via !== 'composio' || attempt.service === 'google'
+      ? []
+      : acct.scopes.filter((s) => (attempt.service === 'mail' ? isCal(s) && !calendarDead : !isCal(s)));
+  const scopes = [...new Set([...kept, ...granted])];
+  await ctx.db.sql`
+    update orbit.integration_accounts
+       set via = 'composio', connection_ids = ${ids}::jsonb, scopes = ${scopes}::text[], status = 'active',
+           last_error = null, watch_expires_at = null
+     where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
+  await ctx.db.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
+    values (${userId}::uuid, 'user', 'google.connected_via_composio', 'integration_accounts', ${acct.id},
+            ${{ service: attempt.service }}::jsonb)`;
+  // what this one replaced is let go; one left behind would only be an unused connection
+  const inUse = new Set([ids.mail, ids.calendar]);
+  for (const old of new Set([was.mail, was.calendar]))
+    if (old && !inUse.has(old)) await deleteConnection(cfg.apiKey, ctx.fetch, old).catch(() => false);
+
+  // nobody's mail is read before they are a member; the first import then starts with the membership
+  if (!(await isMember(ctx.db, userId, ctx.env.ownerId))) return { acct, scopes };
+  const q = sqlQueue(ctx.db);
+  const s = slot(ctx.now());
+  const [sync] = await ctx.db.sql<{ phase: string | null }>`
+    select sync_state->'gmail'->'backfill'->>'phase' as phase from orbit.integration_accounts
+     where id = ${acct.id}::uuid`;
+  if (attempt.service !== 'calendar' && sync?.phase !== 'complete') await queueFirstImport(ctx.db, userId);
+  else if (attempt.service !== 'calendar')
+    await q.enqueue({
+      kind: 'sync.gmail.incremental',
+      userId,
+      payload: { reason: 'reconnect', accountId: acct.id },
+      dedupeKey: `gmail-reconnect:${userId}:${acct.id}:${s}`,
+    });
+  if (attempt.service !== 'mail' && hasCalendar(scopes))
+    await q.enqueue({
+      kind: 'sync.calendar',
+      userId,
+      payload: { reason: 'connect', accountId: acct.id },
+      dedupeKey: `calendar-connect:${userId}:${acct.id}:${s}`,
+    });
+  return { acct, scopes };
 }
 
 export async function connectFinish(ctx: Ctx): Promise<Response> {
@@ -250,60 +359,7 @@ export async function connectFinish(ctx: Ctx): Promise<Response> {
     return done({ status: 'missing_permission' });
   }
 
-  const acct = await primary(ctx);
-  const was = acct.via === 'composio' ? (acct.connectionIds ?? {}) : {};
-  const ids: ConnectionIds =
-    attempt.service === 'google'
-      ? { mail: attempt.connectionId, calendar: attempt.connectionId }
-      : { ...was, [attempt.service]: attempt.connectionId };
-  // a calendar connection that ended is what may have signed the account out: kept, it would do so again at once
-  const calendar = ids.calendar;
-  const calendarDead =
-    attempt.service === 'mail' &&
-    !!calendar &&
-    ['ended', 'gone'].includes(await connectionState(cfg.apiKey, ctx.fetch, calendar).catch(() => 'active'));
-  if (calendarDead) delete ids.calendar;
-  // a reconnected mailbox keeps the calendar it had, and the other way round
-  const isCal = (s: string) => s.includes('/auth/calendar');
-  const kept =
-    acct.via !== 'composio' || attempt.service === 'google'
-      ? []
-      : acct.scopes.filter((s) => (attempt.service === 'mail' ? isCal(s) && !calendarDead : !isCal(s)));
-  const scopes = [...new Set([...kept, ...id.scopes])];
-  await ctx.db.sql`
-    update orbit.integration_accounts
-       set via = 'composio', connection_ids = ${ids}::jsonb, scopes = ${scopes}::text[], status = 'active',
-           last_error = null, watch_expires_at = null
-     where id = ${acct.id}::uuid and user_id = ${userId}::uuid and provider = 'google'`;
-  await ctx.db.sql`
-    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
-    values (${userId}::uuid, 'user', 'google.connected_via_composio', 'integration_accounts', ${acct.id},
-            ${{ service: attempt.service }}::jsonb)`;
-  // what this one replaced is let go; one left behind would only be an unused connection
-  const inUse = new Set(Object.values(ids));
-  for (const old of new Set(Object.values(was)))
-    if (old && !inUse.has(old)) await deleteConnection(cfg.apiKey, ctx.fetch, old).catch(() => false);
-
-  const q = sqlQueue(ctx.db);
-  const s = slot(ctx.now());
-  const [sync] = await ctx.db.sql<{ phase: string | null }>`
-    select sync_state->'gmail'->'backfill'->>'phase' as phase from orbit.integration_accounts
-     where id = ${acct.id}::uuid`;
-  if (attempt.service !== 'calendar' && sync?.phase !== 'complete') await queueFirstImport(ctx.db, userId);
-  else if (attempt.service !== 'calendar')
-    await q.enqueue({
-      kind: 'sync.gmail.incremental',
-      userId,
-      payload: { reason: 'reconnect', accountId: acct.id },
-      dedupeKey: `gmail-reconnect:${userId}:${acct.id}:${s}`,
-    });
-  if (attempt.service !== 'mail' && hasCalendar(scopes))
-    await q.enqueue({
-      kind: 'sync.calendar',
-      userId,
-      payload: { reason: 'connect', accountId: acct.id },
-      dedupeKey: `calendar-connect:${userId}:${acct.id}:${s}`,
-    });
+  const { acct, scopes } = await attachConnection(ctx, cfg, userId, attempt, id.scopes);
   const next = nextService(cfg, { ...acct, via: 'composio', status: 'active', scopes });
   return done({ status: 'connected', ...(next ? { next } : {}) });
 }

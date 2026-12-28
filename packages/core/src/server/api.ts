@@ -2030,9 +2030,62 @@ export interface AppFeedbackRow {
   email?: string;
   /** its screenshots, each read by itself with POST /admin/feedback/shot {id} */
   shots?: { id: string; w: number; h: number }[];
+  /** when the owner ticked it off; open without it */
+  doneAt?: string;
 }
 export interface AppFeedbackList {
   rows: AppFeedbackRow[];
+}
+
+/** One UTC day on the owner's dashboard. */
+export interface AdminDay {
+  day: string;
+  usd: number;
+  /** students who changed or asked something */
+  active: number;
+  signups: number;
+  sent: number;
+  replied: number;
+  asked: number;
+  feedback: number;
+}
+/** A student on the owner's dashboard; the counts and dollars are for the period asked for. */
+export interface AdminStudent {
+  id: string;
+  name: string;
+  email: string;
+  joined: string;
+  seen: string | null;
+  usd: number;
+  sent: number;
+  asked: number;
+  linkedin: boolean;
+  google: boolean;
+  paying: boolean;
+}
+/** POST /admin/overview {days, others?}, the owner's alone. No message, chat or note is in it. */
+export interface AdminOverview {
+  days: number;
+  /** the first day of the period */
+  from: string;
+  /** the period before, then the period: twice `days`, oldest first, today last */
+  daily: AdminDay[];
+  /** different students over the whole period, and over the one before */
+  active: { now: number; before: number };
+  /** the period's dollars by day and task */
+  spend: { day: string; provider: string; operation: string; usd: number; calls: number }[];
+  /** dollars since the 1st */
+  monthUsd: number;
+  /** what paying members bring in over a month */
+  monthlyCents: number;
+  /** everyone so far, not only the period */
+  funnel: { signedUp: number; connected: number; sent: number; replied: number; paying: number };
+  students: AdminStudent[];
+  openFeedback: number;
+  /** the last 24 hours of background jobs */
+  jobs: { runs: number; failing: { kind: string; errors: number; last: string }[] };
+  /** accounts that stopped working until the student connects them again */
+  reconnect: { name: string; email: string; provider: string }[];
 }
 
 /** The longest each part of a rating may be: the route refuses more, the browser cuts to it before sending. */

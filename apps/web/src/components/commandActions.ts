@@ -123,14 +123,8 @@ export function paletteActions({
     {
       id: 'settings-limits',
       label: 'Settings: Sending limits',
-      to: '/settings/limits',
+      to: '/settings/goals#weekly-target',
       words: 'sending limits pace week emails day linkedin follow-ups cap how many',
-    },
-    {
-      id: 'settings-ai',
-      label: 'Settings: AI',
-      to: '/settings/ai',
-      words: 'ai claude openai gemini key usage monthly limit budget provider',
     },
     {
       id: 'settings-integrations',

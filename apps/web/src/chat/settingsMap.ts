@@ -13,7 +13,7 @@ export interface SettingSpot {
   /** what the card calls it: "Resume", "Writing style" */
   label: string;
   /** the Settings section it is in (the address is /settings/<section>#<id>) */
-  section: 'profile' | 'goals' | 'limits' | 'integrations' | 'ai' | 'style' | 'voice' | 'privacy';
+  section: 'profile' | 'goals' | 'integrations' | 'style' | 'voice' | 'privacy';
   /** the element to scroll to and light up; none for a section that is the whole answer */
   target?: string;
   /** Integrations: the app's side panel the setting is kept in, opened first so the spot is on the page */
@@ -26,9 +26,7 @@ export interface SettingSpot {
 export const SECTION_NAMES: Record<SettingSpot['section'], string> = {
   profile: 'Profile',
   goals: 'Goals',
-  limits: 'Sending limits',
   integrations: 'Integrations',
-  ai: 'AI',
   style: 'Writing style',
   voice: 'Voice',
   privacy: 'Data & privacy',
@@ -151,7 +149,7 @@ export const SETTINGS: SettingSpot[] = [
     id: 'claude',
     label: 'Claude',
     section: 'integrations',
-    target: '[data-testid="ai-chat-row"]',
+    target: '[data-testid="ai-key"]',
     panel: 'claude',
     what: "Orbit's AI: your own key, and whether to show its reasoning.",
     words: /\b(api key|claude key|anthropic|ai settings?|show (its )?reasoning)\b/i,
@@ -159,8 +157,10 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'ai-usage',
     label: 'AI usage and your own key',
-    section: 'ai',
-    target: '[data-testid="ai-usage"]',
+    section: 'integrations',
+    // no AI is included in some copies, so there is no use to show: the panel itself is the spot
+    target: '[data-testid="settings-ai"]',
+    panel: 'claude',
     what: "What Orbit's AI used this month, your own key from any provider, and a monthly limit for it.",
     words:
       /\b(ai usage|claude usage|monthly (ai|claude)( usage| limit| budget)?|claude budget|ai budget|openai( key)?|gemini( key)?|ai provider)\b/i,
@@ -183,11 +183,11 @@ export const SETTINGS: SettingSpot[] = [
     what: 'What Orbit learned about how you write, and notes you can add.',
     words: /\b(my voice|voice (notes?|settings?|score))\b/i,
   },
-  // pace and the sending limits: their own Settings section
+  // pace and the sending limits: a card in Goals
   {
     id: 'weekly-target',
     label: 'Weekly pace',
-    section: 'limits',
+    section: 'goals',
     target: row('weekly'),
     what: 'How many new people to reach each week.',
     words: /\b(weekly (target|pace|goal|number)|how many (people|messages|emails) (a|per|each) week)\b/i,
@@ -195,7 +195,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'follow-ups',
     label: 'Follow-ups',
-    section: 'limits',
+    section: 'goals',
     target: '#lim-bumps',
     what: 'How many times Orbit follows up, and how long it waits.',
     words: /\b(follow-?ups?|bumps?|nudges?)\b/i,
@@ -203,7 +203,7 @@ export const SETTINGS: SettingSpot[] = [
   {
     id: 'send-days',
     label: 'Sending days',
-    section: 'limits',
+    section: 'goals',
     target: '[data-testid="limits-advanced"]',
     what: 'Which days messages may go out.',
     words: /\b(send(ing)? days|work days|weekends?|which days)\b/i,
@@ -215,7 +215,7 @@ export const SETTINGS: SettingSpot[] = [
         {
           id: 'sending-limits',
           label: 'Sending limits',
-          section: 'limits' as const,
+          section: 'goals' as const,
           target: '#lim-gmail',
           what: 'How many emails and LinkedIn messages may go out in a day.',
           words:

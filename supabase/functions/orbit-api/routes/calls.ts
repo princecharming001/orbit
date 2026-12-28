@@ -18,6 +18,7 @@
  * Without Orbit's Zoom keys the Zoom routes other than status answer 503 "Zoom is not set up". A needed sign-in or
  * permission answers 409 with code needs_reauth, needs_consent or not_connected.
  */
+
 import type { CallEventRef } from '@orbit/core/notes/callNotes';
 import type {
   CallNotesResponse,
@@ -27,6 +28,7 @@ import type {
   ZoomStatusResponse,
 } from '@orbit/core/server/api';
 import { randomToken } from '../../_shared/crypto.ts';
+import { featureOffered } from '../../_shared/features.ts';
 import { NeedsReauth, pkcePair } from '../../_shared/google.ts';
 import { badRequest, HttpError, json, readJson, redirect } from '../../_shared/http.ts';
 import {
@@ -350,8 +352,14 @@ async function meetOffered(ctx: Ctx): Promise<boolean> {
         (await providerSecret(() => undefined, ctx.db, 'ORBIT_MEET_TRANSCRIPTS'))?.trim().toLowerCase() ===
         'on',
     };
-  // Composio's Google app does not ask for the Meet permission, so an account connected through it has no transcripts
-  return meetOn.on && (await googleRow(ctx))?.via !== 'composio';
+  if (!meetOn.on) return false;
+  // Composio's Google app does not ask for the Meet permission, so an account connected through it has no transcripts;
+  // and while Google goes through Composio nobody new is sent to Orbit's own screen for them
+  const g = await googleRow(ctx);
+  if (g?.via === 'composio') return false;
+  return (
+    hasMeetScope(g?.scopes) || !(await featureOffered(ctx.db, 'google_via_composio', ctx.env.features ?? []))
+  );
 }
 
 const meetNotSetUp = () =>

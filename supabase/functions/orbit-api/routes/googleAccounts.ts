@@ -12,10 +12,12 @@
  * The callback never signs anyone in and never touches the primary's secret: it only adds a row for the student named
  * in the state. An address that belongs to another Orbit account is refused (`?google=in_use`).
  */
+
 import { normalizeEmail } from '@orbit/core/text/normalize';
 import { deleteConnections } from '../../_shared/composio.ts';
 import { isUuid, randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
+import { featureOffered } from '../../_shared/features.ts';
 import {
   authUrl,
   exchangeCode,
@@ -71,7 +73,10 @@ export async function googleAddStart(ctx: Ctx): Promise<Response> {
       `You can connect up to ${MAX_GOOGLE_ACCOUNTS} Google accounts. Disconnect one to add another.`,
     );
   // an added account goes through Orbit's own app, which is not what a student on the other path should be shown
-  if (accounts.some((a) => a.via === 'composio'))
+  if (
+    accounts.some((a) => a.via === 'composio') ||
+    (!reconnecting && (await featureOffered(ctx.db, 'google_via_composio', ctx.env.features ?? [])))
+  )
     throw new HttpError(
       409,
       'not_yet',

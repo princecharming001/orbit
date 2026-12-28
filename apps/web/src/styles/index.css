@@ -954,7 +954,12 @@ button.underline:focus-visible {
     transform: rotate(360deg);
   }
 }
+/* Claude's mark while it looks something up */
+.lp-think {
+  animation: lp-turn 2.4s linear infinite;
+}
 @media (prefers-reduced-motion: reduce) {
+  .lp-think,
   .lp-word-in,
   .lp-word-out,
   .lp-enter,

@@ -1,6 +1,6 @@
 /**
- * PL-20: the pace and the daily limits are their own Settings section, "Sending limits", with every old address for
- * them landing on it; Goals keeps the goals and a short row of chips with the rarer kinds behind "More goals".
+ * The pace and the follow-ups are a card in Goals, "Sending limits", with every old address for them landing on it;
+ * the goals show a short row of chips with the rarer kinds behind "More goals".
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -80,9 +80,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('Settings, Sending limits', () => {
-  it('is its own section with the weekly number and the follow-ups; the daily send limits are hidden with pacing off', async () => {
-    await mount('/settings/limits');
+describe('Settings, Goals: the sending limits', () => {
+  it('has the weekly number and the follow-ups, before any goal is saved; the daily send limits are hidden with pacing off', async () => {
+    await mount('/settings/goals');
     expect(q('[data-testid="limits-advanced"]')).not.toBeNull();
     // Emails a day and LinkedIn messages a day only fed pacing (PACING_ENABLED, docs/pacing.md)
     expect(q('#lim-gmail')).toBeNull();
@@ -90,22 +90,22 @@ describe('Settings, Sending limits', () => {
     expect(q('#lim-bumps')).not.toBeNull();
     expect(q('[data-testid="settings-weekly"]')).not.toBeNull();
     expect(host.textContent).toContain('Sending limits');
-    expect(host.textContent).toContain('The defaults suit most students');
     expect(host.textContent).not.toMatch(/[—–!]/);
   });
 
-  it('is in the list of sections', async () => {
-    await mount('/settings/limits');
+  it('is one entry in the list of sections, Goals', async () => {
+    await mount('/settings/goals');
     const options = [...host.querySelectorAll('[data-testid="settings-section-select"] option')].map(
       (o) => o.textContent,
     );
-    expect(options).toContain('Sending limits');
+    expect(options).toContain('Goals');
+    expect(options).not.toContain('Sending limits');
   });
 
   it('is where every old address for the pace and the limits lands, at the limits', async () => {
-    for (const old of ['autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']) {
+    for (const old of ['limits', 'autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']) {
       await mount(`/settings/${old}`);
-      expect(where, old).toBe('/settings/limits#sending-limits');
+      expect(where, old).toBe('/settings/goals#weekly-target');
       expect(q('[data-testid="limits-advanced"]'), old).not.toBeNull();
       act(() => root!.unmount());
       host.remove();
@@ -124,7 +124,8 @@ describe('Settings, Goals: the chips', () => {
         b.getAttribute('data-testid')!.replace('settings-goal-', ''),
       );
     expect(shown()).toEqual(['recruiting', 'advice', 'community', 'collaboration']);
-    expect(q('[data-testid="limits-advanced"]')).toBeNull();
+    // the limits sit right under what they are going for, once
+    expect(host.querySelectorAll('[data-testid="limits-advanced"]')).toHaveLength(1);
     expect(q('#lim-gmail')).toBeNull();
     const more = q('[data-testid="goals-more"]')!;
     expect(more.textContent).toBe('More goals');

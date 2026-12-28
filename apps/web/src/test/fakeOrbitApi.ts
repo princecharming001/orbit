@@ -5,6 +5,8 @@
  */
 
 import type {
+  AdminOverview,
+  AppFeedbackRow,
   BountyChat,
   CommunityMember,
   Dossier,
@@ -420,8 +422,9 @@ export interface FakeState {
   comments: FakeComments;
   /** the owner's stop buttons (GET /admin/switches, PUT /admin/switches/:name): the ones turned off, and what waits */
   stops: { off: string[]; held: Record<string, number> };
-  /** the owner's cost digest rows (POST /admin/costs); anyone else is told there is no such route */
-  costs: { at: string; details: Record<string, unknown> }[];
+  /** the owner's dashboard (POST /admin/overview), by the days asked for, and the "/fb" notes; 404 for anyone else */
+  overview: (days: number, others: boolean) => AdminOverview;
+  notes: AppFeedbackRow[];
   /**
    * Zoom and Google Meet. `zoom.configured` false: the owner has not stored Zoom's keys (status says so, the rest is
    * 503). `notes`: what /zoom/notes and /meet/notes find, by the browser's event id; the rest are none.
@@ -513,6 +516,70 @@ export function fakeAccountUser(over: Partial<AccountUser> = {}): AccountUser {
     onboarding: {},
     createdAt: '2026-10-01T12:00:00.000Z',
     ...over,
+  };
+}
+
+/** A made-up few weeks of Orbit for the owner's dashboard, the same every time for the same day. */
+export function sampleOverview(days: number, others = false): AdminOverview {
+  const now = new Date();
+  const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const share = others ? 0.6 : 1;
+  const daily = Array.from({ length: 2 * days }, (_, i) => {
+    const back = 2 * days - 1 - i;
+    const wave = (k: number) => Math.abs(Math.sin((back + 1) * k));
+    return {
+      day: new Date(today - back * 86_400_000).toISOString().slice(0, 10),
+      usd: Math.round((0.4 + wave(0.7) * 1.6 + (back === 3 ? 2 : 0)) * share * 100) / 100,
+      active: 1 + Math.round(wave(0.4) * 5),
+      signups: back % 6 === 0 ? 2 : 0,
+      sent: Math.round(wave(0.9) * 7),
+      replied: back % 4 === 0 ? 1 : 0,
+      asked: Math.round(wave(0.5) * 24),
+      feedback: back % 9 === 0 ? 1 : 0,
+    };
+  });
+  const shown = daily.slice(-days);
+  const total = shown.reduce((n, d) => n + d.usd, 0);
+  const tasks: [string, number][] = [
+    ['chat', 0.55],
+    ['comment_write', 0.2],
+    ['compose', 0.15],
+    ['search', 0.1],
+  ];
+  const at = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString();
+  return {
+    days,
+    from: shown[0]!.day,
+    daily,
+    active: { now: 9, before: 6 },
+    spend: shown.flatMap((d) =>
+      tasks.map(([operation, k]) => ({
+        day: d.day,
+        provider: operation === 'search' ? 'exa' : 'anthropic',
+        operation,
+        usd: d.usd * k,
+        calls: 4,
+      })),
+    ),
+    monthUsd: 31.4,
+    monthlyCents: 8500,
+    funnel: { signedUp: 24, connected: 19, sent: 11, replied: 6, paying: 3 },
+    students: ['Alex Kim', 'Sam Lee', 'Priya Shah', 'Jordan Bell', 'Noor Haddad'].map((name, i) => ({
+      id: `student-${i}`,
+      name,
+      email: `${name.toLowerCase().replace(' ', '.')}@example.edu`,
+      joined: at(24 * (i + 3)),
+      seen: i === 4 ? null : at(1 + i * 30),
+      usd: (total * (5 - i)) / 20,
+      sent: Math.max(0, 9 - i * 3),
+      asked: 40 - i * 9,
+      linkedin: i < 3,
+      google: i < 4,
+      paying: i < 2,
+    })),
+    openFeedback: 0,
+    jobs: { runs: 434, failing: [{ kind: 'sync.calendar', errors: 11, last: 'never finished' }] },
+    reconnect: [{ name: 'Sam Lee', email: 'sam.lee@example.edu', provider: 'google' }],
   };
 }
 
@@ -679,7 +746,8 @@ export function createFakeOrbitApi(
     roleCalls: [],
     comments: createFakeComments(),
     stops: { off: [], held: {} },
-    costs: [],
+    overview: sampleOverview,
+    notes: [],
     callApps: {
       zoom: { configured: true, status: 'not_connected', notes: {}, meetings: [] },
       meet: { configured: true, status: 'not_connected', granted: false, notes: {} },
@@ -963,9 +1031,22 @@ export function createFakeOrbitApi(
         : state.features.filter((f) => f !== name);
       return json(200, { ok: true });
     }
-    // the owner's cost digest; the route is not there for anyone else
-    if (route === '/admin/costs')
-      return state.isOwner ? json(200, { rows: state.costs }) : error(404, 'not_found', 'no such route');
+    // the owner's dashboard and the "/fb" notes; the routes are not there for anyone else
+    if (route === '/admin/overview' || route.startsWith('/admin/feedback')) {
+      if (!state.isOwner) return error(404, 'not_found', 'not found');
+      if (route === '/admin/overview')
+        return json(200, {
+          ...state.overview(Number(body.days), body.others === true),
+          openFeedback: state.notes.filter((n) => !n.doneAt).length,
+        });
+      if (route === '/admin/feedback') return json(200, { rows: state.notes });
+      if (route === '/admin/feedback/done') {
+        const note = state.notes.find((n) => n.id === body.id);
+        if (!note) return error(404, 'not_found', 'not found');
+        note.doneAt = body.done ? new Date().toISOString() : undefined;
+        return json(200, { ok: true });
+      }
+    }
     // the owner's stop buttons; anyone else is refused
     const adminSwitch = route.match(/^\/admin\/switches\/([^/]+)$/);
     if (route === '/admin/switches' || adminSwitch) {

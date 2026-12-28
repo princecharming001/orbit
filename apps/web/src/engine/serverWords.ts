@@ -43,6 +43,37 @@ export function awaitsWords(d: OutboundMessage): boolean {
   return d.placeholder === true && d.status === 'draft' && d.bodyFinal === undefined;
 }
 
+/**
+ * When the writer that fits the person, the conversation so far and the student's own voice went live, with the rule
+ * that a draft never leaves a blank to fill (plan 53). Words Orbit wrote before then are older than all of that.
+ */
+export const DRAFTING_SINCE = '2026-12-27T08:07:24.000Z';
+
+/**
+ * Words Orbit wrote before the new drafting, on a draft nobody has touched: not edited, approved, timed, starred or
+ * sent. Where it cannot be told whether the student made the words theirs, the draft is left alone.
+ */
+export function holdsOldWords(d: OutboundMessage): boolean {
+  if (d.status !== 'draft' || d.bodyFinal !== undefined || d.placeholder === true) return false;
+  if (d.approvedAt || d.queuedAt || d.sendAt || d.afterAccept || d.autopilot || d.starredAt) return false;
+  const written = Date.parse(d.draftedAt ?? d.createdAt);
+  return Number.isFinite(written) && written < Date.parse(DRAFTING_SINCE);
+}
+
+/** Old drafts asked for in this page load: each is asked for once, so one that fails keeps its words in peace. */
+const askedForOld = new Set<string>();
+export const forgetOldDraftsForTests = (): void => askedForOld.clear();
+
+/** The person's group has its own words for this draft (engine/funnels.ts): never the writer's to change. */
+async function groupsWords(user: User, d: OutboundMessage): Promise<boolean> {
+  if (d.channel !== 'gmail') return false;
+  const person = await db.people.get(d.personId);
+  if (!person) return true;
+  const chat = d.chatId ? await db.chats.get(d.chatId) : undefined;
+  const { funnelWordsForDraft } = await import('./funnels');
+  return !!(await funnelWordsForDraft(user, person, d.kind, chat));
+}
+
 /** Drafts the server could not write just now, by id: the template stays, and the editor says that it is one. */
 export const wordsFailed = liveValue<ReadonlySet<string>>(new Set());
 const setFailed = (id: string, failed: boolean) =>
@@ -249,7 +280,12 @@ async function threadTheyWroteIn(
 export function writeOnServer(
   user: User,
   draft: OutboundMessage,
-  o: AskWords & { after?: Promise<unknown>; again?: boolean } = {},
+  o: AskWords & {
+    after?: Promise<unknown>;
+    again?: boolean;
+    /** the draft already has real words: one the server cannot write is not called a template */
+    quiet?: boolean;
+  } = {},
 ): boolean {
   if (!serverCanWrite(user, draft.personId) || draft.status !== 'draft') return false;
   if (!o.again && isBeingWritten(draft.id)) return false;
@@ -277,7 +313,7 @@ export function writeOnServer(
           plan: { held, reason: r!.message.replace(/\.$/, '') },
           draftedAt: new Date().toISOString(),
         };
-      setFailed(draft.id, true);
+      if (!o.quiet) setFailed(draft.id, true);
       return undefined;
     },
     undefined,
@@ -287,15 +323,21 @@ export function writeOnServer(
 }
 
 /**
- * The student opened a draft: its words are written now when a loop left the template there, and written again when
- * they wrote since and it is Orbit's own card nobody touched. A draft the student asked for or changed is never
- * rewritten by itself; the editor says that they wrote.
+ * The student opened a draft: its words are written now when a loop left the template there, written once more when
+ * they are from before the new drafting and nobody touched them, and written again when they wrote since and it is
+ * Orbit's own card nobody touched. A draft the student changed is never rewritten by itself, and one they asked for
+ * is not rewritten because of a new message; the editor says that they wrote.
  */
 export async function wordsWhenOpened(user: User, draft: OutboundMessage): Promise<boolean> {
   if (draft.status !== 'draft' || draft.bodyFinal !== undefined) return false;
   if (!serverCanWrite(user, draft.personId)) return false;
   const orbitStarted = !!draft.suggestionId;
   if (awaitsWords(draft)) return writeOnServer(user, draft, { orbitStarted });
+  // one at a time, as each is opened, never the whole list: if it cannot be written, the old words stay and still send
+  if (holdsOldWords(draft) && !askedForOld.has(draft.id) && !(await groupsWords(user, draft))) {
+    askedForOld.add(draft.id);
+    return writeOnServer(user, draft, { orbitStarted, quiet: true });
+  }
   if (!orbitStarted || !draft.briefVersion || !(await wroteSince(draft))) return false;
   return writeOnServer(user, draft, { orbitStarted, again: true });
 }

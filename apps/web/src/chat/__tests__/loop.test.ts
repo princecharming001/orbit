@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
 import { localRemember } from '../../engine/memoryLocal';
-import { MODEL } from '../../integrations/anthropic';
+import { CHAT_MODEL as MODEL } from '../../integrations/llmState';
 import { clearPrefs, readPrefs, todaysLlmUsage, writePrefs } from '../../integrations/prefs';
 import { setSharedClaudeUrlForTests } from '../../integrations/shared-claude';
 import { z } from '../../zod';
@@ -98,7 +98,7 @@ describe('request shape', () => {
     expect(body.model).toBe(MODEL);
     expect(body.max_tokens).toBe(8_000);
     expect(body.stream).toBe(true);
-    expect(body.fallbacks).toEqual([{ model: 'claude-opus-5' }]);
+    expect(body.fallbacks).toEqual([{ model: 'claude-sonnet-5-5' }]);
     expect(body.context_management.edits[0].type).toBe('compact_20260112');
     expect(body.cache_control).toEqual({ type: 'ephemeral' });
     // the frozen block carries the breakpoint and is the same for everyone; the student's playbook block (plan 28)
@@ -131,6 +131,8 @@ describe('request shape', () => {
       type: 'web_search_20260209',
       name: 'web_search',
       max_uses: 2,
+      // called directly: a search run from code would need a container on the next request, which the proxy refuses
+      allowed_callers: ['direct'],
       cache_control: { type: 'ephemeral', ttl: '1h' },
     });
     expect(body.tools.at(-2)).toEqual({
@@ -684,6 +686,39 @@ describe('stop reasons', () => {
     expect(rows.filter((r) => r.role === 'assistant')).toHaveLength(2);
   });
 
+  it('an answer that did not fit a strict tool schema runs nothing and is asked for again', async () => {
+    const events = await turn('move', [
+      {
+        toolCalls: [{ id: 'toolu_s', name: 'list_pipeline', input: {} }],
+        stopReason: 'schema_enforcement_failed',
+      },
+      { toolCalls: [{ id: 'toolu_k', name: 'list_pipeline', input: {} }] },
+      { text: 'Here is your pipeline.' },
+    ]);
+    expect(kinds(events).at(-1)).toBe('done');
+    // the first answer's tool call never ran
+    expect(stub.calls.map((c) => c.name)).toEqual(['list_pipeline']);
+    const reqs = messageRequests(fake);
+    expect(reqs).toHaveLength(3);
+    // nothing of the failed answer was kept: the same messages go out again
+    expect(JSON.stringify(reqs[1]!.body.messages)).toBe(JSON.stringify(reqs[0]!.body.messages));
+    const rows = await store.messages(conversation.id);
+    expect(unpairedToolUses(rows)).toEqual([]);
+    expect(rows.filter((r) => r.role === 'assistant')).toHaveLength(2);
+  });
+
+  it('gives up, with nothing run, when the answer keeps failing the schema', async () => {
+    const bad = {
+      toolCalls: [{ id: 'toolu_s', name: 'list_pipeline', input: {} }],
+      stopReason: 'schema_enforcement_failed' as const,
+    };
+    const events = await turn('move', [bad, bad, bad, { text: 'never served' }]);
+    expect(errorOf(events).kind).toBe('other');
+    expect(messageRequests(fake)).toHaveLength(3);
+    expect(stub.calls).toHaveLength(0);
+    expect(unpairedToolUses(await store.messages(conversation.id))).toEqual([]);
+  });
+
   it('counts unparseable turns over the whole turn: a good stream in between does not start the count again', async () => {
     const bad = { toolCalls: [{ id: 'toolu_j', name: 'list_pipeline', rawJson: '}{', chunks: 1 }] };
     const good = { toolCalls: [{ id: 'toolu_g', name: 'list_pipeline', input: {} }] };
@@ -816,13 +851,13 @@ describe('budget, abort and failures', () => {
 describe('fallbacks and compaction', () => {
   it('stores a fallback block, shows who answered and replays the block next turn', async () => {
     const events = await turn('x', [
-      { fallback: { from: MODEL, to: 'claude-opus-5' }, text: 'Answered by the fallback.' },
+      { fallback: { from: MODEL, to: 'claude-sonnet-5-5' }, text: 'Answered by the fallback.' },
     ]);
-    expect(events.some((e) => e.type === 'progress' && /claude-opus-5/.test(e.text))).toBe(true);
+    expect(events.some((e) => e.type === 'progress' && /claude-sonnet-5-5/.test(e.text))).toBe(true);
     const rows = await store.messages(conversation.id);
     const assistant = rows.find((r) => r.role === 'assistant')!;
     expect((assistant.content as { type: string }[])[0]!.type).toBe('fallback');
-    expect(assistant.model).toBe('claude-opus-5');
+    expect(assistant.model).toBe('claude-sonnet-5-5');
     await turn('y', [{ text: 'ok' }]);
     const replayed = messageRequests(fake)[1]!.body.messages.find(
       (m: { role: string }) => m.role === 'assistant',
@@ -830,7 +865,7 @@ describe('fallbacks and compaction', () => {
     expect(replayed.content[0]).toMatchObject({
       type: 'fallback',
       from: { model: MODEL },
-      to: { model: 'claude-opus-5' },
+      to: { model: 'claude-sonnet-5-5' },
     });
   });
 
