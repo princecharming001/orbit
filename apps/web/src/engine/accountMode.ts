@@ -7,14 +7,7 @@ import type { RecruitingGoals, StyleCard, User, UserSettings, VoiceNote } from '
 import { ownWordsOf } from '@orbit/core';
 import { getCurrentUserId, setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
-import {
-  type AccountUser,
-  callApi,
-  clearSession,
-  isAccountMode,
-  isSignedIn,
-  signOutAccount,
-} from '../integrations/orbitApi';
+import { type AccountUser, callApi, clearSession, isAccountMode, isSignedIn } from '../integrations/orbitApi';
 import { createLocalUser, deleteAllData, ONBOARDING_DONE_STEP } from './account';
 import { isBrowserOnly } from './ownProfile';
 import { resetSyncState } from './serverSync';
@@ -150,11 +143,6 @@ function styleCardFrom(v: unknown): StyleCard | undefined {
     typeof c.avgSentenceWords === 'number'
     ? (c as StyleCard)
     : undefined;
-}
-
-/** Sign out of Orbit on this device: the session ends, syncing stops, the data already here stays. */
-export async function signOutHere(): Promise<void> {
-  await signOutAccount();
 }
 
 /** Download everything the server holds for the account, as one JSON file. */

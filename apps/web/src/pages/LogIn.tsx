@@ -15,6 +15,7 @@ import { isBrowserOnly } from '../engine/ownProfile';
 import { savedProfiles } from '../engine/savedProfiles';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
+import { useAccount } from '../state/useAccount';
 import { Avatar, Button, cx, Spinner, StateCard } from '../ui';
 import { onboardingPath } from './onboardingPath';
 
@@ -22,6 +23,7 @@ export function LogInPage() {
   const { loading, userId, setUserId } = useSession();
   const nav = useNavigate();
   const account = isAccountMode();
+  const { signedIn } = useAccount();
   // with accounts, a profile that never signed in is not a way in: signing in with Google is
   const profiles = useLiveQuery(
     async () => (await savedProfiles(DEMO_USER_ID)).filter((u) => !account || !isBrowserOnly(u.id)),
@@ -29,8 +31,10 @@ export function LogInPage() {
   );
   const [opening, setOpening] = useState<string>();
   const none = !account && !loading && profiles?.length === 0;
-  // already in: Log in has nothing to do. The demo is nobody's own, so it does not count as being in
-  if (!loading && userId && userId !== DEMO_USER_ID) return <Navigate to="/" replace />;
+  // already in: Log in has nothing to do. The demo is nobody's own, so it does not count as being in, and neither does
+  // a profile whose Orbit session is over: this is where it signs in again
+  if (!loading && userId && userId !== DEMO_USER_ID && (!account || signedIn))
+    return <Navigate to="/" replace />;
   const open = async (u: User) => {
     setOpening(u.id);
     await setUserId(u.id);

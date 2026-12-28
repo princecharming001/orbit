@@ -22,7 +22,16 @@ export function lossLine(people: number): string {
   return `${who}every chat, note, draft and setting.`;
 }
 
-export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmail?: boolean }) {
+export function DataActions({
+  policy,
+  showEmail,
+  signedOut,
+}: {
+  policy: ReactNode;
+  showEmail?: boolean;
+  /** an Orbit account whose session is over: this browser holds a copy, and the account keeps its own */
+  signedOut?: boolean;
+}) {
   const { user, signOut } = useSession();
   const nav = useNavigate();
   const toast = useToast();
@@ -69,7 +78,15 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
         {showEmail && (
           <SettingsRow
             label={<span data-testid="settings-account-email">{user.email}</span>}
-            control={<span className="text-[13px] text-ink-3">Kept in this browser</span>}
+            control={
+              signedOut ? (
+                <TextAction onClick={() => nav('/login')} testId="settings-log-in">
+                  Log in
+                </TextAction>
+              ) : (
+                <span className="text-[13px] text-ink-3">Kept in this browser</span>
+              )
+            }
           />
         )}
         <SettingsRow
@@ -115,7 +132,11 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
                 {working.isBusy('delete') ? 'Deleting…' : 'Delete all data'}
               </TextAction>
             }
-            description="Clears everything Orbit keeps in this browser. It is kept nowhere else."
+            description={
+              signedOut
+                ? 'Clears this browser only. Your account stays.'
+                : 'Clears everything Orbit keeps in this browser. It is kept nowhere else.'
+            }
           />
         </div>
       </SettingsCard>
@@ -128,8 +149,9 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
       >
         <div className="space-y-3 text-[13.5px] text-ink-2" data-testid="settings-delete-data-dialog">
           <p>
-            This removes {lossLine(isDemo ? 0 : people)} Orbit has no other copy, so it cannot be undone.
-            Download your data first if you want to keep it.
+            {signedOut
+              ? 'This clears Orbit from this browser. Your account stays, and what it holds comes back when you log in.'
+              : `This removes ${lossLine(isDemo ? 0 : people)} Orbit has no other copy, so it cannot be undone. Download your data first if you want to keep it.`}
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={close}>

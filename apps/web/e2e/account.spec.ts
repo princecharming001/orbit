@@ -1113,6 +1113,20 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect.poll(goals).toContain('fundraising: Raise a pre-seed round');
     });
 
+    test('Sign out on the Account page leaves Orbit, and Log in is there to come back', async ({ page }) => {
+      await signedIn(page);
+      await page.goto('settings/account');
+      await page.getByTestId('settings-sign-out').click();
+      await expect(page).not.toHaveURL(/settings/);
+      await expect(page.getByRole('button', { name: /^get started/i }).first()).toBeVisible();
+      // the page of a signed-out profile is not what is left behind
+      await expect(page.getByTestId('settings-delete-data')).toHaveCount(0);
+      await page.goto('settings/account');
+      await expect(page).not.toHaveURL(/settings/);
+      await page.goto('login');
+      await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+    });
+
     test('no Memory page; Account shows who is signed in, and delete asks in a dialog', async ({ page }) => {
       const api = await signedIn(page);
       api.state.memories = [
