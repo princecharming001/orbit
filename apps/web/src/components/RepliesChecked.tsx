@@ -67,7 +67,7 @@ export function checkResult(state?: Pick<ReplyCheckState, 'moved' | 'reason'>): 
 }
 
 /** What Live and Check now share: the sources Orbit reads, whether a check runs, and a check the student asks for. */
-function useReplyCheck(onChecked?: () => Promise<void> | void) {
+export function useReplyCheck(onChecked?: () => Promise<void> | void) {
   const { user, userId } = useSession();
   // an Orbit account's Google is what the server says, as on Settings' Google row: asked again when it changes
   const [status, setStatus] = useState(() => syncStatusNow());

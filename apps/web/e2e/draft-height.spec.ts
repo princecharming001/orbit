@@ -1,5 +1,5 @@
 import { expect, type Locator, test } from '@playwright/test';
-import { loadDemo } from './helpers';
+import { loadDemo, onlyNoChat } from './helpers';
 
 /**
  * A draft opened to be changed shows all of it: the box is as tall as the message when it opens and grows as it is
@@ -22,7 +22,9 @@ test('Send to many: an opened message reads whole, and grows as it is typed', as
   test.setTimeout(120_000);
   await loadDemo(page);
   await page.goto('people?view=list');
+  await page.getByTestId('people-more').click();
   await page.getByTestId('people-select').click();
+  await onlyNoChat(page);
   const boxes = page.getByTestId('people-row-select');
   await expect(boxes.first()).toBeVisible();
   const total = await boxes.count();

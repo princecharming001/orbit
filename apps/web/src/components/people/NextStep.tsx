@@ -1,12 +1,12 @@
 import type { OutboundStatus, Suggestion } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, PenLine } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Check } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { nextStepPhrase, SUGGESTION_KIND_LABELS } from '../../engine/today';
 import { useSession } from '../../state/session';
-import { Button, cx, Drawer, useLastToastAt } from '../../ui';
+import { cx, Drawer, useLastToastAt } from '../../ui';
 import { NeedsYouCard } from '../NeedsYouCard';
 import { SuggestionCard } from '../SuggestionCard';
 
@@ -39,69 +39,68 @@ export function useOpenNextStep(): (suggestionId: string) => void {
   };
 }
 
+/** What the step is, as the verb on its button. A kind not here says its own label. */
+const ACTIONS: Partial<Record<Suggestion['kind'], string>> = {
+  new_outreach: 'Write',
+  warm_up_engage: 'Warm up',
+  follow_up_bump: 'Follow up',
+  thank_you: 'Say thanks',
+  action_item_reminder: 'Keep promise',
+  nurture_checkin: 'Check in',
+  ask_referral: 'Ask',
+  intro_request: 'Ask for intro',
+  needs_you: 'Answer',
+  confirm_stage: 'Update',
+  confirm_intro: 'Confirm intro',
+  confirm_merge: 'Check',
+  book_call: 'Book',
+};
+
+/** The verb for a step. The last step of a by-hand warm-up says what goes: the request, or a message. */
+export function nextAction(s: Suggestion): string {
+  const ends =
+    s.kind === 'new_outreach' ? (s.signals?.warmUpSend as 'connect' | 'message' | undefined) : undefined;
+  if (ends) return ends === 'connect' ? 'Send request' : 'Send message';
+  return ACTIONS[s.kind] ?? SUGGESTION_KIND_LABELS[s.kind].label.replace(/[?]$/, '');
+}
+
 /**
- * The next step for a chat, on a board card or a list row. It looks like a chip and is a button: it opens that step
+ * The next step for a chat, on a board card or a list row: plain green words that are a button. It opens that step
  * right here, in a panel over the page (NextStepPanel, which the page renders once), with the same card Drafts shows.
+ * `children`: other words than the step's own ("Your turn", "Gone quiet" in the list).
  */
-export function NextStepPill({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
+export function NextStepPill({
+  s,
+  name,
+  className,
+  children,
+}: {
+  s: Suggestion;
+  /** who it is for, for a screen reader */
+  name?: string;
+  className?: string;
+  children?: ReactNode;
+}) {
   const { open, expanded } = useStepButton(s);
   return (
     <button
       type="button"
       onClick={open}
       className={cx(
-        'relative z-10 inline-flex items-center gap-1 bg-accent-soft text-accent px-2 text-[12px] font-medium cursor-pointer hover:bg-accent hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
-        // a table cell lets a long step take a second line rather than cut it off at the edge
-        wrap ? 'rounded-[12px] min-h-6 py-0.5 text-left leading-tight' : 'rounded-full h-6 whitespace-nowrap',
+        'relative z-10 cursor-pointer whitespace-nowrap rounded-[4px] font-medium text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+        // a thumb's worth of height on a phone, without the card growing
+        'max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3',
+        className,
       )}
       title="Do this here"
-      aria-haspopup="dialog"
-      aria-expanded={expanded}
-      data-testid="chat-next"
-    >
-      {SUGGESTION_KIND_LABELS[s.kind].label}
-    </button>
-  );
-}
-
-/**
- * A first message as the card's action: a real button with a pen ("Write first message"), at the foot of a board
- * card, rather than a chip that reads like a label. It opens the step in the same panel the pill does. For the last
- * step of a by-hand warm-up it reads "Send request". A warm-up Orbit runs has no such button: Orbit sends the request.
- */
-export function WriteFirstButton({
-  s,
-  name,
-  className,
-}: {
-  s: Suggestion;
-  name: string;
-  className?: string;
-}) {
-  const { open, expanded } = useStepButton(s);
-  // the last step of a by-hand warm-up: the connection request, or a message to someone already connected
-  const ends = s.signals?.warmUpSend as 'connect' | 'message' | undefined;
-  return (
-    <Button
-      size="sm"
-      variant="secondary"
-      onClick={open}
-      className={cx('relative z-10', className)}
-      aria-label={
-        ends === 'connect'
-          ? `Send the connection request to ${name}`
-          : ends === 'message'
-            ? `Send your message to ${name}`
-            : `Write the first message to ${name}`
-      }
+      aria-label={name ? nextStepPhrase(s.kind).replace('{name}', name) : undefined}
       aria-haspopup="dialog"
       aria-expanded={expanded}
       data-testid="chat-next"
       data-kind={s.kind}
     >
-      <PenLine size={14} className="text-accent" aria-hidden />
-      {ends === 'connect' ? 'Send request' : ends === 'message' ? 'Send message' : 'Write first message'}
-    </Button>
+      {children ?? nextAction(s)}
+    </button>
   );
 }
 

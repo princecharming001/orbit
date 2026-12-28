@@ -31,7 +31,7 @@ export function AddPersonButton({
   onPress,
 }: {
   label?: string;
-  variant?: 'primary' | 'secondary' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'glass';
   /** prefill the company (an "Add someone at Evercore" shortcut) */
   company?: string;
   className?: string;
