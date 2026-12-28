@@ -1,6 +1,7 @@
 /** Settings writes: targets, recommendations, profile and goals, limits, Claude, resume lines, setup steps. */
 import type { TargetCompany } from '@orbit/core';
 import {
+  cleanStory,
   FUNCTION_CODES,
   FUNCTION_LABELS,
   functionCodeFor,
@@ -333,7 +334,9 @@ export const updateSettings = defineTool({
     story: z
       .string()
       .optional()
-      .describe('goals: their story in two lines, as they would introduce themselves.'),
+      .describe(
+        'goals: their story in two lines, as they would introduce themselves; never something they asked you to do.',
+      ),
     proudOf: z.string().optional().describe('goals: what they are good at or proud of.'),
     wantToMeet: z.string().optional().describe('goals: who they most want to meet.'),
     networkingHard: z
@@ -454,6 +457,8 @@ export const updateSettings = defineTool({
         // their own words go through saveOwnWords, which also tells the server and the recruiting goal
         const words: OwnWordsPatch = {};
         for (const k of OWN_WORDS_KEYS) if (input[k] !== undefined) words[k] = input[k];
+        // a request made to Orbit is not their story: the one they have stays
+        if (words.story?.trim() && !cleanStory(words.story)) delete words.story;
         if (input.currentJob !== undefined) words.currentJob = parseCurrentJob(input.currentJob);
         const goals = await saveOwnWords(ctx.user, words);
         const out = {

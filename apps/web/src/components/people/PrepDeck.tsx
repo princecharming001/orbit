@@ -27,7 +27,7 @@ import { buildPrepDeck, type PrepCard, type PrepCardKind, type PrepLine } from '
 import { dossierView } from '../../engine/research';
 import { uniqueAffiliations } from '../../engine/roleDates';
 import { useSession } from '../../state/session';
-import { Avatar, Button, cx, LinkedInGlyph, useToast, useWorking } from '../../ui';
+import { Avatar, Button, buttonLook, cx, LinkedInGlyph, useToast, useWorking } from '../../ui';
 import { DeckLayer, DeckProgress, useDeckFocus, useDeckKeys, useDeckSwipe } from '../../ui/Deck';
 import { CompanyLogo } from '../CompanyLogo';
 
@@ -66,6 +66,7 @@ export function PrepDeck({
   facts,
   timeline,
   messages,
+  reading,
   items,
   resumeFacets,
   step,
@@ -81,6 +82,8 @@ export function PrepDeck({
   timeline: { at: string; text: string }[];
   /** the messages between them, theirs and the student's */
   messages?: { at: string; mine: boolean; text: string }[];
+  /** older messages are still on their way */
+  reading?: boolean;
   items: Pick<ActionItem, 'text' | 'status'>[];
   resumeFacets: ResumeFacet[];
   /** the card the address names (`&step=questions`): a link, a reload or Back puts the deck there */
@@ -260,7 +263,7 @@ export function PrepDeck({
       onBackdrop={onClose}
       swipe={swipe}
       fit
-      className="!bg-white !border-black/[0.06] h-[min(720px,calc(100dvh-28px))] md:h-[min(620px,calc(100dvh-48px))]"
+      className="!bg-white !border-black/[0.06] !h-auto min-h-[min(360px,calc(100dvh-48px))] max-h-[min(720px,calc(100dvh-28px))] md:max-h-[min(620px,calc(100dvh-48px))]"
     >
       <header className="relative px-4 md:px-6 pt-2.5 md:pt-4 pb-2 flex items-center gap-2">
         <DeckProgress count={Math.max(count, 1)} i={at} label="Prep progress" testId="prep-progress" />
@@ -301,7 +304,9 @@ export function PrepDeck({
                 {card.kind === 'who' && (
                   <StorySlide card={card} first={first} sources={deck.sources} onLeave={onClose} />
                 )}
-                {card.kind === 'left_off' && <Thread card={card} person={person} call={call} />}
+                {card.kind === 'left_off' && (
+                  <Thread card={card} person={person} call={call} reading={reading} />
+                )}
                 {card.kind === 'intro' && <Intro card={card} story={story} first={first} />}
                 {card.kind === 'questions' && (
                   <Plan
@@ -375,38 +380,19 @@ function Label({ children, className }: { children: ReactNode; className?: strin
   return <div className={cx('text-[12px] text-ink-3', className)}>{children}</div>;
 }
 
-function TextLink({ href, children, testId }: { href: string; children: ReactNode; testId?: string }) {
+/** A link out, as a clear glass pill. */
+function GlassLink({ href, children, testId }: { href: string; children: ReactNode; testId?: string }) {
   return (
     <a
       href={href}
       target="_blank"
       rel="noreferrer noopener"
-      className="inline-flex items-center gap-1.5 whitespace-nowrap text-accent font-medium underline decoration-accent/30 underline-offset-[3px] hover:decoration-accent"
+      className={buttonLook('glass', 'sm')}
       data-testid={testId}
     >
       {children}
     </a>
   );
-}
-
-/** A few plain sentences about them, from what the deck already holds: the brief's own line when there is one. */
-function coverBrief(story: Story | undefined, first: string): string | undefined {
-  if (!story) return undefined;
-  if (story.summary?.text) return story.summary.text;
-  const now = story.roles.find((r) => r.now);
-  const prev = story.roles.find((r) => !r.now && r.org !== now?.org);
-  const out: string[] = [];
-  if (now)
-    out.push(
-      `${first} has been at ${now.org}${now.length ? ` for ${now.length}` : ''}${
-        prev ? `, after ${prev.length ? `${prev.length} at ` : ''}${prev.org}` : ''
-      }.`,
-    );
-  const school = story.schools.find((s) => s.mine);
-  if (school) out.push(`You both went to ${school.name}.`);
-  const m = story.mutuals[0];
-  if (m) out.push(`${m.name} ${m.phrase}.`);
-  return out.join(' ') || undefined;
 }
 
 /** Card 1: their photo on the left edge with the name and links beside it, when, a short read on them, what to read. */
@@ -417,7 +403,6 @@ function Cover({ card, person, story }: { card: Call; person: Person; story?: St
   const prev = story?.roles.find((r) => !r.now && r.org !== card.org?.name);
   const school = story?.schools[0];
   const second = [prev && `ex-${prev.org}`, school?.name].filter(Boolean).join(' · ');
-  const brief = coverBrief(story, first);
   const warn = card.chips.filter((c) => c.tone === 'warn');
   return (
     <div className="flex-1 flex flex-col" data-testid="prep-cover">
@@ -448,9 +433,9 @@ function Cover({ card, person, story }: { card: Call; person: Person; story?: St
           )}
           {linkedin && (
             <div className="mt-2.5 md:mt-3.5 text-[13.5px]">
-              <TextLink href={linkedin.href} testId="prep-link">
+              <GlassLink href={linkedin.href} testId="prep-link">
                 <LinkedInGlyph size={14} /> LinkedIn
-              </TextLink>
+              </GlassLink>
             </div>
           )}
         </div>
@@ -484,7 +469,14 @@ function Cover({ card, person, story }: { card: Call; person: Person; story?: St
       </div>
       {card.theirTime && <span hidden data-testid="prep-their-time" />}
       <div className={cx(HAIR, 'mt-3.5')} />
-      {brief && <p className="pt-3.5 text-[16px] md:text-[17px] leading-[1.65] text-ink">{brief}</p>}
+      {card.summary && (
+        <p
+          className="pt-3.5 text-[15.5px] md:text-[16.5px] leading-[1.6] text-ink"
+          data-testid="prep-summary"
+        >
+          {card.summary}
+        </p>
+      )}
       {warn.map((w) => (
         <p
           key={w.text}
@@ -495,12 +487,12 @@ function Cover({ card, person, story }: { card: Call; person: Person; story?: St
         </p>
       ))}
       {reads.length > 0 && (
-        <div className="mt-auto pt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[13.5px]">
-          <span className="text-ink-3">Read first</span>
+        <div className="mt-5 flex flex-wrap items-center gap-2 text-[13.5px]">
+          <span className="mr-1 text-ink-3">Read first</span>
           {reads.map((l) => (
-            <TextLink key={l.href} href={l.href} testId="prep-link">
+            <GlassLink key={l.href} href={l.href} testId="prep-link">
               {card.org?.name && l.label !== 'News' ? `${card.org.name} ${l.label.toLowerCase()}` : l.label}
-            </TextLink>
+            </GlassLink>
           ))}
         </div>
       )}
@@ -574,11 +566,11 @@ function StorySlide({
       {rows.length > 0 && (
         <>
           <Label>Path</Label>
-          <ol className="flex-[1.2] flex flex-col" data-testid="prep-path">
+          <ol className="flex flex-col" data-testid="prep-path">
             {rows.map((row, k) => (
               <li
                 key={row.key}
-                className={cx('flex-1 min-h-[54px] flex items-center gap-3.5 py-2.5', k > 0 && HAIR)}
+                className={cx('min-h-[54px] flex items-center gap-3.5 py-2.5', k > 0 && HAIR)}
                 data-testid="prep-path-row"
               >
                 <span className="shrink-0">{row.logo}</span>
@@ -593,7 +585,7 @@ function StorySlide({
         </>
       )}
       {(lately.length > 0 || card.posts.length > 0) && (
-        <div className="mt-3" data-testid="prep-lately">
+        <div className="mt-5" data-testid="prep-lately">
           <Label>Lately</Label>
           {lately.map((l, k) => (
             <p key={l.text} className={cx('py-2 text-[14px] leading-snug', k > 0 && HAIR)}>
@@ -603,12 +595,12 @@ function StorySlide({
             </p>
           ))}
           {card.posts.length > 0 && (
-            <div className="pt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13.5px]">
+            <div className="pt-1.5 flex flex-wrap gap-2 text-[13.5px]">
               {card.posts.map((p) =>
                 p.href ? (
-                  <TextLink key={p.text} href={p.href}>
+                  <GlassLink key={p.text} href={p.href}>
                     <LinkedInGlyph size={13} /> {p.text}
-                  </TextLink>
+                  </GlassLink>
                 ) : (
                   <span key={p.text}>{p.text}</span>
                 ),
@@ -618,17 +610,14 @@ function StorySlide({
         </div>
       )}
       {card.mutuals.length > 0 && (
-        <div className="mt-3 flex-1 flex flex-col" data-testid="prep-mutuals">
+        <div className="mt-5 flex flex-col" data-testid="prep-mutuals">
           <Label>Who knows {first}</Label>
           {card.mutuals.map((m, k) => (
             <Link
               key={m.personId}
               to={`/people/${m.personId}`}
               onClick={onLeave}
-              className={cx(
-                'flex-1 min-h-[46px] flex items-center gap-3 py-2 hover:bg-black/[0.02]',
-                k > 0 && HAIR,
-              )}
+              className={cx('min-h-[46px] flex items-center gap-3 py-2 hover:bg-black/[0.02]', k > 0 && HAIR)}
             >
               <Avatar name={m.name} id={m.personId} size={30} />
               <span className="min-w-0 text-[14px] leading-snug">
@@ -648,11 +637,15 @@ function Thread({
   card,
   person,
   call,
+  reading,
 }: {
   card: Extract<PrepCard, { kind: 'left_off' }>;
   person: Person;
   call?: Call;
+  reading?: boolean;
 }) {
+  // the words are on their way: what stands in for them would only flash by
+  const waiting = !!reading && card.thread.every((m) => m.note);
   const booked =
     call?.time && call.countdown !== 'ended'
       ? `Booked for ${shortDay(call.day)?.split(',')[0]} ${call.time}`
@@ -669,30 +662,42 @@ function Thread({
           )}
         </p>
       )}
-      {card.thread.length > 0 && (
-        <ol className="flex-1 flex flex-col justify-end gap-2.5 pt-3">
-          {card.thread.map((m) => (
-            <li
-              key={`${m.at}-${m.text.slice(0, 20)}`}
-              className={cx('flex flex-col', m.mine && 'items-end')}
-              data-testid="prep-message"
-              data-mine={m.mine}
-            >
-              <div
-                className={cx(
-                  'max-w-[84%] px-3 py-2 text-[14px] leading-[1.42]',
-                  m.mine
-                    ? 'rounded-[16px] rounded-br-[5px] bg-[#15181a] text-[#fdfcfc]'
-                    : 'rounded-[16px] rounded-bl-[5px] bg-[#eef0ec] text-ink',
-                )}
-              >
+      {waiting && card.thread.length > 0 && (
+        <p className="pt-1.5 text-[14px] text-ink-3" data-testid="prep-reading">
+          Getting your messages…
+        </p>
+      )}
+      {!waiting && card.thread.length > 0 && (
+        <ol className="flex flex-col gap-2.5 pt-3.5">
+          {card.thread.map((m) =>
+            m.note ? (
+              <li key={`${m.at}-${m.text}`} className="text-[14.5px] leading-snug" data-testid="prep-note">
                 {m.text}
-              </div>
-              <div className="mt-[3px] mx-1.5 text-[11px] text-ink-3">
-                {m.mine ? 'You' : person.firstName}, {m.day}
-              </div>
-            </li>
-          ))}
+                <span className="ml-2 text-[12.5px] text-ink-3">{m.day}</span>
+              </li>
+            ) : (
+              <li
+                key={`${m.at}-${m.text.slice(0, 20)}`}
+                className={cx('flex flex-col', m.mine && 'items-end')}
+                data-testid="prep-message"
+                data-mine={m.mine}
+              >
+                <div
+                  className={cx(
+                    'max-w-[84%] px-3 py-2 text-[14px] leading-[1.42]',
+                    m.mine
+                      ? 'rounded-[16px] rounded-br-[5px] bg-[#15181a] text-[#fdfcfc]'
+                      : 'rounded-[16px] rounded-bl-[5px] bg-[#eef0ec] text-ink',
+                  )}
+                >
+                  {m.text}
+                </div>
+                <div className="mt-[3px] mx-1.5 text-[11px] text-ink-3">
+                  {m.mine ? 'You' : person.firstName}, {m.day}
+                </div>
+              </li>
+            ),
+          )}
         </ol>
       )}
       {(card.owe.length > 0 || card.told.length > 0) && (
@@ -796,7 +801,7 @@ function Intro({
   return (
     <div className="flex-1 flex flex-col" data-testid="prep-intro">
       {card.text && (
-        <div className="flex-1 flex flex-col justify-between gap-3 pb-3" data-testid="prep-intro-text">
+        <div className="flex flex-col gap-5 pb-5" data-testid="prep-intro-text">
           {groups.map((g) => (
             <div key={g.label}>
               <Label className="text-[12.5px] mb-1">{g.label}</Label>
@@ -855,23 +860,20 @@ function Intro({
 function AgendaRow({
   name,
   when,
-  grow,
   children,
   testId,
 }: {
   name: string;
   when?: string;
-  grow?: boolean;
   children: ReactNode;
   testId?: string;
 }) {
   return (
     <div
       className={cx(
-        'grid grid-cols-[72px_1fr] md:grid-cols-[96px_1fr] gap-3 md:gap-3.5 py-2.5 first:pt-0.5',
+        'grid grid-cols-[72px_1fr] md:grid-cols-[96px_1fr] gap-3 md:gap-3.5 py-3.5 first:pt-0.5',
         HAIR,
         'first:border-t-0',
-        grow && 'flex-1',
       )}
       data-testid={testId}
     >
@@ -917,7 +919,7 @@ function Plan({
           ))}
         </AgendaRow>
       )}
-      <AgendaRow name="Ask" when={`${card.openers.length ? openEnd : 0} to ${closeAt} min`} grow>
+      <AgendaRow name="Ask" when={`${card.openers.length ? openEnd : 0} to ${closeAt} min`}>
         <ol className="flex flex-col" data-testid="prep-questions">
           {card.questions.map((q, k) => {
             const on = picked.includes(q);
@@ -927,6 +929,8 @@ function Plan({
                 <label
                   className={cx(
                     'flex items-start gap-2.5 py-[7px] text-[14.5px] leading-[1.4]',
+                    // the first question sits level with "Ask"
+                    k === 0 && 'pt-0',
                     chat && !full && 'cursor-pointer',
                     full && 'opacity-50',
                   )}

@@ -10,10 +10,14 @@
  */
 import { keepTouch, MESSAGE_KIND_LABELS, TOUCHPOINT_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { useContext, useMemo } from 'react';
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Link, type LinkProps, useLocation, useNavigate } from 'react-router-dom';
 import { eventsWith } from '../../db/reads';
 import { db } from '../../db/schema';
+import { conversationWith } from '../../engine/conversation';
+import { enrichOnView } from '../../engine/enrichment';
+import { canFill, fillStateOf, fillVersion, requestFill, subscribeFill } from '../../engine/messageFill';
+import { loadPersonHistory } from '../../engine/personHistory';
 import type { PrepCardKind } from '../../engine/prepDeck';
 import { useSources } from '../../engine/sources';
 import { useSession } from '../../state/session';
@@ -119,30 +123,41 @@ function PrepFor({
         .anyOf(current.map((r) => r.id))
         .toArray();
     }, [userId]) ?? [];
-  // the messages themselves, theirs and the student's: what Where you left off quotes (never just a subject line)
-  const messagesQ = useLiveQuery(async () => {
-    const ids = (tpsQ ?? []).filter((t) => t.refTable === 'messages').map((t) => t.refId);
-    const linked = ids.length ? await db.messages.bulkGet(ids) : [];
-    const theirs = await db.messages.where('fromPersonId').equals(personId).toArray();
-    const byId = new Map([...linked, ...theirs].filter((m) => !!m).map((m) => [m!.id, m!]));
-    return [...byId.values()].filter((m) => !m.isAutomated);
-  }, [tpsQ, personId]);
-  const messages = useMemo(() => {
-    const rows = (messagesQ ?? []).map((m) => ({
-      at: m.sentAt,
-      mine: m.direction === 'outbound',
-      text: m.bodyText,
-    }));
-    // a message Orbit sent that has not come back from the mailbox yet
-    for (const d of drafts)
-      if (
-        d.status === 'sent' &&
-        d.sentAt &&
-        !rows.some((r) => r.mine && Math.abs(Date.parse(r.at) - Date.parse(d.sentAt!)) < 120_000)
-      )
-        rows.push({ at: d.sentAt, mine: true, text: d.bodyFinal ?? d.bodyDraft });
-    return rows;
-  }, [messagesQ, drafts]);
+  // this browser keeps the last 180 days: the rest of what they said to each other is asked for as the deck opens
+  const [reading, setReading] = useState(true);
+  useEffect(() => {
+    if (!user) return;
+    let live = true;
+    void loadPersonHistory(user, personId).finally(() => live && setReading(false));
+    // and their path from LinkedIn, when it was never read, as their page does (within today's allowance)
+    void enrichOnView(user, personId);
+    return () => {
+      live = false;
+    };
+  }, [user?.id, personId]);
+  // the messages themselves, theirs and the student's, as the Messages tab reads them
+  const said = useLiveQuery(() => (userId ? conversationWith(userId, personId) : []), [userId, personId]);
+  useSyncExternalStore(subscribeFill, fillVersion);
+  const blank = useMemo(
+    () =>
+      (said ?? []).filter((m) => m.channel === 'gmail' && !m.text.trim() && canFill(userId, m)).slice(-10),
+    [said, userId],
+  );
+  useEffect(() => {
+    if (user && blank.length)
+      requestFill(
+        user,
+        blank.map((m) => m.threadId),
+      );
+  }, [user, blank]);
+  const filling = blank.some((m) => fillStateOf(userId, m.threadId)?.status === 'loading');
+  const messages = useMemo(
+    () =>
+      (said ?? [])
+        .filter((m) => !m.pending)
+        .map((m) => ({ at: m.at, mine: m.out, text: m.text.trim() || m.snippet || '' })),
+    [said],
+  );
   // wait for the calendar too: without it the first card says "No time set yet." for a moment before the time arrives
   if (!person || eventsQ === undefined) return null;
   const chat = chats.find((c) => c.stage !== 'archived') ?? chats[0];
@@ -173,6 +188,7 @@ function PrepFor({
       facts={facts}
       timeline={timeline}
       messages={messages}
+      reading={said === undefined || reading || filling}
       items={items}
       resumeFacets={resumeFacets}
       step={step}

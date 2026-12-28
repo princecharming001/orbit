@@ -11,7 +11,7 @@ import type {
   User,
 } from '@orbit/core';
 import {
-  cleanAnswer,
+  cleanStory,
   dateText,
   expandShorthand,
   financeFirmKind,
@@ -474,7 +474,7 @@ export interface PrepPlan {
  * a full stop; nothing written gives undefined.
  */
 export function storyIntro(story: string | undefined, firstName: string): string | undefined {
-  const t = cleanAnswer(story)?.replace(/\s+/g, ' ');
+  const t = cleanStory(story)?.replace(/\s+/g, ' ');
   if (!t) return undefined;
   const body = /[.!?]$/.test(t) ? t : `${t}.`;
   if (/^(i'm|i am|i’m|my name|hi|hey|hello)\b/i.test(body)) return body;

@@ -254,8 +254,97 @@ describe('the Prep deck', () => {
     );
     expect(card(d, 'left_off').thread.map((m) => m.text)).toEqual([
       'Connected on LinkedIn',
-      'Email to Dana: Re: Coffee next week?',
+      'You emailed about "Coffee next week?"',
     ]);
+  });
+
+  it('what has no words is said as a line, never as a message the student wrote', () => {
+    const d = buildPrepDeck(
+      base({
+        timeline: [
+          { at: '2026-10-19', text: 'LinkedIn message from Dana' },
+          { at: '2026-10-19', text: 'LinkedIn message to Dana' },
+          { at: '2026-10-18', text: 'Email to Dana: Re: Coffee?' },
+          { at: '2026-10-17', text: 'Email from Dana: Coffee?' },
+        ],
+      }),
+    );
+    const { thread } = card(d, 'left_off');
+    expect(thread.map((m) => m.text)).toEqual(['You emailed about "Coffee?"', 'You messaged on LinkedIn']);
+    expect(thread.every((m) => m.note)).toBe(true);
+  });
+
+  it('the cover says who they are, what is shared and where the two of them stand', () => {
+    const d = buildPrepDeck(
+      base({
+        person: { ...base().person, isAlumni: false },
+        affiliations: [
+          aff({ nameRaw: 'Tidewater', title: 'Co-Founder', startDate: '2026-01', isCurrent: true }),
+          aff({ nameRaw: 'Harbor, Inc.', startDate: '2025-11', endDate: '2025-12' }),
+        ],
+        mutuals: [{ personId: 'k', name: 'Kenji Ito', phrase: 'co-founded Tidewater with Dana' }],
+        messages: [{ at: '2026-10-20T10:00:00Z', mine: false, text: 'Happy to talk about how we started.' }],
+      }),
+    );
+    expect(card(d, 'call').summary).toBe(
+      'Dana co-founded Tidewater 10 months ago. Before that: Harbor, Inc. Dana last wrote to you 5 days ago: "Happy to talk about how we started." You have Kenji Ito in common, who co-founded Tidewater with Dana.',
+    );
+  });
+
+  it('a job said in a sentence, and the research line in its place when it says more than the job', () => {
+    const work = [aff({ title: 'Engineer', startDate: '2024-07', isCurrent: true })];
+    const who = (line?: string) =>
+      card(
+        buildPrepDeck(
+          base({
+            affiliations: work,
+            ...(line
+              ? {
+                  brief: {
+                    who: line,
+                    recently: [],
+                    inCommon: [],
+                    openers: [],
+                    careful: [],
+                    carefulClaims: [],
+                    sources: [],
+                  } as unknown as DossierView,
+                }
+              : {}),
+          }),
+        ),
+        'call',
+      ).summary;
+    const plain =
+      'Dana is an Engineer at Stripe and has been there 2 years. You both went to University of Michigan. Your goal: understand what the work at Stripe is really like.';
+    expect(who()).toBe(plain);
+    expect(who('Dana Lee, Engineer at Stripe.')).toBe(plain);
+    expect(who('Dana runs payments reliability at Stripe.')).toBe(
+      'Dana runs payments reliability at Stripe. You both went to University of Michigan. Your goal: understand what the work at Stripe is really like.',
+    );
+  });
+
+  it('someone just matched to a call, with nothing read yet, still has a summary', () => {
+    const summary = (headline: string) =>
+      card(
+        buildPrepDeck(
+          base({
+            person: {
+              ...base().person,
+              isAlumni: false,
+              headline,
+              currentTitle: 'Prompt overlord',
+              currentOrganizationRaw: 'Tidewater',
+            },
+          }),
+        ),
+        'call',
+      ).summary;
+    const goal = 'Your goal: understand what the work at Stripe is really like.';
+    expect(summary('Prompt overlord at Tidewater')).toBe(`Dana is a Prompt overlord at Tidewater. ${goal}`);
+    expect(summary('Building marketing agents for small teams')).toBe(
+      `Dana is a Prompt overlord at Tidewater. On LinkedIn, Dana says "Building marketing agents for small teams". ${goal}`,
+    );
   });
 
   it('a message is its gist: no greeting, no sign-off, at most a few sentences', () => {

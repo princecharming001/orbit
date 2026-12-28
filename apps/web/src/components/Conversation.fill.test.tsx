@@ -158,6 +158,27 @@ async function show() {
   await until(() => all('conversation-message').length > 0, 'the messages');
 }
 
+it('opens on the newest messages, and brings earlier ones when asked', async () => {
+  await db.threads.put(thread(NETWORKING, 'gx-net', true));
+  await db.messages.bulkPut(
+    Array.from({ length: 60 }, (_, n) =>
+      message(`m${n}`, NETWORKING, {
+        bodyText: `line ${n}.`,
+        sentAt: new Date(Date.parse(AT) + n * 60_000).toISOString(),
+      }),
+    ),
+  );
+  await show();
+  expect(bubbles()).toHaveLength(12);
+  expect(bubbles()[0]).toContain('line 48.');
+  expect(bubbles().at(-1)).toContain('line 59.');
+  await act(async () => all('conversation-earlier')[0]!.click());
+  expect(bubbles()).toHaveLength(52);
+  await act(async () => all('conversation-earlier')[0]!.click());
+  expect(bubbles()).toHaveLength(60);
+  expect(all('conversation-earlier')).toHaveLength(0);
+});
+
 describe('an email Orbit kept without its text', () => {
   it('says it is loading, asks for the thread once, then shows the words', async () => {
     await db.threads.put(thread(NETWORKING, 'gx-net', true));

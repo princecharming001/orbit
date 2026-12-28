@@ -92,6 +92,16 @@ export function cleanAnswer(v: unknown, max = OWN_WORDS_MAX): string | undefined
   return t ? t.slice(0, max).trim() : undefined;
 }
 
+/** Something said to Orbit ("yoo take me to discover") that a chat once saved as the student's story: never their story. */
+const TOLD_TO_ORBIT =
+  /^(?:(?:yo+|hey|hi|ok(?:ay)?|pls|please|orbit|orbi|can you|could you)[,!]?\s+)*(?:take me|show me|bring me|go to|open|find me|draft|send|search|give me|help me|tell me)\b/i;
+
+/** Their story as kept: an answer about themselves, never a request made to Orbit. */
+export function cleanStory(v: unknown): string | undefined {
+  const t = cleanAnswer(v);
+  return t && !TOLD_TO_ORBIT.test(t) ? t : undefined;
+}
+
 const URL_RE = /\b((?:https?:\/\/|www\.)[^\s<>"')]+)/i;
 
 /** A link as kept: https added to a bare www address, trailing punctuation dropped; undefined when it is not one. */
@@ -157,7 +167,7 @@ export function ownWordsOf(g: Partial<RecruitingGoals> | undefined | null): OwnW
   const out: OwnWords = {};
   if (!g) return out;
   for (const k of OWN_WORDS_KEYS) {
-    const v = cleanAnswer(g[k]);
+    const v = k === 'story' ? cleanStory(g[k]) : cleanAnswer(g[k]);
     if (v) out[k] = v;
   }
   const job = cleanCurrentJob(g.currentJob);
