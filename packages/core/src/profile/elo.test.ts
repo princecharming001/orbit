@@ -51,7 +51,7 @@ describe('personal ELO', () => {
     const e = elo(base());
     expect(e.elo).toBe(ELO_BASE);
     expect(e.yesterday.delta).toBe(0);
-    expect(e.level.name).toBe('Starter');
+    expect(e.level.name).toBe('Planet');
   });
 
   it('a day of effort earns points for each kind, and says what earned them', () => {
@@ -125,8 +125,9 @@ describe('personal ELO', () => {
   });
 
   it('levels climb with the score', () => {
-    expect(eloLevelOf(990).name).toBe('Warming up');
-    expect(eloLevelOf(1000).next).toEqual({ name: 'Mover', at: 1060 });
+    expect(eloLevelOf(990).name).toBe('Moon');
+    expect(eloLevelOf(1000).next).toEqual({ name: 'Star', at: 1060 });
+    expect(eloLevelOf(1500).name).toBe('Black hole');
     expect(eloLevelOf(1600).next).toBeUndefined();
   });
 });

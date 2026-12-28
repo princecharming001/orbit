@@ -2129,8 +2129,8 @@ function SendingLimits() {
 }
 
 /**
- * Account (or, kept in this browser, Data & privacy): only what a student needs here. Who is signed in and Sign out,
- * Download my data, and at the foot a quiet way to delete, then the policy in one line. What leaves the browser is
+ * Account (or, kept in this browser, Data & privacy): only what a student needs here. Who is signed in, Sign out, a
+ * copy of the data, a way to delete, and the policy. What leaves the browser is
  * the privacy policy's to say, not a fold here.
  */
 function Privacy() {
@@ -2138,7 +2138,7 @@ function Privacy() {
   const account = useAccount();
   if (!user) return null;
   // signed in to an Orbit account: the account's own page (sign out, download, delete) is the one copy
-  const signedIn = isAccountMode() && account.signedIn;
+  if (isAccountMode() && account.signedIn) return <AccountSection />;
   const policy = (
     <p className="text-[12.5px] text-ink-3">
       <a
@@ -2161,7 +2161,6 @@ function Privacy() {
       </a>
     </p>
   );
-  if (signedIn) return <AccountSection policy={policy} />;
   return (
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />

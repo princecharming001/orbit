@@ -6,6 +6,7 @@ at 32 pixels. Three orbits stand a third of a turn apart, so a third of a turn i
 
     python scripts/mini-stars.py            all five
     python scripts/mini-stars.py blue red   only these
+    python scripts/mini-stars.py --large    twice the size, for the Account page (star-blue-large.webp and so on)
 """
 import base64, math, os, random, re, sys, tempfile
 
@@ -16,7 +17,8 @@ from PIL import Image, ImageEnhance
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../src/components/onboarding')
 STARS = ['blue', 'red', 'gold', 'purple', 'green']  # in the order of the colours in strands.ts
-FRAMES, RENDER, SIZE, FRAME_MS = 60, 96, 78, 50
+LARGE = '--large' in sys.argv
+FRAMES, RENDER, SIZE, FRAME_MS = 60, 200 if LARGE else 96, 160 if LARGE else 78, 50
 BALL = 1.2
 
 
@@ -121,13 +123,13 @@ def star(color, strands, threads, folder):
 if __name__ == '__main__':
     source = open(os.path.join(HERE, 'star/strands.ts')).read()
     strands, threads = table(source, 'STRANDS'), table(source, 'BALL')
-    for name in sys.argv[1:] or STARS:
+    for name in [a for a in sys.argv[1:] if a != '--large'] or STARS:
         color = STARS.index(name)
         with tempfile.TemporaryDirectory() as folder:
             loop = star(color, strands, threads, folder)
         first = color * 23 % FRAMES  # each one starts elsewhere in its turn
         loop = loop[first:] + loop[:first]
-        to = os.path.join(HERE, f'mini-stars/star-{name}')
+        to = os.path.join(HERE, f'mini-stars/star-{name}' + ('-large' if LARGE else ''))
         loop[0].save(to + '.webp', save_all=True, append_images=loop[1:], duration=FRAME_MS, loop=0, quality=34,
                      alpha_quality=45, method=6, minimize_size=True)
         loop[0].save(to + '-still.webp', quality=85, method=6)

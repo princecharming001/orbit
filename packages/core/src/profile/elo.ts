@@ -97,12 +97,12 @@ export interface PersonalElo {
 }
 
 export const ELO_LEVELS: { name: string; floor: number }[] = [
-  { name: 'Warming up', floor: 0 },
-  { name: 'Starter', floor: 1000 },
-  { name: 'Mover', floor: 1060 },
-  { name: 'Connector', floor: 1150 },
-  { name: 'Rainmaker', floor: 1300 },
-  { name: 'Legend', floor: 1500 },
+  { name: 'Moon', floor: 0 },
+  { name: 'Planet', floor: 1000 },
+  { name: 'Star', floor: 1060 },
+  { name: 'Solar system', floor: 1150 },
+  { name: 'Galaxy', floor: 1300 },
+  { name: 'Black hole', floor: 1500 },
 ];
 
 export function eloLevelOf(elo: number): EloLevelInfo {

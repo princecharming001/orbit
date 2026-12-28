@@ -11,7 +11,7 @@ import { AccountSection } from './AccountSettings';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-describe('the plan on the Account page', () => {
+describe('the Account page', () => {
   let root: Root;
   let host: HTMLElement;
   beforeEach(async () => {
@@ -56,6 +56,24 @@ describe('the plan on the Account page', () => {
       'It does not stop your payments. Cancel your plan first.',
     );
     expect(q('settings-delete-plan')?.querySelector('a')?.getAttribute('href')).toBe(manageUrl);
+  });
+
+  it('is one star for each thing to do, with the policies in the same row', async () => {
+    await open({});
+    const row = q('settings-sign-out')!.closest('ul')!;
+    expect([...row.querySelectorAll('li')].map((li) => li.textContent)).toEqual([
+      'Sign out',
+      'My data',
+      'Privacy',
+      'Terms',
+      'Delete',
+    ]);
+    expect(row.querySelectorAll('picture source[media*="reduced-motion"]')).toHaveLength(5);
+    expect(q('settings-privacy-policy')?.getAttribute('href')).toMatch(/privacy\/$/);
+    expect(q('settings-terms')?.getAttribute('href')).toMatch(/terms\/$/);
+    // the chat's "delete my data" points here
+    expect(document.querySelector('#danger-zone')?.contains(q('settings-delete-open'))).toBe(true);
+    expect(q('settings-delete-open')?.getAttribute('aria-label')).toBe('Delete account');
   });
 
   it('shows nothing about paying to a member with no plan', async () => {
