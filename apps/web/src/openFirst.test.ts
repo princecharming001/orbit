@@ -25,7 +25,15 @@ describe("asking for the app's files before the rest of the start-up runs", () =
 
   it('leaves the pages that draw neither the app nor the landing page alone, and the landing page itself', () => {
     rememberApp(true);
-    for (const path of ['/login', '/remove-me', '/auth/done', '/auth/app', '/onboarding/2', '/welcome'])
+    for (const path of [
+      '/api',
+      '/login',
+      '/remove-me',
+      '/auth/done',
+      '/auth/app',
+      '/onboarding/2',
+      '/welcome',
+    ])
       expect([path, appComesFirst(path)]).toEqual([path, false]);
   });
 
