@@ -1,5 +1,5 @@
 /**
- * Settings, Stop buttons (its address is still /settings/launch): the owner's switches. Shown only to the owner's
+ * Settings, Admin, Controls: the owner's switches. Shown only to the owner's
  * account (`isOwner`); every group asks the server and is left out when it answers 404 or 403.
  *
  * The stop buttons first, since the owner comes here in an emergency (`StopRows`), then the features the owner can
@@ -12,7 +12,6 @@
 import { Briefcase, Flame, MessageSquareText, Send, UserPlus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppMark, IntegrationRow, RowGroup, RowStatus } from '../../components/IntegrationRow';
-import { SettingsHeader } from '../../components/settings/kit';
 import {
   accountUser,
   callApi,
@@ -25,7 +24,7 @@ import { useLastAnswer } from '../../lib/useLastAnswer';
 import { Button, Modal, Switch, useToast } from '../../ui';
 import { SpeedRows } from './Speed';
 
-/** The Stop buttons section is in the menu for the owner's account only. */
+/** The Admin section is in the menu for the owner's account only. */
 export function isOwnerAccount(): boolean {
   return accountUser()?.isOwner === true;
 }
@@ -48,13 +47,9 @@ export function useIsOwner(): boolean {
   return owner;
 }
 
-export function LaunchSection() {
+export function ControlRows() {
   return (
-    <div className="pb-10" data-testid="settings-launch">
-      <SettingsHeader
-        title="Stop buttons"
-        description="Stop what Orbit does for everyone, or turn a feature on for every student. Nothing is rebuilt: students see the change the next time Orbit asks."
-      />
+    <div className="[&>:first-child]:mt-0" data-testid="settings-launch">
       <StopRows />
       <FeatureRows />
       <SpeedRows />
@@ -159,22 +154,16 @@ function FeatureRows() {
               </RowStatus>
             }
             line={
-              <span data-testid={`launch-feature-${f.feature}-line`}>
-                {FEATURE_NAMES[f.feature]!.line}
-                {f.offered ? '' : '. Only you see it for now, to try it first'}
-              </span>
+              <span data-testid={`launch-feature-${f.feature}-line`}>{FEATURE_NAMES[f.feature]!.line}</span>
             }
             actions={
-              <label className="flex items-center gap-2 text-[12.5px] text-ink-2">
-                Offered to students
-                <Switch
-                  checked={f.offered}
-                  label={`Offer the ${FEATURE_NAMES[f.feature]!.name} to students`}
-                  busy={busy === f.feature}
-                  onChange={(next) => void set(f.feature, next)}
-                  data-testid={`launch-feature-${f.feature}-switch`}
-                />
-              </label>
+              <Switch
+                checked={f.offered}
+                label={`Offer the ${FEATURE_NAMES[f.feature]!.name} to students`}
+                busy={busy === f.feature}
+                onChange={(next) => void set(f.feature, next)}
+                data-testid={`launch-feature-${f.feature}-switch`}
+              />
             }
           />
         ))}

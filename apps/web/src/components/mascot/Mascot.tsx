@@ -395,7 +395,9 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       if (turn.current !== id) return;
       setMood('happy');
       if (el) {
-        if (!(await point(el, looks, id))) return;
+        // a title a page draws again as it loads is still the one it came to
+        const kept = el === find({ title: true }) ? [...looks, { title: true }] : looks;
+        if (!(await point(el, kept, id))) return;
         landed();
       } else await motion.home();
       if (turn.current !== id) return;

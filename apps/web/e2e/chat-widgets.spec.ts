@@ -114,7 +114,7 @@ test.describe('Chat widgets', () => {
     await expect(widget.getByTestId('claude-key-remove')).toBeVisible();
     // the saved key is the one Settings sees (in Claude's panel), and Settings never shows it
     await page.goto('settings/integrations#claude');
-    await expect(page.getByText('Key saved.')).toBeVisible();
+    await expect(page.getByTestId('ai-key-saved')).toContainText('ending in 6789');
     expect(await page.content()).not.toContain(KEY);
   });
 

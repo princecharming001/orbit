@@ -1,5 +1,5 @@
 /**
- * Settings, Launch: the owner's stop buttons (sending, automatic sends, LinkedIn warm-ups, new sign-ups), against the
+ * Settings, Admin, Controls: the owner's stop buttons (sending, automatic sends, LinkedIn warm-ups, new sign-ups), against the
  * fake orbit-api. Each is on unless turned off; turning one off asks first and says what it does; turning it back on
  * is one tap and says how many waiting messages go out. The source and feature rows are tested in
  * components/SocialRows.test.tsx.
@@ -14,7 +14,7 @@ import { measured } from '../../lib/speed';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
 import type { FakeOrbitApi } from '../../test/fakeOrbitApi';
 import { ToastProvider } from '../../ui';
-import { LaunchSection, STOPS, stopStateWords } from './Launch';
+import { ControlRows, STOPS, stopStateWords } from './Launch';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -62,13 +62,13 @@ afterEach(async () => {
 
 describe('the stop buttons', () => {
   it('are not shown to anyone but the owner', async () => {
-    await mount(<LaunchSection />);
+    await mount(<ControlRows />);
     expect(q('launch-stops')).toBeNull();
   });
 
   it('lists the three, each on, with one line saying what it covers', async () => {
     api.state.isOwner = true;
-    await mount(<LaunchSection />);
+    await mount(<ControlRows />);
     // the server's auto_sends switch is not shown: Orbit never sends on its own
     expect(q('launch-stop-auto_sends')).toBeNull();
     for (const name of ['sends', 'warmups', 'signups']) {
@@ -82,7 +82,7 @@ describe('the stop buttons', () => {
 
   it('asks before turning one off, says what happens, and does nothing on Cancel', async () => {
     api.state.isOwner = true;
-    await mount(<LaunchSection />);
+    await mount(<ControlRows />);
     await click('launch-stop-sends-switch');
     // nothing is sent to the server until the owner confirms
     expect(bodies('/admin/switches/sends')).toEqual([]);
@@ -112,7 +112,7 @@ describe('the stop buttons', () => {
   it('shows how many messages wait behind a send switch, and turns it back on with one tap', async () => {
     api.state.isOwner = true;
     api.state.stops = { off: ['sends', 'signups'], held: { sends: 3 } };
-    await mount(<LaunchSection />);
+    await mount(<ControlRows />);
     expect(text('launch-stop-sends-state')).toBe('Off · 3 messages are waiting');
     expect(text('launch-stop-signups-state')).toBe('Off');
     await click('launch-stop-sends-switch');
@@ -129,7 +129,7 @@ describe('the stop buttons', () => {
     for (let i = 0; i < 9; i++) measured('press', 40);
     measured('press', 400);
     measured('page person', 180);
-    await mount(<LaunchSection />);
+    await mount(<ControlRows />);
     const rows = [...q('launch-speed')!.querySelectorAll('tbody tr')].map((r) =>
       [...r.children].map((c) => c.textContent),
     );

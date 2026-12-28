@@ -6,7 +6,8 @@
 import type { User } from '@orbit/core';
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { loadDemo } from '../../engine/demo';
-import { LIGHT_MODEL, MODEL } from '../../integrations/anthropic';
+import { LIGHT_MODEL } from '../../integrations/anthropic';
+import { CHAT_MODEL as MODEL } from '../../integrations/llmState';
 import { clearPrefs, writePrefs } from '../../integrations/prefs';
 import { createChatEngine } from '../agent';
 import { makeChatClient, setChatClientFactoryForTests } from '../agent/client';

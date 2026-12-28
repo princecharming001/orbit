@@ -58,6 +58,8 @@ const savedCorner = (): Corner => {
 interface Target {
   el: HTMLElement;
   looks: Look[];
+  /** the page it is on: another page's title is not the one it came to */
+  page: string;
   ring: boolean;
   lostAt?: number;
   /** which side of it the mascot stands on: kept while there is room, so it does not hop about */
@@ -278,7 +280,7 @@ export function useMotion(
         return true;
       }
       for (const l of t.looks) {
-        if (l.title) continue;
+        if (l.title && t.page !== window.location.pathname) continue;
         const again = find(l);
         if (again) {
           t.el = again;
@@ -432,7 +434,7 @@ export function useMotion(
       /** goes to stand beside something, and stays on it */
       async to(el: HTMLElement, looks: Look[] = [], ring = false, scale?: number) {
         dropRing();
-        m.target = { el, looks, ring: false };
+        m.target = { el, looks, page: window.location.pathname, ring: false };
         m.place = undefined;
         m.middle = false;
         m.size = scale;

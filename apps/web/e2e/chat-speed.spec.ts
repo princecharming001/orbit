@@ -116,6 +116,7 @@ test('"hi" in Gravity takes the fast path and is on screen before the wait game 
   await expect(page.getByTestId('turn-assistant').last()).toContainText('Nobody has gone quiet', {
     timeout: 20_000,
   });
-  expect(seen.at(-1)).toMatchObject({ model: 'claude-opus-5-5' });
+  // CHAT_MODEL (integrations/llmState.ts): the model new chats run on
+  expect(seen.at(-1)).toMatchObject({ model: 'claude-sonnet-5-6' });
   expect(seen.at(-1)!.tools).toBeGreaterThan(10);
 });

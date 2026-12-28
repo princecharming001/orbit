@@ -88,8 +88,6 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
               : 'One file with your people, chats, notes and drafts. It has no passwords.'
           }
         />
-      </SettingsCard>
-      <SettingsCard id="danger-zone">
         {isDemo && (
           <SettingsRow
             label={
@@ -105,19 +103,21 @@ export function DataActions({ policy, showEmail }: { policy: ReactNode; showEmai
             description="Start the made-up student again. Changes you made to the demo are lost."
           />
         )}
-        <SettingsRow
-          label={
-            <TextAction
-              tone="bad"
-              disabled={!!working.busy}
-              onClick={() => setAsking('delete')}
-              testId="settings-delete-data"
-            >
-              {working.isBusy('delete') ? 'Deleting…' : 'Delete all data'}
-            </TextAction>
-          }
-          description="Clears everything Orbit keeps in this browser. It is kept nowhere else."
-        />
+        <div id="danger-zone">
+          <SettingsRow
+            label={
+              <TextAction
+                tone="bad"
+                disabled={!!working.busy}
+                onClick={() => setAsking('delete')}
+                testId="settings-delete-data"
+              >
+                {working.isBusy('delete') ? 'Deleting…' : 'Delete all data'}
+              </TextAction>
+            }
+            description="Clears everything Orbit keeps in this browser. It is kept nowhere else."
+          />
+        </div>
       </SettingsCard>
       {policy}
       <Modal

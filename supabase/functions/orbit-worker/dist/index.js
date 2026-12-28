@@ -1338,7 +1338,7 @@ function composioFetch(doFetch, deps) {
       headers: { "x-api-key": deps.apiKey, "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
         connected_account_id: id,
-        user_id: ticket.userId,
+        user_id: id === ticket.ids.mail && ticket.ids.mailOwner || ticket.userId,
         endpoint: url.href,
         method: (init?.method ?? "GET").toUpperCase(),
         ...json2 ? { body: JSON.parse(text6) } : {},

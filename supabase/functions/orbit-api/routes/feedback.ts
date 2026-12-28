@@ -3,7 +3,9 @@
  * (20270223_orbit_feedback.sql):
  *   POST /feedback {id, text, page?, at?, shots?} → {saved, shots}   any signed-in student, membership or not
  *   GET /admin/feedback → {rows: [{id, text, page, at, name, email, shots}]}   the owner's list, newest first
- *   POST /admin/feedback/shot {id} → {type, data, w, h}   one screenshot, for the owner. Both are 404 for anyone else.
+ *   POST /admin/feedback/shot {id} → {type, data, w, h}   one screenshot, for the owner
+ *   POST /admin/feedback/done {id, done} → {ok}   the owner ticks a note off, or opens it again. All three are 404 for
+ *                      anyone else.
  *
  * `id` is the browser's, so a note sent twice (a lost answer, a retry once back online) is kept once, and an id someone
  * else already used changes nothing of theirs. A note and its
@@ -97,11 +99,12 @@ async function list(ctx: Ctx): Promise<Response> {
     text: string;
     page: string | null;
     said_at: string | Date;
+    done_at: string | Date | null;
     name: string | null;
     email: string | null;
     shots: { id: string; w: number; h: number }[] | null;
   }>`
-    select f.id, f.text, f.page, f.said_at, u.full_name as name, u.email,
+    select f.id, f.text, f.page, f.said_at, f.done_at, u.full_name as name, u.email,
            (select jsonb_agg(jsonb_build_object('id', s.id, 'w', s.w, 'h', s.h) order by s.place)
               from orbit.feedback_shots s where s.feedback_id = f.id) as shots
       from orbit.feedback f join orbit.users u on u.id = f.user_id
@@ -114,6 +117,7 @@ async function list(ctx: Ctx): Promise<Response> {
       at: new Date(r.said_at).toISOString(),
       name: r.name?.trim() || r.email || 'Someone',
       email: r.email ?? undefined,
+      ...(r.done_at ? { doneAt: new Date(r.done_at).toISOString() } : {}),
       ...(r.shots?.length ? { shots: r.shots } : {}),
     })),
   };
@@ -135,8 +139,23 @@ async function shot(ctx: Ctx): Promise<Response> {
   return json(200, out);
 }
 
+async function done(ctx: Ctx): Promise<Response> {
+  if (!isOwner(ctx)) throw new HttpError(404, 'not_found', 'not found');
+  const parsed = z
+    .object({ id: z.uuid(), done: z.boolean() })
+    .strict()
+    .safeParse(await readJson(ctx.req));
+  if (!parsed.success) throw badRequest('id and done: not valid');
+  const rows = await ctx.db.sql<{ id: string }>`
+    update orbit.feedback set done_at = case when ${parsed.data.done} then coalesce(done_at, now()) end
+     where id = ${parsed.data.id}::uuid returning id`;
+  if (!rows.length) throw new HttpError(404, 'not_found', 'not found');
+  return json(200, { ok: true });
+}
+
 export const feedbackRoutes: Record<string, Route> = {
   '/feedback': { method: 'POST', auth: true, run: leave },
   '/admin/feedback': { method: 'GET', auth: true, run: list },
   '/admin/feedback/shot': { method: 'POST', auth: true, run: shot },
+  '/admin/feedback/done': { method: 'POST', auth: true, run: done },
 };
