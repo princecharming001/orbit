@@ -158,8 +158,10 @@ describe('the code and the token', () => {
   });
 
   it('ten codes a day, and a campus behind one address can sign in at once', async () => {
+    // one still minute, ahead of the real clock: the database drops the counts of a minute that has passed
+    const at = new Date(Date.now() + 3_600_000);
     const { call } = extensionApi(t, {
-      now: () => new Date('2026-12-28T10:00:30Z'),
+      now: () => at,
       limits: { ipPerMinute: 1000, userPerMinute: 1000, userPerDay: 1000 },
     });
     const statuses: number[] = [];
