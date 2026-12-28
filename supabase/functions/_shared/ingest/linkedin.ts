@@ -14,6 +14,7 @@
  */
 import { normalizeLinkedInUrl } from '@orbit/core/text/normalize';
 import type { Db } from '../db.ts';
+import { largestLinkedInImage } from '../providers/linkedinCompanies.ts';
 import { parseHeadline, type UnipileRelation, unipileTime } from '../providers/unipileSync.ts';
 import type { Queue } from '../queue.ts';
 import { readyAfterAccept } from '../sending/requests.ts';
@@ -45,7 +46,8 @@ export function relationFromUnipile(r: UnipileRelation): RelationInput | undefin
     firstName: r.first_name,
     lastName: r.last_name,
     headline: r.headline,
-    photoUrl: r.profile_picture_url,
+    photoUrl:
+      largestLinkedInImage(r.profile_picture_url_large, r.profile_picture_url) ?? r.profile_picture_url,
     connectedAt: unipileTime(r.created_at),
   };
 }

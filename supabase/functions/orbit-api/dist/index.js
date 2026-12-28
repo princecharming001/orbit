@@ -2357,6 +2357,26 @@ function createSemanticScholar(opts) {
   };
 }
 
+// supabase/functions/_shared/providers/linkedinCompanies.ts
+var COMPANY_RETRY_MS = 30 * 864e5;
+function isLinkedInImage(url) {
+  try {
+    const u2 = new URL(url);
+    return u2.protocol === "https:" && (u2.hostname === "licdn.com" || u2.hostname.endsWith(".licdn.com"));
+  } catch {
+    return false;
+  }
+}
+function linkedInImageSize(url) {
+  return Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url ?? "")?.[1] ?? 0);
+}
+function largestLinkedInImage(...urls) {
+  return urls.map((u2) => typeof u2 === "string" ? u2.trim() : "").filter((u2) => u2.length <= 1e3 && isLinkedInImage(u2)).reduce(
+    (best, u2) => !best || linkedInImageSize(u2) > linkedInImageSize(best) ? u2 : best,
+    void 0
+  );
+}
+
 // supabase/functions/_shared/providers/unipileResearch.ts
 var dateish = z.union([z.string(), z.number(), z.looseObject({})]).nullish();
 var unipileProfileSchema = z.looseObject({
@@ -2767,11 +2787,7 @@ function linkedInSlugOf(url) {
 }
 function pictureOf(i) {
   const o = i;
-  for (const k of ["profile_picture_url", "profile_picture_url_large", "picture_url"]) {
-    const v = o[k];
-    if (typeof v === "string" && /^https:\/\/[a-z0-9.-]*licdn\.com\//i.test(v)) return v;
-  }
-  return void 0;
+  return largestLinkedInImage(o.profile_picture_url_large, o.profile_picture_url, o.picture_url);
 }
 function linkedInPerson(i) {
   const name = (i.name ?? `${i.first_name ?? ""} ${i.last_name ?? ""}`).trim();
@@ -18765,6 +18781,7 @@ var unipileRelationSchema = z.looseObject({
   last_name: z.string().nullish(),
   headline: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   created_at: when
 });
 var unipileChatSchema = z.looseObject({
@@ -18805,6 +18822,7 @@ var unipileSearchItemSchema2 = z.looseObject({
   public_profile_url: z.string().nullish(),
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   network_distance: z.union([z.string(), z.number()]).nullish(),
   shared_connections_count: z.number().nullish()
 });
@@ -18906,7 +18924,7 @@ function createUnipileSync(opts) {
             headline: p2.headline?.trim() || void 0,
             location: p2.location?.trim() || void 0,
             profileUrl: p2.public_profile_url || p2.profile_url || void 0,
-            pictureUrl: p2.profile_picture_url || void 0,
+            pictureUrl: largestLinkedInImage(p2.profile_picture_url_large, p2.profile_picture_url) ?? (p2.profile_picture_url || void 0),
             distance: degree(p2.network_distance),
             mutualCount: typeof p2.shared_connections_count === "number" && p2.shared_connections_count >= 0 ? p2.shared_connections_count : void 0
           })),
@@ -38138,7 +38156,7 @@ function createUnipileWarmup(opts) {
             ...a?.public_identifier ? { slug: a.public_identifier } : {},
             ...a?.headline || a?.description ? { headline: a.headline ?? a.description } : {},
             ...a?.profile_url ? { url: a.profile_url } : {},
-            ...photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) } : {},
+            ...photoOf(a?.profile_picture_url_large ?? a?.profile_picture_url ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url_large ?? a?.profile_picture_url ?? a?.picture_url) } : {},
             ...a?.is_company === true || a?.type === "company" || a?.type === "organization" ? { company: true } : {}
           }
         });

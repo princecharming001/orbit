@@ -80,7 +80,7 @@ import {
   takeAnswer,
   writeOwn,
 } from './ownRows';
-import { linkedInImageExpired } from './photos';
+import { largerPhoto, linkedInImageExpired } from './photos';
 import { backfillServerTouchpoints, touchpointsFromServer } from './serverTouchpoints';
 import {
   aliases,
@@ -567,7 +567,9 @@ export async function writeFromServer(
         const mine = old?.photoUrl;
         const theirs = r.photoUrl;
         if (typeof mine !== 'string' || mine === theirs || linkedInImageExpired(mine)) return r;
-        return typeof theirs !== 'string' || linkedInImageExpired(theirs) ? { ...r, photoUrl: mine } : r;
+        return typeof theirs !== 'string' || linkedInImageExpired(theirs) || largerPhoto(mine, theirs)
+          ? { ...r, photoUrl: mine }
+          : r;
       });
     }
     // a draft's files live in this browser (their ids are this browser's): the server's newer row keeps them

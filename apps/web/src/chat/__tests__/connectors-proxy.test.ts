@@ -487,6 +487,15 @@ describe('orbit-connectors proxy', () => {
     expect(isoDate(1_727_000_000)).toBe('2024-09-22T10:13:20.000Z');
     expect(isoDate('2024-09-22T10:13:20Z')).toBe('2024-09-22T10:13:20.000Z');
     expect(isoDate('nonsense')).toBeUndefined();
+    // the larger of the two pictures, whichever field it came in
+    const pic = (n: number) =>
+      `https://media.licdn.com/dms/image/profile-displayphoto-scale_${n}_${n}/0/1?e=1`;
+    expect(
+      mapRelation({ profile_picture_url: pic(100), profile_picture_url_large: pic(800) }).picture_url,
+    ).toBe(pic(800));
+    expect(
+      mapRelation({ profile_picture_url: pic(400), profile_picture_url_large: pic(200) }).picture_url,
+    ).toBe(pic(400));
     expect(
       mapRelation({
         display_name: 'Ana de la Cruz',

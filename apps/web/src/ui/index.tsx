@@ -29,7 +29,7 @@ export function cx(...parts: (string | false | null | undefined)[]): string {
   return parts.filter(Boolean).join(' ');
 }
 
-type Variant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'subtle';
+type Variant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'glass' | 'subtle';
 type ButtonSize = 'sm' | 'md' | 'lg';
 
 /** How a button looks: shared by `Button` and by a link that is the main action (`ButtonLink`). */
@@ -46,6 +46,8 @@ export function buttonLook(variant: Variant, size: ButtonSize): string {
     ghost: 'bg-transparent text-ink-2 hover:bg-canvas-2 hover:text-ink',
     subtle: 'bg-canvas-2 text-ink hover:bg-line-2',
     danger: 'bg-bad-soft text-bad hover:bg-[#fbdcd8]',
+    // a clear, slightly raised pill (Discover's cards); its shape and light are in styles/index.css
+    glass: 'btn-glass text-ink',
   };
   return cx(base, sizes, variants[variant]);
 }
@@ -235,6 +237,36 @@ export function avatarBackground(hue: number): string {
   return `hsl(${hue} 30% 36%)`;
 }
 
+/** The photo to show for someone, or undefined for none that works: what Avatar and Discover's large photos share. */
+export function usePersonPhoto(
+  id?: string,
+  src?: string,
+): { shown?: string; tries: number; onError: () => void } {
+  // The person's own record is read for their photo: a card keeps the link it was given when it was made (a chat
+  // answer, a search result), and LinkedIn's links expire, so a card's link can be old or missing while the record
+  // already has a fresh one from the photo queue. The record's photo comes first; the given link is the fallback.
+  // It comes from the shared rows in memory (db/rows.ts), so a list of a hundred faces reads nothing.
+  const current = usePersonRow(id)?.photoUrl;
+  // LinkedIn's photo links expire: one past its date is not even tried, and the photo queue fetches a fresh one
+  // (engine/photoQueue, which hears who is on screen). A picture that fails to load is tried once more, then the
+  // initials show and the queue hears of it; a new link from the queue starts over. A link that failed twice is
+  // remembered for the visit: the next row or page that shows the same person does not ask for it two more times.
+  const freshLink = (u?: string | null) => (u && !linkedInImageExpired(u) ? u : undefined);
+  const usable = freshLink(current) ?? freshLink(src);
+  const [failed, setFailed] = useState<{ src: string; tries: number }>();
+  const tries = failed && failed.src === usable ? failed.tries : usable && isPhotoLinkDead(usable) ? 2 : 0;
+  const shown = usable && tries < 2 ? usable : undefined;
+  useEffect(() => (id ? photoWanted(id) : undefined), [id]);
+  const onError = () => {
+    if (!shown) return;
+    setFailed({ src: shown, tries: tries + 1 });
+    if (tries + 1 < 2) return;
+    photoLinkDead(shown);
+    if (id) photoBroken(id, shown);
+  };
+  return { shown, tries, onError };
+}
+
 export function Avatar({
   name,
   src,
@@ -263,21 +295,7 @@ export function Avatar({
     for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
     return h % 360;
   }, [id, name]);
-  // The person's own record is read for their photo: a card keeps the link it was given when it was made (a chat
-  // answer, a search result), and LinkedIn's links expire, so a card's link can be old or missing while the record
-  // already has a fresh one from the photo queue. The record's photo comes first; the given link is the fallback.
-  // It comes from the shared rows in memory (db/rows.ts), so a list of a hundred faces reads nothing.
-  const current = usePersonRow(id)?.photoUrl;
-  // LinkedIn's photo links expire: one past its date is not even tried, and the photo queue fetches a fresh one
-  // (engine/photoQueue, which hears who is on screen). A picture that fails to load is tried once more, then the
-  // initials show and the queue hears of it; a new link from the queue starts over. A link that failed twice is
-  // remembered for the visit: the next row or page that shows the same person does not ask for it two more times.
-  const freshLink = (u?: string | null) => (u && !linkedInImageExpired(u) ? u : undefined);
-  const usable = freshLink(current) ?? freshLink(src);
-  const [failed, setFailed] = useState<{ src: string; tries: number }>();
-  const tries = failed && failed.src === usable ? failed.tries : usable && isPhotoLinkDead(usable) ? 2 : 0;
-  const shown = usable && tries < 2 ? usable : undefined;
-  useEffect(() => (id ? photoWanted(id) : undefined), [id]);
+  const { shown, tries, onError } = usePersonPhoto(id, src);
   return (
     <span
       // align-top: in a plain wrapper it would sit on the text baseline, with a gap under it that pushes a ring or a
@@ -295,12 +313,7 @@ export function Avatar({
           style={corner}
           referrerPolicy="no-referrer"
           loading={lazy ? 'lazy' : undefined}
-          onError={() => {
-            setFailed({ src: shown, tries: tries + 1 });
-            if (tries + 1 < 2) return;
-            photoLinkDead(shown);
-            if (id) photoBroken(id, shown);
-          }}
+          onError={onError}
         />
       ) : (
         <span

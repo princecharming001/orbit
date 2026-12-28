@@ -14,6 +14,7 @@
  */
 
 import { roleFromHeadline } from '@orbit/core/linkedin/headline';
+import { largestLinkedInImage } from './linkedinCompanies';
 import {
   type ProviderOptions,
   type ProviderResult,
@@ -42,6 +43,7 @@ export const unipileRelationSchema = z.looseObject({
   last_name: z.string().nullish(),
   headline: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   created_at: when,
 });
 export type UnipileRelation = z.infer<typeof unipileRelationSchema>;
@@ -149,6 +151,7 @@ const unipileSearchItemSchema = z.looseObject({
   public_profile_url: z.string().nullish(),
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   network_distance: z.union([z.string(), z.number()]).nullish(),
   shared_connections_count: z.number().nullish(),
 });
@@ -263,7 +266,9 @@ export function createUnipileSync(opts: ProviderOptions): UnipileSync {
               headline: p.headline?.trim() || undefined,
               location: p.location?.trim() || undefined,
               profileUrl: p.public_profile_url || p.profile_url || undefined,
-              pictureUrl: p.profile_picture_url || undefined,
+              pictureUrl:
+                largestLinkedInImage(p.profile_picture_url_large, p.profile_picture_url) ??
+                (p.profile_picture_url || undefined),
               distance: degree(p.network_distance),
               mutualCount:
                 typeof p.shared_connections_count === 'number' && p.shared_connections_count >= 0

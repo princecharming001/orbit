@@ -28,9 +28,22 @@ export function isGravatarPhoto(url: string | undefined): boolean {
   }
 }
 
-/** The photo to keep: the incoming LinkedIn one when there is none yet, or the current one is an older LinkedIn link or a Gravatar. */
+/** How wide a LinkedIn picture link is, from its own name ("scale_400_400"); 0 when the link does not say. */
+const photoSize = (url: string): number =>
+  isLinkedInPhoto(url) ? Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url)?.[1] ?? 0) : 0;
+
+/** Whether the first of two LinkedIn pictures is the larger: LinkedIn's lists give any size, from 100 pixels to 800. */
+export function largerPhoto(a: string, b: string): boolean {
+  return photoSize(b) > 0 && photoSize(a) > photoSize(b);
+}
+
+/**
+ * The photo to keep: the incoming LinkedIn one when there is none yet, or the current one is an older LinkedIn link or
+ * a Gravatar. A larger LinkedIn photo that still works stays.
+ */
 export function freshPhoto(current: string | undefined, incoming: string | undefined): string | undefined {
   if (!incoming) return current;
+  if (current && largerPhoto(current, incoming) && !linkedInImageExpired(current)) return current;
   return !current || isGravatarPhoto(current) || (isLinkedInPhoto(current) && current !== incoming)
     ? incoming
     : current;
