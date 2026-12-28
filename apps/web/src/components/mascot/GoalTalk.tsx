@@ -423,34 +423,32 @@ export function GoalTalk({
             <ul className="goal-cards">
               {lines.map(({ a, n }, i) => (
                 <li key={a.k} style={{ '--i': i } as CSSProperties} data-testid={`goal-card-${a.k}`}>
-                  <span className="goal-card-name">{a.name}</span>
-                  <div>
-                    <p>
-                      <b key={n} aria-live="polite" data-testid={`goal-n-${a.k}`}>
-                        {n}
-                      </b>
-                      {a.per === 'day' ? 'a day' : 'a week'}
-                    </p>
-                    <span className="goal-count" role="group" aria-label={a.name}>
-                      <button
-                        type="button"
-                        aria-label="One less"
-                        disabled={n <= 1}
-                        onClick={() => set(a.k, n - 1)}
-                        data-testid={`goal-less-${a.k}`}
-                      >
-                        <Minus size={15} strokeWidth={2.2} aria-hidden />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="One more"
-                        disabled={n >= a.most}
-                        onClick={() => set(a.k, n + 1)}
-                        data-testid={`goal-more-${a.k}`}
-                      >
-                        <Plus size={15} strokeWidth={2.2} aria-hidden />
-                      </button>
-                    </span>
+                  <p>
+                    <span className="goal-card-name">{a.name}</span>
+                    <span>{a.per === 'day' ? 'a day' : 'a week'}</span>
+                  </p>
+                  <div className="goal-count" role="group" aria-label={a.name}>
+                    <button
+                      type="button"
+                      aria-label="One less"
+                      disabled={n <= 1}
+                      onClick={() => set(a.k, n - 1)}
+                      data-testid={`goal-less-${a.k}`}
+                    >
+                      <Minus size={15} strokeWidth={2.2} aria-hidden />
+                    </button>
+                    <b key={n} aria-live="polite" data-testid={`goal-n-${a.k}`}>
+                      {n}
+                    </b>
+                    <button
+                      type="button"
+                      aria-label="One more"
+                      disabled={n >= a.most}
+                      onClick={() => set(a.k, n + 1)}
+                      data-testid={`goal-more-${a.k}`}
+                    >
+                      <Plus size={15} strokeWidth={2.2} aria-hidden />
+                    </button>
                   </div>
                 </li>
               ))}

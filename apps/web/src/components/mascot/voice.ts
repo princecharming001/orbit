@@ -101,8 +101,8 @@ export const LINES = {
   ],
   // the goal, and leaning out for it (engine/orbiGoals.ts, orbiNudge.ts)
   goalSet: [
-    "Cool. I'll keep an eye on it. My ring fills up as you go.",
-    'Bet. Watch my ring, it fills up as you go.',
+    "Bet. My ring fills up as you hit your daily goals. Full ring means you're done.",
+    "Cool, watch this. My ring fills up as you hit your daily goals. Full ring means you're done.",
   ],
   goalLater: ["No stress. I'll ask another time.", 'All good, later works.'],
   goalNever: ['Cool, I\'ll drop it. Say "change my goal" if you ever want one.'],
@@ -230,7 +230,7 @@ const STIFF: Partial<Record<Says, readonly string[]>> = {
   writeNerves: ["{who}'s message is written. You can just read it."],
   writeTime: ["{who}'s message is written. It is the only one for today."],
   goalDone: ["Today's goal is done."],
-  goalSet: ['Saved. The ring fills as you go.'],
+  goalSet: ['Saved. My ring fills up as you hit your daily goals. When it is full, the day is done.'],
   nudgeLater: ['Okay. Not today.'],
 };
 /** Only for someone it has known a while: friends get teased. */

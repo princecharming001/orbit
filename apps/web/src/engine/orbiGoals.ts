@@ -295,6 +295,18 @@ export async function saveGoal(user: Pick<User, 'id'>, g: DailyGoal, now = new D
 export const weekday = (d: Date) => (d.getDay() + 6) % 7;
 export const isGoalDay = (g: DailyGoal, now: Date): boolean => !!g.setAt && g.days.includes(weekday(now));
 
+/** Set, but none of the days they picked has come around yet. */
+export function notStarted(g: DailyGoal, now: Date): boolean {
+  if (!g.setAt || !g.days.length) return false;
+  const d = new Date(g.setAt);
+  d.setHours(12, 0, 0, 0);
+  for (let i = 0; i < 7 && d.toDateString() !== now.toDateString() && d < now; i++) {
+    if (g.days.includes(weekday(d))) return false;
+    d.setDate(d.getDate() + 1);
+  }
+  return !g.days.includes(weekday(now)) && d.toDateString() === now.toDateString();
+}
+
 export interface Today {
   /** which day this is about */
   day: string;

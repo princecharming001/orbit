@@ -61,7 +61,15 @@ import {
   restingFace,
   setManner,
 } from '../../engine/orbiFeelings';
-import { changeGoal, type DailyGoal, prepped, readGoal, saveGoal, shouldAsk } from '../../engine/orbiGoals';
+import {
+  changeGoal,
+  type DailyGoal,
+  notStarted,
+  prepped,
+  readGoal,
+  saveGoal,
+  shouldAsk,
+} from '../../engine/orbiGoals';
 import {
   askAgain,
   changeMind,
@@ -1571,14 +1579,31 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       on = false;
     };
   }, [went, user?.id, prep]);
-  const ringShare =
-    today?.goal.setAt &&
-    today.today.on &&
-    today.today.parts.length &&
-    !today.today.done &&
-    !today.today.stopped
-      ? today.today.share
-      : undefined;
+  const ringNow =
+    today?.goal.setAt && today.today.on && !today.today.stopped
+      ? today.today.parts.length
+        ? today.today.done
+          ? undefined
+          : today.today.share
+        : today.goal.acts?.length
+          ? 0
+          : undefined
+      : // a full ring before the first day would look like a day already done
+        today && notStarted(today.goal, new Date())
+        ? 0
+        : undefined;
+  // right after a goal is set the ring empties and fills once, piece by piece, so that what it says can be seen
+  const [ringShown, setRingShown] = useState<number>();
+  const showing = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => showing.current.forEach(clearTimeout), []);
+  const showRing = () => {
+    showing.current.forEach(clearTimeout);
+    if (reduced()) return;
+    const at = (ms: number, share: number | undefined) => setTimeout(() => setRingShown(share), ms);
+    setRingShown(0);
+    showing.current = [at(1300, 0.34), at(2500, 0.67), at(3700, 1), at(5600, undefined)];
+  };
+  const ringShare = ringShown ?? ringNow;
   // the walkthrough is over: the questions come next, while they have a minute for it
   const startGoals = useRef(() => {});
   startGoals.current = () => {
@@ -1943,6 +1968,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                     setAsking(undefined);
                     stir('helped');
                     say(says('goalSet'));
+                    showRing();
                     return true;
                   }}
                   onLater={
