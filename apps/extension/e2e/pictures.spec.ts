@@ -58,7 +58,7 @@ test('what a student sees, from signing in to an ask', async ({
   await says(/Add your LinkedIn connections/);
   await picture('2-before-importing');
   expect(await sidebar.press('Add my connections')).toBe(true);
-  await says(/80 connections/);
+  await says(/80 so far/);
   await picture('3-importing');
   await page.goto('https://www.linkedin.com/mynetwork/invite-connect/connections/');
   await says(/Adding your connections/);
