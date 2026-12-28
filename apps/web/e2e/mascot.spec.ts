@@ -202,10 +202,15 @@ test('stays with a page title that is drawn again as the page loads', async ({ p
   // longer than it looks for something lost
   await page.waitForTimeout(2200);
   await expect(ring(page)).toBeVisible();
-  // two readings a moment apart, on a page that may still be settling: it is on it once they agree
-  await expect(async () => near(await box(ring(page)), await box(page.locator('main h1').first()))).toPass({
-    timeout: 5000,
-  });
+  // around the words of the title, not the whole row they stand in
+  const words = () =>
+    page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('main h1')!);
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+  await expect(async () => near(await box(ring(page)), await words())).toPass({ timeout: 5000 });
 });
 
 test('takes the student to any page and any setting, and does what is asked', async ({ page }) => {
