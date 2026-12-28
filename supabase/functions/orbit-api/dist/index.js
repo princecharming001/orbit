@@ -8018,7 +8018,12 @@ async function providerCleanup(deps2, userId) {
     out.gmailStop = worstRelease(released.map((r) => r.gmailStop));
     out.googleRevoke = worstRelease([...released.map((r) => r.googleRevoke), ...composio]);
   }
-  if (linkedin?.external_account_id && deps2.unipileKey && deps2.unipileBase) {
+  const sharedLinkedin = linkedin?.external_account_id ? (await deps2.db.sql`
+          select 1 from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+           where a.provider = 'linkedin' and a.external_account_id = ${linkedin.external_account_id}
+             and a.user_id <> ${userId}::uuid and u.deleted_at is null`).length > 0 : false;
+  if (sharedLinkedin) out.unipile = "done";
+  else if (linkedin?.external_account_id && deps2.unipileKey && deps2.unipileBase) {
     try {
       const r = await deps2.fetch(
         `${deps2.unipileBase}/api/v1/accounts/${encodeURIComponent(linkedin.external_account_id)}`,

@@ -244,8 +244,12 @@ export function unipileHandlers(deps: HandlerDeps): Record<string, JobHandler> {
       };
       for (const c of candidates) {
         const id = c.external_account_id;
+        // a LinkedIn shared with another Orbit account of the same person: this row parks, the account stays linked
+        const [shared] = await ctx.db.sql`
+          select 1 from orbit.integration_accounts where provider = 'linkedin' and external_account_id = ${id}
+             and user_id <> ${c.user_id}::uuid and status <> 'parked'`;
         // the id came from Orbit's own row; still, only a LinkedIn account Orbit named is ever unlinked
-        const one = await getUnipileAccount(opts, id);
+        const one = shared ? ({ ok: true, value: null } as const) : await getUnipileAccount(opts, id);
         if (!one.ok) {
           out.skipped.push({ userId: c.user_id, reason: `get ${one.status ?? one.kind}` });
           continue;

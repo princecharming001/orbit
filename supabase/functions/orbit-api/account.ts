@@ -189,7 +189,17 @@ export async function providerCleanup(deps: CleanupDeps, userId: string): Promis
     out.googleRevoke = worstRelease([...released.map((r) => r.googleRevoke), ...composio]);
   }
 
-  if (linkedin?.external_account_id && deps.unipileKey && deps.unipileBase) {
+  // a LinkedIn shared with another Orbit account of the same person stays linked for that account
+  const sharedLinkedin = linkedin?.external_account_id
+    ? (
+        await deps.db.sql`
+          select 1 from orbit.integration_accounts a join orbit.users u on u.id = a.user_id
+           where a.provider = 'linkedin' and a.external_account_id = ${linkedin.external_account_id}
+             and a.user_id <> ${userId}::uuid and u.deleted_at is null`
+      ).length > 0
+    : false;
+  if (sharedLinkedin) out.unipile = 'done';
+  else if (linkedin?.external_account_id && deps.unipileKey && deps.unipileBase) {
     try {
       const r = await deps.fetch(
         `${deps.unipileBase}/api/v1/accounts/${encodeURIComponent(linkedin.external_account_id)}`,

@@ -481,6 +481,9 @@ describe('orbit-notify', () => {
     const outsider = await signedInUser(t);
     const member = await signedInUser(t);
     await join(member.userId);
+    for (const u of [outsider, member])
+      await t.db.sql`update orbit.users set onboarding = '{"completed_at":"2026-01-01T00:00:00Z"}'::jsonb
+                      where id = ${u.userId}::uuid`;
     const looked = (
       await sweep({ origins: () => true, secret: async () => undefined, appUrl: ORIGIN, db: t.db }, t.db, NOW)
     ).map((r) => r.userId);
