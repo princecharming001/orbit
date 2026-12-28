@@ -9,14 +9,15 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db } from '../db/schema';
 import { DEMO_USER_ID } from '../engine/demoUser';
-import { readGoal, shouldAsk } from '../engine/orbiGoals';
 import { useSession } from '../state/session';
 import { goalsHeldBack, heldBack } from './tour/automated';
 
 /** Where the walkthrough keeps "seen" for this student in this browser. */
 export const walkSeenKey = (userId: string) => `tour:${userId}`;
 
-const goalsBehind = (userId: string): boolean => {
+/** Orbi's goal engine is large: read only when asked, so the first page never downloads it. */
+const goalsBehind = async (userId: string): Promise<boolean> => {
+  const { readGoal, shouldAsk } = await import('../engine/orbiGoals');
   const g = readGoal(userId);
   return !shouldAsk(g) || g.putOff > 0;
 };
@@ -33,15 +34,20 @@ export function useFirstStepsDone(): boolean {
         : null,
     [userId],
   );
-  const [goals, setGoals] = useState(() => !!userId && goalsBehind(userId));
+  const [goals, setGoals] = useState(false);
   useEffect(() => {
     if (!userId) return;
-    const look = () => setGoals(goalsBehind(userId));
+    let live = true;
+    const look = () =>
+      void goalsBehind(userId)
+        .then((v) => live && setGoals(v))
+        .catch(() => undefined);
     look();
     // kept on this device, outside the database: read again until they are behind the student
     const t = setInterval(look, 2000);
     window.addEventListener('storage', look);
     return () => {
+      live = false;
       clearInterval(t);
       window.removeEventListener('storage', look);
     };

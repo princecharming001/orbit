@@ -8,7 +8,6 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { idle } from '../lib/afterOpen';
 import { inWalkFrame } from '../walkFrame';
 import { RatePrompt } from './account/RatePrompt';
-import { GoalAskHost } from './GoalAskHost';
 import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { MorningBrief } from './MorningBrief';
 import { OutboxScheduler } from './OutboxScheduler';
@@ -37,6 +36,8 @@ export function OneByOne({ children, onDone }: { children: ReactNode[]; onDone?:
 
 /** the walkthrough itself: only in its own frame, or on the dev server that shows nothing else */
 const Walk = lazy(() => import('./walk/Walk'));
+/** Orbi's goal questions for students without Orbi: its window and engine load only here, after the first page */
+const GoalAskHost = lazy(() => import('./GoalAskHost').then((m) => ({ default: m.GoalAskHost })));
 const walking = inWalkFrame || (import.meta.env.DEV && import.meta.env.VITE_ORBIT_WALK === '1');
 
 export default function ShellHosts() {
@@ -61,7 +62,9 @@ export default function ShellHosts() {
           <WarmUpPlanSheet key="plan" />,
           <LinkedInProgressBanner key="linkedin" />,
           <WalkHost key="tour" />,
-          <GoalAskHost key="goals" />,
+          <Suspense key="goals" fallback={null}>
+            <GoalAskHost />
+          </Suspense>,
           <MorningBrief key="morning" />,
           <WeekReviewLauncher key="week" />,
           <RatePrompt key="rate" />,

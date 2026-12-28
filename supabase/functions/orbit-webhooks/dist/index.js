@@ -11563,7 +11563,10 @@ async function unipileEvent(db2, queueFor2, body2, offered = []) {
   if (holders.length <= 1) return unipileEventFor(db2, queueFor2, body2, offered);
   let out = { result: "ignored", userId: null };
   for (const [i, h] of holders.entries())
-    out = await unipileEventFor(db2, queueFor2, body2, offered, { only: h.user_id, key: i ? `:${h.user_id}` : "" });
+    out = await unipileEventFor(db2, queueFor2, body2, offered, {
+      only: h.user_id,
+      key: i ? `:${h.user_id}` : ""
+    });
   return out;
 }
 async function unipileEventFor(db2, queueFor2, body2, offered, scope = { key: "" }) {

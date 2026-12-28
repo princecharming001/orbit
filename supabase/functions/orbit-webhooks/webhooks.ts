@@ -448,7 +448,10 @@ export async function unipileEvent(
   if (holders.length <= 1) return unipileEventFor(db, queueFor, body, offered);
   let out: { result: string; userId: string | null } = { result: 'ignored', userId: null };
   for (const [i, h] of holders.entries())
-    out = await unipileEventFor(db, queueFor, body, offered, { only: h.user_id, key: i ? `:${h.user_id}` : '' });
+    out = await unipileEventFor(db, queueFor, body, offered, {
+      only: h.user_id,
+      key: i ? `:${h.user_id}` : '',
+    });
   return out;
 }
 

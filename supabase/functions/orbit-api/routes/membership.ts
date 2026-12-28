@@ -23,8 +23,8 @@ import { queueFirstImport } from '../../_shared/firstImport.ts';
 import { HttpError, json } from '../../_shared/http.ts';
 import { isMember as memberInDb } from '../../_shared/membership.ts';
 import { resolveSecret } from '../../_shared/secrets.ts';
-import type { Ctx, Route } from '../api.ts';
 import { stripeEvent } from '../../orbit-webhooks/stripe.ts';
+import type { Ctx, Route } from '../api.ts';
 import { body } from './body.ts';
 
 /** Stripe's page for the first $30 membership, paid once: offered only while orbit.membership_plans names no plan. */
@@ -92,9 +92,12 @@ async function confirmPaid(ctx: Ctx, userId: string, sessionId: string): Promise
   const key = ctx.env.stripeKey;
   if (!key || !/^cs_[A-Za-z0-9_]{10,200}$/.test(sessionId)) return;
   try {
-    const r = await ctx.fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
-      headers: { authorization: `Bearer ${key}` },
-    });
+    const r = await ctx.fetch(
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        headers: { authorization: `Bearer ${key}` },
+      },
+    );
     if (!r.ok) {
       await r.body?.cancel();
       return;

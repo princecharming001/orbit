@@ -24,7 +24,8 @@ beforeEach(async () => {
 
 const UNIPILE = { apiKey: 'unipile-key-placeholder', baseUrl: 'https://api.unipile.test' };
 const sync = (userId: string) =>
-  t.db.sql`select orbit.enqueue('orbit_sync', ${{ kind: 'sync.linkedin', userId, payload: { mode: 'backfill' } }}::jsonb, 0)`;
+  t.db
+    .sql`select orbit.enqueue('orbit_sync', ${{ kind: 'sync.linkedin', userId, payload: { mode: 'backfill' } }}::jsonb, 0)`;
 const accountOf = async (u: string) =>
   (
     await t.db.sql<{ external_account_id: string | null }>`
@@ -50,9 +51,9 @@ describe('the same LinkedIn on two Orbit accounts', () => {
     await drain(t, handlers, () => new Date(NOW));
     expect(await accountOf(a)).toBe('acc-first');
     expect(await accountOf(b)).toBe('acc-first');
-    expect(unipile.calls.some((c) => c.startsWith('DELETE') && c.includes('/api/v1/accounts/acc-second'))).toBe(
-      true,
-    );
+    expect(
+      unipile.calls.some((c) => c.startsWith('DELETE') && c.includes('/api/v1/accounts/acc-second')),
+    ).toBe(true);
     expect(unipile.calls.some((c) => c.startsWith('DELETE') && c.includes('acc-first'))).toBe(false);
 
     // a message on the shared account reaches both students, once each

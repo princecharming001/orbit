@@ -8,37 +8,9 @@ import { progressLabel } from '@orbit/core';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { onBecameReady, useReadiness, watchReadiness } from '../../state/readiness';
+import { useReadiness } from '../../state/readiness';
 import { cx, useToast } from '../../ui';
-import { useFirstStepsDone } from '../firstSteps';
 import { ProgressRing, ReadyChecklist } from './ReadyChecklist';
-
-/** Starts the watch for the whole app and says "Orbit is ready" when it happens in front of the student. */
-export function ReadinessWatch() {
-  const toast = useToast();
-  const nav = useNavigate();
-  // a new student meets Orbi first (the walkthrough, then its questions): ready before then, it is said after
-  const firstDone = useFirstStepsDone();
-  const first = useRef(firstDone);
-  first.current = firstDone;
-  const [held, setHeld] = useState(false);
-  useEffect(() => watchReadiness(), []);
-  const say = useRef(() => {});
-  say.current = () =>
-    toast.push({
-      text: 'Orbit is ready. Your network is in and your first suggestions are waiting.',
-      tone: 'good',
-      ttl: 12_000,
-      action: { label: 'See who to reach out to', onClick: () => nav('/inbox') },
-    });
-  useEffect(() => onBecameReady(() => (first.current ? say.current() : setHeld(true))), []);
-  useEffect(() => {
-    if (!held || !firstDone) return;
-    setHeld(false);
-    say.current();
-  }, [held, firstDone]);
-  return null;
-}
 
 /** The chip in the sidebar; `compact` is the narrow rail (a mark alone, the words in its tooltip). */
 export function ReadinessChip({ compact, className }: { compact?: boolean; className?: string }) {

@@ -55,10 +55,16 @@ function world(keys: Record<string, string> = {}) {
 /** Google's import at a phase, LinkedIn's first pass at a stage, and jobs still queued. */
 async function importAt(
   userId: string,
-  o: { gmail?: string | null; linkedin?: 'relations' | 'chats' | 'done' | null; jobs?: number; midSetup?: boolean },
+  o: {
+    gmail?: string | null;
+    linkedin?: 'relations' | 'chats' | 'done' | null;
+    jobs?: number;
+    midSetup?: boolean;
+  },
 ) {
   // the note waits for a finished setup: these students have finished it unless a test says otherwise
-  await t.db.sql`update orbit.users set onboarding = ${o.midSetup ? {} : { completed_at: NOW.toISOString() }}::jsonb
+  await t.db
+    .sql`update orbit.users set onboarding = ${o.midSetup ? {} : { completed_at: NOW.toISOString() }}::jsonb
                   where id = ${userId}::uuid`;
   if (o.gmail !== undefined)
     await t.db.sql`update orbit.integration_accounts

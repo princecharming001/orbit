@@ -42167,9 +42167,12 @@ async function confirmPaid(ctx, userId, sessionId) {
   const key2 = ctx.env.stripeKey;
   if (!key2 || !/^cs_[A-Za-z0-9_]{10,200}$/.test(sessionId)) return;
   try {
-    const r = await ctx.fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`, {
-      headers: { authorization: `Bearer ${key2}` }
-    });
+    const r = await ctx.fetch(
+      `https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        headers: { authorization: `Bearer ${key2}` }
+      }
+    );
     if (!r.ok) {
       await r.body?.cancel();
       return;
