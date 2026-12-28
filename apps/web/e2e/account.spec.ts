@@ -299,6 +299,7 @@ test.describe('account mode (mocked orbit-api)', () => {
         Object.assign(changes.people![0]!, {
           linkedinSlug: 'priya-shah',
           linkedinUrl: 'https://www.linkedin.com/in/priya-shah',
+          school: 'Rice University',
         });
         // the server's own names (orgRaw, orgId), as /sync/pull sent them before it renamed them
         changes.affiliations = [
@@ -321,6 +322,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       // no LinkedIn to read from in this build: it says so, instead of "Reading…" for ever
       await expect(history.getByTestId('linkedin-history-why')).toBeVisible({ timeout: 15_000 });
       await expect(history.getByTestId('linkedin-history-status')).not.toContainText('Reading');
+      // the full profile is not read yet: the school on file still shows under Education
+      await expect(history.getByTestId('linkedin-education')).toContainText('Rice University');
     });
 
     test("a person's page loads the whole story: old recruiting mail, LinkedIn and a meeting, in Messages and the timeline", async ({
