@@ -202,7 +202,15 @@ test('stays with a page title that is drawn again as the page loads', async ({ p
   // longer than it looks for something lost
   await page.waitForTimeout(2200);
   await expect(ring(page)).toBeVisible();
-  near(await box(ring(page)), await box(page.locator('main h1').first()));
+  // around the words of the title, not the whole row they stand in
+  const words = () =>
+    page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('main h1')!);
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+  await expect(async () => near(await box(ring(page)), await words())).toPass({ timeout: 5000 });
 });
 
 test('takes the student to any page and any setting, and does what is asked', async ({ page }) => {
@@ -457,11 +465,34 @@ test('its question of the week: an answer is kept, and can be taken back', async
   await expect(page.getByTestId('mascot-panel').locator('[data-kind="question"]')).toHaveCount(0);
 });
 
-test('"/fb" by itself asks, and the next thing said is the note', async ({ page }) => {
+test('"/" lists the command, and "/fb" with its words is one message', async ({ page }) => {
   await open(page);
-  await ask(page, '/fb');
-  await ask(page, 'the map is slow on my laptop');
+  await page.getByTestId('mascot-button').click();
+  const box = page.getByTestId('mascot-input');
+  await box.pressSequentially('/');
+  await expect(page.getByTestId('command-row-fb')).toBeVisible();
+  await box.press('Escape');
+  await expect(page.getByTestId('command-menu')).toHaveCount(0);
+  await expect(page.getByTestId('mascot-panel')).toBeVisible();
+  await box.pressSequentially('f');
+  await box.press('Enter');
+  await expect(page.getByTestId('command-token')).toHaveText('/fb');
+  await expect(box).toHaveValue('');
+  await expect(box).toBeFocused();
+  // with nothing said yet there is nothing to send
+  await box.press('Enter');
+  await expect(page.getByTestId('mascot-said')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Send', exact: true })).toHaveCount(0);
+  // Backspace gives the name back as typed words, and the list with it
+  await box.press('Backspace');
+  await expect(box).toHaveValue('/fb');
+  await box.press('Space');
+  await expect(page.getByTestId('command-token')).toBeVisible();
+  await box.pressSequentially('the map is slow on my laptop');
+  await box.press('Enter');
+  await expect(page.getByTestId('mascot-panel')).toContainText('/fb the map is slow on my laptop');
   await expect(page.getByTestId('mascot-panel')).toContainText('only keep that in this browser');
+  await expect(page.getByTestId('mascot-said')).toHaveCount(1);
   const kept = await page.evaluate(() => localStorage.getItem('orbit:feedback:demo-user') ?? '');
   expect(JSON.parse(kept)).toMatchObject([{ text: 'the map is slow on my laptop', page: '/' }]);
 });
@@ -508,18 +539,6 @@ const writesBack = (page: Page, n: number) =>
       tx.oncomplete = res;
     });
   }, n);
-
-test('"/fb" left unanswered is over once Orbi is closed: the next thing said is not feedback', async ({
-  page,
-}) => {
-  await open(page);
-  await ask(page, '/fb');
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('mascot-panel')).toHaveCount(0);
-  await ask(page, 'who should I message today');
-  await page.waitForTimeout(800);
-  expect(await page.evaluate(() => localStorage.getItem('orbit:feedback:demo-user'))).toBeNull();
-});
 
 test('a new reply gets a nod and no words, and it goes back to sleep', async ({ page }) => {
   await remembers(page, { replies: 1, sent: 100_000 });

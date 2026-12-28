@@ -519,6 +519,7 @@ export function useMotion(
         return fly();
       },
       at: () => (m.body ? spotOf(m.body) : m.home),
+      corner: () => m.corner,
       stop() {
         cancelAnimationFrame(m.frame);
         m.frame = 0;
