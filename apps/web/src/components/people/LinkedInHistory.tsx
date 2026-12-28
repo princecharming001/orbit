@@ -114,6 +114,8 @@ export function LinkedInHistory({ person }: { person: Person }) {
   const shown = uniqueAffiliations(linkedin.length ? linkedin : affs);
   const work = shown.filter((a) => a.kind === 'employment').sort(byRecency);
   const schools = shown.filter((a) => a.kind === 'education').sort(byRecency);
+  // their full profile is not read yet, but the school they are known by is on file
+  const knownSchool = schools.length ? undefined : person.school;
   const onLinkedIn = !!(person.linkedinMemberId || person.linkedinSlug || person.linkedinUrl);
   const first = person.firstName || person.displayName;
   const readAt = rec?.profileAt;
@@ -225,7 +227,7 @@ export function LinkedInHistory({ person }: { person: Person }) {
           </ol>
         </div>
       )}
-      {schools.length > 0 && (
+      {(schools.length > 0 || knownSchool) && (
         <div>
           <h2 className="section-title mb-4">Education</h2>
           <ul className="space-y-5" data-testid="linkedin-education">
@@ -239,10 +241,11 @@ export function LinkedInHistory({ person }: { person: Person }) {
                 when={roleDates(a)}
               />
             ))}
+            {knownSchool && <HistoryRow name={knownSchool} main={knownSchool} />}
           </ul>
         </div>
       )}
-      {!reading && !why && !work.length && !schools.length && (
+      {!reading && !why && !work.length && !schools.length && !knownSchool && (
         <StateCard
           tone="empty"
           size="inline"
