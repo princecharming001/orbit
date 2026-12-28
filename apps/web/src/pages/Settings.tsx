@@ -109,11 +109,13 @@ import {
 import { domainFollowsSchool, schoolDomainFor, suggestSchools } from '../data/schools';
 import { db, type IntegrationAccount } from '../db/schema';
 import { type Allowance, readAllowance, researchMode, researchSpend } from '../engine/deepResearch';
+import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
 import { GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals } from '../engine/goals';
 import { COMPOSIO_LINE, useGoogleConnect } from '../engine/googleConnect';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { setMorningBrief } from '../engine/morning';
+import { isBrowserOnly } from '../engine/ownProfile';
 import { saveOwnWords } from '../engine/ownWords';
 import { saveResume } from '../engine/resume';
 import {
@@ -2107,7 +2109,11 @@ function Privacy() {
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />
       <SettingsStack className="-mt-4 space-y-6!">
-        <DataActions policy={policy} showEmail={isAccountMode()} />
+        <DataActions
+          policy={policy}
+          showEmail={isAccountMode()}
+          signedOut={isAccountMode() && !isBrowserOnly(user.id) && user.id !== DEMO_USER_ID}
+        />
       </SettingsStack>
     </>
   );

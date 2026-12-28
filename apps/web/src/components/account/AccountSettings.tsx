@@ -2,7 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
-import { deleteAccount, exportAccount, signOutHere } from '../../engine/accountMode';
+import { deleteAccount, exportAccount } from '../../engine/accountMode';
 import { type MembershipState, membershipStatus } from '../../engine/membership';
 import { planPrice } from '../../engine/membershipPlans';
 import { outreachSettings, setPostalAddress } from '../../engine/outreach';
@@ -27,6 +27,7 @@ import purpleStill from '../onboarding/mini-stars/star-purple-large-still.webp';
 import red from '../onboarding/mini-stars/star-red-large.webp';
 import redStill from '../onboarding/mini-stars/star-red-large-still.webp';
 import { SettingsCard, SettingsHeader, SettingsRow, SettingsStack } from '../settings/kit';
+import { useLogOut } from '../useLogOut';
 
 const STARS = {
   blue: [blue, blueStill],
@@ -149,6 +150,7 @@ export function AccountSection() {
   const account = useAccount();
   const { user, signOut } = useSession();
   const nav = useNavigate();
+  const logOut = useLogOut();
   const toast = useToast();
   const [signingOut, setSigningOut] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -221,8 +223,7 @@ export function AccountSection() {
           onClick={async () => {
             setSigningOut(true);
             try {
-              await signOutHere();
-              toast.push({ text: 'Signed out. Orbit stopped syncing on this device.' });
+              await logOut();
             } finally {
               setSigningOut(false);
             }

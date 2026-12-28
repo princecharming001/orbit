@@ -16,9 +16,9 @@ export function useLogOut(): () => Promise<void> {
       // the browser forgets the session and leaves at once, and a slow or unreachable server only means the server
       // session runs out on its own.
       void signOutAccount().catch(() => undefined);
-      await clearSession();
-    }
-    await signOut();
+      // both at once: with only the session gone, Settings would show the page of a signed-out profile on the way out
+      await Promise.all([clearSession(), signOut()]);
+    } else await signOut();
     nav('/');
     toast.push({
       text: isAccountMode()
