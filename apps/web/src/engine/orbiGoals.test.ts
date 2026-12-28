@@ -152,6 +152,12 @@ describe('asking', () => {
     });
     await saveGoal(user, g, NOW);
     expect((await db.goals.get('u'))?.targetFunctions).toEqual(['pm']);
+    // next to their own, and only the newest answer
+    await db.goals.update('u', { targetFunctions: ['swe', 'pm'] });
+    await saveGoal(user, { ...g, who: { explore: ['design'] } }, NOW);
+    expect((await db.goals.get('u'))?.targetFunctions).toEqual(['swe', 'design']);
+    await saveGoal(user, { ...g, reasons: ['look'], who: {} }, NOW);
+    expect((await db.goals.get('u'))?.targetFunctions).toEqual(['swe']);
   });
   it('goes on counting from where it was when it is changed', async () => {
     const first = '2026-12-01T10:00:00.000Z';
@@ -175,8 +181,8 @@ describe('asking', () => {
     expect(readGoal('u')).toMatchObject({
       setAt: first,
       acts: [
-        { k: 'alumni', n: 9, since: first },
-        { k: 'calls', n: 2, since: NOW.toISOString() },
+        { k: 'alumni', n: 9, since: first, asked: NOW.toISOString() },
+        { k: 'calls', n: 2, since: NOW.toISOString(), asked: NOW.toISOString() },
       ],
     });
   });

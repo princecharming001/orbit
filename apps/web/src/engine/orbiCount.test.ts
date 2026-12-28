@@ -90,6 +90,15 @@ describe('a number a day', () => {
     for (const id of ['a', 'b', 'c']) await sent(id, TODAY, { channel: 'linkedin' });
     expect(await of(['work'], acts)).toEqual({ connect: [2, 5], write: [1, 3] });
   });
+  it('takes a message that went into a conversation for one', async () => {
+    await person('a');
+    await sent('a', TODAY, { channel: 'linkedin', externalThreadId: 't' });
+    const acts = [
+      { k: 'connect', n: 5 },
+      { k: 'write', n: 3 },
+    ];
+    expect(await of(['work'], acts)).toEqual({ connect: [0, 5], write: [1, 3] });
+  });
   it('counts people saved, not ones written to straight away or brought in by an import', async () => {
     await person('a');
     await chat('a', { source: 'recommendation', createdAt: TODAY });
@@ -178,10 +187,25 @@ describe('a number a week', () => {
         ...over,
       } as never);
     await event('a', TODAY);
-    await event('b_20261218T150000Z', TODAY, { attendeePersonIds: ['b'] });
+    // read the night after it was booked, once it was over
+    await event('late', '2026-12-16T07:13:00Z', { startAt: '2026-12-15T21:00:00Z' });
+    // a club that meets every week came in with it
+    for (let i = 10; i < 20; i++)
+      await event(`w_202612${i}T150000Z`, '2026-12-16T07:13:00Z', { attendeePersonIds: ['w'] });
     await event('c', TODAY, { attendeePersonIds: ['c', 'd'] });
-    for (const id of ['p', 'q', 'r', 's']) await event(id, MONDAY);
-    expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [1, 3] });
+    // a calendar read for the first time: its old events say so
+    await event('p', MONDAY);
+    await event('q', MONDAY, { startAt: '2026-02-01T15:00:00Z' });
+    expect(await of(['work'], [{ k: 'calls', n: 4 }])).toEqual({ calls: [2, 3] });
+  });
+  it('asks only the days left when a number is raised or the days change', async () => {
+    for (const id of ['a', 'b']) {
+      await person(id, { isAlumni: true });
+      await sent(id, MONDAY);
+    }
+    const since = '2026-11-01T00:00:00Z';
+    // 2 done by Monday, raised to 12 today: half of the days are left, so 6 more, 3 of them today
+    expect(await of(['work'], [{ k: 'alumni', n: 12, since, asked: TODAY }])).toEqual({ alumni: [0, 3] });
   });
   it('keeps what a number had when another one is added later in the week', async () => {
     await person('a', { isAlumni: true });

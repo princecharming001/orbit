@@ -169,8 +169,10 @@ export const MOST_GOALS = 4;
 export interface Picked {
   k: string;
   n: number;
-  /** when this number was picked: its first week asks for the days that were left */
+  /** when this number was picked: what they did before it does not count */
   since?: string;
+  /** when it, or the days, last changed: that week asks for what the days left can hold */
+  asked?: string;
 }
 /** What is still on offer after the reasons changed, in the order it is shown. */
 export function keepActs(picked: Picked[] | undefined, g: Path): Picked[] {

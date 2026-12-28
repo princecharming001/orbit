@@ -61,6 +61,8 @@ export interface DailyGoal {
   when?: Partial<Record<Reason, string>>;
   /** what a day holds, and how many of each */
   acts?: Picked[];
+  /** fields of work it added to their own, for what they are curious about */
+  gave?: string[];
   /** how far the questions got */
   at?: string;
   hope?: Hope;
@@ -213,30 +215,34 @@ export async function saveGoal(user: Pick<User, 'id'>, g: DailyGoal, now = new D
   const before = readGoal(user.id);
   const was = before.setAt ? before : undefined;
   const at = now.toISOString();
+  const sameDays = was?.days.join() === g.days.join();
+  const cur = await db.goals.get(user.id);
+  // the fields they are curious about are looked in too, next to their own; ones an earlier answer added make way
+  const curious = (g.reasons?.includes('explore') && g.who?.explore) || [];
+  const own = (cur?.targetFunctions ?? []).filter((f) => !was?.gave?.includes(f));
   // a goal that is changed goes on counting from where it was; only a number that is new starts today
   const next = changeGoal(user.id, {
     ...g,
     setAt: was?.acts?.length ? was.setAt : at,
     acts: g.acts?.map(({ k, n }) => {
       const had = was?.acts?.find((a) => a.k === k);
-      return { k, n, since: had ? (had.since ?? was?.setAt) : at };
+      if (!had) return { k, n, since: at, asked: at };
+      const since = had.since ?? was?.setAt;
+      return { k, n, since, asked: had.n === n && sameDays ? (had.asked ?? since) : at };
     }),
+    gave: curious.filter((f) => !own.includes(f)),
   });
-  const cur = await db.goals.get(user.id);
   const weekly = weeklyFrom(next);
   const cycle = cycleChoices(now, (await db.users.get(user.id))?.graduationYear).find(
     (c) => c.label === next.cycle,
   );
-  // the fields they are curious about are the ones to look in, next to the ones they want work in
-  const curious = (next.reasons?.includes('explore') && next.who?.explore) || [];
-  const fields = [
-    ...new Set([...(next.reasons?.includes('work') ? (cur?.targetFunctions ?? []) : []), ...curious]),
-  ];
-  if (cycle || weekly || curious.length)
+  const fields = [...new Set([...own, ...curious])];
+  const moved = fields.join() !== (cur?.targetFunctions ?? []).join();
+  if (cycle || weekly || moved)
     await saveGoals(user.id, {
       // the season they picked: a finer one they typed themselves for the same season stays ("Summer 2027 research")
       ...(cycle && !cur?.cycleLabel?.startsWith(cycle.label) ? { cycleLabel: cycle.value } : {}),
-      ...(curious.length ? { targetFunctions: fields } : {}),
+      ...(moved ? { targetFunctions: fields } : {}),
       ...(weekly ? { ambition: weekly <= 3 ? 1 : weekly <= 7 ? 2 : 3 } : {}),
     });
   if (weekly) await updateLimits(user.id, { weeklyOutreachTarget: weekly });

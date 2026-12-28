@@ -2,7 +2,7 @@
  * How far the numbers of a goal have come, read from what Orbit already keeps: nobody ticks anything off. Each number
  * counts people, once each. A number a week is spread over the days they picked, so a day only asks for its piece.
  */
-import type { CoffeeChat, OutboundMessage, Person } from '@orbit/core';
+import type { CalendarEvent, CoffeeChat, OutboundMessage, Person } from '@orbit/core';
 import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { isCall } from './callsWeek';
@@ -73,33 +73,50 @@ const ms = (iso: string | undefined) => (iso ? Date.parse(iso) : Number.NaN);
 
 /** One of a series: each week's copy turns up by itself, and nobody booked it. */
 const REPEATS = /_\d{8}(T\d{6}Z?)?$/;
-/** This many at the same time is a calendar being read in, not calls being booked. */
-const READ_IN = 4;
-/** Calls that reached the calendar since `from`: an invite they were sent, or a booking page. */
+const DAY = 86_400_000;
+/** This many calls turning up at the same time is a calendar being read in, whatever else came with them. */
+const READ_IN = 6;
+/**
+ * Calls that reached the calendar since `from`: an invite they were sent, or a booking page. The server says when it
+ * first saw one, which can be the night after it was booked. A calendar read for the first time brings years with it,
+ * so whatever arrived together with old events was there before.
+ */
 async function invited(userId: string, from: number): Promise<Did[]> {
-  const events = (
-    await db.events
-      .where('startAt')
-      .above(new Date(from).toISOString())
-      .filter((e) => e.userId === userId)
-      .toArray()
-  ).map((e) => {
-    // the server says when it first saw it
-    const made = (e as { createdAt?: string }).createdAt;
-    return { e, at: ms(e.inviteSentAt ?? made), made: ms(made) };
-  });
-  return events
+  const madeAt = (e: CalendarEvent) => ms((e as { createdAt?: string }).createdAt);
+  const calls = await db.events
+    .where('startAt')
+    .above(new Date(from - 2 * DAY).toISOString())
     .filter(
-      ({ e, at, made }) =>
-        at >= from &&
+      (e) =>
+        e.userId === userId &&
         isCall(e) &&
         // with one person: a class or a team meeting is no call
         e.attendeePersonIds.length === 1 &&
-        ms(e.startAt) > at &&
-        !REPEATS.test(e.externalEventId ?? '') &&
-        (!!e.inviteSentAt || events.filter((x) => Math.abs(x.made - made) < 5 * MINUTES).length < READ_IN),
+        !REPEATS.test(e.externalEventId ?? ''),
     )
-    .map(({ e, at }) => ({ who: e.attendeePersonIds[0]!, at }));
+    .toArray();
+  const seen = calls.filter(
+    (e) => !e.inviteSentAt && madeAt(e) >= from && ms(e.startAt) > madeAt(e) - 2 * DAY,
+  );
+  const old = seen.length
+    ? (
+        await db.events
+          .where('startAt')
+          .below(new Date().toISOString())
+          .filter((e) => e.userId === userId && madeAt(e) >= from && ms(e.startAt) < madeAt(e) - 8 * DAY)
+          .toArray()
+      ).map(madeAt)
+    : [];
+  const near = (a: number, b: number) => Math.abs(a - b) < 5 * MINUTES;
+  const booked = seen.filter(
+    (e) =>
+      !old.some((at) => near(at, madeAt(e))) &&
+      seen.filter((x) => near(madeAt(x), madeAt(e))).length < READ_IN,
+  );
+  return [
+    ...calls.filter((e) => ms(e.inviteSentAt) >= from).map((e) => ({ e, at: ms(e.inviteSentAt) })),
+    ...booked.map((e) => ({ e, at: madeAt(e) })),
+  ].map(({ e, at }) => ({ who: e.attendeePersonIds[0]!, at }));
 }
 
 /** Everything since `from` that counts, by number. */
@@ -140,6 +157,8 @@ async function since(userId: string, from: number, wanted: string[]) {
   const isRequest = (o: OutboundMessage) => {
     if (o.channel !== 'linkedin') return false;
     if (o.handoffVia === 'linkedin_connect') return true;
+    // it went into a conversation: a request has none
+    if (o.externalThreadId) return false;
     if (Math.abs(ms(o.sentAt) - (asked.get(o.personId) ?? Number.NaN)) < 5 * MINUTES) return true;
     // for an account the server sends it and says nothing of a request: it was one if they were no connection then
     const p = known.get(o.personId);
@@ -277,7 +296,8 @@ export async function countDay(
   const all = actsFor(g);
   const picked = (g.acts ?? []).flatMap((p) => {
     const a = all.find((x) => x.k === p.k);
-    return a ? [{ a, n: p.n, since: p.since ?? g.setAt }] : [];
+    const added = p.since ?? g.setAt;
+    return a ? [{ a, n: p.n, added, asked: p.asked ?? added }] : [];
   });
   if (!picked.length) return { parts: [], ahead: false };
   const midnight = midnightOf(now);
@@ -302,7 +322,7 @@ export async function countDay(
   });
   const today: Counted[] = [];
   const week: Counted[] = [];
-  for (const { a, n, since: added } of picked) {
+  for (const { a, n, added, asked } of picked) {
     const start = startOf(added);
     const did = (out.get(a.k) ?? []).filter((d) => d.at >= start.getTime());
     const now0 = midnight.getTime();
@@ -312,7 +332,12 @@ export async function countDay(
     }
     const ever = once(did);
     const before = ever.filter((d) => d.at < now0).length;
-    const { all: whole, due } = dueBy(n, g.days, dayOfWeek(start), dayOfWeek(now));
+    // changed in the middle of a week: what was done stands, and the days left are asked for their share
+    const change = startOf(asked);
+    const had = ever.filter((d) => d.at < change.getTime()).length;
+    const share = dueBy(n, g.days, dayOfWeek(change), dayOfWeek(now));
+    const whole = Math.min(n, had + share.all);
+    const due = Math.min(n, had + share.due);
     if (whole) week.push(part(a, ever.length, whole));
     if (due > before) today.push(part(a, ever.length - before, due - before));
   }
