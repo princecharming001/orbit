@@ -25,7 +25,7 @@ update orbit_private.worker_lanes set box_slots = 6 where lane = 'sync';
 update orbit_private.worker_lanes set box_slots = 3 where lane = 'import';
 update orbit_private.worker_lanes set box_slots = 2, box_thread = true where lane = 'score';
 update orbit_private.worker_lanes set box_slots = 5 where lane = 'enrich';
--- only there when 20270225_orbit_linkedin_extension.sql was applied first
+-- only there when 20270226_orbit_linkedin_extension.sql was applied first
 update orbit_private.worker_lanes set box_slots = 1 where lane = 'extension';
 
 -- One row a box, and the row 'edge': the names of the settings the Edge worker holds, each with the first 8 hex

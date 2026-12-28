@@ -199,6 +199,11 @@ var asText = {
 
 // supabase/functions/_shared/crypto.ts
 var enc = new TextEncoder();
+function base64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 function fromBase64url(text) {
   const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
   const bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
@@ -3155,13 +3160,273 @@ async function checkSession(db2, cfg, claims) {
   if (!rows.length) throw unauthorized("the session has ended");
 }
 
+// supabase/functions/_shared/email/picture.ts
+var FONT2 = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+var PAGE = "#f6f5f3";
+var INK = "#0a0a0a";
+var QUIET = "#6b655e";
+var TABLE2 = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
+function renderPictureEmail(m) {
+  const src = `${SITE_URL}/email/${m.picture.file}`;
+  const lines = [m.headline].flat();
+  const foot = `font:400 14px/22px ${FONT2};color:${QUIET}`;
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title>${escapeHtml(m.subject)}</title>
+<style>
+@media (max-width:480px){
+.o-h1{font-size:36px!important;line-height:38px!important}
+.o-side{padding-left:24px!important;padding-right:24px!important}
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:${PAGE};-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${PAGE}">${escapeHtml(m.preheader)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>
+<table ${TABLE2} width="100%" bgcolor="${PAGE}" style="background-color:${PAGE}">
+<tr><td align="center">
+<!--[if mso]><table ${TABLE2} width="600" align="center"><tr><td><![endif]-->
+<table ${TABLE2} width="100%" style="max-width:600px;margin:0 auto">
+<tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT2};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
+<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT2};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
+<tr><td align="center"><img src="${src}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT2};color:${QUIET}"></td></tr>
+<tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT2};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
+<tr><td align="center" style="padding:0 24px 48px"><table ${TABLE2}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT2};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
+<tr><td align="center" style="padding:0 24px 36px;${foot}"><a href="${escapeHtml(m.settingsUrl)}" target="_blank" style="${foot};text-decoration:none">Email settings</a><span style="padding:0 9px">&nbsp;</span><a href="${escapeHtml(m.stopUrl)}" target="_blank" style="${foot};text-decoration:none">Unsubscribe</a>${m.postal ? `<br>${escapeHtml(m.postal)}` : ""}</td></tr>
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>
+`;
+  const text = [
+    lines.join(" "),
+    m.said,
+    `${m.cta.label}: ${m.cta.url}`,
+    [`Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
+  ].join("\n\n");
+  return { subject: m.subject, html, text };
+}
+
+// supabase/functions/_shared/replies/cards.ts
+var CLOSED_AFTER_MS = 4 * 36e5;
+async function lastSeenAt(db2, userId) {
+  const [r] = await db2.sql`
+    select max(coalesce(last_used_at, created_at)) as at from orbit.sessions
+     where user_id = ${userId}::uuid and revoked_at is null`;
+  return r?.at ? new Date(r.at) : void 0;
+}
+
+// supabase/functions/orbit-notify/friendsEmail.ts
+var HOUR = 36e5;
+var DAY2 = 24 * HOUR;
+var FIRST_WEEK_MS = 7 * DAY2;
+var WIN_SETTLES_MS = 2 * HOUR;
+var WIN_FRESH_MS = 48 * HOUR;
+var APART_MS = 20 * HOUR;
+var DAY_STARTS = 9;
+var DAY_ENDS = 21;
+var FRIENDS_SWEEP_MAX = 200;
+var RANK = { chat: 0, intro: 1, reply: 2 };
+async function bigWin(db2, userId, now) {
+  const rows = await db2.sql`
+    with me as (
+      -- nothing before the first import was done counts as news from the calendar
+      select u.id, u.created_at as joined, coalesce(n.ready_at, u.created_at + interval '1 day') as imported
+        from orbit.users u left join orbit.user_notify n on n.user_id = u.id where u.id = ${userId}::uuid),
+    wrote as (
+      select d.person_id, min(d.sent_at) as at from orbit.drafts d, me
+       where d.user_id = me.id and d.status = 'sent' and d.sent_at >= me.joined group by d.person_id),
+    wins as (
+      select 'chat' as kind, w.person_id, min(e.created_at) as at
+        from orbit.calendar_events e, me, wrote w
+       where e.user_id = me.id and w.person_id = any(e.attendee_person_ids) and e.attendee_count <= 4
+         and e.status = 'confirmed' and e.created_at >= greatest(w.at, me.imported) and e.start_at >= w.at
+       group by w.person_id
+      union all
+      -- a meeting's outcome_at is when it is held, which may be next week: when Orbit saw it is the news
+      select 'intro', i.target_person_id, case when i.status = 'meeting' then i.updated_at else i.outcome_at end
+        from orbit.intro_requests i, me
+       where i.user_id = me.id and i.status in ('intro_made', 'meeting') and i.asked_at >= me.joined
+         and i.target_person_id is not null
+      union all
+      select 'reply', d.person_id, min(a.at)
+        from orbit.drafts d, me, lateral (
+          select x.sent_at as at from orbit.drafts x
+           where x.user_id = me.id and x.person_id = d.person_id and x.status = 'sent' and x.sent_at > d.replied_at
+          union all
+          select m.sent_at from orbit.messages m join orbit.threads t on t.id = m.thread_id
+           where t.user_id = me.id and t.external_id = d.thread_external_id and m.direction = 'out'
+             and m.sent_at > d.replied_at) a
+       where d.user_id = me.id and d.status = 'sent' and d.sent_at >= me.joined and d.replied_at is not null
+         and d.reply_class in ('interested', 'scheduling', 'referral')
+       group by d.person_id)
+    select w.kind, w.person_id, coalesce(p.first_name, split_part(p.display_name, ' ', 1)) as first_name, w.at
+      from wins w join orbit.people p on p.id = w.person_id
+     where p.deleted_at is null and w.at <= ${new Date(now.getTime() - WIN_SETTLES_MS)}::timestamptz
+       and w.at > ${new Date(now.getTime() - WIN_FRESH_MS)}::timestamptz`;
+  const [best] = rows.filter((r) => r.first_name?.trim()).map((r) => ({
+    kind: r.kind,
+    personId: r.person_id,
+    firstName: r.first_name.trim(),
+    at: new Date(r.at)
+  })).sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.at.getTime() - a.at.getTime());
+  return best;
+}
+var SAID = {
+  chat: (n) => `${n} said yes`,
+  intro: (n) => `You got an intro to ${n}`,
+  reply: (n) => `${n} wrote back`
+};
+function bringFriendsEmail(o) {
+  const headline = [`${SAID[o.win.kind](o.win.firstName)}.`, "Bring your friends"];
+  const said = "When a friend joins, you see who they know and can ask for an intro.";
+  return renderPictureEmail({
+    subject: headline.join(" "),
+    preheader: said,
+    headline,
+    picture: {
+      file: "bring-friends.gif",
+      height: 392,
+      alt: "You, two friends and the people they know. A third seat is empty, and the people behind it are out of reach."
+    },
+    said,
+    cta: { label: "Invite a friend", url: `${o.appUrl}/friends` },
+    settingsUrl: `${o.appUrl}/settings`,
+    stopUrl: o.stopUrl,
+    postal: o.postal
+  });
+}
+var enc2 = new TextEncoder();
+async function signed(secret, userId) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc2.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  return base64url(
+    new Uint8Array(await crypto.subtle.sign("HMAC", key, enc2.encode(`stop-friends-email:${userId}`)))
+  );
+}
+async function stopToken(secret, userId) {
+  return `${base64url(enc2.encode(userId))}.${await signed(secret, userId)}`;
+}
+async function stopFriendsEmails(db2, secret, token) {
+  const [who = "", sig = ""] = (token ?? "").split(".");
+  let userId = "";
+  try {
+    userId = new TextDecoder().decode(fromBase64url(who));
+  } catch {
+  }
+  if (!isUuid(userId) || !await timingSafeEqual(sig, await signed(secret, userId)))
+    throw new HttpError(400, "bad_request", "that link is not whole");
+  await db2.sql`
+    update orbit.users set settings = coalesce(settings, '{}'::jsonb) || '{"friends_emails": false}'::jsonb
+     where id = ${userId}::uuid`;
+}
+function hourIn(timeZone, now) {
+  const read = (tz) => Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(now));
+  try {
+    return read(timeZone || "America/New_York");
+  } catch {
+    return read("America/New_York");
+  }
+}
+async function friendsOne(deps, db2, u, now) {
+  const no = (why) => ({ userId: u.id, sent: false, why });
+  const quiet = typeof u.settings?.quiet_until === "string" ? Date.parse(u.settings.quiet_until) : Number.NaN;
+  if (quiet > now.getTime()) return no("paused");
+  const hour = hourIn(u.timezone, now);
+  if (hour < DAY_STARTS || hour >= DAY_ENDS) return no("night");
+  const seen = await lastSeenAt(db2, u.id);
+  if (seen && now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return no("app_open");
+  const [busy] = await db2.sql`
+    select exists (select 1 from orbit.audit_log
+                    where user_id = ${u.id}::uuid and action in ('needs_you.mailed', 'bounty.mailed')
+                      and created_at > ${new Date(now.getTime() - APART_MS)}::timestamptz)
+        or exists (select 1 from orbit.user_notify
+                    where user_id = ${u.id}::uuid and 'email' = any(notified_via)
+                      and notified_at > ${new Date(now.getTime() - APART_MS)}::timestamptz) as mailed,
+           exists (select 1 from orbit.suggestions
+                    where user_id = ${u.id}::uuid and kind = 'needs_you' and status = 'pending' and deleted_at is null
+                      and (expires_at is null or expires_at > ${now}::timestamptz)) as needed`;
+  if (busy?.mailed) return no("mailed_today");
+  if (busy?.needed) return no("needed");
+  const win = await bigWin(db2, u.id, now);
+  if (!win) return no("no_win");
+  const [mine] = await db2.sql`
+    insert into orbit.user_notify (user_id, friends_asked_at, friends_win) values (${u.id}::uuid, ${now}, ${win.kind})
+    on conflict (user_id) do update set friends_asked_at = excluded.friends_asked_at, friends_win = excluded.friends_win
+      where orbit.user_notify.friends_asked_at is null
+    returning user_id`;
+  if (!mine) return no("asked");
+  const token = await stopToken(deps.sessionSecret, u.id);
+  const r = await deps.send(
+    u.email,
+    bringFriendsEmail({
+      win,
+      appUrl: deps.appUrl,
+      stopUrl: `${deps.appUrl}/email/stop?t=${token}`,
+      postal: (await deps.secret("ORBIT_POSTAL_ADDRESS"))?.trim() || void 0
+    }),
+    deps.selfUrl ? {
+      "List-Unsubscribe": `<${deps.selfUrl}/notify/stop?t=${token}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+    } : {}
+  ).catch(() => ({ ok: false, error: "mailer" }));
+  if (!r.ok) {
+    await db2.sql`
+      update orbit.user_notify set friends_asked_at = null, friends_win = null, last_error = ${`friends: ${r.error}`}
+       where user_id = ${u.id}::uuid`;
+    return no("failed");
+  }
+  await db2.sql`
+    insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details, created_at)
+    values (${u.id}::uuid, 'system', 'friends_email.mailed', 'users', ${u.id}, ${{ win: win.kind }}::jsonb,
+            ${now}::timestamptz)`;
+  return { userId: u.id, sent: true, win: win.kind };
+}
+async function friendsSweep(deps, db2, now) {
+  const on = (await deps.secret("FRIENDS_EMAIL"))?.trim().toLowerCase() === "on";
+  if (!on || !deps.sessionSecret) return { on: false, results: [] };
+  const owner = isUuid(deps.ownerId?.trim()) ? deps.ownerId.trim() : null;
+  const users = await db2.sql`
+    select u.id, u.email, u.timezone, u.settings from orbit.users u
+     where u.deleted_at is null and u.email is not null
+       and u.created_at > ${new Date(now.getTime() - FIRST_WEEK_MS)}::timestamptz
+       and u.settings->'friends_emails' is distinct from 'false'::jsonb
+       and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
+            or u.id = ${owner}::uuid)
+       and not exists (select 1 from orbit.user_notify n where n.user_id = u.id and n.friends_asked_at is not null)
+       and not exists (select 1 from orbit.friend_invites i
+                        where i.from_user_id = u.id and (i.to_email is not null or i.to_person_id is not null))
+       and not exists (select 1 from orbit.friendships f where f.requested_by = u.id)
+     order by u.created_at
+     limit ${FRIENDS_SWEEP_MAX}`;
+  const results = [];
+  for (const u of users)
+    results.push(
+      await friendsOne(deps, db2, u, now).catch(() => ({ userId: u.id, sent: false, why: "error" }))
+    );
+  return { on, results };
+}
+
 // supabase/functions/orbit-notify/notify.ts
 var WAIT_DAYS = 7;
 var LATE_HOURS = 12;
 var SWEEP_MAX = 200;
 var CHECK_MIN_MS = 2 * 6e4;
 var CHECK_MAX_MS = 60 * 6e4;
-var DAY2 = 864e5;
+var DAY3 = 864e5;
 function checkPhone(phone, country) {
   if (phone === null || phone === "") return { ok: true, e164: null, country: null };
   if (typeof phone !== "string" || phone.length > 40)
@@ -3252,7 +3517,7 @@ async function senderOf(deps) {
     replies: !!replyTo?.trim()
   };
 }
-async function sendEmail(deps, to, m, replyTo) {
+async function sendEmail(deps, to, m, replyTo, headers) {
   const key = await deps.secret("RESEND_API_KEY");
   if (!key) return { ok: false, error: "unconfigured" };
   const from = await deps.secret("RESEND_FROM") || "Orbit <orbit@tryorbit.today>";
@@ -3266,7 +3531,8 @@ async function sendEmail(deps, to, m, replyTo) {
       subject: m.subject,
       text: m.text,
       ...m.html ? { html: m.html } : {},
-      ...replyTo ? { reply_to: replyTo } : {}
+      ...replyTo ? { reply_to: replyTo } : {},
+      ...headers && Object.keys(headers).length ? { headers } : {}
     })
   });
   await res.body?.cancel().catch(() => void 0);
@@ -3375,7 +3641,7 @@ async function sweepOne(deps, db2, userId, now) {
   return { userId, state: r.state, sent, errors };
 }
 async function sweep(deps, db2, now) {
-  const since = new Date(now.getTime() - WAIT_DAYS * DAY2);
+  const since = new Date(now.getTime() - WAIT_DAYS * DAY3);
   const owner = deps.ownerId && /^[0-9a-f-]{36}$/i.test(deps.ownerId.trim()) ? deps.ownerId.trim() : null;
   const users = await db2.sql`
     select u.id from orbit.users u
@@ -3410,9 +3676,33 @@ function makeNotifyHandler(deps) {
       if (req.method !== "POST") throw new HttpError(405, "method_not_allowed", "POST");
       const db2 = deps.db;
       if (!db2) throw new HttpError(503, "unconfigured", "no database");
-      if (path === "/notify/sweep") {
+      if (path === "/notify/stop") {
+        if (!deps.sessionSecret) throw new HttpError(503, "unconfigured", "no session secret");
+        await stopFriendsEmails(db2, deps.sessionSecret, new URL(req.url).searchParams.get("t"));
+        return json(200, { ok: true }, h);
+      }
+      if (path === "/notify/sweep" || path === "/notify/friends") {
         if (!deps.cronSecret || !await timingSafeEqual(req.headers.get("x-orbit-cron"), deps.cronSecret))
           throw new HttpError(401, "unauthorized", "cron only");
+      }
+      if (path === "/notify/friends") {
+        const { on, results } = await friendsSweep(
+          {
+            secret: deps.secret,
+            sessionSecret: deps.sessionSecret,
+            ownerId: deps.ownerId,
+            appUrl: deps.appUrl,
+            selfUrl: deps.selfUrl,
+            send: (to, m, headers) => sendEmail(deps, to, m, void 0, headers)
+          },
+          db2,
+          now()
+        );
+        const sent = results.filter((r) => r.sent).length;
+        deps.log?.({ fn: "orbit-notify", route: path, on, looked: results.length, sent });
+        return json(200, { ok: true, on, looked: results.length, sent }, h);
+      }
+      if (path === "/notify/sweep") {
         const results = await sweep(deps, db2, now());
         const told = results.filter((r) => "sent" in r && r.sent.length).length;
         deps.log?.({ fn: "orbit-notify", route: path, looked: results.length, told });
@@ -3457,6 +3747,7 @@ Deno.serve(
     // read on each use: a key saved in orbit_private.secrets later works without a redeploy
     secret: (name) => providerSecret(env, db, name),
     appUrl,
+    selfUrl: env("SUPABASE_URL") ? `${env("SUPABASE_URL")}/functions/v1/orbit-notify` : void 0,
     log: (line) => console.log(JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...line }))
   })
 );

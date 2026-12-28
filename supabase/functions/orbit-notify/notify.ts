@@ -12,6 +12,8 @@
  *                                      email (Resend) and by text (Twilio, only with a number and once its keys are
  *                                      saved), once. A student whose readiness has not moved is looked at again
  *                                      only after as long as it has stood still (2 minutes to 1 hour, next_check_at)
+ *   POST /notify/friends  (pg_cron, x-orbit-cron)  "Bring your friends", once, after a first-week win (friendsEmail.ts)
+ *   POST /notify/stop     (a signed link)  turns that email off: the Unsubscribe link, no sign-in
  *
  * Its own function, so the API and the worker are not redeployed for it. It reads the same rows /sync/status reads.
  * No message text, address or number is ever logged.
@@ -24,6 +26,7 @@ import { corsHeaders, errorResponse, HttpError, json, preflight, readJson } from
 import { isMember, MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
 import { type ContactRow, contactOf, notifyStatusOf, readinessInput } from '../_shared/notifyStatus.ts';
 import { checkSession, type SessionConfig, verifyBearer } from '../_shared/session.ts';
+import { friendsSweep, stopFriendsEmails } from './friendsEmail.ts';
 
 export { backfillStopped, IMPORT_QUEUES, readinessInput, worstGoogle } from '../_shared/notifyStatus.ts';
 
@@ -37,6 +40,8 @@ export interface NotifyDeps {
   /** read when needed, so a key saved later works without a redeploy */
   secret: (name: string) => Promise<string | undefined>;
   appUrl: string;
+  /** this function's own public address (…/functions/v1/orbit-notify) */
+  selfUrl?: string;
   fetch?: typeof fetch;
   now?: () => Date;
   log?: (line: Record<string, unknown>) => void;
@@ -202,6 +207,7 @@ async function sendEmail(
   to: string,
   m: { subject: string; text: string; html?: string },
   replyTo?: string,
+  headers?: Record<string, string>,
 ) {
   const key = await deps.secret('RESEND_API_KEY');
   if (!key) return { ok: false as const, error: 'unconfigured' };
@@ -217,6 +223,7 @@ async function sendEmail(
       text: m.text,
       ...(m.html ? { html: m.html } : {}),
       ...(replyTo ? { reply_to: replyTo } : {}),
+      ...(headers && Object.keys(headers).length ? { headers } : {}),
     }),
   });
   await res.body?.cancel().catch(() => undefined);
@@ -388,9 +395,34 @@ export function makeNotifyHandler(deps: NotifyDeps): (req: Request) => Promise<R
       const db = deps.db;
       if (!db) throw new HttpError(503, 'unconfigured', 'no database');
 
-      if (path === '/notify/sweep') {
+      if (path === '/notify/stop') {
+        if (!deps.sessionSecret) throw new HttpError(503, 'unconfigured', 'no session secret');
+        await stopFriendsEmails(db, deps.sessionSecret, new URL(req.url).searchParams.get('t'));
+        return json(200, { ok: true }, h);
+      }
+
+      if (path === '/notify/sweep' || path === '/notify/friends') {
         if (!deps.cronSecret || !(await timingSafeEqual(req.headers.get('x-orbit-cron'), deps.cronSecret)))
           throw new HttpError(401, 'unauthorized', 'cron only');
+      }
+      if (path === '/notify/friends') {
+        const { on, results } = await friendsSweep(
+          {
+            secret: deps.secret,
+            sessionSecret: deps.sessionSecret,
+            ownerId: deps.ownerId,
+            appUrl: deps.appUrl,
+            selfUrl: deps.selfUrl,
+            send: (to, m, headers) => sendEmail(deps, to, m, undefined, headers),
+          },
+          db,
+          now(),
+        );
+        const sent = results.filter((r) => r.sent).length;
+        deps.log?.({ fn: 'orbit-notify', route: path, on, looked: results.length, sent });
+        return json(200, { ok: true, on, looked: results.length, sent }, h);
+      }
+      if (path === '/notify/sweep') {
         const results = await sweep(deps, db, now());
         const told = results.filter((r) => 'sent' in r && r.sent.length).length;
         deps.log?.({ fn: 'orbit-notify', route: path, looked: results.length, told });

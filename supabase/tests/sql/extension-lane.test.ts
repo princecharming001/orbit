@@ -1,5 +1,5 @@
 /**
- * The extension's queue and lane (20270225) on a database that never had the always-on worker (20270125), and with that
+ * The extension's queue and lane (20270226) on a database that never had the always-on worker (20270125), and with that
  * migration applied afterwards: production's order, which a run of every file by name never tries.
  */
 import { expect, it } from 'vitest';

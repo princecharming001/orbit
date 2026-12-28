@@ -18,6 +18,7 @@ export const PAGES = [
   '/api',
   '/login',
   '/remove-me',
+  '/email/stop',
   '/onboarding/:step',
   '/people',
   '/people/:id',

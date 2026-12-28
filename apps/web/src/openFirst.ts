@@ -35,8 +35,8 @@ export function appPath(): string {
   return location.pathname.startsWith(base) ? location.pathname.slice(base.length) || '/' : location.pathname;
 }
 
-/** The pages that never draw the app or the landing page: API/MCP, log in, setup and the sign-in hand-backs. */
-export const OWN_PAGE = /^\/(api|login|remove-me|auth|onboarding)(\/|$)/;
+/** The pages that never draw the app or the landing page: API/MCP, log in, setup, unsubscribe and the sign-in hand-backs. */
+export const OWN_PAGE = /^\/(api|login|remove-me|email|auth|onboarding)(\/|$)/;
 
 /**
  * Whether this opening is going to ask for the signed-in app at once (main.tsx's `firstScreen` decides the same way).

@@ -17,6 +17,10 @@ const load = {
   ApiPage: whenOnline(() => import('./Api').then((m) => ({ default: m.ApiPage })), 'Api'),
   LogInPage: whenOnline(() => import('./LogIn').then((m) => ({ default: m.LogInPage })), 'LogIn'),
   RemoveMePage: whenOnline(() => import('./RemoveMe').then((m) => ({ default: m.RemoveMePage })), 'RemoveMe'),
+  EmailStopPage: whenOnline(
+    () => import('./EmailStop').then((m) => ({ default: m.EmailStopPage })),
+    'EmailStop',
+  ),
   ConnectPage: whenOnline(() => import('./Connect').then((m) => ({ default: m.ConnectPage })), 'Connect'),
   ConnectSendPage: whenOnline(
     () => import('./ConnectSend').then((m) => ({ default: m.ConnectSendPage })),
@@ -53,6 +57,7 @@ export const loadLanding = load.Landing;
 export const ApiPage = soon(load.ApiPage, PublicComing);
 export const LogInPage = soon(load.LogInPage, PageComing);
 export const RemoveMePage = soon(load.RemoveMePage, PageComing);
+export const EmailStopPage = soon(load.EmailStopPage, PublicComing);
 export const ConnectPage = soon(load.ConnectPage, PageComing);
 export const ConnectSendPage = soon(load.ConnectSendPage, PageComing);
 export const ExtensionPage = soon(load.ExtensionPage, PageComing);

@@ -63562,6 +63562,9 @@ async function profile2(ctx) {
   if (b.bountyEmails !== void 0 && typeof b.bountyEmails !== "boolean")
     throw badRequest("bountyEmails must be true or false");
   const bountyEmails = b.bountyEmails;
+  if (b.friendsEmails !== void 0 && typeof b.friendsEmails !== "boolean")
+    throw badRequest("friendsEmails must be true or false");
+  const friendsEmails = b.friendsEmails;
   if (b.onlyActiveOnLinkedIn !== void 0 && typeof b.onlyActiveOnLinkedIn !== "boolean")
     throw badRequest("onlyActiveOnLinkedIn must be true or false");
   const onlyActive = b.onlyActiveOnLinkedIn;
@@ -63594,6 +63597,7 @@ async function profile2(ctx) {
   if (hideMarketers !== void 0) given.hide_marketers = hideMarketers ? null : false;
   if (hideEmpty !== void 0) given.hide_empty_profiles = hideEmpty ? null : false;
   if (bountyEmails !== void 0) given.bounty_emails = bountyEmails ? null : false;
+  if (friendsEmails !== void 0) given.friends_emails = friendsEmails ? null : false;
   if (onlyActive !== void 0) given.only_active_linkedin = onlyActive ? true : null;
   if (warmUpAuto !== void 0) given.warmup_auto = warmUpAuto ? null : false;
   if (funnels !== void 0) given.reply_funnels = funnels.length ? funnels : null;

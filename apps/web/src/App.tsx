@@ -23,6 +23,7 @@ import {
   ConnectPage,
   ConnectSendPage,
   Discover,
+  EmailStopPage,
   ExtensionPage,
   FriendsPage,
   InboxPage,
@@ -182,6 +183,8 @@ export function App({ chatEngine }: { chatEngine?: ChatEngine }) {
                   ))}
                   {/* public: anyone can ask Orbit never to research them (docs/plan/20 §5) */}
                   <Route path="/remove-me" element={<RemoveMePage />} />
+                  {/* Unsubscribe in the email about inviting friends */}
+                  <Route path="/email/stop" element={<EmailStopPage />} />
                   {/* an assistant asks to use this student's Orbit, and messages it wrote wait for a press */}
                   <Route path="/connect" element={<ConnectPage />} />
                   <Route path="/connect/send/:id" element={<ConnectSendPage />} />
