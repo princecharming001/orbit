@@ -258,7 +258,7 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
 const POINTERS: [string, string][] = [
   ['where are my preferences for the app', '/settings'],
   ['settings', '/settings'],
-  ["what's my daily limit", '/settings/limits'],
+  ["what's my daily limit", '/settings/goals#weekly-target'],
   ['add a note', '/notes/new'],
 ];
 

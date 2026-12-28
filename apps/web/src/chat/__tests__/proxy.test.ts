@@ -418,7 +418,7 @@ describe('the app on shared access', () => {
     expect(chatMode()).toBe('router');
     expect(chatModeNote()).toEqual({
       text: "Orbit's AI is resting until tomorrow. Add your own key to keep chatting.",
-      href: '/settings/ai',
+      href: '/settings/integrations#ai-usage',
     });
     // the next day it is available again
     const tomorrow = new Date(Date.now() + 26 * 3600_000);

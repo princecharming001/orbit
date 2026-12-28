@@ -281,7 +281,8 @@ export function createFakeChatEngine(opts: { mode?: 'llm' | 'router'; delay?: nu
     all: () => [...conversations.values()],
     release: () => releaseHeld?.(),
     mode: () => mode,
-    modeNote: () => (mode === 'router' ? { text: FAKE_MODE_NOTE, href: '/settings/ai' } : undefined),
+    modeNote: () =>
+      mode === 'router' ? { text: FAKE_MODE_NOTE, href: '/settings/integrations#ai-usage' } : undefined,
     async startConversation({ temporary: temp }) {
       log('startConversation', { temporary: temp });
       const c: ChatConversation = {
@@ -531,7 +532,7 @@ function envelopes(ctx: Ctx): Record<string, () => ResultEnvelope> {
       kind: 'settings',
       data: { section: 'limits', changes: [{ label: 'Daily email limit', from: '15', to: '10' }] },
       summary: 'Daily email limit set to 10.',
-      href: '/settings/limits',
+      href: '/settings/goals#weekly-target',
     }),
     import: () => ({
       kind: 'import',

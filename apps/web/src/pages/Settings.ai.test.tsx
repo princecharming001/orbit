@@ -1,5 +1,5 @@
 /**
- * Settings, AI: this month's use, the student's own key from any provider (pick, paste, test, remove) and the monthly
+ * Settings, Integrations, the AI row's panel: this month's use, the student's own key from any provider (pick, paste, test, remove) and the monthly
  * limit on it. The network is mocked; no key here is real.
  */
 import { act } from 'react';
@@ -27,7 +27,8 @@ let where = '';
 const settle = async (n = 25) => {
   for (let i = 0; i < n; i++) await act(() => new Promise((r) => setTimeout(r, 8)));
 };
-const q = (sel: string) => host.querySelector<HTMLElement>(sel);
+// the panel is a drawer, drawn outside the page's own box
+const q = (sel: string) => document.querySelector<HTMLElement>(sel);
 
 function Ready({ children }: { children: React.ReactNode }) {
   return useSession().user ? children : null;
@@ -91,15 +92,16 @@ afterEach(() => {
   setSharedClaudeUrlForTests(undefined);
 });
 
-describe('Settings, AI', () => {
-  it('is its own section in the menu, and older addresses for the AI land on it', async () => {
-    await mount('/settings/claude');
-    expect(where).toBe('/settings/ai');
+describe('Settings, Integrations: the AI panel', () => {
+  it('is not a section of its own, and every older address for the AI opens the panel', async () => {
+    await mount('/settings/ai');
+    expect(where).toBe('/settings/integrations#ai-usage');
     expect(q('[data-testid="settings-ai"]')).not.toBeNull();
     const options = [...host.querySelectorAll('[data-testid="settings-section-select"] option')].map(
       (o) => o.textContent,
     );
-    expect(options.indexOf('AI')).toBe(options.indexOf('Integrations') + 1);
+    expect(options).toContain('Integrations');
+    expect(options).not.toContain('AI');
   });
 
   it("shows this month's included AI from Orbit's server as a meter", async () => {
@@ -118,22 +120,23 @@ describe('Settings, AI', () => {
         );
       }),
     );
-    await mount('/settings/ai');
+    await mount('/settings/integrations#ai-usage');
     expect(asked).toEqual(['https://claude.example.test/usage']);
-    expect(q('[data-testid="ai-usage-month-value"]')?.textContent).toBe('42% used');
+    expect(q('[data-testid="ai-usage-month-value"]')?.textContent).toBe('42%');
     expect(q('[data-testid="ai-usage-month"]')?.textContent).toMatch(/Resets January 1/);
     expect(q('[data-testid="ai-usage-month"] [role="meter"]')?.getAttribute('aria-valuenow')).toBe('42');
-    expect(q('[data-testid="ai-usage-day-value"]')?.textContent).toBe('20% used');
+    // the day's amount is only worth a line once it is nearly gone
+    expect(q('[data-testid="ai-usage-day"]')).toBeNull();
   });
 
-  it("says so plainly when the server can't tell, and shows the count kept on this device", async () => {
+  it("shows the count kept on this device when the server can't tell", async () => {
     setSharedClaudeUrlForTests('https://claude.example.test');
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => new Response('not found', { status: 404 })),
     );
-    await mount('/settings/ai');
-    expect(q('[data-testid="ai-usage-local"]')?.textContent).toMatch(/couldn't load your allowance/);
+    await mount('/settings/integrations#ai-usage');
+    expect(q('[data-testid="ai-usage-local"]')?.textContent).toMatch(/on this device/);
   });
 
   it('picks OpenAI, saves and tests a key, says it works, and never shows the key back', async () => {
@@ -151,7 +154,7 @@ describe('Settings, AI', () => {
         );
       }),
     );
-    await mount('/settings/ai');
+    await mount('/settings/integrations#ai-usage');
     act(() => q('[data-testid="ai-provider-openai"]')!.click());
     expect(q('[data-testid="ai-provider-openai"]')?.getAttribute('aria-checked')).toBe('true');
     const input = q('[data-testid="ai-key-input"]') as HTMLInputElement;
@@ -168,8 +171,8 @@ describe('Settings, AI', () => {
     );
     await flushPrefs();
     expect(savedAiKey(readPrefs())).toEqual({ provider: 'openai', key: OPENAI_KEY });
-    expect(host.innerHTML).not.toContain(OPENAI_KEY);
-    expect(q('[data-testid="ai-key-saved"]')?.textContent).toMatch(/Your OpenAI key ending in 0000 is saved/);
+    expect(document.body.innerHTML).not.toContain(OPENAI_KEY);
+    expect(q('[data-testid="ai-key-saved"]')?.textContent).toMatch(/OpenAI key ending in 0000/);
     // this month's use now reads from the student's own key
     expect(q('[data-testid="ai-usage-own"]')).not.toBeNull();
     act(() => q('[data-testid="ai-key-remove"]')!.click());
@@ -180,7 +183,7 @@ describe('Settings, AI', () => {
 
   it('the monthly limit slider stores the limit on this device, and its end is no limit', async () => {
     writePrefs({ aiKey: { provider: 'gemini', key: 'AIzaTestNotARealKey00000000000000000' } });
-    await mount('/settings/ai');
+    await mount('/settings/integrations#ai-usage');
     expect(q('[data-testid="ai-monthly-limit-value"]')?.textContent).toBe('No limit');
     const slider = q('[data-testid="ai-monthly-limit-slider"]') as HTMLInputElement;
     act(() => {
@@ -189,7 +192,7 @@ describe('Settings, AI', () => {
     });
     await settle(4);
     expect(readPrefs().ownKeyMonthlyTokens).toBe(5_000_000);
-    expect(q('[data-testid="ai-monthly-limit-value"]')?.textContent).toBe('5M tokens a month');
+    expect(q('[data-testid="ai-monthly-limit-value"]')?.textContent).toBe('5M tokens');
     expect(q('[data-testid="ai-usage-own-value"]')?.textContent).toBe('0 of 5M');
   });
 

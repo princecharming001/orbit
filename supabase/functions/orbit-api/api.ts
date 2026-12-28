@@ -76,6 +76,7 @@ import { memoryRoutes } from './routes/memory.ts';
 import { mergeRoutes } from './routes/merges.ts';
 import { messageRoutes } from './routes/messages.ts';
 import { outreachRoutes } from './routes/outreach.ts';
+import { overviewRoutes } from './routes/overview.ts';
 import { pathRoutes } from './routes/paths.ts';
 import { replyRoutes } from './routes/replies.ts';
 import { researchRoutes } from './routes/research.ts';
@@ -275,6 +276,7 @@ export const ROUTES: Record<string, Route> = {
   // the thumbs under a chat answer
   ...chatFeedbackRoutes,
   ...feedbackRoutes,
+  ...overviewRoutes,
   ...adminRoutes,
   ...xRoutes,
   // Zoom and Google Meet: notes from the call, and Zoom meetings for booked calls

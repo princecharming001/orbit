@@ -172,7 +172,7 @@ describe('router mode', () => {
     expect(kinds(events)).toEqual(['text', 'tool_result', 'done']);
     const text = (events[0] as { delta: string }).delta;
     expect(text).toMatch(/Turn the AI on in AI settings/);
-    expect(result(events)?.envelope.href).toBe('/settings/ai');
+    expect(result(events)?.envelope.href).toBe('/settings/integrations#ai-usage');
     expect(stub.calls).toHaveLength(0);
   });
 
