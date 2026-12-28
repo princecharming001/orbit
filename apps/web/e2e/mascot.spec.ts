@@ -187,6 +187,24 @@ for (const path of [
     expect(missed).toEqual([]);
   });
 
+test('stays with a page title that is drawn again as the page loads', async ({ page }) => {
+  await open(page);
+  await ask(page, 'take me to my conversations');
+  await expect(page).toHaveURL(/\/chats$/, { timeout: 8000 });
+  await expect(page.getByTestId('mascot-line')).toBeVisible({ timeout: 10_000 });
+  await expect(ring(page)).toBeVisible();
+  const redraw = () =>
+    page.evaluate(() => {
+      const h = document.querySelector('main h1')!;
+      h.replaceWith(h.cloneNode(true));
+    });
+  await redraw();
+  // longer than it looks for something lost
+  await page.waitForTimeout(2200);
+  await expect(ring(page)).toBeVisible();
+  near(await box(ring(page)), await box(page.locator('main h1').first()));
+});
+
 test('takes the student to any page and any setting, and does what is asked', async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
