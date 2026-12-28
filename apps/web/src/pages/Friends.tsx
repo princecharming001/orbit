@@ -48,7 +48,7 @@ import {
   GroupMembersPanel,
   type GroupProblem,
   type GroupTab,
-  JoinGroupSheet,
+  type JoinBusy,
   SchoolsSection,
 } from '../components/friends/Schools';
 import { FriendSharePreview } from '../components/friends/SharePreview';
@@ -63,6 +63,7 @@ import {
   declineFriend,
   endFriendship,
   FRIENDS_EMPTY,
+  finishSchoolJoin,
   friendsAvailable,
   inviteFriend,
   inviteLink,
@@ -80,6 +81,7 @@ import {
   setShareMode,
   suggestFriends,
 } from '../engine/friends';
+import { CONNECT_PARAMS, schoolBeingChecked, startSchoolCheck } from '../engine/googleConnect';
 import { instant, liveValue, saveLatest } from '../engine/instant';
 import { isAccountMode, startGoogleSignIn } from '../integrations/orbitApi';
 import { keepAnswer, lastAnswer, readLastAnswer } from '../lib/lastAnswer';
@@ -231,9 +233,12 @@ export function FriendsPage() {
     undefined,
   );
   const [link, setLink] = useState(last?.link);
-  // school groups: the cards, the one being joined (the sheet), the one opened (its members), and why a join failed
+  // school groups: the cards, the joins on their way, the one opened (its members), and why a join failed
   const [groups, setGroups] = useState(last?.groups);
-  const [joining, setJoining] = useState<SchoolGroup>();
+  const [joinBusy, setJoinBusy] = useState<Partial<Record<SchoolGroupSlug, JoinBusy>>>(() => {
+    const slug = params.get('connect') ? schoolBeingChecked() : undefined;
+    return slug ? { [slug]: 'checking' } : {};
+  });
   const [openGroup, setOpenGroup] = useState<SchoolGroupSlug>();
   /** where the drawer opens: a tab, and a bounty or a bounty's chat in it */
   type OpenOn = { tab: GroupTab; bounty?: string; chat?: string };
@@ -340,6 +345,50 @@ export function FriendsPage() {
           ?.scrollIntoView({ block: 'center' });
       }, 60);
   }, [params, friends]);
+
+  // back from Google with a school address (?connect=…): the server says whether it is one, and the card follows
+  const checked = params.get('connect');
+  useEffect(() => {
+    if (!checked || !user || !available) return;
+    // used up in place, so a reload does not ask again
+    setParams(
+      (p) => {
+        for (const k of CONNECT_PARAMS) p.delete(k);
+        return p;
+      },
+      { replace: true },
+    );
+    void finishSchoolJoin(user, checked).then(({ group: slug, problem, groups: now }) => {
+      setJoinBusy({});
+      if (now) setGroups(now);
+      const name = now?.find((g) => g.slug === slug)?.name ?? 'the group';
+      if (!problem)
+        return void (joinToast.current = toast.push({
+          text: `You are in ${name}.`,
+          tone: 'good',
+          ttl: 7000,
+        }));
+      if (slug && onPage.current) setGroupProblems((p) => ({ ...p, [slug]: { message: problem } }));
+      else toast.push({ text: problem, tone: 'bad', ttl: 12_000 });
+    });
+  }, [checked, userId, available]);
+  // Back from Google's screen without an answer: the browser may show this page as it was left, still opening
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => e.persisted && setJoinBusy({});
+    window.addEventListener('pageshow', back);
+    return () => window.removeEventListener('pageshow', back);
+  }, []);
+  const prove = (g: SchoolGroup) => {
+    setGroupProblems((p) => ({ ...p, [g.slug]: undefined }));
+    setJoinBusy({ [g.slug]: 'opening' });
+    void startSchoolCheck(g.slug)
+      .catch(() => 'Google could not be opened. Try again in a minute.')
+      .then((problem) => {
+        if (!problem) return;
+        setJoinBusy({});
+        setGroupProblems((p) => ({ ...p, [g.slug]: { message: problem } }));
+      });
+  };
 
   // a bounty from a link (?group=stanford&bounty=…): the group's drawer on that bounty, once the groups are known
   useEffect(() => {
@@ -574,7 +623,6 @@ export function FriendsPage() {
   const putGroup = (g: SchoolGroup) => setGroups((cur) => cur?.map((x) => (x.slug === g.slug ? g : x)));
   // joined the moment it is confirmed; the school is checked behind, and a refusal puts the card back with the reason
   const join = (g: SchoolGroup) => {
-    setJoining(undefined);
     setGroupProblems((p) => ({ ...p, [g.slug]: undefined }));
     putGroup({ ...g, joined: true, members: g.members + 1 });
     joinToast.current = toast.push({
@@ -593,9 +641,10 @@ export function FriendsPage() {
       }))
       .then((r) => {
         if (r.ok) return putGroup(r.value);
-        putGroup(g);
+        // the address that showed the school is gone: the button asks for it again
+        putGroup(r.code === 'needs_proof' ? { ...g, proof: 'none' } : g);
         setOpenGroup((o) => (o === g.slug ? undefined : o));
-        setGroupProblems((p) => ({ ...p, [g.slug]: { message: r.message, code: r.code ?? 'unchecked' } }));
+        setGroupProblems((p) => ({ ...p, [g.slug]: { message: r.message } }));
         toast.dismiss(joinToast.current ?? -1);
         // on this page the card says why and where to fix it; anywhere else the toast is all there is
         if (onPage.current) toast.push({ text: `You are not in ${g.name} yet.`, tone: 'bad', ttl: 7000 });
@@ -859,7 +908,9 @@ export function FriendsPage() {
             groups={groups}
             problems={groupProblems}
             unread={unread}
-            onJoin={setJoining}
+            busy={joinBusy}
+            onJoin={join}
+            onProve={prove}
             onOpen={(g) => openAt(g.slug)}
           />
           <TileSection
@@ -973,7 +1024,6 @@ export function FriendsPage() {
           />
         </aside>
       </div>
-      <JoinGroupSheet group={joining} onConfirm={join} onClose={() => setJoining(undefined)} />
       <GroupMembersPanel
         user={user}
         group={groups?.find((g) => g.slug === openGroup && g.joined)}

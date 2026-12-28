@@ -31,6 +31,7 @@ import { allPeople } from '../db/rows';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
 import { track } from '../lib/analytics';
+import { finishSchoolCheck } from './googleConnect';
 import { forgetFriendPaths, forgetGroupPaths, keepPaths, type ServerPath } from './paths';
 import { queueChange, serverIdOf } from './serverSync';
 
@@ -671,6 +672,20 @@ export async function joinGroup(
   // classmates share with the student now: the next person or company opened asks the server again
   noSharingFriendUntil = 0;
   return { ok: true, value: r.value.group };
+}
+
+/**
+ * Back from Google with a school address: whether it joined, and the groups as they now stand. From then on classmates'
+ * people are routes, as after any join.
+ */
+export async function finishSchoolJoin(
+  user: Pick<User, 'id'>,
+  state: string,
+): Promise<{ group?: SchoolGroupSlug; problem?: string; groups?: SchoolGroup[] }> {
+  const r = await finishSchoolCheck(state);
+  if (!r.problem) noSharingFriendUntil = 0;
+  const list = await listGroups(user);
+  return { ...r, ...(list.ok ? { groups: list.value } : {}) };
 }
 
 /** Leave: the members stop seeing the student's people and the student theirs, and the routes kept through them go. */

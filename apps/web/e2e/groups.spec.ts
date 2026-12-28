@@ -3,9 +3,9 @@ import { type FakeOrbitApi, withFriend, withSchoolGroup } from '../src/test/fake
 import { withFakeApi } from './fakeApi';
 
 /**
- * School groups on the Friends tab, against the fake orbit-api: the cards, the sheet that says what members see
- * before a join, a join that reads as done at once and goes back with the reason when the school cannot be shown,
- * the members with an ask written in place, and leaving.
+ * School groups on the Friends tab, against the fake orbit-api: the cards, the button that turns into what joining
+ * takes, a join that reads as done at once and goes back with the reason when the school cannot be shown, the trip to
+ * Google with a school address and every way it can end, the members with an ask written in place, and leaving.
  */
 
 const CLASSMATES = [
@@ -36,6 +36,17 @@ async function signedIn(page: Page, seed: (api: FakeOrbitApi) => void): Promise<
   return api;
 }
 
+const card = (page: Page, slug: string) => page.locator(`[data-testid="group-card"][data-group="${slug}"]`);
+
+/** Join, then what it turned into: the second press is taken once the button has settled. */
+async function joinTwice(page: Page, slug: string, words: string) {
+  const button = card(page, slug).getByTestId('group-join');
+  await button.click();
+  await expect(button).toHaveText(words);
+  await page.waitForTimeout(450);
+  await button.click();
+}
+
 const shot = async (page: Page, name: string) => {
   if (!process.env.GROUP_SHOTS) return;
   await page.waitForTimeout(600);
@@ -44,7 +55,7 @@ const shot = async (page: Page, name: string) => {
 if (process.env.GROUP_PHONE) test.use({ viewport: { width: 390, height: 844 } });
 
 test.describe('school groups (fake orbit-api)', () => {
-  test('join by school email: the sheet says what members see, the card reads joined at once', async ({
+  test('join by school email: the button asks once more in its place, then the card reads joined at once', async ({
     page,
   }) => {
     const api = await signedIn(page, (a) => {
@@ -57,23 +68,22 @@ test.describe('school groups (fake orbit-api)', () => {
     });
     const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
     const stanford = page.locator('[data-testid="group-card"][data-group="stanford"]');
-    await expect(berkeley.getByTestId('group-line')).toHaveText('Reach 123 people');
-    await expect(berkeley.getByTestId('group-faces')).toContainText('Dev, Priya and 2 others');
-    // another school is a number, never faces
-    await expect(stanford.getByTestId('group-line')).toHaveText('1 member');
-    await expect(stanford.getByTestId('group-faces')).toHaveCount(0);
+    await expect(berkeley.getByTestId('group-line')).toHaveText('123 connections');
+    await expect(stanford.getByTestId('group-line')).toHaveText('9 connections');
     await shot(page, '1-cards');
-    await berkeley.getByTestId('group-join').click();
-    const sheet = page.getByTestId('group-join-sheet');
-    await expect(sheet).toContainText('Members see who you know');
-    await expect(sheet).toContainText('Never your emails, notes, messages or anyone you hid.');
-    await expect(sheet).toContainText('Checked with your berkeley.edu email');
-    await shot(page, '2-sheet');
-    // nothing is shared until the button in the sheet
+    const button = berkeley.getByTestId('group-join');
+    const before = (await berkeley.boundingBox())!;
+    // a double click is one press: nothing is shared by it
+    await button.dblclick();
+    await expect(button).toHaveText('Join Berkeley');
     expect(api.calls.filter((c) => c.route === '/friends/groups/join')).toHaveLength(0);
-    await sheet.getByTestId('group-join-confirm').click();
+    // a press anywhere else turns it back
+    await page.getByRole('heading', { name: 'Groups' }).click();
+    await expect(button).toHaveText('Join');
+    await joinTwice(page, 'berkeley', 'Join Berkeley');
+    // only the button changed: the card is where it was, at the size it was
+    expect(await berkeley.boundingBox()).toEqual(before);
     await expect(berkeley).toHaveAttribute('data-joined', 'true');
-    await expect(berkeley.getByTestId('group-line')).toHaveText('Reach 123 people');
     await expect(page.getByTestId('toasts')).toContainText('You are in UC Berkeley.');
     await expect.poll(() => api.state.groups.find((g) => g.slug === 'berkeley')!.joined).toBe(true);
     await shot(page, '3-joined');
@@ -127,21 +137,20 @@ test.describe('school groups (fake orbit-api)', () => {
 
   test('a join the school cannot be shown for goes back, with the reason on the card', async ({ page }) => {
     const message =
-      'This group is for UC Berkeley students and alumni. Connect your berkeley.edu Google account in Settings, then join.';
+      'This group is for UC Berkeley students and alumni. Connect your berkeley.edu Google account, then join.';
     await signedIn(page, (a) => {
       const g = withSchoolGroup(a, 'berkeley', { members: CLASSMATES, proof: 'email' });
       g.refuse = { status: 403, code: 'needs_proof', message };
     });
     const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
-    await berkeley.getByTestId('group-join').click();
-    await expect(page.getByTestId('group-join-sheet')).toContainText('Checked with your berkeley.edu email');
-    await page.getByTestId('group-join-confirm').click();
+    await joinTwice(page, 'berkeley', 'Join Berkeley');
     await expect(berkeley).toHaveAttribute('data-joined', 'false');
     await expect(berkeley.getByTestId('group-problem')).toContainText(message);
-    await expect(berkeley.getByTestId('group-problem-settings')).toHaveAttribute(
-      'href',
-      /\/settings\/integrations$/,
-    );
+    // and pressing Join again now asks for the school's Google account
+    const again = berkeley.getByTestId('group-join');
+    await expect(again).toHaveText('Join');
+    await again.click();
+    await expect(again).toHaveText('Connect berkeley.edu');
     await expect(page.getByTestId('toasts')).toContainText('You are not in UC Berkeley yet.');
     await shot(page, '6-refused');
   });
@@ -162,8 +171,7 @@ test.describe('school groups (fake orbit-api)', () => {
       await route.fallback();
     });
     const berkeley = page.locator('[data-testid="group-card"][data-group="berkeley"]');
-    await berkeley.getByTestId('group-join').click();
-    await page.getByTestId('group-join-confirm').click();
+    await joinTwice(page, 'berkeley', 'Join Berkeley');
     // joined at once on the card, and the student opens it before the server has answered
     await expect(berkeley).toHaveAttribute('data-joined', 'true');
     await berkeley.getByTestId('group-open').click();
@@ -178,25 +186,84 @@ test.describe('school groups (fake orbit-api)', () => {
     await expect(panel.getByTestId('group-members-failed')).toHaveCount(0);
   });
 
-  test('with nothing to check against, the sheet sends the student to Settings instead of joining', async ({
+  test('Connect stanford.edu: only the button changes, Google opens, and the student is back in the group', async ({
     page,
   }) => {
     const api = await signedIn(page, (a) => {
-      withSchoolGroup(a, 'stanford', { members: [], proof: 'none', yours: true });
+      withSchoolGroup(a, 'stanford', { members: CLASSMATES, proof: 'none', connections: 12_480 });
     });
-    const stanford = page.locator('[data-testid="group-card"][data-group="stanford"]');
-    await expect(stanford.getByTestId('group-line')).toHaveText('Be the first one in');
-    await stanford.getByTestId('group-join').click();
-    const sheet = page.getByTestId('group-join-sheet');
-    await expect(sheet.getByTestId('group-join-proof')).toContainText(
-      'Connect your stanford.edu Google account in Settings.',
+    const stanford = card(page, 'stanford');
+    const button = stanford.getByTestId('group-join');
+    await expect(stanford.getByTestId('group-line')).toHaveText('12,480 connections');
+    const from = { card: await stanford.boundingBox(), button: (await button.boundingBox())! };
+    // the width while it changes, one reading a frame
+    const widths = button.evaluate(
+      (el) =>
+        new Promise<number[]>((done) => {
+          const seen: number[] = [];
+          const read = () => {
+            seen.push(el.getBoundingClientRect().width);
+            if (seen.length < 45) requestAnimationFrame(read);
+            else done(seen);
+          };
+          el.addEventListener('click', () => requestAnimationFrame(read), { once: true });
+        }),
     );
-    await expect(sheet.getByTestId('group-join-confirm')).toHaveCount(0);
-    await shot(page, '7-needs-proof');
-    await sheet.getByTestId('group-join-settings').click();
-    await expect(page).toHaveURL(/\/settings\/integrations$/);
-    expect(api.calls.filter((c) => c.route === '/friends/groups/join')).toHaveLength(0);
+    await button.click();
+    const seen = await widths;
+    await expect(button).toHaveText('Connect stanford.edu');
+    const to = (await button.boundingBox())!;
+    expect(await stanford.boundingBox()).toEqual(from.card);
+    expect([to.x, to.y, to.height]).toEqual([from.button.x, from.button.y, from.button.height]);
+    // it glides: never narrower than the reading before, with real steps in between, not one jump
+    for (let i = 1; i < seen.length; i++) expect(seen[i]!).toBeGreaterThanOrEqual(seen[i - 1]! - 0.5);
+    expect(seen.filter((w) => w > from.button.width + 2 && w < to.width - 2).length).toBeGreaterThan(4);
+    // Google's screen, said yes to with a school account
+    api.state.googleConnect = { status: 'joined', group: 'stanford' };
+    await page.route('https://connect.composio.test/**', (route) =>
+      route.fulfill({
+        status: 302,
+        headers: {
+          location: new URL('friends?connect=st_1&status=success&connected_account_id=ca_1', page.url()).href,
+        },
+      }),
+    );
+    await page.waitForTimeout(450);
+    await button.click();
+    await expect(stanford).toHaveAttribute('data-joined', 'true', { timeout: 20_000 });
+    await expect(stanford.getByTestId('group-open')).toHaveText('Open');
+    await expect(page.getByTestId('toasts')).toContainText('You are in Stanford.');
+    await expect(page).toHaveURL(/\/friends$/);
+    expect(api.calls.filter((c) => c.route === '/google/connect/start').at(-1)!.body).toEqual({
+      group: 'stanford',
+    });
+    // asked once, and never again on a reload
+    await page.reload();
+    await expect(stanford).toHaveAttribute('data-joined', 'true');
+    expect(api.calls.filter((c) => c.route === '/google/connect/finish')).toHaveLength(1);
   });
+
+  for (const [status, words, email] of [
+    ['wrong_school', 'maya@gmail.com is not a stanford.edu address. Pick your school one.', 'maya@gmail.com'],
+    ['in_use', 'That school address belongs to another Orbit account.', undefined],
+    ['denied', 'Google did not confirm your school. Try again.', undefined],
+    ['expired', 'That took too long. Try again.', undefined],
+    ['failed', 'That did not go through. Try again.', undefined],
+  ] as const)
+    test(`back from Google with ${status}: the card says why, and the button is there to try again`, async ({
+      page,
+    }) => {
+      const api = await signedIn(page, (a) => {
+        withSchoolGroup(a, 'stanford', { members: CLASSMATES, proof: 'none' });
+      });
+      api.state.googleConnect = { status, group: 'stanford', ...(email ? { email } : {}) };
+      await page.goto('friends?connect=st_2');
+      const stanford = card(page, 'stanford');
+      await expect(stanford.getByTestId('group-problem')).toHaveText(words, { timeout: 20_000 });
+      await expect(stanford).toHaveAttribute('data-joined', 'false');
+      await expect(stanford.getByTestId('group-join')).toHaveText('Join');
+      await shot(page, `7-${status}`);
+    });
 
   test('Hustlers University is open to anyone: its own mark, no school check, and Join is enough', async ({
     page,
@@ -210,20 +277,12 @@ test.describe('school groups (fake orbit-api)', () => {
         proof: 'open',
       });
     });
-    const card = page.locator('[data-testid="group-card"][data-group="hustlers"]');
-    await expect(card.getByTestId('group-crest').locator('img')).toBeVisible();
-    await expect(card.getByTestId('group-line')).toHaveText('Reach 29 people');
-    await expect(card.getByTestId('group-faces')).toContainText('Rio and Kai');
+    const hustlers = page.locator('[data-testid="group-card"][data-group="hustlers"]');
+    await expect(hustlers.getByTestId('group-crest').locator('img')).toBeVisible();
+    await expect(hustlers.getByTestId('group-line')).toHaveText('29 connections');
     await shot(page, '6-hustlers-card');
-    await card.getByTestId('group-join').click();
-    const sheet = page.getByTestId('group-join-sheet');
-    await expect(sheet).toContainText('Open to anyone on Orbit');
-    await expect(sheet).toContainText('No school check');
-    await expect(sheet).toContainText('2 members');
-    await shot(page, '7-hustlers-sheet');
-    await sheet.getByTestId('group-join-confirm').click();
-    await expect(card).toHaveAttribute('data-joined', 'true');
-    await expect(card.getByTestId('group-line')).toHaveText('Reach 29 people');
+    await joinTwice(page, 'hustlers', 'Join Hustlers');
+    await expect(hustlers).toHaveAttribute('data-joined', 'true');
   });
 
   test('members: LinkedIn and Gmail on every row, in one column at its right edge, whatever else a row offers', async ({

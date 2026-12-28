@@ -102,7 +102,7 @@ export interface AddState {
 }
 
 /** An address or Google id that another Orbit account already holds (as its sign-in or as an added account). */
-async function heldElsewhere(db: Db, userId: string, sub: string, email: string): Promise<boolean> {
+export async function heldElsewhere(db: Db, userId: string, sub: string, email: string): Promise<boolean> {
   const [u] = await db.sql<{ id: string }>`
     select id from orbit.users
      where id <> ${userId}::uuid and (google_sub = ${sub} or lower(email) = lower(${email})) limit 1`;

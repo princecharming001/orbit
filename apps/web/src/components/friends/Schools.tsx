@@ -1,13 +1,12 @@
 /**
  * School groups on the Friends tab: everyone at one school who joined pools who they know, the way two friends do.
- * Each school is a card in its own colours with its seal: who is in it, how many
- * people joining opens up, and one button. Join opens a short sheet that says what members see before anything is
- * shared; the card reads Joined the moment it is confirmed and goes back, with the reason, if the school could not
- * be checked. A joined card opens the members: ask one for an intro, invite classmates, or leave.
+ * Each school is a card in its own colours with its seal: how many people its members know, and one button. Join turns
+ * into Connect stanford.edu in its place (or asks for a second press when the school is already shown), so nothing is
+ * shared on a stray click; the card goes back, with the reason, if the school could not be checked. A joined card opens the members: ask one for an intro, invite classmates, or leave.
  */
 import type { FriendShare, SchoolGroup, SchoolGroupMember, SchoolGroupSlug, User } from '@orbit/core';
-import { BadgeCheck, Check, Eye, Link2, Search, UserPlus } from 'lucide-react';
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react';
+import { Check, Link2, Search, UserPlus } from 'lucide-react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import berkeleySeal from '../../assets/groups/berkeley.webp';
 import berkeleyMark from '../../assets/groups/berkeley-mark.webp';
 import hustlersMark from '../../assets/groups/hustlers.png';
@@ -20,20 +19,21 @@ import { useSession } from '../../state/session';
 import {
   Avatar,
   Button,
-  ButtonLink,
   cx,
   Drawer,
   GmailLogo,
+  GoogleMark,
   Input,
   LinkedInGlyph,
-  Modal,
   Skeleton,
   Tabs,
+  Working,
 } from '../../ui';
 import { AskIntroBox } from './AskIntroBox';
 import { NameLink } from './Discover';
 import { BountiesTab } from './GroupCommunity';
 import { ForumTab } from './GroupForum';
+import { MorphButton } from './MorphButton';
 
 const TAP = 'pointer-coarse:min-h-11';
 /** A members list longer than this gets a box to find a name in. */
@@ -79,25 +79,15 @@ export function groupLine(
   return `${plural(others, mate)}${g.people ? ` · ${plural(g.people, 'person', 'people')} to reach` : ''}`;
 }
 
-/**
- * The same, short enough to sit beside the button on a narrow card without being cut: the one fact that matters
- * most. What joining opens up when there is something to reach, else who is in.
- */
-export function cardLine(g: Pick<SchoolGroup, 'joined' | 'members' | 'people' | 'yours' | 'open'>): string {
-  const others = g.joined ? Math.max(0, g.members - 1) : g.members;
-  if ((g.joined || g.yours) && others && g.people) return `Reach ${plural(g.people, 'person', 'people')}`;
-  if (g.joined) return others ? `You and ${plural(others, 'other')}` : 'Just you so far';
-  if (!others) return g.yours ? 'Be the first one in' : 'Nobody in yet';
-  return plural(others, g.yours && !g.open ? 'classmate' : 'member');
-}
-
-/** "Ana, Dev and 10 others": the faces on the card, named. */
-export function facesLine(g: Pick<SchoolGroup, 'faces' | 'members' | 'joined'>): string {
-  const names = g.faces.slice(0, 2).map((f) => f.name.split(/\s+/)[0] ?? f.name);
-  if (!names.length) return '';
-  const rest = Math.max(0, (g.joined ? g.members - 1 : g.members) - names.length);
-  if (!rest) return names.join(' and ');
-  return `${names.join(', ')} and ${plural(rest, 'other')}`;
+/** The one line on a card: how many people its members know, or how it stands while there is nobody to count. */
+export function cardLine(
+  g: Pick<SchoolGroup, 'joined' | 'members' | 'yours'> & { connections?: number },
+): string {
+  if (g.connections)
+    return `${g.connections.toLocaleString('en-US')} connection${g.connections === 1 ? '' : 's'}`;
+  if (g.joined) return g.members > 1 ? plural(g.members, 'member') : 'Just you so far';
+  if (!g.members) return g.yours ? 'Be the first one in' : 'Nobody in yet';
+  return plural(g.members, 'member');
 }
 
 /** The group's seal, round. `onField`: on a card in the group's own colour, so it takes a ring to stand off it. */
@@ -146,25 +136,13 @@ export function Crest({
   );
 }
 
-function FaceStack({ faces }: { faces: SchoolGroup['faces'] }) {
-  if (!faces.length) return null;
-  return (
-    <span className="flex shrink-0 -space-x-1" aria-hidden>
-      {faces.slice(0, 3).map((f) => (
-        <span key={f.userId} className="flex rounded-full ring-[1.5px] ring-(--field)">
-          <Avatar name={f.name} src={f.avatarUrl ?? undefined} size={20} lazy />
-        </span>
-      ))}
-    </span>
-  );
-}
-
-/** Why a join did not go through, as the card keeps it: the server's words, and where to fix it. */
+/** Why a join did not go through, as the card keeps it. The button beside it is the way to try again. */
 export interface GroupProblem {
   message: string;
-  /** needs_proof: fixed in Settings; unchecked: try again */
-  code?: string;
 }
+
+/** A join on its way: Google's screen is opening, or the school is being checked after it. */
+export type JoinBusy = 'opening' | 'checking';
 
 /** Something new to read in a bounty chat here. */
 const UnreadDot = ({ n, testId, className }: { n: number; testId: string; className: string }) => {
@@ -176,30 +154,68 @@ const UnreadDot = ({ n, testId, className }: { n: number; testId: string; classN
   );
 };
 
+/** A second press this soon after the first is the same double click, not a yes to what the button turned into. */
+const SETTLE_MS = 400;
+
 /**
- * One group: a card in its own colour, the seal on it and again, large and faint, behind. Wide: the seal at the top,
- * the name and who is in at the foot with one button beside them. Narrow: all of it in one row.
+ * One group: a card in its own colour, the seal on it and again, large and faint, behind; its name, how many people
+ * it knows, and one button. Join turns into what joining takes, in its place: the school's Google account, or
+ * nothing more than a second press. A press anywhere else turns it back.
  */
 function SchoolCard({
   group,
   problem,
+  busy,
   unread = 0,
   onJoin,
+  onProve,
   onOpen,
 }: {
   group: SchoolGroup;
   problem?: GroupProblem;
+  busy?: JoinBusy;
   /** bounty chats in it with something new to read */
   unread?: number;
   onJoin: (g: SchoolGroup) => void;
+  onProve: (g: SchoolGroup) => void;
   onOpen: (g: SchoolGroup) => void;
 }) {
-  const { field, seal, mark } = SCHOOL_LOOK[group.slug];
-  const faces = facesLine(group);
-  const more = (group.joined ? group.members - 1 : group.members) - Math.min(3, group.faces.length);
+  const { field, seal, mark, domain } = SCHOOL_LOOK[group.slug];
+  const spot = useRef<HTMLSpanElement>(null);
+  const [ready, setReady] = useState(false);
+  const readyAt = useRef(0);
+  useEffect(() => {
+    if (!ready || busy) return;
+    const away = (e: PointerEvent) => {
+      if (!spot.current?.contains(e.target as Node)) setReady(false);
+    };
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setReady(false);
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', key);
+    };
+  }, [ready, busy]);
+  useEffect(() => {
+    if (group.joined) setReady(false);
+  }, [group.joined]);
+  const prove = group.proof === 'none';
+  const face = group.joined ? 'open' : (busy ?? (!ready ? 'join' : prove ? 'prove' : 'confirm'));
+  const press = () => {
+    if (busy) return;
+    if (group.joined) return onOpen(group);
+    if (!ready) {
+      readyAt.current = Date.now();
+      return setReady(true);
+    }
+    if (Date.now() - readyAt.current < SETTLE_MS) return;
+    if (prove) onProve(group);
+    else onJoin(group);
+  };
   return (
     <li
-      className="relative isolate flex min-w-0 flex-col justify-between gap-3 overflow-hidden rounded-[16px] bg-(--field) p-4 text-white transition-shadow duration-200 hover:shadow-[0_10px_24px_-10px_var(--field)] @xl:min-h-[196px]"
+      className="relative isolate flex min-w-0 flex-col gap-3 overflow-hidden rounded-[16px] bg-(--field) p-4 text-white transition-shadow duration-200 hover:shadow-[0_10px_24px_-10px_var(--field)] @xl:min-h-[280px]"
       style={{ '--field': field } as CSSProperties}
       data-testid="group-card"
       data-group={group.slug}
@@ -219,84 +235,75 @@ function SchoolCard({
       />
       <div className="flex flex-1 items-center gap-3.5 @xl:flex-col @xl:items-stretch @xl:justify-between @xl:gap-5">
         <Crest slug={group.slug} size={60} onField />
-        <div className="flex min-w-0 flex-1 items-center gap-2 @xl:flex-none @xl:items-end">
-          <div className="min-w-0 flex-1">
-            <h3 className="text-[15px] font-semibold leading-snug tracking-[-0.01em] [overflow-wrap:break-word]">
-              {/* the check follows the last word, on whichever line that lands, and never wraps off on its own */}
-              {group.name.split(' ').slice(0, -1).join(' ')}{' '}
-              <span className="whitespace-nowrap">
-                {group.name.split(' ').at(-1)}
-                {group.joined && (
-                  <span
-                    className="check-pop ml-1.5 inline-flex h-[15px] w-[15px] items-center justify-center rounded-full bg-white align-[0.5px] text-(--field)"
-                    title="You are in this group"
-                    data-testid="group-joined-mark"
-                  >
-                    <Check size={10} strokeWidth={3.5} aria-hidden />
-                    <span className="sr-only">Joined</span>
-                  </span>
-                )}
-              </span>
-            </h3>
-            <p
-              className="mt-0.5 text-[13px] leading-snug text-white/75"
-              title={groupLine(group)}
-              data-testid="group-line"
-            >
-              {cardLine(group)}
-            </p>
-            {faces && (
-              <span
-                className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[12.5px] leading-snug text-white/75"
-                data-testid="group-faces"
-              >
-                {/* the faces and how many more: names would be cut beside the button, so they are the title */}
-                <span className="inline-flex items-center gap-1.5" title={faces}>
-                  <FaceStack faces={group.faces} />
-                  {more > 0 && <span aria-hidden>+{compactCount(more)}</span>}
-                  <span className="sr-only">{faces}</span>
+        <div className="min-w-0 flex-1 @xl:flex-none">
+          <h3 className="text-[16px] font-semibold leading-snug tracking-[-0.01em] [overflow-wrap:break-word]">
+            {/* the check follows the last word, on whichever line that lands, and never wraps off on its own */}
+            {group.name.split(' ').slice(0, -1).join(' ')}{' '}
+            <span className="whitespace-nowrap">
+              {group.name.split(' ').at(-1)}
+              {group.joined && (
+                <span
+                  className="check-pop ml-1.5 inline-flex h-[15px] w-[15px] items-center justify-center rounded-full bg-white align-[0.5px] text-(--field)"
+                  title="You are in this group"
+                  data-testid="group-joined-mark"
+                >
+                  <Check size={10} strokeWidth={3.5} aria-hidden />
+                  <span className="sr-only">Joined</span>
                 </span>
-              </span>
-            )}
-          </div>
-          <Button
-            variant="secondary"
-            className={cx('relative shrink-0 rounded-[9px]! border-transparent! shadow-none!', TAP)}
-            onClick={() => (group.joined ? onOpen(group) : onJoin(group))}
-            data-testid={group.joined ? 'group-open' : 'group-join'}
-          >
-            {group.joined ? 'Open' : 'Join'}
+              )}
+            </span>
+          </h3>
+          <p className="mt-1 text-[14px] leading-snug" title={groupLine(group)} data-testid="group-line">
+            {cardLine(group)}
+          </p>
+          <span ref={spot} className="relative mt-3.5 inline-flex max-w-full align-top">
+            <MorphButton
+              face={face}
+              className={TAP}
+              onClick={press}
+              aria-busy={!!busy || undefined}
+              title={
+                face === 'prove' || face === 'confirm'
+                  ? 'Members see who you know, and you see who they know'
+                  : undefined
+              }
+              data-testid={group.joined ? 'group-open' : 'group-join'}
+            >
+              {face === 'open' && 'Open'}
+              {face === 'join' && 'Join'}
+              {face === 'confirm' && `Join ${group.short}`}
+              {face === 'prove' && (
+                <>
+                  <GoogleMark />
+                  <span>
+                    {/* three narrow cards in a row: Google's mark and the address say it on their own */}
+                    <span className="@xl:@max-[700px]:sr-only">Connect </span>
+                    {domain}
+                  </span>
+                </>
+              )}
+              {busy && !group.joined && (
+                <>
+                  <Working />
+                  {busy === 'opening' ? 'Opening' : 'Checking'}
+                </>
+              )}
+            </MorphButton>
             {group.joined && unread > 0 && (
               // on the corner, so the button and the words beside it keep their places
               <UnreadDot n={unread} testId="group-unread" className="absolute -right-1 -top-1 h-2.5 w-2.5" />
             )}
-          </Button>
+          </span>
         </div>
       </div>
-      {problem && !group.joined && (
-        <div
-          className="rounded-[10px] bg-warn-soft px-3 py-2.5 text-[12.5px] leading-snug text-ink"
+      {problem && !group.joined && !busy && (
+        <p
+          className="text-[14px] leading-snug [overflow-wrap:anywhere]"
           role="alert"
           data-testid="group-problem"
         >
           {problem.message}
-          <span className="mt-2 flex items-center gap-2">
-            {problem.code === 'unchecked' ? (
-              <Button size="sm" variant="secondary" className={TAP} onClick={() => onJoin(group)}>
-                Try again
-              </Button>
-            ) : (
-              <ButtonLink
-                to="/settings/integrations"
-                size="sm"
-                className={TAP}
-                data-testid="group-problem-settings"
-              >
-                Open Settings
-              </ButtonLink>
-            )}
-          </span>
-        </div>
+        </p>
       )}
     </li>
   );
@@ -306,16 +313,23 @@ function SchoolCard({
 export function SchoolsSection({
   groups,
   problems,
+  busy = {},
   unread,
   onJoin,
+  onProve,
   onOpen,
 }: {
   /** undefined while they load */
   groups: SchoolGroup[] | undefined;
   problems: Partial<Record<SchoolGroupSlug, GroupProblem>>;
+  /** joins on their way, by group */
+  busy?: Partial<Record<SchoolGroupSlug, JoinBusy>>;
   /** bounty chats to read, by group */
   unread?: Partial<Record<SchoolGroupSlug, number>>;
+  /** nothing more to prove */
   onJoin: (g: SchoolGroup) => void;
+  /** the school is still to be shown, with Google */
+  onProve: (g: SchoolGroup) => void;
   onOpen: (g: SchoolGroup) => void;
 }) {
   if (groups && !groups.length) return null;
@@ -332,120 +346,22 @@ export function SchoolsSection({
               key={g.slug}
               group={g}
               problem={problems[g.slug]}
+              busy={busy[g.slug]}
               unread={unread?.[g.slug]}
               onJoin={onJoin}
+              onProve={onProve}
               onOpen={onOpen}
             />
           ))}
         </ul>
       ) : (
         <div className="grid grid-cols-1 gap-3 @xl:grid-cols-3" data-testid="friends-groups-loading">
-          <Skeleton className="h-[92px] rounded-[16px] @xl:h-[196px]" />
-          <Skeleton className="h-[92px] rounded-[16px] @xl:h-[196px]" />
-          <Skeleton className="h-[92px] rounded-[16px] @xl:h-[196px]" />
+          <Skeleton className="h-[122px] rounded-[16px] @xl:h-[280px]" />
+          <Skeleton className="h-[122px] rounded-[16px] @xl:h-[280px]" />
+          <Skeleton className="h-[122px] rounded-[16px] @xl:h-[280px]" />
         </div>
       )}
     </section>
-  );
-}
-
-function Point({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
-  return (
-    <li className="flex gap-3">
-      <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-canvas-2 text-ink-2">
-        {icon}
-      </span>
-      <span className="min-w-0">
-        <span className="block text-[14px] font-medium leading-snug">{title}</span>
-        <span className="block text-[13px] leading-snug text-ink-2">{children}</span>
-      </span>
-    </li>
-  );
-}
-
-/**
- * Before joining: what members see, what the student gets, and how Orbit knows they are at the school. Nothing is
- * shared until Join here. With nothing to check against yet, the one button goes to Settings instead.
- */
-export function JoinGroupSheet({
-  group,
-  onConfirm,
-  onClose,
-}: {
-  group: SchoolGroup | undefined;
-  onConfirm: (g: SchoolGroup) => void;
-  onClose: () => void;
-}) {
-  if (!group) return null;
-  const { domain } = SCHOOL_LOOK[group.slug];
-  const others = group.members;
-  return (
-    <Modal open onClose={onClose} title={`Join ${group.name}`} width={460}>
-      <div data-testid="group-join-sheet">
-        <div className="flex items-center gap-3.5">
-          <Crest slug={group.slug} size={52} />
-          <div className="min-w-0">
-            <div className="text-[16px] font-semibold leading-snug">{group.name} on Orbit</div>
-            <div className="text-[13px] text-ink-2">
-              {group.open ? 'Open to anyone on Orbit' : `For ${group.short} students and alumni`}
-            </div>
-          </div>
-        </div>
-        <ul className="mt-5 space-y-4">
-          <Point icon={<Eye size={15} aria-hidden />} title="Members see who you know">
-            Name, title, company and LinkedIn. Never your emails, notes, messages or anyone you hid.
-          </Point>
-          <Point icon={<Search size={15} aria-hidden />} title="You see who they know">
-            {others > 0 && group.people > 0
-              ? `Find intros through ${plural(group.people, 'person', 'people')} across ${plural(others, group.open ? 'member' : 'classmate')}. You ask, they decide.`
-              : `As ${group.open ? 'members' : 'classmates'} join, the people they know become intros you can ask for. You ask, they decide.`}
-          </Point>
-          <Point
-            icon={<BadgeCheck size={15} aria-hidden />}
-            title={
-              group.proof === 'open'
-                ? 'No school check'
-                : group.proof === 'email'
-                  ? `Checked with your ${domain} email`
-                  : `First, show you are at ${group.short}`
-            }
-          >
-            <span data-testid="group-join-proof">
-              {group.proof === 'open'
-                ? 'Anyone on Orbit can join, so anyone who joins sees who you know.'
-                : group.proof === 'email'
-                  ? 'Only people at the school get in.'
-                  : `Connect your ${domain} Google account in Settings. Then join here. A school on LinkedIn is not enough.`}
-            </span>
-          </Point>
-        </ul>
-        <p className="mt-5 text-[12.5px] text-ink-3">Leave any time. It ends both ways at once.</p>
-        <div className="mt-4 flex items-center justify-end gap-2">
-          <Button variant="ghost" className={TAP} onClick={onClose}>
-            Not now
-          </Button>
-          {group.proof === 'none' ? (
-            <ButtonLink
-              to="/settings/integrations"
-              variant="primary"
-              className={TAP}
-              data-testid="group-join-settings"
-            >
-              Open Settings
-            </ButtonLink>
-          ) : (
-            <Button
-              variant="primary"
-              className={TAP}
-              onClick={() => onConfirm(group)}
-              data-testid="group-join-confirm"
-            >
-              Join {group.name}
-            </Button>
-          )}
-        </div>
-      </div>
-    </Modal>
   );
 }
 
