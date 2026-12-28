@@ -101,7 +101,7 @@ describe('the chat thread', () => {
     const note = $('[data-testid="router-note"]');
     expect(note?.textContent).toMatch(/no AI key/);
     expect(note?.querySelector('a')?.textContent).toBe('AI settings');
-    expect(note?.querySelector('a')?.getAttribute('href')).toBe('/settings/ai');
+    expect(note?.querySelector('a')?.getAttribute('href')).toBe('/settings/integrations#ai-usage');
     expect($('[data-testid="composer-mode"]')?.textContent).toMatch(/AI off/);
   });
 
@@ -474,7 +474,7 @@ describe('the chat thread', () => {
     expect(text).not.toMatch(/fixed set of commands|limits|—|!/);
     const links = card.querySelectorAll('a');
     expect(links).toHaveLength(1);
-    expect(links[0]!.getAttribute('href')).toBe('/settings/ai');
+    expect(links[0]!.getAttribute('href')).toBe('/settings/integrations#ai-usage');
     expect(links[0]!.textContent).toBe('AI settings');
   });
 

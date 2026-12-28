@@ -514,7 +514,7 @@ export const updateSettings = defineTool({
         const out = {
           schedule: { schedulingLink: settings?.schedulingLink, briefTimeLocal: settings?.briefTimeLocal },
         };
-        return ok('settings', { ...out, changes: [] }, out, did.join(' '), '/settings/limits');
+        return ok('settings', { ...out, changes: [] }, out, did.join(' '), '/settings/goals');
       }
       case 'chat': {
         if (input.showReasoning === undefined) throw new Error('Say whether to show or hide the reasoning.');
@@ -657,8 +657,8 @@ export const updateLimitsTool = defineTool({
       { ...out, changes: [] },
       out,
       `${said.join(' ') || 'Limits saved.'}${clamped.length ? ' Orbit kept that inside what is allowed.' : ''}`,
-      // only the AI's limits changed: they are on AI settings, not the sending limits page
-      given.length ? '/settings/limits' : '/settings/ai',
+      // only the AI's limits changed: they are on AI settings, not the sending limits
+      given.length ? '/settings/goals#weekly-target' : '/settings/integrations#ai-usage',
     );
   },
   toModel,
@@ -695,7 +695,7 @@ export const setClaudeKey = defineTool({
         out,
         out,
         'Key removed. Orbit writes every draft on its own again.',
-        '/settings/ai',
+        '/settings/integrations#ai-usage',
       );
     }
     // a key Anthropic turns down is not kept (the one saved before it stays), so a wrong paste never breaks the chat
@@ -710,7 +710,7 @@ export const setClaudeKey = defineTool({
         : r.rejected
           ? 'That key was not accepted, so it was not saved.'
           : `Key saved, but the test failed: ${r.error ?? 'unknown error'}`,
-      '/settings/ai',
+      '/settings/integrations#ai-usage',
     );
   },
   toModel,

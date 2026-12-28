@@ -52,7 +52,7 @@ describe('the palette actions', () => {
     expect(byId['send-many']?.to).toBe('/send');
     expect(byId.scheduled?.to).toBe('/inbox?tab=scheduled');
     expect(byId.import?.to).toBe('/settings/integrations#linkedin');
-    expect(byId['settings-limits']?.to).toBe('/settings/limits');
+    expect(byId['settings-limits']?.to).toBe('/settings/goals#weekly-target');
     expect(byId['settings-goals']?.label).toBe('Settings: Goals');
   });
 

@@ -355,7 +355,7 @@ test.describe('Chat home', () => {
     await expect(page.getByTestId('router-note')).toContainText('no AI key is set');
     await expect(page.getByTestId('router-note').getByRole('link', { name: 'AI settings' })).toHaveAttribute(
       'href',
-      /\/settings\/ai$/,
+      /\/settings\/integrations#ai-usage$/,
     );
     await page.getByTestId('composer-mode').click();
     await expect(page.getByTestId('mode-explainer')).toContainText('AI is off');

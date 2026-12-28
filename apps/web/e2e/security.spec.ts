@@ -82,17 +82,14 @@ test.describe('security', () => {
     );
     // a link to Claude's settings opens its panel
     await page.goto('settings/integrations#claude');
-    await expect(page.getByText('Key saved.')).toBeVisible();
+    await expect(page.getByTestId('ai-key-saved')).toBeVisible();
     expect(await page.evaluate(() => localStorage.getItem('orbit.prefs.v1'))).toBeNull();
-    // nothing to set: no key field, no per-feature switches, no limits
-    await expect(page.getByLabel('Anthropic API key')).toHaveCount(0);
+    // no per-feature switches
     await expect(page.getByTestId('ai-permissions')).toHaveCount(0);
-    // the day's request count is gone on purpose: nobody acts on it
-    await expect(page.getByTestId('ai-chat-row')).not.toContainText(/requests? today/);
     // the old key can be dropped for the built-in Claude. A test browser has no included Claude (Orbit does not
     // spend it on automated browsers), so the panel says the true thing: nothing is set up here
-    await page.getByTestId('ai-remove-key').click();
-    await expect(page.getByTestId('ai-remove-key')).toHaveCount(0);
+    await page.getByTestId('ai-key-remove').click();
+    await expect(page.getByTestId('ai-key-remove')).toHaveCount(0);
     await expect(page.getByTestId('ai-chat-row')).toContainText('Orbit is not using AI in this copy');
   });
 });

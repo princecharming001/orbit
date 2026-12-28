@@ -5,7 +5,7 @@ The Supabase project is shared with other products. Only ever touch things whose
 
 ## 1. Stop buttons (no deploy needed)
 
-Sign in as the owner, open Settings, then Stop buttons (or go to /settings/launch). Under "Stop for everyone" there
+Sign in as the owner, open Settings, Admin, Controls (or go to /settings/admin?tab=controls). Under "Stop for everyone" there
 are three switches: Sending, LinkedIn warm-ups and New sign-ups. All are on by default. Turning one off asks you to
 confirm. It holds everywhere within 30 seconds.
 
@@ -134,7 +134,7 @@ one is refused and logged as `spend_refused`, which should never appear.
 Connecting needs a membership, checked when the student presses Connect, when access is given and on every call. When a
 membership ends, the connection stays but every tool answers that it needs one; joining again is enough to go on.
 
-Students can connect only while "Orbit in Claude" is on (Settings, Stop buttons). Turning it off stops new
+Students can connect only while "Orbit in Claude" is on (Settings, Admin, Controls). Turning it off stops new
 connections; what is connected keeps working. To stop what is connected, use these (they hold within 15 seconds):
 
 ```sql

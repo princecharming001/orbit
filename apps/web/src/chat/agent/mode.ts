@@ -8,7 +8,7 @@ import {
 } from '../../integrations/shared-claude';
 
 /** AI settings: what Orbit's AI has used, and the student's own key. Every "fix the AI" link in the chat goes here. */
-export const SETTINGS_ROUTE = '/settings/ai';
+export const SETTINGS_ROUTE = '/settings/integrations#ai-usage';
 
 /**
  * The grey line under the composer when there is no Claude in this copy and Settings has nothing to turn on: what to

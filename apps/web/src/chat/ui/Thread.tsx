@@ -1006,13 +1006,13 @@ const ERROR_COPY: Record<
     title: 'This needs an AI key.',
     tone: 'locked',
     icon: KeyRound,
-    link: { to: '/settings/ai', label: 'AI settings' },
+    link: { to: '/settings/integrations#ai-usage', label: 'AI settings' },
   },
   // the heading is the first sentence of the message (it says whose limit and when it comes back); this is the fallback
   cap: {
     title: 'Orbit’s AI is resting for today.',
     tone: 'limit',
-    link: { to: '/settings/ai', label: 'AI settings' },
+    link: { to: '/settings/integrations#ai-usage', label: 'AI settings' },
   },
   refusal: { title: 'Claude declined this one.', tone: 'empty', icon: MessageCircleOff },
   network: { title: 'Orbit could not reach Claude.', tone: 'offline', retry: true },
