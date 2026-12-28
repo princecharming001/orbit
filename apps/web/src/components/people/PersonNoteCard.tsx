@@ -12,7 +12,7 @@ import { type CaptureInput, ingestNote, movedWords, refileNoteAsMention } from '
 import { updatePersonDetails } from '../../engine/people';
 import { finishPressed, keepPressed, type Pressed } from '../../engine/pressed';
 import { useInstantKeys } from '../../state/useLive';
-import { Button, Card, cx, useToast } from '../../ui';
+import { Button, cx, useToast } from '../../ui';
 
 const SAVE_AFTER_MS = 600;
 
@@ -203,8 +203,8 @@ export function PersonNoteCard({
   }, [text]);
 
   return (
-    <Card data-testid="person-note">
-      <div className="flex items-baseline justify-between gap-2 mb-2">
+    <div data-testid="person-note">
+      <div className="flex items-baseline justify-between gap-2 mb-1">
         <span className="font-medium">Notes</span>
         <span className="text-[12px] text-ink-3" aria-live="polite" data-testid="person-note-status">
           {saved === 'saving' ? 'Saving' : saved === 'saved' ? 'Saved' : ''}
@@ -218,13 +218,13 @@ export function PersonNoteCard({
           setText(e.target.value);
           save(e.target.value);
         }}
-        rows={3}
-        placeholder={`What you talked about with ${first}, what they offered, what to do next.`}
+        rows={1}
+        placeholder="Add a note"
         title={`Only you see this, and Orbit uses it when it drafts to ${first}.`}
         className={cx(
-          // its own box, so what is written does not run into the page around it
-          'block min-h-[96px] w-full resize-none rounded-[10px] border border-line bg-canvas px-3.5 py-3 text-[13.5px] leading-relaxed text-ink placeholder:text-ink-3',
-          'transition-[border-color,box-shadow] duration-150 hover:border-[#d6d3cf] focus:border-[#8f8a83] focus:outline-none focus:ring-4 focus:ring-ink/[0.05]',
+          // the words sit in the photo card as they are; a soft ground shows it can be written in
+          '-mx-2 block w-[calc(100%+16px)] resize-none rounded-[8px] bg-transparent px-2 py-1.5 text-[14px] leading-relaxed text-ink-2 placeholder:text-ink-3',
+          'transition-colors duration-150 hover:bg-canvas-2/70 focus:bg-canvas-2/70 focus:text-ink focus:outline-none',
         )}
         aria-label={`Your notes on ${first}`}
         data-testid="person-note-text"
@@ -233,7 +233,7 @@ export function PersonNoteCard({
         <div className="mt-2 flex items-center gap-2">
           <Button
             size="sm"
-            variant="primary"
+            variant="glass"
             onClick={() => void learn()}
             title="Orbit picks out what to remember from the note."
             data-testid="person-note-done"
@@ -242,6 +242,6 @@ export function PersonNoteCard({
           </Button>
         </div>
       )}
-    </Card>
+    </div>
   );
 }

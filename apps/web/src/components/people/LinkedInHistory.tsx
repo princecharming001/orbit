@@ -15,7 +15,7 @@ import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { enrichOnView, type RunResult } from '../../engine/enrichment';
 import { readRecord } from '../../engine/enrichment/store';
-import { byRecency, roleSpan, uniqueAffiliations } from '../../engine/roleDates';
+import { byRecency, roleDates, roleSpan, uniqueAffiliations } from '../../engine/roleDates';
 import { useSession } from '../../state/session';
 import { relDate, StateCard, type StateTone } from '../../ui';
 import { CompanyLogo } from '../CompanyLogo';
@@ -60,6 +60,42 @@ function whyNotRead(r: RunResult, first: string): Why {
     tone: 'problem',
     retry: true,
   };
+}
+
+/** One job or school: its logo, what and where, and the dates level at the end of the line (how long is on hover). */
+function HistoryRow({
+  name,
+  orgId,
+  main,
+  sub,
+  when,
+  long,
+  testId,
+}: {
+  name: string;
+  orgId?: string;
+  main: string;
+  sub?: string;
+  when?: string;
+  long?: string;
+  testId?: string;
+}) {
+  return (
+    <li className="flex items-center gap-3.5" data-testid={testId}>
+      <CompanyLogo name={name} orgId={orgId} size={40} decorative />
+      <div className="min-w-0 flex-1 @xl:flex @xl:items-center @xl:gap-6">
+        <div className="min-w-0 flex-1">
+          <div className="text-[14.5px] font-medium leading-snug">{main}</div>
+          {sub && <div className="text-[14px] text-ink-2 leading-snug">{sub}</div>}
+        </div>
+        {when && (
+          <div className="shrink-0 text-[13.5px] text-ink-3 tabular" title={long}>
+            {when.replace('Present', 'now')}
+          </div>
+        )}
+      </div>
+    </li>
+  );
 }
 
 export function LinkedInHistory({ person }: { person: Person }) {
@@ -169,27 +205,22 @@ export function LinkedInHistory({ person }: { person: Person }) {
         <div>
           <div className="mb-4 flex items-baseline justify-between gap-3">
             <h2 className="section-title" title={freshness} data-testid="linkedin-experience-title">
-              Experience
+              Career
             </h2>
             {status}
           </div>
-          <ol className="relative ml-3 border-l border-line space-y-5" data-testid="linkedin-experience">
+          <ol className="space-y-5" data-testid="linkedin-experience">
             {work.map((a) => (
-              <li key={a.id} className="relative pl-6" data-testid="linkedin-role">
-                <span className="absolute -left-[13px] top-0.5 rounded-[6px] bg-canvas">
-                  <CompanyLogo name={a.nameRaw} orgId={a.organizationId} size={24} decorative />
-                </span>
-                <div className="text-[13.5px] font-medium leading-snug">
-                  {a.title ?? a.nameRaw}
-                  {a.isCurrent && (
-                    <span className="ml-1.5 align-middle text-[11px] font-normal text-good bg-good-soft rounded-full px-1.5 py-0.5">
-                      Now
-                    </span>
-                  )}
-                </div>
-                {a.title && <div className="text-[13px] text-ink-2">{a.nameRaw}</div>}
-                {roleSpan(a, now) && <div className="text-[12px] text-ink-3">{roleSpan(a, now)}</div>}
-              </li>
+              <HistoryRow
+                key={a.id}
+                name={a.nameRaw}
+                orgId={a.organizationId}
+                main={a.title ?? a.nameRaw}
+                sub={a.title ? a.nameRaw : undefined}
+                when={roleDates(a)}
+                long={roleSpan(a, now)}
+                testId="linkedin-role"
+              />
             ))}
           </ol>
         </div>
@@ -197,20 +228,16 @@ export function LinkedInHistory({ person }: { person: Person }) {
       {schools.length > 0 && (
         <div>
           <h2 className="section-title mb-4">Education</h2>
-          <ul className="space-y-4" data-testid="linkedin-education">
+          <ul className="space-y-5" data-testid="linkedin-education">
             {schools.map((a) => (
-              <li key={a.id} className="flex items-start gap-2.5">
-                <CompanyLogo name={a.nameRaw} orgId={a.organizationId} size={24} decorative />
-                <div className="min-w-0">
-                  <div className="text-[13.5px] font-medium leading-snug">{a.nameRaw}</div>
-                  {(a.degree || a.field) && (
-                    <div className="text-[13px] text-ink-2">
-                      {[a.degree, a.field].filter(Boolean).join(', ')}
-                    </div>
-                  )}
-                  {roleSpan(a, now) && <div className="text-[12px] text-ink-3">{roleSpan(a, now)}</div>}
-                </div>
-              </li>
+              <HistoryRow
+                key={a.id}
+                name={a.nameRaw}
+                orgId={a.organizationId}
+                main={a.nameRaw}
+                sub={[a.degree, a.field].filter(Boolean).join(', ') || undefined}
+                when={roleDates(a)}
+              />
             ))}
           </ul>
         </div>

@@ -1,7 +1,7 @@
 /**
  * A quiet line on the person page for someone flagged as a cold pitch (core text/coldPitch.ts): what Orbit does about
- * it, and one click to say they are not, which holds for good. `ColdPitchAction` is the reverse, for anyone, at the
- * foot of About.
+ * it, and one click to say they are not, which holds for good. `ColdPitchAction` is the reverse, for anyone, in the
+ * photo card's quiet menu.
  */
 
 import type { Person } from '@orbit/core';

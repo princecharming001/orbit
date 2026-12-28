@@ -1,13 +1,13 @@
 /**
- * "You write to Maya: short, lower-case, no sign-off" and how the student wants to sound with them (plan 53 §4.11).
- * What Orbit read stands until they press one; Reset goes back to it.
+ * How drafts to them sound (plan 53 §4.11), one row in the photo card. "You write to Maya: short, lower-case, no
+ * sign-off" is its hover text. What Orbit read ("My usual way") stands until the student picks one.
  */
 import type { Person, User, WritingTone } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useState } from 'react';
 import { setWritingTo, writingTo } from '../../engine/writingTo';
-import { Card, useToast } from '../../ui';
-import { SegmentedControl } from '../../ui/SegmentedControl';
+import { useToast, Working } from '../../ui';
+import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 
 const TONES: { value: WritingTone; label: string }[] = [
   { value: 'casual', label: 'Casual' },
@@ -30,39 +30,33 @@ export function WritingToCard({ user, person }: { user: User; person: Person }) 
     if (!r.ok) toast.push({ text: r.message, tone: 'bad' });
   };
   if (!how) return null;
+  const items: RowMenuItem[] = [
+    ...TONES.map((t) => ({
+      label: t.label,
+      checked: how.tone === t.value,
+      onSelect: () => void set(t.value),
+      testId: `writing-to-${t.value}`,
+    })),
+    // back to what Orbit reads from the student's own messages
+    ...(how.tone || how.length
+      ? [{ label: 'My usual way', onSelect: () => void set(null), testId: 'writing-to-reset' }]
+      : []),
+  ];
   return (
-    <Card>
-      <div className="mb-1.5 font-medium">How you write to {first}</div>
-      {how.words && (
-        <p className="mb-2.5 text-[13.5px] text-ink-2" data-testid="writing-to-words">
-          {how.words.charAt(0).toUpperCase() + how.words.slice(1)}.
-        </p>
-      )}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <SegmentedControl
-          label={`How drafts to ${first} sound`}
-          value={how.tone}
-          onChange={set}
-          options={TONES.map((t) => ({ ...t, busy: busy === t.value, disabled: !!busy }))}
-          data-testid="writing-to-tone"
-        />
-        {(how.tone || how.length) && (
-          <button
-            type="button"
-            className="text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink disabled:opacity-50"
-            disabled={!!busy}
-            onClick={() => set(null)}
-            data-testid="writing-to-reset"
-          >
-            Reset
-          </button>
-        )}
-      </div>
-      {how.length && (
-        <p className="mt-2 text-[12.5px] text-ink-3" data-testid="writing-to-length">
-          You asked for {how.length} messages to {first}.
-        </p>
-      )}
-    </Card>
+    <div
+      className="flex items-center justify-between gap-3"
+      title={how.words ? `You write to ${first}: ${how.words}` : undefined}
+      data-testid="writing-to"
+    >
+      <span className="text-[14px]">Drafts</span>
+      <RowMenu
+        items={items}
+        label={`How drafts to ${first} sound`}
+        trigger={busy ? <Working /> : (TONES.find((t) => t.value === how.tone)?.label ?? 'My usual way')}
+        triggerVariant="plain"
+        disabled={!!busy}
+        testId="writing-to-tone"
+      />
+    </div>
   );
 }

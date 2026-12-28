@@ -98,18 +98,15 @@ test.describe('Pipeline QA fixes', () => {
     await page.goto('people');
     await page.getByRole('link', { name: 'Jonah Reyes' }).first().click();
     await expect(page).toHaveURL(/\/people\//);
-    // PP-22 was about a More menu that would not close: there is no menu now, only the two buttons
+    // PP-22 was about a More menu that would not close: the rarer things are in one quiet ... menu
     const header = page.getByTestId('person-header');
     await expect(header.getByTestId('person-write')).toBeVisible();
     await expect(header.getByRole('button', { name: 'Find intro', exact: true })).toBeVisible();
     await expect(page.getByTestId('person-more')).toHaveCount(0);
-    await expect(header.getByRole('button', { name: /^More/ })).toHaveCount(0);
-
-    await page.getByRole('tab', { name: /^About/ }).click();
-    // what the menu held is one quiet ... menu at the foot of About
-    await page.getByTestId('person-manage-menu').click();
+    await header.getByTestId('person-manage-menu').click();
     await expect(page.getByRole('menuitem')).toHaveText([
       'Edit details',
+      'What Orbit remembers',
       'Merge duplicates',
       'Hide from my lists',
       'I’ve talked to them',
@@ -117,6 +114,8 @@ test.describe('Pipeline QA fixes', () => {
       'Remove',
     ]);
     await page.keyboard.press('Escape');
+    await header.getByTestId('person-manage-menu').click();
+    await page.getByTestId('person-facts').click();
     const word = `https://example.com/${'a'.repeat(280)}`;
     await page.getByLabel('New fact').fill(word);
     await page.getByLabel('New fact').press('Enter');
