@@ -208,12 +208,12 @@ export interface LinkedInPhoto {
 /**
  * A person's photo, by their member id or public profile name. Orbit's kept copy when there is one; else `known` (a
  * LinkedIn picture link the browser already has) is copied and kept; else the lightest profile read, unless
- * `keepOnly` says a read is not worth it.
+ * `keepOnly` says a read is not worth it. `fresh` reads the profile whatever copy is kept.
  */
 export async function linkedInPhoto(
   accountId: string,
   identifier: string,
-  opts: CallOpts & { known?: string; keepOnly?: boolean } = {},
+  opts: CallOpts & { known?: string; keepOnly?: boolean; fresh?: boolean } = {},
 ): Promise<EnrichOutcome<LinkedInPhoto>> {
   const r = await unipileProxyCall<Answer<'photo', LinkedInPhoto>>(
     '/photo',
@@ -223,6 +223,7 @@ export async function linkedInPhoto(
       identifier,
       ...(opts.known ? { known: opts.known } : {}),
       ...(opts.keepOnly ? { keepOnly: true } : {}),
+      ...(opts.fresh ? { fresh: true } : {}),
     },
     opts,
   );

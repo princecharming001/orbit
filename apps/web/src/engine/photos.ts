@@ -28,6 +28,16 @@ export function isGravatarPhoto(url: string | undefined): boolean {
   }
 }
 
+/** A photo Orbit copied into its own storage (plan 41). */
+export function isStoredPhoto(url: string | undefined): boolean {
+  return !!url && url.includes('/storage/v1/object/public/people-photos/');
+}
+
+/** A stored copy of a link this browser handed over, which is only as large as that link was. */
+export function isHandedOverPhoto(url: string | undefined): boolean {
+  return !!url && url.includes('/storage/v1/object/public/people-photos/a-');
+}
+
 /** How wide a LinkedIn picture link is, from its own name ("scale_400_400"); 0 when the link does not say. */
 const photoSize = (url: string): number =>
   isLinkedInPhoto(url) ? Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url)?.[1] ?? 0) : 0;

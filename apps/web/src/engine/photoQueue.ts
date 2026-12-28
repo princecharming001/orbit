@@ -8,6 +8,8 @@
  * (that read brought the photo). A few calls a minute at random spacing, a bounded number a day, each person at most once a week
  * whether it found one or not, and nothing while LinkedIn has asked Orbit to slow down (the pause enrichment keeps).
  * Someone without LinkedIn has nothing to fetch here: their Gravatar (engine/enrichment) or their initials stay.
+ * Someone whose photo a large card found too small (photoSignals photoSmall) is asked about too, once a month at most:
+ * the copy a read of them already brought when Orbit has one, else one read, inside the same pace and daily number.
  * The sample student's photos come from the mock connector.
  */
 import type { Person, User } from '@orbit/core';
@@ -17,8 +19,15 @@ import { type EnrichOutcome, type LinkedInPhoto, linkedInPhoto } from '../integr
 import { endActivity, startActivity } from './activity';
 import { liveAccountFor } from './enrichment/sources';
 import { allProfileMarks, allRecords, linkedInPaused, pauseLinkedIn, readBudget } from './enrichment/store';
-import { brokenPhoto, onScreenRank, seenPeople, subscribePhotoSignals } from './photoSignals';
-import { freshPhoto, isGravatarPhoto, isLinkedInPhoto, linkedInImageExpired } from './photos';
+import { brokenPhoto, onScreenRank, seenPeople, smallPhoto, subscribePhotoSignals } from './photoSignals';
+import {
+  freshPhoto,
+  isGravatarPhoto,
+  isHandedOverPhoto,
+  isLinkedInPhoto,
+  isStoredPhoto,
+  linkedInImageExpired,
+} from './photos';
 import { isLeader, onLeaderChange } from './tabLeader';
 
 /** Calls a minute at most: each gap is this share of a minute plus up to as much again, at random. */
@@ -26,6 +35,8 @@ export const PHOTOS_PER_MINUTE = 4;
 export const PHOTOS_PER_DAY = 20;
 /** A person asked about (found or not) is not asked about again sooner than this. */
 export const PHOTO_RETRY_MS = 7 * 86_400_000;
+/** Someone asked about for a larger photo is not asked about for one again sooner than this. */
+export const LARGER_RETRY_MS = 30 * 86_400_000;
 /** Someone whose profile enrichment read this recently already has the photo that read brought. */
 export const PROFILE_READ_FRESH_MS = 45 * 86_400_000;
 const GAP_MS = 60_000 / PHOTOS_PER_MINUTE;
@@ -61,6 +72,14 @@ export function wantsPhoto(
   return linkedInImageExpired(url, now) || brokenPhoto(p.id) === url;
 }
 
+/** A working photo from LinkedIn that a large card found too small for its space. The student's own photo stays. */
+export function wantsLargerPhoto(
+  p: Identified & Pick<Person, 'id' | 'photoUrl' | 'hiddenAt' | 'isHuman'>,
+): boolean {
+  if (p.hiddenAt || !p.isHuman || !photoIdentifier(p) || !p.photoUrl) return false;
+  return smallPhoto(p.id) === p.photoUrl && (isLinkedInPhoto(p.photoUrl) || isStoredPhoto(p.photoUrl));
+}
+
 /**
  * A LinkedIn picture link that still works: Orbit copies it into its own storage before it expires (plan 41), which
  * is a download of the picture and not a read of the person, so they are never read from LinkedIn for a photo later.
@@ -88,10 +107,10 @@ export function photoOrder<T extends Pick<Person, 'id' | 'createdAt'>>(
 
 /** Where photos are fetched from: LinkedIn through the proxy, or the demo's mock connector. */
 export interface PhotoSource {
-  /** `known`: a working LinkedIn picture link to copy and keep; with `keepOnly`, nobody is read when it will not copy */
+  /** `known`: a working LinkedIn picture link to copy and keep; with `keepOnly`, nobody is read when it will not copy; `fresh`: read, whatever copy is kept */
   photo(
     identifier: string,
-    opts?: { known?: string; keepOnly?: boolean },
+    opts?: { known?: string; keepOnly?: boolean; fresh?: boolean },
   ): Promise<EnrichOutcome<LinkedInPhoto>>;
 }
 
@@ -115,6 +134,7 @@ export async function photoSourceFor(user: Pick<User, 'id'>): Promise<PhotoSourc
 }
 
 type Tried = Record<string, string>;
+const largerKey = (p: Pick<Person, 'id'>) => `larger:${p.id}`;
 const triedKey = (userId: string) => `photos:tried:${userId}`;
 const dayKey = (userId: string) => `photos:day:${userId}`;
 const seenKey = (userId: string) => `photos:seen:${userId}`;
@@ -194,22 +214,37 @@ export async function refreshOnePhoto(
   const due = candidates.filter(
     (p) => now.getTime() - triedAt(p) > PHOTO_RETRY_MS && !recent(marks.get(photoIdentifier(p)!)?.profileAt),
   );
+  // a photo too small for the large card it is on: the larger one, whatever enrichment read (its copy is then kept)
+  const larger = capped
+    ? []
+    : mine.filter(
+        (p) =>
+          wantsLargerPhoto(p) &&
+          !due.includes(p) &&
+          now.getTime() - Date.parse(tried[largerKey(p)] ?? '1970-01-01') > LARGER_RETRY_MS,
+      );
+  const asks = [...due, ...larger];
   // nobody is missing a photo: the next working LinkedIn link is copied before it expires
-  const keeps = due.length
+  const keeps = asks.length
     ? []
     : mine.filter((p) => keepablePhoto(p, now) && now.getTime() - triedAt(p) > PHOTO_RETRY_MS);
-  const [p] = photoOrder(due.length ? due : keeps, onScreenRank());
+  const [p] = photoOrder(asks.length ? asks : keeps, onScreenRank());
   if (!p) return { step: capped ? 'paused' : 'idle' };
-  const keeping = !due.length;
+  const keeping = !asks.length;
+  const enlarging = larger.includes(p);
   nextCall.set(user.id, now.getTime() + GAP_MS * (1 + jitter()));
   tried[photoIdentifier(p)!] = now.toISOString();
   tried[p.id] = now.toISOString();
+  if (enlarging) tried[largerKey(p)] = now.toISOString();
   await db.kv.put({ key: triedKey(user.id), value: tried });
   if (!keeping) await db.kv.put({ key: dayKey(user.id), value: { day, used: used + 1 } });
-  const r = await source.photo(
+  let r = await source.photo(
     photoIdentifier(p)!,
     keeping ? { known: p.photoUrl, keepOnly: true } : undefined,
   );
+  // the kept copy is the small one this browser handed over: LinkedIn is asked, once
+  if (enlarging && r.ok && r.value.kept && isHandedOverPhoto(r.value.pictureUrl))
+    r = await source.photo(photoIdentifier(p)!, { fresh: true });
   // answered from Orbit's kept copy: nothing was read, so it does not count against today's reads
   if (!keeping && r.ok && r.value.kept) await db.kv.put({ key: dayKey(user.id), value: { day, used } });
   if (!r.ok) {
@@ -224,12 +259,17 @@ export async function refreshOnePhoto(
     return { step: keeping ? 'kept' : 'asked', personId: p.id };
   }
   // a link that would not copy stays as it is: nothing to write
-  if (!keeping || r.value.pictureUrl) await applyPhoto(p.id, r.value, now);
+  if (!keeping || r.value.pictureUrl) await applyPhoto(p.id, r.value, now, enlarging);
   return { step: keeping ? 'kept' : 'asked', personId: p.id };
 }
 
 /** Write what LinkedIn said: the photo by the usual rule, and who they are on LinkedIn where Orbit had no id. */
-async function applyPhoto(personId: string, photo: LinkedInPhoto, now: Date): Promise<void> {
+async function applyPhoto(
+  personId: string,
+  photo: LinkedInPhoto,
+  now: Date,
+  enlarging = false,
+): Promise<void> {
   const p = await db.people.get(personId);
   if (!p) return;
   const patch: Partial<Person> = {};
@@ -237,7 +277,9 @@ async function applyPhoto(personId: string, photo: LinkedInPhoto, now: Date): Pr
   const dead =
     isLinkedInPhoto(p.photoUrl) &&
     (linkedInImageExpired(p.photoUrl, now) || brokenPhoto(p.id) === p.photoUrl);
-  const next = freshPhoto(dead ? undefined : p.photoUrl, photo.pictureUrl) ?? p.photoUrl;
+  // a stored copy gives way only to the larger photo asked for in its place, and only while it is still theirs
+  const replaces = dead || (enlarging && isStoredPhoto(p.photoUrl));
+  const next = freshPhoto(replaces ? undefined : p.photoUrl, photo.pictureUrl) ?? p.photoUrl;
   if (next !== p.photoUrl) patch.photoUrl = next;
   else if (dead && !photo.pictureUrl) patch.photoUrl = undefined;
   if (photo.providerId && !p.linkedinMemberId) patch.linkedinMemberId = photo.providerId;
