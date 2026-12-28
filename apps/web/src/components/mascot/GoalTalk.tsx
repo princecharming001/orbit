@@ -21,8 +21,7 @@ import {
   asksWhen,
   asksWho,
   keepActs,
-  MOST_A_DAY,
-  MOST_COUNTED,
+  MOST_GOALS,
   ONGOING,
   PICKS_FIELDS,
   REASON_KEYS,
@@ -80,30 +79,6 @@ const Pill = ({
     {children}
   </button>
 );
-
-/** The ring as it will fill: a stretch for each piece of the day. */
-function DayRing({ pieces }: { pieces: number }) {
-  const n = Math.max(pieces, 1);
-  const round = 2 * Math.PI * 24;
-  const gap = n > 1 ? 9 : 0;
-  const len = round / n - gap;
-  return (
-    <svg className="goal-ring" viewBox="0 0 60 60" aria-hidden>
-      {Array.from({ length: n }, (_, i) => (
-        <circle
-          // biome-ignore lint/suspicious/noArrayIndexKey: the pieces have no other name here
-          key={i}
-          cx="30"
-          cy="30"
-          r="24"
-          strokeDasharray={`${len} ${round - len}`}
-          strokeDashoffset={-(i * (round / n)) - gap / 2}
-          style={{ '--i': i, opacity: 1 - (i / n) * 0.62 } as CSSProperties}
-        />
-      ))}
-    </svg>
-  );
-}
 
 export function GoalTalk({
   goal,
@@ -163,7 +138,6 @@ export function GoalTalk({
   const other = reasons.includes('other');
   const acts = actsFor(goal);
   const chosen = goal.acts ?? [];
-  const counted = chosen.filter((p) => acts.find((a) => a.k === p.k)?.counted).length;
   /** what is picked when the card comes up: the season that fits them for work, going on for the rest */
   const whenOf = (r: Reason): string =>
     goal.when?.[r] ??
@@ -362,11 +336,11 @@ export function GoalTalk({
       }
       case 'day':
         return ask(
-          'What would you wanna get done on a normal day?',
+          'Which numbers do you wanna hit?',
           <div className="goal-pills">
             {acts.map((a) => {
               const on = chosen.some((p) => p.k === a.k);
-              const full = !on && a.counted && counted >= MOST_COUNTED;
+              const full = !on && chosen.length >= MOST_GOALS;
               return (
                 <button
                   key={a.k}
@@ -441,51 +415,46 @@ export function GoalTalk({
           const p = chosen.find((x) => x.k === a.k);
           return p ? [{ a, n: p.n }] : [];
         });
-        const set = (k: string, n: number) =>
-          put({
-            acts: chosen.map((p) => (p.k === k ? { ...p, n: Math.min(Math.max(n, 1), MOST_A_DAY) } : p)),
-          });
+        const set = (k: string, n: number) => put({ acts: chosen.map((p) => (p.k === k ? { ...p, n } : p)) });
         const dated = reasons.filter(asksWhen);
         return ask(
-          "Okay so, here's a day I think you can actually do. That right?",
+          "Okay so, here's what I think you can actually hit. That right?",
           <>
-            <div className="goal-lines">
-              <DayRing pieces={lines.length} />
-              <ul>
-                {lines.map(({ a, n }) => (
-                  <li key={a.k}>
-                    <span>{a.label}</span>
-                    {a.counted ? (
-                      <span className="goal-count" role="group" aria-label={a.label}>
-                        <button
-                          type="button"
-                          aria-label="One less"
-                          disabled={n <= 1}
-                          onClick={() => set(a.k, n - 1)}
-                          data-testid={`goal-less-${a.k}`}
-                        >
-                          <Minus size={14} strokeWidth={2.2} aria-hidden />
-                        </button>
-                        <b key={n} aria-live="polite" data-testid={`goal-n-${a.k}`}>
-                          {n}
-                        </b>
-                        <button
-                          type="button"
-                          aria-label="One more"
-                          disabled={n >= MOST_A_DAY}
-                          onClick={() => set(a.k, n + 1)}
-                          data-testid={`goal-more-${a.k}`}
-                        >
-                          <Plus size={14} strokeWidth={2.2} aria-hidden />
-                        </button>
-                      </span>
-                    ) : (
-                      <em>{a.whenever}</em>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="goal-cards">
+              {lines.map(({ a, n }, i) => (
+                <li key={a.k} style={{ '--i': i } as CSSProperties} data-testid={`goal-card-${a.k}`}>
+                  <span className="goal-card-name">{a.name}</span>
+                  <div>
+                    <p>
+                      <b key={n} aria-live="polite" data-testid={`goal-n-${a.k}`}>
+                        {n}
+                      </b>
+                      {a.per === 'day' ? 'a day' : 'a week'}
+                    </p>
+                    <span className="goal-count" role="group" aria-label={a.name}>
+                      <button
+                        type="button"
+                        aria-label="One less"
+                        disabled={n <= 1}
+                        onClick={() => set(a.k, n - 1)}
+                        data-testid={`goal-less-${a.k}`}
+                      >
+                        <Minus size={15} strokeWidth={2.2} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="One more"
+                        disabled={n >= a.most}
+                        onClick={() => set(a.k, n + 1)}
+                        data-testid={`goal-more-${a.k}`}
+                      >
+                        <Plus size={15} strokeWidth={2.2} aria-hidden />
+                      </button>
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
             <div className="goal-when">
               <span>{cap(daysWords(goal.days).replace(/([A-Z][a-z]{2})[a-z]*day/g, '$1'))}</span>
               {dated.map((r) => {

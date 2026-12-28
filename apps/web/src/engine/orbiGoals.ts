@@ -35,10 +35,16 @@ export const HABITS = [
   ['prep', 'Prep for a call'],
 ] as const;
 export const BLOCKS = [
-  ['words', 'What to say'],
-  ['forget', 'Forgetting'],
-  ['nerves', 'Nerves'],
-  ['time', 'No time'],
+  ['words', 'I never know what to say'],
+  ['who', "I don't know who to reach"],
+  ['nerves', 'Reaching out feels awkward'],
+  ['ghost', "People don't write back"],
+  ['forget', 'I forget to follow up'],
+  ['track', 'I lose track of who I talked to'],
+  ['start', 'Getting started is the hard part'],
+  ['time', 'Classes eat my time'],
+  ['calls', 'Calls stress me out'],
+  ['worth', 'Not sure it even works'],
 ] as const;
 export type Hope = (typeof HOPES)[number][0];
 export type Habit = (typeof HABITS)[number][0];
@@ -115,7 +121,7 @@ export function inStep(g: DailyGoal): Partial<DailyGoal> {
   if (!g.reasons?.length) return {};
   const r = g.reasons;
   const when = g.when?.work;
-  const perDay = newPeopleIn(g.acts);
+  const perDay = newPeopleIn(g.acts, g);
   const has = (k: string) => !!g.acts?.some((a) => a.k === k);
   const habits: Habit[] = HABITS.map(([k]) => k).filter(
     (k) =>

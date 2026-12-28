@@ -75,27 +75,42 @@ export function whenChoices(r: Reason, now: Date, cycles: string[]): string[] {
   }
 }
 
-export type ActIcon = 'write' | 'talk' | 'answer' | 'due' | 'call' | 'save' | 'catch' | 'ask' | 'reach';
+export type Per = 'day' | 'week';
+/** One number to hit: something Orbit can count by itself, so nobody has to tick it off. */
 export interface Act {
   k: string;
+  /** as a thing to pick */
   label: string;
-  icon: ActIcon;
-  /** has a number a day; the others are done whenever there is one to do */
-  counted: boolean;
-  /** what stands in place of a number */
-  whenever?: string;
+  /** as the name of its number */
+  name: string;
+  per: Per;
+  /** what Orbi suggests */
+  start: number;
+  most: number;
 }
+const act = (k: string, label: string, name: string, per: Per, start: number, most: number): Act => ({
+  k,
+  label,
+  name,
+  per,
+  start,
+  most,
+});
 
-const FROM_WHO: Record<string, Omit<Act, 'k'>> = {
-  customers: { label: 'Talk to possible customers', icon: 'talk', counted: true },
-  cofounders: { label: 'Reach out to cofounders', icon: 'reach', counted: true },
-  investors: { label: 'Reach out to investors', icon: 'reach', counted: true },
-  sponsors: { label: 'Reach out to sponsors', icon: 'reach', counted: true },
-  advisors: { label: 'Ask advisors for help', icon: 'ask', counted: true },
-  professors: { label: 'Write to professors', icon: 'write', counted: true },
-  lab: { label: 'Write to lab members', icon: 'write', counted: true },
-  grads: { label: 'Write to grad students', icon: 'write', counted: true },
-  program: { label: 'Write to people in the program', icon: 'write', counted: true },
+const CONNECT = act('connect', 'Send connection requests', 'Connection requests', 'day', 5, 20);
+const CALLS = act('calls', 'Book calls', 'Calls booked', 'week', 2, 10);
+const FOLLOW = act('followUp', 'Follow up with people', 'Follow ups sent', 'day', 2, 9);
+
+const FROM_WHO: Record<string, Act> = {
+  customers: act('customers', 'Message possible customers', 'Customers messaged', 'day', 3, 15),
+  cofounders: act('cofounders', 'Message possible cofounders', 'Cofounders messaged', 'week', 3, 15),
+  investors: act('investors', 'Message investors', 'Investors messaged', 'week', 5, 25),
+  sponsors: act('sponsors', 'Message sponsors', 'Sponsors messaged', 'week', 5, 25),
+  advisors: act('advisors', 'Message advisors', 'Advisors messaged', 'week', 2, 10),
+  professors: act('professors', 'Email professors', 'Professors emailed', 'week', 3, 15),
+  lab: act('lab', 'Message lab members', 'Lab members messaged', 'week', 3, 15),
+  grads: act('grads', 'Message grad students', 'Grad students messaged', 'week', 3, 15),
+  program: act('program', 'Message people in the program', 'Program people messaged', 'week', 3, 15),
 };
 
 export interface Path {
@@ -103,52 +118,53 @@ export interface Path {
   who?: Partial<Record<Reason, string[]>>;
 }
 
-/** Everything a day could hold for these reasons, the pieces of each reason first and what they share after. */
+/** Every number on offer for these reasons, the ones of each reason first and what they share after. */
 export function actsFor(g: Path): Act[] {
   const reasons = REASON_KEYS.filter((r) => g.reasons?.includes(r));
   const acts: Act[] = [];
+  const add = (a: Act) => {
+    if (!acts.some((x) => x.k === a.k)) acts.push(a);
+  };
   for (const r of reasons) {
-    if (r === 'work') acts.push({ k: 'write', label: 'Write to new people', icon: 'write', counted: true });
-    if (r === 'explore')
-      acts.push({ k: 'ask', label: 'Ask people about their jobs', icon: 'ask', counted: true });
+    if (r === 'work') {
+      add(CONNECT);
+      add(act('write', 'Message new people', 'Messages to new people', 'day', 3, 9));
+      add(act('alumni', 'Reach alumni where you want to work', 'Alumni reached', 'week', 5, 25));
+      add(CALLS);
+    }
+    if (r === 'explore') {
+      add(act('ask', 'Ask people about their jobs', 'People asked about their job', 'week', 5, 25));
+      add(act('chats', 'Book coffee chats', 'Coffee chats booked', 'week', 2, 10));
+      add(act('save', 'Save people worth knowing', 'People saved', 'day', 2, 9));
+    }
     if (r === 'build' || r === 'research') {
       const picked = (WHO[r] ?? []).map(([k]) => k).filter((k) => g.who?.[r]?.includes(k));
       const of = picked.length ? picked : [r === 'build' ? 'customers' : 'professors'];
-      for (const k of of) acts.push({ k, ...FROM_WHO[k]! });
+      for (const k of of) add(FROM_WHO[k]!);
+      if (r === 'build' && of.includes('customers'))
+        add(act('demos', 'Book customer calls', 'Customer calls booked', 'week', 3, 15));
+      else add(CALLS);
     }
-    if (r === 'people')
-      acts.push({ k: 'catch', label: 'Catch up with people you know', icon: 'catch', counted: true });
-    if (r === 'look')
-      acts.push({ k: 'save', label: 'Save people worth knowing', icon: 'save', counted: true });
-    if (r === 'other')
-      acts.push({ k: 'reach', label: 'Reach out to new people', icon: 'reach', counted: true });
+    if (r === 'people') {
+      add(act('catch', 'Catch up with people you know', 'People caught up with', 'week', 3, 15));
+      add(act('intros', 'Introduce people to each other', 'Intros made', 'week', 1, 5));
+    }
+    if (r === 'look') {
+      add(act('save', 'Save people worth knowing', 'People saved', 'day', 1, 9));
+      add(act('connect', 'Send connection requests', 'Connection requests', 'week', 3, 25));
+    }
+    if (r === 'other') {
+      add(act('reach', 'Message new people', 'Messages to new people', 'day', 2, 9));
+      add(CONNECT);
+      add(CALLS);
+    }
   }
-  const writes = reasons.some((r) => r !== 'look');
-  const meets = reasons.some((r) => r !== 'look' && r !== 'people');
-  if (writes) {
-    acts.push({
-      k: 'answer',
-      label: 'Answer everyone who wrote back',
-      icon: 'answer',
-      counted: false,
-      whenever: 'All of them',
-    });
-    acts.push({
-      k: 'followUp',
-      label: 'Send follow ups that are due',
-      icon: 'due',
-      counted: false,
-      whenever: 'All of them',
-    });
-  }
-  if (meets)
-    acts.push({ k: 'prep', label: 'Prep for a call', icon: 'call', counted: false, whenever: 'Every call' });
+  if (reasons.some((r) => r !== 'look')) add(FOLLOW);
   return acts;
 }
 
-/** A day stays doable: this many pieces with a number at most. */
-export const MOST_COUNTED = 3;
-export const MOST_A_DAY = 9;
+/** It stays doable: this many numbers at most. */
+export const MOST_GOALS = 4;
 
 export interface Picked {
   k: string;
@@ -156,22 +172,24 @@ export interface Picked {
 }
 /** What is still on offer after the reasons changed, in the order it is shown. */
 export function keepActs(picked: Picked[] | undefined, g: Path): Picked[] {
-  const all = actsFor(g);
-  return all.flatMap((a) => {
+  return actsFor(g).flatMap((a) => {
     const p = picked?.find((x) => x.k === a.k);
-    return p ? [{ k: a.k, n: a.counted ? Math.min(Math.max(Math.round(p.n) || 1, 1), MOST_A_DAY) : 1 }] : [];
+    return p ? [{ k: a.k, n: Math.min(Math.max(Math.round(p.n) || 1, 1), a.most) }] : [];
   });
 }
 export function toggleAct(picked: Picked[] | undefined, k: string, g: Path): Picked[] {
   const had = picked ?? [];
   if (had.some((p) => p.k === k)) return had.filter((p) => p.k !== k);
-  const all = actsFor(g);
-  const counted = had.filter((p) => all.find((a) => a.k === p.k)?.counted).length;
-  if (all.find((a) => a.k === k)?.counted && counted >= MOST_COUNTED) return had;
-  return keepActs([...had, { k, n: 1 }], g);
+  if (had.length >= MOST_GOALS) return had;
+  const a = actsFor(g).find((x) => x.k === k);
+  return a ? keepActs([...had, { k, n: a.start }], g) : had;
 }
 
 /** First messages to people they have not written to, a day: what the rest of Orbit already counts. */
-const NEW_PEOPLE = new Set(['write', 'ask', 'reach', ...Object.keys(FROM_WHO)]);
-export const newPeopleIn = (picked: Picked[] | undefined): number =>
-  (picked ?? []).filter((p) => NEW_PEOPLE.has(p.k)).reduce((n, p) => n + p.n, 0);
+const NEW_PEOPLE = new Set(['write', 'ask', 'reach', 'alumni', ...Object.keys(FROM_WHO)]);
+export function newPeopleIn(picked: Picked[] | undefined, g?: Path): number {
+  const all = g ? actsFor(g) : [];
+  return (picked ?? [])
+    .filter((p) => NEW_PEOPLE.has(p.k))
+    .reduce((n, p) => n + (all.find((a) => a.k === p.k)?.per === 'week' ? Math.ceil(p.n / 5) : p.n), 0);
+}
