@@ -12,20 +12,18 @@ import { AlarmClock, CalendarDays, PenLine, Send } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
+import { ComingUp } from '../components/ComingUp';
 import { DraftEditor, OutboxStatus } from '../components/DraftEditor';
 import { MessageRow, useOpenRows } from '../components/DraftMessage';
 import { DraftPickBar } from '../components/DraftPicks';
 import { type DraftGroup, DraftsSplit, rowsOf, SelectLink } from '../components/DraftsSplit';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { NextActionStrip } from '../components/NextActionStrip';
-import { PrepLink } from '../components/people/PrepHost';
 import { Queue } from '../components/Queue';
 import { LinePill } from '../components/RepliesChecked';
 import { SentChats } from '../components/SentChats';
 import { KIND_LABEL, SuggestionCard } from '../components/SuggestionCard';
 import { type RowPick, useDraftPicks, useGoing } from '../components/useDraftPicks';
-import { useStopWarmUp } from '../components/WarmUpCard';
-import { warmUpStatusLine } from '../components/WarmUpTimeline';
 import { openWeekReview } from '../components/weekReviewAsk';
 import { eventsFrom } from '../db/reads';
 import { usePeople } from '../db/rows';
@@ -47,7 +45,6 @@ import { draftLists, todayCards } from '../engine/today';
 import { newestCardsBrief, type WaitingBatch, waitingFrom } from '../engine/waiting';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
-import { openWarmUpPlan } from '../state/warmUpPlan';
 import {
   Avatar,
   Button,
@@ -779,143 +776,6 @@ export function InboxPage() {
         </div>
       </div>
     </div>
-  );
-}
-
-/** Chats in the next seven days and warm-ups under way, with when the next step comes. */
-function ComingUp({
-  user,
-  events,
-  warming,
-  requests = [],
-  byId,
-  now,
-}: {
-  user: User | undefined;
-  events: CalendarEvent[];
-  warming: { chat: CoffeeChat; next?: { dueAt: string } }[];
-  /** messages kept for after a LinkedIn request, one per person: "Request sent" until they accept */
-  requests?: OutboundMessage[];
-  byId: ReadonlyMap<string, Person>;
-  now: Date;
-}) {
-  const { stop, stopping } = useStopWarmUp(user);
-  return (
-    <Card data-testid="coming-up">
-      <div className="font-medium mb-3">Coming up</div>
-      {!events.length && !warming.length && !requests.length && (
-        <p className="text-[13px] text-ink-3">No chats in the next 7 days.</p>
-      )}
-      <ul className="space-y-2.5">
-        {events
-          .slice()
-          .sort((a, b) => a.startAt.localeCompare(b.startAt))
-          .map((e) => {
-            const p = byId.get(e.attendeePersonIds[0]!);
-            return (
-              <li key={e.id} className="flex items-center gap-2.5">
-                {p && <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />}
-                <div className="min-w-0 flex-1">
-                  {/* the name is the person; Prep beside it opens the call's prep here, over Drafts */}
-                  {p ? (
-                    <Link
-                      to={`/people/${p.id}`}
-                      className="block text-[13.5px] font-medium truncate hover:underline"
-                    >
-                      {p.displayName}
-                    </Link>
-                  ) : (
-                    <span className="block text-[13.5px] font-medium truncate">{e.title}</span>
-                  )}
-                  <div className="text-[12px] text-ink-3 truncate">
-                    {new Date(e.startAt).toLocaleString('en-US', {
-                      weekday: 'short',
-                      hour: 'numeric',
-                      minute: '2-digit',
-                    })}{' '}
-                    · {relDate(e.startAt, now)}
-                  </div>
-                </div>
-                {p && (
-                  <PrepLink
-                    personId={p.id}
-                    className="shrink-0 inline-flex h-7 items-center rounded-[6px] px-2.5 text-[12.5px] text-ink-2 hover:bg-canvas-2 hover:text-ink"
-                    title={`Prep for your chat with ${p.firstName}`}
-                    data-testid="coming-up-prep"
-                  >
-                    Prep
-                  </PrepLink>
-                )}
-              </li>
-            );
-          })}
-        {requests.map((o) => {
-          const p = byId.get(o.personId)!;
-          return (
-            <li key={o.id} className="flex items-center gap-2.5" data-testid="upcoming-request">
-              <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />
-              <div className="min-w-0 flex-1">
-                <Link
-                  to={`/people/${p.id}`}
-                  className="block text-[13.5px] font-medium truncate hover:underline"
-                >
-                  {p.displayName}
-                </Link>
-                <div className="text-[12px] text-ink-3 truncate">Request sent · waiting</div>
-              </div>
-            </li>
-          );
-        })}
-        {warming.map(({ chat, next }) => {
-          const p = byId.get(chat.personId)!;
-          return (
-            <li key={chat.id} className="flex items-center gap-2.5" data-testid="upcoming-warmup">
-              <Avatar name={p.displayName} src={p.photoUrl} id={p.id} size={28} />
-              <div className="min-w-0 flex-1">
-                <Link
-                  to={`/people/${p.id}`}
-                  className="block text-[13.5px] font-medium truncate hover:underline"
-                >
-                  {p.displayName}
-                </Link>
-                {/* the line opens the whole plan, step by step */}
-                <button
-                  type="button"
-                  className="block w-full text-left text-[12px] text-ink-3 truncate underline-offset-2 hover:text-ink hover:underline"
-                  onClick={() => openWarmUpPlan({ chatId: chat.id })}
-                  title="See the plan"
-                  data-testid="upcoming-warmup-open"
-                >
-                  {warmUpStatusLine({ chat, person: p, now, tz: user?.timezone })}
-                </button>
-              </div>
-              {next && (
-                <button
-                  type="button"
-                  className="shrink-0 text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink disabled:cursor-progress"
-                  onClick={() => void stop(chat, p.firstName)}
-                  disabled={stopping === chat.id}
-                  aria-label={`Stop warm-up for ${p.displayName}`}
-                  data-testid="upcoming-warmup-stop"
-                >
-                  Stop warm-up
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {/* plan 23 §4.4: the week's chats, with Join, Prep and what came back, live in Chats */}
-      {events.length > 0 && (
-        <Link
-          to="/chats"
-          className="mt-3 inline-block text-[12.5px] text-ink-3 underline underline-offset-2 hover:text-ink"
-          data-testid="coming-up-chats"
-        >
-          Open your chats
-        </Link>
-      )}
-    </Card>
   );
 }
 

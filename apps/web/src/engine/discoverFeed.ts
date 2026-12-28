@@ -559,6 +559,8 @@ export interface CardMetrics {
 
 export interface FoundCard {
   kind: 'found';
+  /** the large picture their profile brought, once Orbit has read it (engine/discoverProfiles) */
+  photoUrl?: string;
   /** the add id ("li:" + member id) */
   id: string;
   entry: FoundEntry;

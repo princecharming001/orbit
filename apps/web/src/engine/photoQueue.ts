@@ -32,7 +32,7 @@ import { isLeader, onLeaderChange } from './tabLeader';
 
 /** Calls a minute at most: each gap is this share of a minute plus up to as much again, at random. */
 export const PHOTOS_PER_MINUTE = 4;
-export const PHOTOS_PER_DAY = 20;
+export const PHOTOS_PER_DAY = 50;
 /** A person asked about (found or not) is not asked about again sooner than this. */
 export const PHOTO_RETRY_MS = 7 * 86_400_000;
 /** Someone asked about for a larger photo is not asked about for one again sooner than this. */
@@ -40,6 +40,8 @@ export const LARGER_RETRY_MS = 30 * 86_400_000;
 /** Someone whose profile enrichment read this recently already has the photo that read brought. */
 export const PROFILE_READ_FRESH_MS = 45 * 86_400_000;
 const GAP_MS = 60_000 / PHOTOS_PER_MINUTE;
+/** After an answer from Orbit's kept copies, where nobody was read: the next may go out this soon. */
+export const KEPT_GAP_MS = 1500;
 /** Someone a screen showed stays fetchable this long (a person never shown is never fetched). */
 export const SEEN_KEEP_MS = 14 * 86_400_000;
 /** The most people kept as shown, the latest first. */
@@ -242,11 +244,24 @@ export async function refreshOnePhoto(
     photoIdentifier(p)!,
     keeping ? { known: p.photoUrl, keepOnly: true } : undefined,
   );
-  // the kept copy is the small one this browser handed over: LinkedIn is asked, once
-  if (enlarging && r.ok && r.value.kept && isHandedOverPhoto(r.value.pictureUrl))
+  // the kept copy is the small one this browser handed over, or the very one that is too small: LinkedIn is asked, once
+  if (
+    enlarging &&
+    r.ok &&
+    r.value.kept &&
+    (isHandedOverPhoto(r.value.pictureUrl) || r.value.pictureUrl === p.photoUrl)
+  )
     r = await source.photo(photoIdentifier(p)!, { fresh: true });
-  // answered from Orbit's kept copy: nothing was read, so it does not count against today's reads
-  if (!keeping && r.ok && r.value.kept) await db.kv.put({ key: dayKey(user.id), value: { day, used } });
+  // answered from Orbit's kept copy: nothing was read, so it does not count against today's reads or hold up the next
+  if (!keeping && r.ok && r.value.kept) {
+    await db.kv.put({ key: dayKey(user.id), value: { day, used } });
+    nextCall.set(user.id, now.getTime() + KEPT_GAP_MS);
+    // a kept copy can be small too: when the card says so, they are read
+    if (enlarging) {
+      delete tried[largerKey(p)];
+      await db.kv.put({ key: triedKey(user.id), value: tried });
+    }
+  }
   // nobody was read (a limit, a pause, no network): the larger photo is asked for again tomorrow, not in a month
   if (enlarging && !r.ok && r.reason !== 'not_found') {
     tried[largerKey(p)] = new Date(now.getTime() - LARGER_RETRY_MS + 86_400_000).toISOString();
@@ -295,6 +310,10 @@ async function applyPhoto(
   }
   if (Object.keys(patch).length) await db.people.update(p.id, { ...patch, updatedAt: now.toISOString() });
 }
+
+/** The large photo a read of their profile brought, onto someone in the network. The student's own photo stays. */
+export const keepReadPhoto = (personId: string, photo: LinkedInPhoto, now: Date): Promise<void> =>
+  applyPhoto(personId, photo, now, true);
 
 let autoRun = import.meta.env.MODE !== 'test';
 /** Unit-test hook: the background loop is off under vitest unless a test turns it on. */

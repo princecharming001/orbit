@@ -54,6 +54,12 @@ export function largerPhoto(a: string, b: string): boolean {
 export function freshPhoto(current: string | undefined, incoming: string | undefined): string | undefined {
   if (!incoming) return current;
   if (current && largerPhoto(current, incoming) && !linkedInImageExpired(current)) return current;
+  // the small copy of a list's picture gives way to the picture a read of them brought, or to a large link
+  if (
+    isHandedOverPhoto(current) &&
+    ((isStoredPhoto(incoming) && !isHandedOverPhoto(incoming)) || photoSize(incoming) >= 400)
+  )
+    return incoming;
   return !current || isGravatarPhoto(current) || (isLinkedInPhoto(current) && current !== incoming)
     ? incoming
     : current;

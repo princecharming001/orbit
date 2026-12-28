@@ -1815,10 +1815,10 @@ describe('orbit-connectors proxy', () => {
       const photo = () => handler(post('/photo', { accountId: 'a1', token: TOKEN.a1, identifier: 'x' }));
       const route = () =>
         handler(post('/profile', { accountId: 'a1', token: TOKEN.a1, identifier: 'x', purpose: 'route' }));
-      for (let i = 0; i < 2; i++) expect(await (await photo()).json()).toMatchObject({ ok: true });
-      // photos stop at round(30% of 5) = 2, route reads at round(85% of 5) = 4, /mutuals still gets the fifth
+      for (let i = 0; i < 3; i++) expect(await (await photo()).json()).toMatchObject({ ok: true });
+      // photos stop at round(50% of 5) = 3, route reads at round(85% of 5) = 4, /mutuals still gets the fifth
       expect(await (await photo()).json()).toMatchObject({ ok: false, reason: 'limit' });
-      for (let i = 0; i < 2; i++) expect(await (await route()).json()).toMatchObject({ ok: true });
+      expect(await (await route()).json()).toMatchObject({ ok: true });
       expect(await (await route()).json()).toMatchObject({ ok: false, reason: 'limit' });
       expect(await mutuals(handler)).toMatchObject({ verified: true });
       const before = upstream.length;

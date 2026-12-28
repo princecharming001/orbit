@@ -102,7 +102,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
   const headId = `found-${e.memberId}`;
   return (
     <article className={cx(cardShell, 'border-line')} data-testid="found-card" aria-labelledby={headId}>
-      <CardPhoto src={e.pictureUrl} id={e.memberId} className={cardPhoto} />
+      <CardPhoto src={card.photoUrl ?? e.pictureUrl} id={e.memberId} className={cardPhoto} />
       <div className={cardBody}>
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
@@ -349,7 +349,7 @@ export function SuggestionCard({
     return (
       <PickShell
         card={card}
-        photo={{ src: e.pictureUrl, id: e.memberId }}
+        photo={{ src: card.photoUrl ?? e.pictureUrl, id: e.memberId }}
         name={
           <LinkedInName
             url={e.profileUrl}

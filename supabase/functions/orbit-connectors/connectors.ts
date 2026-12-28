@@ -27,7 +27,7 @@
  * (ORBIT_LINKEDIN_POST_READS_PER_DAY, 100) and `search` (ORBIT_LINKEDIN_SEARCH_CALLS_PER_DAY, 100 calls, about 1,000
  * result rows). Within a ledger each kind of caller may fill it only up to its own ceiling, so what matters most is
  * never starved by what matters less (LEDGER_CEILINGS): the target's profile read in /mutuals up to 100%, so /mutuals
- * always keeps the last 15%; /profile with purpose "route" 85%, enrichment /profile and /company 50%, /photo 30%;
+ * always keeps the last 15%; /profile with purpose "route" 85%, enrichment /profile and /company 50%, /photo 50%;
  * /engagement 100% and /posts/activity 85% (one unit per LinkedIn read); /mutuals pages 100% and Discover's /search 70%.
  * Background work (enrichment, photos, Discover) stops early on purpose: at least 50 profile reads and 30 searches a day
  * stay for what the student opens, so "who knows them" is never refused because the network was being filled in.
@@ -868,7 +868,7 @@ export const DEFAULT_LEDGER: LedgerTotals = { profile: 100, posts: 100, search: 
  */
 export const LEDGER_CEILINGS = {
   // reading: orbit-worker search_reading's background profile reads (plan 33, over SQL); reading_ask: POST /search/read
-  profile: { mutuals: 1, route: 0.85, reading_ask: 0.6, enrich: 0.5, reading: 0.6, photo: 0.3 },
+  profile: { mutuals: 1, route: 0.85, reading_ask: 0.6, enrich: 0.5, reading: 0.6, photo: 0.5 },
   posts: { engagement: 1, activity: 0.85 },
   // census: the background sweep of the student's connections (orbit-worker search_census, plan 32 §6.4), which
   // takes from the same counters over SQL; facets: the lookups a network search makes while the student waits

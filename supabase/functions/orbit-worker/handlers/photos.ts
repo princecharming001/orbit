@@ -8,8 +8,8 @@
  *   3. a photo Orbit already kept for them (plan 41's shared store, orbit_private.linkedin_shared: any student's read,
  *      copied into storage), or the note that LinkedIn has no picture for them: used, with no read;
  *   4. every existing limit before a read: Unipile configured, the owner's `unipile_reads` switch, the swarm limit
- *      (linkedinTargets.ts, caller 'photo'), and the photo share of the account's daily profile ledger (30%, as the
- *      browser's /photo: orbit-connectors LEDGER_CEILINGS.profile.photo). A refusal, and LinkedIn's 429, is "later":
+ *      (linkedinTargets.ts, caller 'photo'), and the photo share of the account's daily profile ledger (30%, below
+ *      the browser's /photo: orbit-connectors LEDGER_CEILINGS.profile.photo). A refusal, and LinkedIn's 429, is "later":
  *      the job queues its own retry (at most PHOTO_RETRIES, each under its own dedupe key) and ends skipped;
  *   5. one read, GET /api/v1/users/{member id or public name} with no sections and notify=false (as /photo), counted in
  *      orbit.linkedin_calls_daily (kind profile, caller photo). The picture is copied into storage and kept for
@@ -43,7 +43,7 @@ import {
 import type { Job, JobContext, JobHandler } from '../worker.ts';
 import { type HandlerDeps, JobSkipped } from './deps.ts';
 
-/** orbit-connectors LEDGER_CEILINGS.profile.photo: photos may use this share of an account's daily profile reads. */
+/** Saved people's photos may use this share of an account's daily profile reads. */
 export const PHOTO_SHARE = 0.3;
 /** A refused read is tried again this many times at most, each later. */
 export const PHOTO_RETRIES = 3;

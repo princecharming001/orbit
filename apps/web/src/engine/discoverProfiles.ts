@@ -14,6 +14,7 @@ import { isOffline } from '../state/useOnline';
 import type { DiscoverCard } from './discoverFeed';
 import { linkedInSourceFor } from './enrichment/sources';
 import { budgetLeft, linkedInPaused, pauseLinkedIn, readBudget, spend } from './enrichment/store';
+import { keepReadPhoto, photoSourceFor } from './photoQueue';
 import type { DeepProfile, MyBackground } from './profileLines';
 import { currentResumeFacets } from './resume';
 import { ownProfile } from './selfProfile';
@@ -25,6 +26,8 @@ interface KeptProfile {
   at: string;
   /** none: LinkedIn has nobody there */
   profile?: DeepProfile;
+  /** the large picture that read brought, '' when there is none; absent on one kept before pictures were */
+  photo?: string;
 }
 const keptKey = (userId: string, who: string) => `discover:profile:${userId}:${who}`;
 
@@ -41,7 +44,9 @@ export async function attachProfiles(userId: string, cards: DiscoverCard[], me: 
   const reads = await db.profileReads.bulkGet(cards.map((c) => (c.kind === 'network' ? c.person.id : '')));
   cards.forEach((c, i) => {
     const read = reads[i];
-    const own = (kept[i]?.value as KeptProfile | undefined)?.profile;
+    const mine = kept[i]?.value as KeptProfile | undefined;
+    const own = mine?.profile;
+    if (c.kind === 'found' && mine?.photo) c.photoUrl = mine.photo;
     const profile = read?.userId === userId && read.experience.length ? read : own;
     if (profile)
       c.profile = { about: profile.about, experience: profile.experience, education: profile.education };
@@ -108,6 +113,37 @@ interface ReadOptions {
   now?: Date;
 }
 
+/**
+ * The large picture of everyone found whose profile was read before pictures were kept: Orbit's own copy of it, which
+ * is no read. (Someone in the network gets theirs from the photo queue.)
+ */
+async function bringPhotos(
+  user: Pick<User, 'id'>,
+  cards: DiscoverCard[],
+  stop: () => boolean,
+): Promise<void> {
+  const ids = [...new Set(cards.filter((c) => c.kind === 'found').flatMap((c) => linkedInIdOf(c) ?? []))];
+  const have = await db.kv.bulkGet(ids.map((id) => keptKey(user.id, id)));
+  const lacking = ids.filter((_, i) => {
+    const k = have[i]?.value as KeptProfile | undefined;
+    return !!k?.profile && k.photo === undefined;
+  });
+  if (!lacking.length) return;
+  const source = await photoSourceFor(user);
+  if (!source) return;
+  for (const id of lacking) {
+    if (stop()) return;
+    const r = await source.photo(id);
+    if (!r.ok && r.reason !== 'not_found') return;
+    const row = await db.kv.get(keptKey(user.id, id));
+    if (row)
+      await db.kv.put({
+        ...row,
+        value: { ...(row.value as KeptProfile), photo: (r.ok && r.value.pictureUrl) || '' },
+      });
+  }
+}
+
 async function readAll(
   user: Pick<User, 'id'>,
   cards: DiscoverCard[],
@@ -116,6 +152,7 @@ async function readAll(
   if (stop() || isOffline()) return 0;
   let kept = 0;
   const wanted = [...new Set(cards.filter((c) => !c.profile).flatMap((c) => linkedInIdOf(c) ?? []))];
+  await bringPhotos(user, cards, stop);
   if (!wanted.length) return 0;
   const have = await db.kv.bulkGet(wanted.map((id) => keptKey(user.id, id)));
   const missing = wanted.filter((_, i) => {
@@ -139,7 +176,13 @@ async function readAll(
     // LinkedIn held the jobs back this time: not kept as someone with none
     if (r.ok && !r.value.experience.length && r.value.throttled.length) break;
     const value: KeptProfile = { at: now.toISOString(), ...(r.ok ? { profile: deepOf(r.value) } : {}) };
+    // LinkedIn's lists give a small picture and the profile the large one: it goes on the card and on their record
+    value.photo = (r.ok && r.value.pictureUrl) || '';
     await db.kv.put({ key: keptKey(user.id, id), value });
+    if (r.ok && r.value.pictureUrl)
+      for (const c of cards)
+        if (c.kind === 'network' && linkedInIdOf(c) === id)
+          await keepReadPhoto(c.person.id, { pictureUrl: r.value.pictureUrl }, now);
     kept++;
   }
   return kept;

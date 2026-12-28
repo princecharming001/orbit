@@ -6,6 +6,7 @@ import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { setUnipileUrlForTests } from '../integrations/unipile';
 import { readBudget } from './enrichment/store';
 import {
+  KEPT_GAP_MS,
   LARGER_RETRY_MS,
   PHOTO_RETRY_MS,
   PHOTOS_PER_DAY,
@@ -452,5 +453,30 @@ describe('a photo too small for the large card it is on', () => {
     calls = [];
     expect((await refreshOnePhoto(user, { now: at(LARGER_RETRY_MS + GAP) })).step).toBe('idle');
     expect(calls).toEqual([]);
+  });
+
+  it('is read when the copy Orbit has is the very one that is too small', async () => {
+    await shown([ann(KEPT)]);
+    photoSmall('p1', KEPT);
+    const LARGE = KEPT.replace(/[^/]+$/, 'large.jpg');
+    answers.m1 = { ok: true, photo: { pictureUrl: KEPT, kept: true } };
+    answers['fresh:m1'] = { ok: true, photo: { pictureUrl: LARGE } };
+    await refreshOnePhoto(user, { now: NOW });
+    expect(calls).toEqual([{ identifier: 'm1' }, { identifier: 'm1', fresh: true }]);
+    expect(await photo()).toBe(LARGE);
+  });
+
+  it('kept copies follow one another quickly: nobody is read', async () => {
+    await shown([
+      ann(SMALL),
+      person({ id: 'p2', firstName: 'Bo', lastName: 'Li', linkedinMemberId: 'm2', photoUrl: SMALL }),
+    ]);
+    photoSmall('p1', SMALL);
+    photoSmall('p2', SMALL);
+    answers.m1 = { ok: true, photo: { pictureUrl: KEPT, kept: true } };
+    answers.m2 = { ok: true, photo: { pictureUrl: KEPT, kept: true } };
+    expect((await refreshOnePhoto(user, { now: NOW })).step).toBe('asked');
+    expect((await refreshOnePhoto(user, { now: at(KEPT_GAP_MS) })).step).toBe('asked');
+    expect(calls).toHaveLength(2);
   });
 });

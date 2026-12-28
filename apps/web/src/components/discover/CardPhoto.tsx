@@ -9,9 +9,16 @@ import { useState } from 'react';
 import { photoSmall } from '../../engine/photoSignals';
 import { cx, usePersonPhoto } from '../../ui';
 
-/** The narrowest picture that is sharp in a card's side, and in the wider space at the top of a pick. */
-const SHARP = 190;
-const SHARP_LARGE = 380;
+/** Whether a picture has to be stretched past its own size to fill its space: it looks blurry there. */
+export function tooSmall(img: {
+  naturalWidth: number;
+  naturalHeight: number;
+  clientWidth: number;
+  clientHeight: number;
+}) {
+  if (!img.naturalWidth || !img.naturalHeight) return false;
+  return Math.max(img.clientWidth / img.naturalWidth, img.clientHeight / img.naturalHeight) > 1;
+}
 
 export function CardPhoto({
   src,
@@ -38,7 +45,7 @@ export function CardPhoto({
           loading="lazy"
           onLoad={(e) => {
             setLoaded(shown);
-            if (id && e.currentTarget.naturalWidth < (large ? SHARP_LARGE : SHARP)) photoSmall(id, shown);
+            if (id && tooSmall(e.currentTarget)) photoSmall(id, shown);
           }}
           onError={onError}
           className={cx(
