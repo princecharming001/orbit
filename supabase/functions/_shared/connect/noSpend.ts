@@ -24,6 +24,7 @@ const PAID_KEYS = [
   // nothing is mailed from here either
   'resendKey',
   'resendFrom',
+  'resendReplyTo',
 ] as const satisfies readonly (keyof AgentEnv)[];
 
 /** The services' environment without any key that costs money per call. */
