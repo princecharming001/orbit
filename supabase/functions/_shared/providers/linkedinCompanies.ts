@@ -106,6 +106,22 @@ export function isLinkedInImage(url: string): boolean {
   }
 }
 
+/** How wide a LinkedIn picture link is, from its own name ("scale_400_400"); 0 when the link does not say. */
+export function linkedInImageSize(url: string | undefined | null): number {
+  return Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url ?? '')?.[1] ?? 0);
+}
+
+/** The largest of LinkedIn's picture links for someone, the first of equals; anything else in the list is left out. */
+export function largestLinkedInImage(...urls: unknown[]): string | undefined {
+  return urls
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter((u) => u.length <= 1000 && isLinkedInImage(u))
+    .reduce<string | undefined>(
+      (best, u) => (!best || linkedInImageSize(u) > linkedInImageSize(best) ? u : best),
+      undefined,
+    );
+}
+
 const licdn = (v: unknown) => {
   const u = text(v, 1000);
   return u && isLinkedInImage(u) ? u : undefined;

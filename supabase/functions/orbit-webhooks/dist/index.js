@@ -5973,6 +5973,12 @@ var SCHOOL_GROUPS = [
 ];
 var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
 
+// supabase/functions/_shared/providers/linkedinCompanies.ts
+var COMPANY_RETRY_MS = 30 * 864e5;
+function linkedInImageSize(url) {
+  return Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url ?? "")?.[1] ?? 0);
+}
+
 // apps/web/src/zod.ts
 import { z as z2 } from "npm:zod@3.25.76/v4";
 z2.config({ jitless: true });
@@ -7522,6 +7528,7 @@ var unipileRelationSchema = z2.looseObject({
   last_name: z2.string().nullish(),
   headline: z2.string().nullish(),
   profile_picture_url: z2.string().nullish(),
+  profile_picture_url_large: z2.string().nullish(),
   created_at: when
 });
 var unipileChatSchema = z2.looseObject({
@@ -7561,6 +7568,7 @@ var unipileSearchItemSchema2 = z2.looseObject({
   public_profile_url: z2.string().nullish(),
   profile_url: z2.string().nullish(),
   profile_picture_url: z2.string().nullish(),
+  profile_picture_url_large: z2.string().nullish(),
   network_distance: z2.union([z2.string(), z2.number()]).nullish(),
   shared_connections_count: z2.number().nullish()
 });
@@ -9813,6 +9821,7 @@ async function insertIdentities(ctx, personId, i) {
     ctx.identities.add(`${kind}:${norm2}`);
   }
 }
+var PHOTO_SIZE = "(?:shrink|scale|crop)_([0-9]+)_[0-9]+";
 var REPLACEABLE_PHOTO = "^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/";
 function linkedInPhotoExpiry(url) {
   if (!url) return 0;
@@ -9833,6 +9842,7 @@ async function attach(ctx, personId, i) {
   const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
   const slug = slugOf(i) ?? null;
   const email = i.email ? normalizeEmail(i.email) : null;
+  const size = linkedInImageSize(i.photoUrl);
   await ctx.db.sql`
     update orbit.people set
       display_name = case when ${rename}::boolean then ${n.full} else display_name end,
@@ -9861,7 +9871,17 @@ async function attach(ctx, personId, i) {
         -- LinkedIn's picture links expire after a few weeks: a newer one replaces an older one (or a Gravatar), so
         -- every pass over the connections keeps the photos working; a photo from anywhere else is kept
         when ${linkedInPhotoExpiry(i.photoUrl)}::bigint > 0 and photo_url ~* ${REPLACEABLE_PHOTO}
-             and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+             and case
+               -- LinkedIn's lists give any size, now 100 pixels wide and now 800: the larger one is kept while it works
+               when ${size}::int > 0 and ${size}::int < coalesce(substring(photo_url from ${PHOTO_SIZE})::int, 0)
+                    and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0)
+                        > extract(epoch from now() + interval '7 days')
+                 then false
+               when coalesce(substring(photo_url from ${PHOTO_SIZE})::int, 0) between 1 and ${size}::int - 1
+                    and ${linkedInPhotoExpiry(i.photoUrl)}::bigint > extract(epoch from now() + interval '1 day')
+                 then true
+               else coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+             end
           then ${i.photoUrl ?? null}::text
         else photo_url end,
       sources = case when ${i.source} = any(sources) then sources else sources || ${[i.source]}::text[] end,

@@ -1066,6 +1066,15 @@ function isLinkedInImage(url2) {
     return false;
   }
 }
+function linkedInImageSize(url2) {
+  return Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url2 ?? "")?.[1] ?? 0);
+}
+function largestLinkedInImage(...urls) {
+  return urls.map((u) => typeof u === "string" ? u.trim() : "").filter((u) => u.length <= 1e3 && isLinkedInImage(u)).reduce(
+    (best, u) => !best || linkedInImageSize(u) > linkedInImageSize(best) ? u : best,
+    void 0
+  );
+}
 var licdn = (v) => {
   const u = text(v, 1e3);
   return u && isLinkedInImage(u) ? u : void 0;
@@ -2749,7 +2758,7 @@ function mapRelation(r) {
   const first = str2(r.first_name) ?? full.split(/\s+/)[0];
   const last = str2(r.last_name) ?? (full ? full.split(/\s+/).slice(1).join(" ") : void 0);
   const slug = str2(r.public_identifier);
-  const picture = [r.profile_picture_url, r.profile_picture_url_large].map(str2).find((u) => !!u && isLinkedInImage(u));
+  const picture = largestLinkedInImage(r.profile_picture_url_large, r.profile_picture_url);
   return {
     first_name: first,
     last_name: last,
@@ -2937,9 +2946,7 @@ async function unipileMutuals(deps, body, doFetch, spend, ctx) {
       url: m.public_profile_url ?? m.profile_url,
       member_id: m.member_id ?? m.id,
       // LinkedIn's own photo link, for showing (it expires after a few weeks)
-      picture_url: [m.profile_picture_url, m.profile_picture_url_large].find(
-        (u) => typeof u === "string" && isLinkedInImage(u)
-      )
+      picture_url: largestLinkedInImage(m.profile_picture_url_large, m.profile_picture_url)
     }))
   };
   if (mkey && !limited) await sharedPut(deps, mkey, answer, VIEWER_DAYS);
@@ -3577,7 +3584,7 @@ async function unipileSearch(deps, body, doFetch) {
         (n) => typeof n === "number" && Number.isFinite(n) && n >= 0
       ),
       // LinkedIn's own photo link (it expires after a few weeks, so it is for showing, not keeping)
-      pictureUrl: [p.profile_picture_url, p.profile_picture_url_large].map((u) => text2(u, 1e3)).find((u) => !!u && isLinkedInImage(u)),
+      pictureUrl: largestLinkedInImage(p.profile_picture_url_large, p.profile_picture_url),
       // where they work now, when LinkedIn says (their company's id and logo come with it): a search page names
       // ten people's employers for one call, where a profile read names one
       positions: currentPositions(p.current_positions)
