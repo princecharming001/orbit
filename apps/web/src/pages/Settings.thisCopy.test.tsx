@@ -72,9 +72,9 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('Settings, Sending limits', () => {
+describe('Settings, Goals: the sending limits', () => {
   it('says in plain words what each number is and how far it goes', async () => {
-    await mount('/settings/limits');
+    await mount('/settings/goals');
     const text = host.textContent ?? '';
     // the daily send limits are pacing's, hidden while it is off (docs/pacing.md)
     expect(text).not.toContain('Emails a day');

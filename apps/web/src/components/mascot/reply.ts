@@ -139,7 +139,7 @@ export function replyOf(ran: Ran[], text: string, error?: { message: string; kin
       kind: 'stuck',
       line: error.kind === 'network' ? says('offline') : short(error.message || says('failed')).line,
       retry: error.kind !== 'cap' && error.kind !== 'no_key',
-      ...(error.kind === 'cap' || error.kind === 'no_key' ? { href: '/settings/ai' } : {}),
+      ...(error.kind === 'cap' || error.kind === 'no_key' ? { href: '/settings/integrations#ai-usage' } : {}),
     };
   if (!last)
     return text.trim()

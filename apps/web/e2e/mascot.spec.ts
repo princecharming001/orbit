@@ -95,7 +95,7 @@ test('stays on what it points at while it moves, grows and scrolls, and lets go 
   page,
 }) => {
   await open(page);
-  await goto(page, '/settings/limits');
+  await goto(page, '/settings/goals');
   await expect(page.locator('main h1').first()).toBeVisible();
   await page.evaluate(() => {
     const b = document.createElement('button');
@@ -128,7 +128,7 @@ for (const path of [
   '/discover',
   '/chats',
   '/settings/integrations',
-  '/settings/limits',
+  '/settings/goals',
   '/',
 ])
   test(`circles the named controls ${path} happens to have`, async ({ page }) => {
@@ -187,6 +187,32 @@ for (const path of [
     expect(missed).toEqual([]);
   });
 
+test('stays with a page title that is drawn again as the page loads', async ({ page }) => {
+  await open(page);
+  await ask(page, 'take me to my conversations');
+  await expect(page).toHaveURL(/\/chats$/, { timeout: 8000 });
+  await expect(page.getByTestId('mascot-line')).toBeVisible({ timeout: 10_000 });
+  await expect(ring(page)).toBeVisible();
+  const redraw = () =>
+    page.evaluate(() => {
+      const h = document.querySelector('main h1')!;
+      h.replaceWith(h.cloneNode(true));
+    });
+  await redraw();
+  // longer than it looks for something lost
+  await page.waitForTimeout(2200);
+  await expect(ring(page)).toBeVisible();
+  // around the words of the title, not the whole row they stand in
+  const words = () =>
+    page.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector('main h1')!);
+      const { x, y, width, height } = range.getBoundingClientRect();
+      return { x, y, width, height };
+    });
+  await expect(async () => near(await box(ring(page)), await words())).toPass({ timeout: 5000 });
+});
+
 test('takes the student to any page and any setting, and does what is asked', async ({ page }) => {
   test.setTimeout(120_000);
   await open(page);
@@ -195,7 +221,7 @@ test('takes the student to any page and any setting, and does what is asked', as
   await expect(page.getByTestId('morning-pill')).toHaveCount(0);
   for (const [said, url] of [
     ['take me to my conversations', /\/chats$/],
-    ['open sending limits', /\/settings\/limits/],
+    ['open sending limits', /\/settings\/goals#weekly-target/],
     ['go to drafts', /\/inbox$/],
     ['where do I add my resume?', /\/settings\/profile#resume/],
     ['show me the map', /\/map$/],

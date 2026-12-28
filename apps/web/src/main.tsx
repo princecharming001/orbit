@@ -46,7 +46,7 @@ function startup(): void {
   // Opening Orbit again takes the app's files from this device (public/sw.js), once this opening is out of the way
   afterOpen(keepFiles);
 
-  // How fast Orbit answers, kept in this browser for Settings, Stop buttons, Speed (lib/speed.ts)
+  // How fast Orbit answers, kept in this browser for Settings, Admin, Controls (lib/speed.ts)
   afterOpen(() => import('./lib/speed').then((m) => m.startSpeed()));
 
   // How Orbit is used, counted only in a build with a PostHog key (lib/analytics.ts)

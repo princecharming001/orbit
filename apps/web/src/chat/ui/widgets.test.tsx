@@ -326,7 +326,9 @@ describe('setup: Claude key', () => {
     const card = $('[data-testid="setup-claude_key"]')!;
     expect(card.textContent).toMatch(/Add your own AI key/);
     expect(card.textContent).toMatch(/Anthropic, OpenAI or Google so the AI can chat and write your drafts/);
-    expect(card.querySelector('[data-testid="claude-key-more"]')?.getAttribute('href')).toBe('/settings/ai');
+    expect(card.querySelector('[data-testid="claude-key-more"]')?.getAttribute('href')).toBe(
+      '/settings/integrations#ai-usage',
+    );
     const input = $('[data-testid="claude-key-input"]') as HTMLInputElement;
     expect(input.type).toBe('password');
     const save = $('[data-testid="claude-key-save"]') as HTMLButtonElement;

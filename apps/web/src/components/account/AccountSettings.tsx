@@ -56,8 +56,8 @@ function PostalAddressCard({ userId, initial }: { userId: string; initial?: stri
 }
 
 /**
- * Settings, Account, signed in to an Orbit account: who is signed in with Sign out, Download my data, the postal
- * address, and at the foot a quiet Delete account that asks in a dialog (type DELETE) before it removes everything.
+ * Settings, Account, signed in to an Orbit account: who is signed in with Sign out, Download my data and
+ * a quiet Delete account in one list, then the postal address. Delete account asks in a dialog (type DELETE) first.
  * `more` is anything the page adds below; `policy` its policy line.
  */
 export function AccountSection({ more, policy }: { more?: ReactNode; policy?: ReactNode } = {}) {
@@ -116,7 +116,7 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
   return (
     <div data-testid="settings-account">
       <SettingsHeader title="Account" />
-      <SettingsStack>
+      <SettingsStack className="-mt-4 space-y-6!">
         <SettingsCard>
           <SettingsRow
             label={<span data-testid="settings-account-email">{account.user?.email}</span>}
@@ -164,6 +164,15 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
             }
           />
           <UsageRow />
+          <div id="danger-zone">
+            <SettingsRow
+              label={
+                <TextAction tone="bad" onClick={() => setDeleting(true)} testId="settings-delete-open">
+                  Delete account
+                </TextAction>
+              }
+            />
+          </div>
         </SettingsCard>
         <PostalAddress />
         {more}
@@ -172,12 +181,7 @@ export function AccountSection({ more, policy }: { more?: ReactNode; policy?: Re
             {error}
           </p>
         ) : null}
-        <div className="space-y-3" id="danger-zone">
-          <TextAction tone="bad" onClick={() => setDeleting(true)} testId="settings-delete-open">
-            Delete account
-          </TextAction>
-          {policy}
-        </div>
+        {policy}
       </SettingsStack>
       <Modal open={deleting} onClose={closeDelete} title="Delete your account?" width={440}>
         <form

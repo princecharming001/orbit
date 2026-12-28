@@ -62,7 +62,6 @@ const PAGES: { name: string; path: string; ready: string }[] = [
   { name: 'friends', path: 'friends', ready: 'friend-row' },
   { name: 'drafts', path: 'drafts', ready: 'coming-up' },
   { name: 'settings-goals', path: 'settings/goals', ready: 'settings-morning-show' },
-  { name: 'settings-limits', path: 'settings/limits', ready: 'limits-advanced' },
   { name: 'settings-voice', path: 'settings/voice', ready: 'voice-card' },
 ];
 

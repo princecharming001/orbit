@@ -583,7 +583,7 @@ function ClaudeKeyWidget({ initial }: { initial?: SetupStatus }) {
           ? 'Orbit includes AI up to a daily limit. A key from Anthropic, OpenAI or Google lifts it, and your provider bills you for what you use.'
           : 'Add a key from Anthropic, OpenAI or Google so the AI can chat and write your drafts. Your provider bills you for what you use.'}{' '}
         The key stays in this browser.{' '}
-        <Link to="/settings/ai" className={linkClass} data-testid="claude-key-more">
+        <Link to="/settings/integrations#ai-usage" className={linkClass} data-testid="claude-key-more">
           More options
         </Link>
       </p>

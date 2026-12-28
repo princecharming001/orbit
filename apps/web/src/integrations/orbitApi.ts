@@ -19,6 +19,7 @@
 import type {
   ActionResultRequest,
   ActionResultResponse,
+  AdminOverview,
   AppFeedbackList,
   AppFeedbackRequest,
   AppFeedbackResponse,
@@ -231,7 +232,7 @@ export interface AccountUser {
   createdAt: string;
   /**
    * Plan 43: this account is the owner's (ORBIT_OWNER_ID), who has the stop buttons and feature switches in Settings,
-   * Stop buttons. The server says so beside the user (`isOwner` on /auth/session and /auth/me), and the browser
+   * Admin. The server says so beside the user (`isOwner` on /auth/session and /auth/me), and the browser
    * keeps it here. Missing reads as not the owner.
    */
   isOwner?: boolean;
@@ -691,6 +692,9 @@ export interface ApiRoutes {
   '/feedback': [AppFeedbackRequest, AppFeedbackResponse];
   '/admin/feedback': [Record<string, never>, AppFeedbackList];
   '/admin/feedback/shot': [{ id: string }, FeedbackShot];
+  '/admin/feedback/done': [{ id: string; done: boolean }, { ok: true }];
+  // the owner's dashboard (Settings, Admin); anyone else gets 404
+  '/admin/overview': [{ days: 7 | 30 | 90; others?: boolean }, AdminOverview];
   // network search (plan 32 §6)
   '/companies/facts': [{ since?: string }, CompanyFactsResponse];
   '/search/facets': [{ since?: string } | SearchFacetsWrite, SearchFacetsResponse | { written: number }];
@@ -1674,7 +1678,7 @@ export async function completeSignIn(hash: string): Promise<SignInOutcome> {
 
 /**
  * Ask the server again whether this is the owner's account (GET /auth/me), and keep the answer with the session, so
- * the Stop buttons section appears (or goes) without signing in again.
+ * the Admin section appears (or goes) without signing in again.
  */
 export async function refreshOwner(): Promise<boolean> {
   if (!isSignedIn()) return false;
