@@ -132,10 +132,12 @@ test('the owner has an Admin section in Settings, with its numbers, its stop swi
   await expect(page.getByTestId('settings-launch')).not.toContainText(/Instagram|Texts/);
   // its address opens it straight away too, and so does the one it had before
   await page.goto('settings/admin?tab=controls');
-  await expect(page.getByTestId('settings-launch')).toBeVisible({ timeout: 20_000 });
+  // the switches come from the server: leaving before it has answered would drop the renewed sign-in
+  await expect(page.getByTestId('launch-stop-sends-switch')).toBeVisible({ timeout: 20_000 });
   await page.goto('settings/launch');
   await expect(page.getByTestId('settings-admin')).toBeVisible({ timeout: 20_000 });
   await expect(page).toHaveURL(/\/settings\/admin$/);
+  await expect(page.getByTestId('admin-chart')).toBeVisible({ timeout: 20_000 });
   api.state.sources.offered = ['instagram'];
   await page.goto('settings/integrations');
   await expect(page.getByRole('heading', { name: 'Integrations' })).toBeVisible({ timeout: 20_000 });
