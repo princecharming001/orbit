@@ -65,6 +65,19 @@ function routesTo(g: UserGraph, layer: FriendLayer, targetId: string, now: Date)
     .map((p) => decorateFriendPath(p, layer, target.name));
 }
 
+/**
+ * The friends' routes to one person, as routing sees them, best first. Someone hidden, do not contact, a cold pitch or
+ * a minor is nobody to be introduced to. The one rule for the Map (`findFriendRoutes`) and the Chrome extension
+ * (paths/lookup.ts), so the two never disagree.
+ */
+export function friendPathsTo(layer: FriendLayer, person: GraphPerson, now: Date): WarmPath[] {
+  if (person.hidden || person.doNotContact || looksLikeMinor({ title: person.title })) return [];
+  const g = emptyGraph();
+  g.people.set(person.id, person);
+  applyFriendLayer(g, layer.shares);
+  return routesTo(g, layer, person.id, now);
+}
+
 async function named(userId: string, g: UserGraph, p: WarmPath): Promise<Path> {
   const names: Record<string, string> = {};
   for (const n of p.nodes) names[n] = n === 'user' ? 'You' : (g.people.get(n)?.displayName ?? 'Someone');
@@ -90,13 +103,10 @@ export async function findFriendRoutes(
     const layer = await friendLayerForPerson(db, userId, own.id, src.hidden);
     if (!layer.shares.length) return { paths: [], friends: layer.friends.length };
     const person = (await routePeopleByIds(db, userId, [own.id], now, src)).get(own.id);
-    // someone hidden, do not contact, a cold pitch or a minor is nobody to be introduced to
-    if (!person || person.hidden || person.doNotContact || looksLikeMinor({ title: person.title }))
-      return { paths: [], friends: layer.friends.length };
+    if (!person) return { paths: [], friends: layer.friends.length };
     g.people.set(person.id, person);
-    applyFriendLayer(g, layer.shares);
     const paths: Path[] = [];
-    for (const p of routesTo(g, layer, person.id, now)) paths.push(await named(userId, g, p));
+    for (const p of friendPathsTo(layer, person, now)) paths.push(await named(userId, g, p));
     return { paths, friends: layer.friends.length };
   }
   const company = target.company.trim();

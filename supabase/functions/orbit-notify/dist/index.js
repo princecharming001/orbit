@@ -646,6 +646,15 @@ async function isMember(db2, userId, ownerId2) {
 }
 var MEMBER_YES_MS = 5 * 6e4;
 
+// supabase/functions/_shared/extension.ts
+var EXTENSION_PROVIDER = "linkedin_extension";
+var QUIET_MS = 60 * 6e4;
+function extensionImporting(state, now = Date.now()) {
+  const s = state ?? {};
+  if (s.syncedAt || s.stage !== "relations") return false;
+  return now - Date.parse(s.postedAt ?? "") < QUIET_MS;
+}
+
 // packages/core/src/resume/schools.ts
 var SCHOOL_WORDS = /\b(university|universit[àáä]t|universidad|université|college|institute|school|academy|polytechnic|conservatory|seminary)\b/i;
 var KNOWN_SCHOOLS = new Set(
@@ -2987,6 +2996,7 @@ var NO_SOURCES = {
 var IMPORT_QUEUES = [
   "orbit_sync",
   "orbit_import",
+  "orbit_extension",
   "orbit_classify",
   "orbit_score",
   "orbit_enrich"
@@ -3014,7 +3024,7 @@ async function readinessInput(db2, userId, { kept = false } = {}) {
   const [accounts, counts, pending] = await Promise.all([
     db2.sql`
       select provider, status, sync_state from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider in ('google', 'linkedin')
+       where user_id = ${userId}::uuid and provider in ('google', 'linkedin', 'linkedin_extension')
        order by is_primary desc, created_at, id`,
     // plan 43 §3.10: optional sources never hold up "ready", so readiness counts what LinkedIn and Google brought
     // (coalesce looks at the second only when there is no first)
@@ -3048,7 +3058,9 @@ async function readinessInput(db2, userId, { kept = false } = {}) {
     )
   ]);
   const g = worstGoogle(accounts.filter((a) => a.provider === "google"));
-  const li = accounts.find((a) => a.provider === "linkedin");
+  const own = accounts.find((a) => a.provider === "linkedin");
+  const brought = accounts.find((a) => a.provider === EXTENSION_PROVIDER);
+  const li = brought && (!own || own.status === "revoked" || own.status === "connecting" && !own.sync_state?.linkedin) ? void 0 : own;
   const bf = g?.sync_state?.gmail?.backfill;
   const ls = li?.sync_state?.linkedin;
   const str = (v) => typeof v === "string" ? v : null;
@@ -3060,7 +3072,12 @@ async function readinessInput(db2, userId, { kept = false } = {}) {
       total: bf?.total == null ? null : Number(bf.total),
       stopped: backfillStopped(g.sync_state?.gmail)
     } : void 0,
-    linkedin: li ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) } : void 0,
+    linkedin: li ? { status: li.status, stage: str(ls?.stage), syncedAt: str(ls?.syncedAt) } : brought ? {
+      status: brought.status,
+      // an import that went quiet is not waited for
+      stage: extensionImporting(brought.sync_state?.linkedin) ? "relations" : "done",
+      syncedAt: str(brought.sync_state?.linkedin?.syncedAt)
+    } : void 0,
     pending: pending[0]?.n ?? 0,
     counts: counts[0]
   };
@@ -3367,7 +3384,7 @@ async function sweep(deps, db2, now) {
                         where n.user_id = u.id and (n.notified_at is not null or n.next_check_at > ${now}))
        and exists (select 1 from orbit.integration_accounts a
                     where a.user_id = u.id and a.status in ('active', 'needs_reauth', 'error')
-                      and a.provider in ('google', 'linkedin'))
+                      and a.provider in ('google', 'linkedin', 'linkedin_extension'))
        and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
             or u.id = ${owner}::uuid)
      order by u.created_at desc

@@ -50,6 +50,8 @@ export interface SweepDeps {
   sleep: (ms: number) => Promise<void>;
   random: () => number;
   clock: () => number;
+  /** ORBIT_OWNER_ID: a member without a membership row */
+  ownerId?: string;
   /** the swarm limit (linkedinTargets.ts): a person other accounts looked up lately is not read for a logo now */
   targetTake?: TargetTake;
 }
@@ -68,8 +70,14 @@ export interface SweepResult {
 const SUFFIX_RE =
   '\\m(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\\M';
 
-/** Companies with SWEEP_MIN_PEOPLE or more people across all students, most people first, by shared-list key. */
-export async function sweepCandidates(db: Db): Promise<{ key: string; name: string; n: number }[]> {
+/**
+ * Companies with SWEEP_MIN_PEOPLE or more people across all members, most people first, by shared-list key. A network
+ * brought in without a membership costs nothing, so its companies are not looked up.
+ */
+export async function sweepCandidates(
+  db: Db,
+  ownerId?: string,
+): Promise<{ key: string; name: string; n: number }[]> {
   const rows = await db.sql<{ name: string; n: number }>`
     with named as (
       select coalesce(o.name, p.org_raw) as name
@@ -77,6 +85,8 @@ export async function sweepCandidates(db: Db): Promise<{ key: string; name: stri
         join orbit.users u on u.id = p.user_id and u.deleted_at is null
         left join orbit.organizations o on o.id = p.org_id
        where p.deleted_at is null and p.merged_into is null and not p.is_self and p.hidden_at is null
+         and (u.id::text = ${ownerId?.trim().toLowerCase() || null}::text
+              or exists (select 1 from orbit.memberships m where m.user_id = u.id and m.revoked_at is null))
          and coalesce(o.name, p.org_raw) is not null
     )
     select mode() within group (order by name) as name, count(*)::int as n
@@ -204,7 +214,7 @@ async function rowsFor(cache: CompanyCache, names: { key: string; name: string }
 /** One part of the weekly sweep. */
 export async function runLogoSweep(db: Db, deps: SweepDeps, now: Date): Promise<SweepResult> {
   const deadline = deps.clock() + SWEEP_JOB_MS;
-  const candidates = await sweepCandidates(db);
+  const candidates = await sweepCandidates(db, deps.ownerId);
   const cache = sqlCompanyCache(db, deps.storeLogo);
   const rows = await rowsFor(cache, candidates);
   const todo = missing(candidates, rows, now);

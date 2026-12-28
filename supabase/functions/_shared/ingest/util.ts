@@ -39,7 +39,7 @@ export function day(v: unknown): string | null {
   return iso(v)?.slice(0, 10) ?? null;
 }
 
-export type Provider = 'google' | 'linkedin';
+export type Provider = 'google' | 'linkedin' | 'linkedin_extension';
 
 export interface Account {
   id: string;

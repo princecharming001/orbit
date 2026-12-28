@@ -57,6 +57,7 @@ const QUEUES = [
   'orbit_sync',
   'orbit_cadence',
   'orbit_import',
+  'orbit_extension',
   'orbit_score',
   'orbit_enrich',
 ];

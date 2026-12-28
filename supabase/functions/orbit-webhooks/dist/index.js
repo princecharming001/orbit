@@ -9402,6 +9402,7 @@ var ADMIN_PURPOSE = new RegExp(
 );
 
 // supabase/functions/_shared/queue.ts
+var FAIR_QUEUES = /* @__PURE__ */ new Set(["orbit_extension"]);
 var KIND_QUEUE = {
   "send.draft": "orbit_send",
   "classify.message": "orbit_classify",
@@ -9413,6 +9414,8 @@ var KIND_QUEUE = {
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
+  // connections the Chrome extension sent (at most 100 a job)
+  "sync.linkedin.extension": "orbit_extension",
   // plan 43: Instagram's first days and refreshes, the words of a chat that entered the pipeline
   "sync.instagram": "orbit_sync",
   // plan 43 §5: the student's own X following list, read to the end once on connect
@@ -9483,8 +9486,27 @@ function sqlQueue(db2) {
       return row?.id == null ? null : Number(row.id);
     },
     async read(queue, vtSec, qty) {
-      const rows = await db2.sql`
-        select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
+      const rows = FAIR_QUEUES.has(queue) ? await db2.query(
+        // the name is one of QUEUES, never a caller's words
+        `with first as (
+               select distinct on (m.message->>'userId') m.msg_id, m.message->>'userId' as who
+                 from pgmq.q_${queue} m where m.vt <= clock_timestamp()
+                order by m.message->>'userId', m.msg_id),
+             next as (
+               select f.msg_id from first f
+                order by (select max(r.started_at) from orbit.job_runs r
+                           where r.user_id = case when f.who ~ '^[0-9a-fA-F-]{36}$' then f.who::uuid end and r.queue = $1) nulls first, f.msg_id
+                limit $3::int),
+             held as (
+               select q.msg_id from pgmq.q_${queue} q join next using (msg_id)
+                where q.vt <= clock_timestamp() for update of q skip locked)
+             update pgmq.q_${queue} q
+                set vt = clock_timestamp() + make_interval(secs => $2::int), read_ct = q.read_ct + 1
+               from held where q.msg_id = held.msg_id
+             returning q.msg_id, q.read_ct, q.enqueued_at, q.message`,
+        [queue, vtSec, qty]
+      ) : await db2.sql`
+            select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
       return rows.map((r) => ({
         msgId: Number(r.msg_id),
         readCt: Number(r.read_ct),
@@ -9614,10 +9636,14 @@ async function upsertOrganization(db2, userId, name, known) {
   if (cached) return cached;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
-  const rows = await db2.sql`
-    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm2, ...alts]}::text[]) or ${site}::text = any(domains))
-     order by created_at, id`;
+  const rows = site ? await db2.sql`
+        select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+         where user_id = ${userId}::uuid
+           and (name_norm = any(${[norm2, ...alts]}::text[]) or ${site}::text = any(domains))
+         order by created_at, id` : await db2.sql`
+        select id, name_norm, null::boolean as listed from orbit.organizations
+         where user_id = ${userId}::uuid and name_norm = any(${[norm2, ...alts]}::text[])
+         order by created_at, id`;
   const have = rows.find((r) => r.name_norm === norm2) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db2.sql`
         insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm2})
