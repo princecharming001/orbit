@@ -62,7 +62,7 @@ const PAGES: { name: string; path: string; ready: string }[] = [
   { name: 'friends', path: 'friends', ready: 'friend-row' },
   { name: 'drafts', path: 'drafts', ready: 'coming-up' },
   { name: 'settings-goals', path: 'settings/goals', ready: 'settings-morning-show' },
-  { name: 'settings-voice', path: 'settings/voice', ready: 'voice-card' },
+  { name: 'settings-voice', path: 'settings/voice', ready: 'outreach-coach' },
 ];
 
 const SIZES: [number, number][] = [
@@ -95,10 +95,17 @@ async function clipped(page: Page): Promise<string[]> {
       if (el.scrollWidth > el.clientWidth + 2 && cs.whiteSpace === 'nowrap')
         out.push(el.textContent.trim().slice(0, 40));
       // a short control or figure ("Got it", "2.6 of 3") broken over two lines reads as a glitch
+      // (a line break that was written on purpose, like a sign-off over the name, is not one)
+      const meant = cs.whiteSpace.startsWith('pre') && el.textContent.trim().includes('\n');
       const words = el.textContent.trim().split(/\s+/).length;
       const lineHeight = Number.parseFloat(cs.lineHeight) || Number.parseFloat(cs.fontSize) * 1.3;
       const short = words <= 3 && el.textContent.trim().length <= 14;
-      if (short && el.getClientRects().length > 0 && el.getBoundingClientRect().height > lineHeight * 1.7) {
+      if (
+        short &&
+        !meant &&
+        el.getClientRects().length > 0 &&
+        el.getBoundingClientRect().height > lineHeight * 1.7
+      ) {
         const r = document.createRange();
         r.selectNodeContents(el);
         if (r.getClientRects().length > 1) out.push(`wrapped: ${el.textContent.trim()}`);

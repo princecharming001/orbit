@@ -176,6 +176,25 @@ export interface Records {
   busiestWeek?: { start: string; count: number };
   longestRelationship?: { personId: string; name?: string; days: number };
   mostChatsInMonth?: { month: string; count: number };
+  /** seconds from a message that opened a conversation to its reply (nothing between them in the days before) */
+  fastestReplySec?: number;
+  /** the most messages sent in one day of the past year */
+  busiestDay?: { day: string; count: number };
+  /** the most days in a row with a message sent or a meeting, in the past year */
+  longestRun?: number;
+}
+
+/** How the network grew: the last twelve months, oldest first, and messages sent in each week of the past year. */
+export interface Progress {
+  /** YYYY-MM, the last one still under way */
+  months: string[];
+  /** everyone in the student's Orbit at the end of each month */
+  people: number[];
+  /** the ones who have written to the student and been written to, or met them, by the end of each month */
+  talked: number[];
+  weeks: { start: string; count: number }[];
+  /** messages sent in the past year: the sum of the weeks */
+  sent: number;
 }
 
 export interface Makeup {
@@ -201,6 +220,7 @@ export interface ProfileStats {
   heatmap: HeatDay[];
   funnel: Funnel;
   records: Records;
+  progress: Progress;
   makeup: Makeup;
   /** derived facts the achievements read */
   facts: ProfileFacts;
@@ -417,6 +437,53 @@ export function weeklyStreak(firstsByWeek: Map<number, number>, target: number, 
     else break;
   }
   return n;
+}
+
+/** A message opens a conversation when nothing passed between the two in this many days before it. */
+const OPENS_AFTER_DAYS = 3;
+const SAME_MESSAGE_MS = 10 * 60_000;
+
+/** The last twelve months of the network, and the year's messages week by week (the same days the year grid shows). */
+function progressOf(
+  now: Date,
+  people: ProfilePerson[],
+  touchesByPerson: Map<string, ProfileTouch[]>,
+  heatmap: HeatDay[],
+): Progress {
+  const talkedAt: number[] = [];
+  for (const p of people) {
+    let wrote = Number.POSITIVE_INFINITY;
+    let answered = Number.POSITIVE_INFINITY;
+    let met = Number.POSITIVE_INFINITY;
+    for (const t of touchesByPerson.get(p.id) ?? []) {
+      const at = ms(t.occurredAt);
+      if (!(at <= now.getTime())) continue;
+      if (OUT_KINDS.has(t.kind)) wrote = Math.min(wrote, at);
+      else if (IN_KINDS.has(t.kind)) answered = Math.min(answered, at);
+      else if (t.kind === 'meeting') met = Math.min(met, at);
+    }
+    const at = Math.min(met, Math.max(wrote, answered));
+    if (Number.isFinite(at)) talkedAt.push(at);
+  }
+  const ends = Array.from({ length: 12 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 10 + i, 1));
+  // someone with no date was here before the year began; the month under way holds everyone
+  const upTo = (dates: number[], total: number) =>
+    ends.map((e, i) => (i === 11 ? total : dates.filter((d) => !(d >= e.getTime())).length));
+  const weeks = new Map<number, number>();
+  for (const d of heatmap) {
+    const wk = weekStartOf(Date.parse(`${d.day}T12:00:00`));
+    weeks.set(wk, (weeks.get(wk) ?? 0) + d.messages);
+  }
+  return {
+    months: ends.map((e) => dayKey(new Date(e.getFullYear(), e.getMonth() - 1, 1).getTime()).slice(0, 7)),
+    people: upTo(
+      people.map((p) => ms(p.firstSeenAt)),
+      people.length,
+    ),
+    talked: upTo(talkedAt, talkedAt.length),
+    weeks: [...weeks].map(([wk, count]) => ({ start: dayKey(wk), count })),
+    sent: heatmap.reduce((n, d) => n + d.messages, 0),
+  };
 }
 
 // ---- the stats --------------------------------------------------------------------------------------------------
@@ -658,6 +725,28 @@ export function profileStats(input: ProfileInput): ProfileStats {
     if (!records.mostChatsInMonth || count > records.mostChatsInMonth.count)
       records.mostChatsInMonth = { month, count };
 
+  for (const r of replies) {
+    if (r.untimed) continue;
+    // back and forth in a running chat is not a fast answer: this message had to open the conversation
+    const running = (touchesByPerson.get(r.personId) ?? []).some((t) => {
+      const before = r.sentAt - ms(t.occurredAt);
+      // the same message, kept twice with clocks a little apart, or its first half
+      if (OUT_KINDS.has(t.kind) && before <= SAME_MESSAGE_MS) return false;
+      return (
+        before > 0 && before <= OPENS_AFTER_DAYS * DAY && (IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind))
+      );
+    });
+    if (running) continue;
+    const sec = Math.max(1, Math.round((r.at - r.sentAt) / 1000));
+    if (records.fastestReplySec === undefined || sec < records.fastestReplySec) records.fastestReplySec = sec;
+  }
+  let run = 0;
+  for (const d of heatmap) {
+    if (d.messages > (records.busiestDay?.count ?? 0)) records.busiestDay = { day: d.day, count: d.messages };
+    run = d.count > 0 ? run + 1 : 0;
+    if (run > (records.longestRun ?? 0)) records.longestRun = run;
+  }
+
   // attributes, each 0-100
   const scores = people
     .map((p) => p.tieScore ?? 0)
@@ -715,6 +804,7 @@ export function profileStats(input: ProfileInput): ProfileStats {
     heatmap,
     funnel,
     records,
+    progress: progressOf(input.now, people, touchesByPerson, heatmap),
     makeup,
     facts: {
       replies,

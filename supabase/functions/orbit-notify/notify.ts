@@ -190,14 +190,13 @@ export function readySms(o: { firstName: string | null; appUrl: string }, from: 
 }
 
 /** Who "Orbit is ready" comes from (NOTIFY_SIGN_NAME, RESEND_REPLY_TO): read on each send, like the keys. */
-async function senderOf(deps: NotifyDeps): Promise<Sender & { replyTo?: string }> {
+async function senderOf(deps: NotifyDeps): Promise<Sender> {
   const [name, replyTo] = await Promise.all([
     deps.secret('NOTIFY_SIGN_NAME'),
     deps.secret('RESEND_REPLY_TO'),
   ]);
   return {
     name: name?.trim() || undefined,
-    replyTo: replyTo?.trim() || undefined,
     replies: !!replyTo?.trim(),
   };
 }
@@ -206,12 +205,15 @@ async function sendEmail(
   deps: NotifyDeps,
   to: string,
   m: { subject: string; text: string; html?: string },
-  replyTo?: string,
   headers?: Record<string, string>,
 ) {
   const key = await deps.secret('RESEND_API_KEY');
   if (!key) return { ok: false as const, error: 'unconfigured' };
-  const from = (await deps.secret('RESEND_FROM')) || 'Orbit <orbit@tryorbit.today>';
+  const [from, replyTo] = await Promise.all([
+    deps.secret('RESEND_FROM').then((v) => v || 'Orbit <orbit@tryorbit.today>'),
+    // the sending domain receives no mail: every email says where a reply goes
+    deps.secret('RESEND_REPLY_TO').then((v) => v?.trim()),
+  ]);
   const res = await (deps.fetch ?? fetch)('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
@@ -327,7 +329,7 @@ export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Da
         },
         sender,
       );
-      const e = await sendEmail(deps, u.email, m, sender.replyTo);
+      const e = await sendEmail(deps, u.email, m);
       if (e.ok) sent.push('email');
       else errors.push(e.error);
     }
@@ -414,7 +416,7 @@ export function makeNotifyHandler(deps: NotifyDeps): (req: Request) => Promise<R
             ownerId: deps.ownerId,
             appUrl: deps.appUrl,
             selfUrl: deps.selfUrl,
-            send: (to, m, headers) => sendEmail(deps, to, m, undefined, headers),
+            send: (to, m, headers) => sendEmail(deps, to, m, headers),
           },
           db,
           now(),

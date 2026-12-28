@@ -23,7 +23,7 @@ import { useAccount } from '../../state/useAccount';
 import { Button, Modal, relDate, useToast } from '../../ui';
 import { ExtensionImportButton } from '../ExtensionImport';
 import { AppMark } from '../IntegrationRow';
-import { ConnectorRow, PanelBody, TextAction, useConnectorPanel, useConnectorReport } from './Connector';
+import { ConnectorRow, PanelBody, TextAction, useConnectorPanel } from './Connector';
 
 export function ExtensionRow({ user }: { user: User }) {
   const toast = useToast();
@@ -40,10 +40,6 @@ export function ExtensionRow({ user }: { user: User }) {
     was.current = importing;
   }, [importing, user]);
   const connected = mine || !!row;
-  useConnectorReport(
-    'extension',
-    row === undefined ? undefined : { name: 'Orbit extension', connected, lastSyncedAt: row?.lastSyncedAt },
-  );
   const offered = !!EXTENSION_STORE_URL && canInstallExtension();
   if (row === undefined || !account.signedIn || account.user?.id !== user.id || (!connected && !offered))
     return null;
@@ -85,7 +81,6 @@ export function ExtensionRow({ user }: { user: User }) {
         state={connected ? { tone: 'good', label: 'Connected' } : undefined}
         busy={importing ? 'Importing' : undefined}
         onConnect={() => window.open(EXTENSION_STORE_URL, '_blank', 'noopener')}
-        connectLabel="Get it"
       >
         <PanelBody
           actions={

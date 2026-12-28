@@ -40,6 +40,7 @@ import type {
   SourceConnectCode,
   SourcedCandidate,
   SourceStates,
+  StyleCard,
   VoiceNote,
   WarmHop,
   WarmPath,
@@ -392,6 +393,7 @@ export interface FakeState {
   linkedinAsks: { friendUserId: string; askId: string }[];
   /** what /voice answers; relearnRequests counts /voice/relearn calls */
   voice: {
+    card?: StyleCard;
     cardProse: string[];
     notes: VoiceNote[];
     soundsLikeYou: number | null;
@@ -1553,7 +1555,7 @@ export function createFakeOrbitApi(
       }
       case '/voice':
         return json(200, {
-          card: null,
+          card: state.voice.card ?? null,
           cardProse: state.voice.cardProse,
           notes: state.voice.notes.filter((n) => !n.forgottenAt),
           soundsLikeYou: state.voice.soundsLikeYou,

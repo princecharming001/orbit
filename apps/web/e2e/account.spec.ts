@@ -1135,7 +1135,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByRole('heading', { name: 'Account', level: 2 })).toBeVisible();
       await expect(page.getByTestId('settings-account-email')).toHaveText('maya@cornell.edu');
       await expect(page.getByTestId('settings-sign-out')).toHaveText('Sign out');
-      await expect(page.getByTestId('settings-account-export')).toHaveText('Download my data');
+      await expect(page.getByTestId('settings-account-export')).toHaveText('My data');
       // the reading switches are not on this page any more
       await expect(page.getByTestId('settings-hide-marketers')).toHaveCount(0);
       await expect(page.getByTestId('settings-reply-tone')).toHaveCount(0);

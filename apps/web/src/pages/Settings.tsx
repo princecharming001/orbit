@@ -28,10 +28,10 @@ import {
   PenLine,
   ShieldCheck,
   Target,
-  Telescope,
   Upload,
   UserRound,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -56,9 +56,8 @@ import {
   PanelRow,
   PanelSection,
   TextAction,
+  TileGroup,
   useConnectorPanel,
-  useConnectorReport,
-  useConnectorReports,
 } from '../components/settings/Connector';
 import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
 import { DataActions } from '../components/settings/DataActions';
@@ -178,7 +177,6 @@ import { AdminSection } from './settings/Admin';
 import { AiPanel } from './settings/AiSettings';
 import { useIsOwner } from './settings/Launch';
 import { useAutosave } from './settings/useAutosave';
-import { VoiceSection } from './settings/Voice';
 
 /** The section with the LinkedIn import, the resume and the Claude key (its route keeps the older name). */
 const INTEGRATIONS_LABEL = 'Integrations';
@@ -1232,11 +1230,6 @@ function GoogleConnectRow() {
   const g = c.account;
   const mail = c.known && c.next !== 'google' && c.next !== 'mail';
   const signedOut = !!g && g.via === 'composio' && g.status !== 'active';
-  useConnectorReport('google', {
-    name: 'Google',
-    connected: mail,
-    lastSyncedAt: g?.lastSyncedAt ?? undefined,
-  });
   const disconnect = async () => {
     if (!g?.id) return;
     setLeaving(true);
@@ -1344,11 +1337,6 @@ function GoogleSignInRow() {
   // one of the added accounts needs signing in again: the row says so, though mail and replies go on from the main one
   const attention =
     !signedOut && rows.some((r) => !r.isPrimary && ['needs_reauth', 'error'].includes(r.status));
-  useConnectorReport('google', {
-    name: 'Google',
-    connected: !signedOut,
-    lastSyncedAt: g?.lastSyncedAt ?? undefined,
-  });
   return (
     <ConnectorRow
       testId="google-via-account"
@@ -1416,7 +1404,6 @@ function GoogleLocalRow({ user, google }: { user: User; google?: IntegrationAcco
   const [busy, setBusy] = useState<string>();
   const token = currentGoogleToken();
   const builtIn = !!envGoogleClientId();
-  useConnectorReport('google', { name: 'Google', connected: !!google, lastSyncedAt: google?.lastSyncedAt });
   const connect = async () => {
     try {
       setBusy('Waiting for Google…');
@@ -1568,15 +1555,9 @@ function ReplyToneRow() {
   );
 }
 
-/** The apps under Sources (the count line counts these) and under More sources (any connected opens the fold). */
-const SOURCE_IDS = ['google', 'linkedin', 'extension'];
-const MORE_IDS = ['fathom', 'granola', 'fireflies', 'wispr', 'zoom', 'meet', 'calcom', 'calendly'];
-
 /**
- * Integrations, the way a connectors page reads: Sources (Google and LinkedIn) with how many are connected; the
- * meeting notetakers, call apps and booking apps folded under More sources, open whenever one of them is connected;
- * Orbit's AI last; and when something synced, when. A link to a setting kept in an app's panel (`#warm-ups`,
- * `#booking-link`, `#claude`) opens that panel.
+ * Integrations, four groups of tiles: the network, call notes, booking, and Orbit's AI. A link to a setting kept in
+ * an app's panel (`#warm-ups`, `#booking-link`, `#claude`) opens that panel.
  */
 function Integrations() {
   const user = useSession().user!;
@@ -1592,7 +1573,11 @@ function Integrations() {
     return (
       <>
         <SettingsHeader title="Integrations" />
-        <SkeletonRows rows={6} avatar={36} divided testId="integrations-loading" />
+        <TileGroup title="Your network" testId="integrations-loading">
+          {['google', 'linkedin'].map((id) => (
+            <Skeleton key={id} className="mx-auto mb-[33px] h-[76px] w-[76px] !rounded-[17px]" />
+          ))}
+        </TileGroup>
       </>
     );
   return (
@@ -1603,15 +1588,6 @@ function Integrations() {
 }
 
 function IntegrationsList({ user, google }: { user: User; google?: IntegrationAccount }) {
-  const reports = useConnectorReports();
-  const count = (ids: string[]) => ids.filter((id) => reports[id]?.connected).length;
-  const sources = count(SOURCE_IDS);
-  const moreOn = count(MORE_IDS) > 0;
-  const [more, setMore] = useState(false);
-  // a connected app is never hidden: the fold opens itself when one under it is connected
-  useEffect(() => {
-    if (moreOn) setMore(true);
-  }, [moreOn]);
   const scheduling = (
     <PanelSection title="Links in your messages">
       <BookingLinkRow user={user} />
@@ -1621,18 +1597,8 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
   return (
     <div className="pb-10" data-testid="settings-integrations">
       <SettingsHeader title="Integrations" />
-      <SettingsStack className="pb-0">
-        <SettingsCard
-          title="Sources"
-          description={
-            <span data-testid="settings-sources-count">
-              {sources
-                ? `${sources} ${sources === 1 ? 'source' : 'sources'} connected`
-                : 'No sources connected'}
-            </span>
-          }
-          data-testid="settings-sources"
-        >
+      <div className="space-y-10">
+        <TileGroup title="Your network" testId="settings-sources">
           {isServerUser(user.id) ? <GoogleAccountRow /> : <GoogleLocalRow user={user} google={google} />}
           <LinkedInLiveCard
             user={user}
@@ -1644,47 +1610,34 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
             }
           />
           <ExtensionRow user={user} />
-        </SettingsCard>
-        <details
-          open={more}
-          onToggle={(e) => setMore(e.currentTarget.open)}
-          className="group/more"
-          data-testid="settings-more-sources"
-        >
-          <summary
-            className="inline-flex cursor-pointer list-none items-center gap-1 text-[14px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden"
-            data-testid="settings-more-sources-toggle"
-          >
-            More sources
-            <ChevronDown size={15} className="transition-transform group-open/more:rotate-180" aria-hidden />
-          </summary>
-          <div className={cx(FLAT_ROWS, 'mt-2')}>
-            <FathomRow user={user} />
-            <MeetingAppRow user={user} app="granola" />
-            <MeetingAppRow user={user} app="fireflies" />
-            <MeetingAppRow user={user} app="wispr" />
-            <ZoomRow user={user} settings={scheduling} />
-            <MeetRow user={user} settings={scheduling} />
-            <CalcomRow user={user} settings={scheduling} />
-            <CalendlyRow user={user} settings={scheduling} />
-            <LinksRow user={user} />
-          </div>
-        </details>
-        <SettingsCard title="AI">
+        </TileGroup>
+        <TileGroup title="Call notes" testId="settings-call-notes">
+          <MeetRow user={user} settings={scheduling} />
+          <ZoomRow user={user} settings={scheduling} />
+          <FathomRow user={user} />
+          <MeetingAppRow user={user} app="granola" />
+          <MeetingAppRow user={user} app="fireflies" />
+          <MeetingAppRow user={user} app="wispr" />
+        </TileGroup>
+        <TileGroup title="Booking" testId="settings-booking">
+          <CalcomRow user={user} settings={scheduling} />
+          <CalendlyRow user={user} settings={scheduling} />
+          <LinksRow user={user} />
+        </TileGroup>
+        <TileGroup title="AI" testId="settings-ai">
           <ClaudeCard />
           <ResearchCard />
-        </SettingsCard>
-        <ConnectedApps userId={user.id} />
-      </SettingsStack>
+          <ConnectedApps userId={user.id} />
+        </TileGroup>
+      </div>
     </div>
   );
 }
 
-/** The booking link drafts add and the call link on invites: settings, not an app, in one quiet row. */
+/** The booking link drafts add and the call link on invites: settings, not an app. */
 function LinksRow({ user }: { user: User }) {
   const panel = useConnectorPanel('links');
   const settings = useLiveQuery(() => db.settings.get(user.id), [user.id]);
-  const call = { meet: 'Google Meet', zoom: 'Zoom', none: 'no call link' }[settings?.meetingLink ?? 'meet'];
   return (
     <ConnectorRow
       testId="settings-links"
@@ -1693,14 +1646,10 @@ function LinksRow({ user }: { user: User }) {
           <Link2 size={16} aria-hidden />
         </AppMark>
       }
-      name="Booking and call links"
-      line={
-        settings?.schedulingLink
-          ? `${settings.schedulingLink.replace(/^https?:\/\//, '')} in drafts, ${call} on invites`
-          : `What drafts and invites link to. Invites get ${call}.`
-      }
+      name="Booking links"
+      line="What your drafts and invites link to."
       panel={panel}
-      manage
+      state={settings?.schedulingLink ? { tone: 'good', label: 'Set' } : undefined}
     >
       <PanelBody>
         <div className="divide-y divide-line-2">
@@ -1841,7 +1790,7 @@ function ResearchCard() {
       testId="settings-research"
       mark={
         <AppMark>
-          <Telescope size={16} strokeWidth={1.75} />
+          <ZoomIn size={16} strokeWidth={1.75} />
         </AppMark>
       }
       name="Deep research"
@@ -1915,22 +1864,13 @@ function ClaudeCard() {
   );
 }
 
-/**
- * How drafts sound, around one question: what will my messages sound like, and how do I change it. An example
- * message with the controls that change it, then what Orbit learns from the student's own writing.
- */
+/** How drafts sound: an example in the student's own voice, and one place to say what to change. */
 function StyleCoach() {
   const user = useSession().user!;
   return (
     <>
-      <SettingsHeader
-        title="Writing style"
-        description="How Orbit writes your messages, and how to change it."
-      />
-      <div className="space-y-5 pb-10">
-        <OutreachCoach user={user} />
-        <VoiceSection />
-      </div>
+      <SettingsHeader title="Writing style" />
+      <OutreachCoach user={user} />
     </>
   );
 }
@@ -2131,8 +2071,8 @@ function SendingLimits() {
 }
 
 /**
- * Account (or, kept in this browser, Data & privacy): only what a student needs here. Who is signed in and Sign out,
- * Download my data, and at the foot a quiet way to delete, then the policy in one line. What leaves the browser is
+ * Account (or, kept in this browser, Data & privacy): only what a student needs here. Who is signed in, Sign out, a
+ * copy of the data, a way to delete, and the policy. What leaves the browser is
  * the privacy policy's to say, not a fold here.
  */
 function Privacy() {
@@ -2140,7 +2080,7 @@ function Privacy() {
   const account = useAccount();
   if (!user) return null;
   // signed in to an Orbit account: the account's own page (sign out, download, delete) is the one copy
-  const signedIn = isAccountMode() && account.signedIn;
+  if (isAccountMode() && account.signedIn) return <AccountSection />;
   const policy = (
     <p className="text-[12.5px] text-ink-3">
       <a
@@ -2163,7 +2103,6 @@ function Privacy() {
       </a>
     </p>
   );
-  if (signedIn) return <AccountSection policy={policy} />;
   return (
     <>
       <SettingsHeader title={isAccountMode() ? 'Account' : 'Data & privacy'} />

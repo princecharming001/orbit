@@ -115,10 +115,11 @@ for (const [size, width, height] of [
       await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
       await page.goto('settings/integrations');
       const row = page.getByTestId('settings-extension');
-      await expect(row).toContainText('1,204 connections, updated', { timeout: 20_000 });
+      await expect(row.getByTestId('settings-extension-state')).toHaveText('Connected', { timeout: 20_000 });
       await row.scrollIntoViewIfNeeded();
       await shot(page, `settings-${size}`);
       await page.getByTestId('settings-extension-manage').click();
+      await expect(page.getByTestId('settings-extension-panel')).toContainText('1,204 connections, updated');
       await shot(page, `settings-panel-${size}`);
       await page.getByTestId('extension-import').first().click();
       await expect.poll(() => heard(page)).toContain('orbit:import');
@@ -138,7 +139,7 @@ for (const [size, width, height] of [
       await page.getByTestId('landing-login').click();
       await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
       await page.goto('settings/integrations');
-      await page.getByTestId('settings-linkedin-live-open').click();
+      await page.getByTestId('settings-linkedin-live').getByRole('button').click();
       await expect(page.getByTestId('extension-import').first()).toBeVisible();
       await shot(page, `import-${size}`);
       await page.goto('people');

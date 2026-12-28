@@ -112,11 +112,11 @@ describe('Settings, Integrations, in a copy that has no Google, Orbit server, Cl
     expect(text).not.toMatch(/Not available|Needs an Orbit account|Not set up yet|copy of Orbit/);
   });
 
-  it('the Claude row says in one plain line that drafts come from templates', async () => {
+  it('says in one plain line, in Claude’s panel, that drafts come from templates', async () => {
     await mount('/settings/integrations');
-    expect(q('[data-testid="settings-claude"]')!.textContent).toContain(
-      'Not turned on here. Drafts come from templates.',
-    );
+    expect(q('[data-testid="settings-claude-state"]')!.textContent).toBe('Not set up');
+    await act(async () => q('[data-testid="settings-claude"]')!.querySelector('button')!.click());
+    expect(document.querySelector('[data-testid="ai-chat-row"]')!.textContent).toMatch(/template/i);
   });
 
   it('a notetaker that is already connected is shown even where nothing could connect it now', async () => {

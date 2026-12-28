@@ -657,3 +657,69 @@ describe('XP and levels', () => {
     expect(s.headline.people).toBe(7600);
   });
 });
+
+describe('progress and the records in numbers', () => {
+  it('counts the network at the end of each month, with undated people there from the start', () => {
+    const p = profileStats(
+      base({
+        people: [
+          person('old'),
+          person('sep', { firstSeenAt: '2026-09-10T12:00:00' }),
+          person('dec', { firstSeenAt: '2026-12-02T12:00:00' }),
+          person('gone', { firstSeenAt: '2026-09-10T12:00:00', hiddenAt: at(3) }),
+        ],
+      }),
+    ).progress;
+    expect(p.months).toHaveLength(12);
+    expect([p.months[0], p.months[11]]).toEqual(['2026-01', '2026-12']);
+    expect(p.people).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 3]);
+  });
+
+  it('talked with means both wrote, or they met; one side writing is not a talk', () => {
+    const p = profileStats(
+      base({
+        people: ['a', 'b', 'c', 'd'].map((id) => person(id)),
+        touchpoints: [
+          touch('a', 'email_out', 60),
+          touch('a', 'email_in', 10),
+          touch('b', 'email_out', 60),
+          touch('c', 'linkedin_in', 60),
+          touch('d', 'meeting', 50),
+        ],
+      }),
+    ).progress;
+    expect(p.talked.slice(-3)).toEqual([1, 1, 2]);
+  });
+
+  it('messages by week add up to the year, and the records read the same days', () => {
+    const s = profileStats(
+      base({
+        people: [person('a')],
+        activity: [
+          { at: at(3) },
+          { at: at(3, 0.1) },
+          { at: at(2), meeting: true },
+          { at: at(1) },
+          { at: at(30) },
+        ],
+      }),
+    );
+    expect(s.progress.sent).toBe(4);
+    expect(s.progress.weeks.reduce((n, w) => n + w.count, 0)).toBe(4);
+    expect(s.records.longestRun).toBe(3);
+    expect(s.records.busiestDay?.count).toBe(2);
+  });
+
+  it('the fastest reply is to a message that opened a conversation, not one inside a running chat', () => {
+    const touchpoints = [
+      touch('a', 'linkedin_out', 20),
+      touch('a', 'linkedin_in', 20, 1),
+      touch('a', 'linkedin_out', 20, 2),
+      touch('a', 'linkedin_in', 20, 2 + 4 / 3600),
+      touch('b', 'linkedin_out', 12),
+      touch('b', 'linkedin_in', 12, 9 / 3600),
+    ];
+    const s = profileStats(base({ people: [person('a'), person('b')], touchpoints }));
+    expect(s.records.fastestReplySec).toBe(9);
+  });
+});

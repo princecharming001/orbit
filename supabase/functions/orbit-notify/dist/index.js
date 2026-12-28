@@ -3513,14 +3513,17 @@ async function senderOf(deps) {
   ]);
   return {
     name: name?.trim() || void 0,
-    replyTo: replyTo?.trim() || void 0,
     replies: !!replyTo?.trim()
   };
 }
-async function sendEmail(deps, to, m, replyTo, headers) {
+async function sendEmail(deps, to, m, headers) {
   const key = await deps.secret("RESEND_API_KEY");
   if (!key) return { ok: false, error: "unconfigured" };
-  const from = await deps.secret("RESEND_FROM") || "Orbit <orbit@tryorbit.today>";
+  const [from, replyTo] = await Promise.all([
+    deps.secret("RESEND_FROM").then((v) => v || "Orbit <orbit@tryorbit.today>"),
+    // the sending domain receives no mail: every email says where a reply goes
+    deps.secret("RESEND_REPLY_TO").then((v) => v?.trim())
+  ]);
   const res = await (deps.fetch ?? fetch)("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
@@ -3615,7 +3618,7 @@ async function sweepOne(deps, db2, userId, now) {
         },
         sender
       );
-      const e = await sendEmail(deps, u.email, m, sender.replyTo);
+      const e = await sendEmail(deps, u.email, m);
       if (e.ok) sent.push("email");
       else errors.push(e.error);
     }
@@ -3694,7 +3697,7 @@ function makeNotifyHandler(deps) {
             ownerId: deps.ownerId,
             appUrl: deps.appUrl,
             selfUrl: deps.selfUrl,
-            send: (to, m, headers) => sendEmail(deps, to, m, void 0, headers)
+            send: (to, m, headers) => sendEmail(deps, to, m, headers)
           },
           db2,
           now()

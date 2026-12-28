@@ -3052,9 +3052,9 @@ test.describe('Morning brief', () => {
     const chart = elo.getByTestId('morning-elo-line');
     const cb = (await chart.boundingBox())!;
     await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.5);
-    await expect(elo.getByTestId('morning-elo-tip')).toContainText('ELO');
+    await expect(elo.getByTestId('morning-elo-line-tip')).toContainText('ELO');
     await page.mouse.move(cb.x + cb.width * 0.5, cb.y - 60);
-    await expect(elo.getByTestId('morning-elo-tip')).toHaveCount(0);
+    await expect(elo.getByTestId('morning-elo-line-tip')).toHaveCount(0);
     // the arrow keys go back and forth
     await page.keyboard.press('ArrowLeft');
     await expect(brief).toHaveAttribute('data-step', 'overview');
@@ -3465,8 +3465,6 @@ test.describe('Meeting notes: pick one app', () => {
     await page.setViewportSize({ width: 1280, height: 1000 });
     await loadDemo(page);
     await page.goto('settings/integrations');
-    // the notetakers are under More sources, folded while none is connected
-    await page.getByTestId('settings-more-sources-toggle').click();
     await page.getByTestId('settings-fathom-connect').click();
     await expect(page.getByTestId('settings-fathom-state')).toHaveText('Connected');
     await page.getByTestId('settings-granola-connect').click();
@@ -3481,7 +3479,7 @@ test.describe('Meeting notes: pick one app', () => {
     await page.keyboard.press('Escape');
     if (process.env.ORBIT_SHOT_DIR)
       await page
-        .getByTestId('settings-more-sources')
+        .getByTestId('settings-call-notes')
         .screenshot({ path: `${process.env.ORBIT_SHOT_DIR}/meeting-apps.png` });
     // a real student's Fireflies asks for the key; the sample student connects straight away
     await page.getByTestId('settings-fireflies-connect').click();

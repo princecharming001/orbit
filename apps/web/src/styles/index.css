@@ -344,16 +344,6 @@ button.underline:focus-visible {
   background: #dcdad6;
   border-radius: 8px;
 }
-@keyframes pulse-ring {
-  0% {
-    transform: scale(1);
-    opacity: 0.6;
-  }
-  100% {
-    transform: scale(1.8);
-    opacity: 0;
-  }
-}
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -472,47 +462,6 @@ button.underline:focus-visible {
     transition: none;
   }
 }
-/* a route line on the landing page: a soft light travels along it, first one hop then the next, and never leaves
-   the line (the line clips it), so it never crosses the faces at either end */
-.flow-line {
-  position: relative;
-  height: 3px;
-  overflow: hidden;
-}
-.flow-line::before {
-  content: "";
-  position: absolute;
-  inset: 1px 0;
-  background: color-mix(in srgb, var(--color-ink-3) 30%, transparent);
-}
-.flow-line::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 14px;
-  height: 3px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--color-good), transparent);
-  transform: translateX(-14px);
-  animation: flow-hop 2.8s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-  animation-delay: var(--flow-delay, 0s);
-}
-@keyframes flow-hop {
-  0% {
-    transform: translateX(-14px);
-  }
-  50%,
-  100% {
-    transform: translateX(var(--flow-length, 36px));
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .flow-line::after {
-    animation: none;
-    opacity: 0;
-  }
-}
 /* content that fades up the first time it scrolls into view (the landing page) */
 .reveal {
   opacity: 0;
@@ -530,25 +479,6 @@ button.underline:focus-visible {
     opacity: 1;
     transform: none;
     transition: none;
-  }
-}
-/* a setup step rises into place and settles */
-@keyframes step-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-.step-in {
-  animation: step-in 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-@media (prefers-reduced-motion: reduce) {
-  .step-in {
-    animation: none;
   }
 }
 /* setup (plan 24): a step slides in from the side it comes from and fades; its title reveals word by word, each
@@ -655,24 +585,11 @@ button.underline:focus-visible {
 .ob-progress-ring {
   transition: stroke-dasharray 0.9s var(--ease-out-expo);
 }
-/* a starter phrase tapped into an answer settles in */
-@keyframes chip-on {
-  from {
-    transform: scale(0.97);
-  }
-  to {
-    transform: none;
-  }
-}
-.chip-on {
-  animation: chip-on 0.2s var(--ease-out-expo) both;
-}
 @media (prefers-reduced-motion: reduce) {
   .ob-in-next,
   .ob-in-prev,
   .reveal-words > span,
-  .ob-rise,
-  .chip-on {
+  .ob-rise {
     animation: none;
   }
   .pay-glass-picked,
@@ -694,29 +611,12 @@ button.underline:focus-visible {
     transform: scale(1);
   }
 }
-@keyframes check-draw {
-  from {
-    stroke-dashoffset: 1;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
 .check-pop {
   animation: check-pop 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both;
-}
-.check-draw {
-  stroke-dasharray: 1;
-  stroke-dashoffset: 1;
-  animation: check-draw 0.38s cubic-bezier(0.65, 0, 0.35, 1) 0.28s forwards;
 }
 @media (prefers-reduced-motion: reduce) {
   .check-pop {
     animation: none;
-  }
-  .check-draw {
-    animation: none;
-    stroke-dashoffset: 0;
   }
 }
 /* a button turning into the next one: the width glides, the old words fade out as the new ones come in */
@@ -783,25 +683,9 @@ button.underline:focus-visible {
 .stagger > * {
   animation: rise-in 0.1s ease-out both;
 }
-/* the wait at the end of setup (Onboarding's HoldingMark): dots going round the Orbit mark */
-@keyframes tour-orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.tour-orbit {
-  transform-origin: 100px 62px;
-  animation: tour-orbit 18s linear infinite;
-}
-.tour-orbit-slow {
-  transform-origin: 100px 62px;
-  animation: tour-orbit 30s linear infinite reverse;
-}
 @media (prefers-reduced-motion: reduce) {
   .pop-in,
-  .stagger > *,
-  .tour-orbit,
-  .tour-orbit-slow {
+  .stagger > * {
     animation: none;
   }
 }
@@ -990,26 +874,6 @@ button.underline:focus-visible {
 @media (prefers-reduced-motion: reduce) {
   .breathe {
     animation: none;
-  }
-}
-
-/* the email import while it has no total yet: a short bar sliding across, so it reads as working */
-.import-bar-moving {
-  animation: import-bar 1.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
-}
-@keyframes import-bar {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(300%);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .import-bar-moving {
-    animation: none;
-    width: 100%;
-    opacity: 0.35;
   }
 }
 
@@ -1327,33 +1191,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
     transform: scaleX(0.6);
   }
 }
-
-/* ---- the morning brief (MorningSlides.tsx, MorningDock.tsx) ---- */
-/* the ELO arrow nods once in the direction it moved, then rests */
-@keyframes mb-nod-up {
-  0%,
-  100% {
-    transform: none;
-  }
-  40% {
-    transform: translateY(-3px);
-  }
-}
-@keyframes mb-nod-down {
-  0%,
-  100% {
-    transform: none;
-  }
-  40% {
-    transform: translateY(3px);
-  }
-}
-.mb-nod-up {
-  animation: mb-nod-up 0.9s ease-in-out 0.5s 2 both;
-}
-.mb-nod-down {
-  animation: mb-nod-down 0.9s ease-in-out 0.5s 2 both;
-}
 /* the week's line draws itself from left to right */
 @keyframes mb-draw {
   from {
@@ -1378,20 +1215,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 }
 .mb-fade {
   animation: mb-fade 0.6s ease-out 0.7s both;
-}
-/* today's dot keeps a soft pulse */
-@keyframes mb-pulse {
-  0% {
-    r: 4;
-    opacity: 0.45;
-  }
-  100% {
-    r: 11;
-    opacity: 0;
-  }
-}
-.mb-pulse {
-  animation: mb-pulse 1.8s ease-out 1.2s infinite;
 }
 /* a bar fills to its width */
 @keyframes mb-fill {
@@ -1479,39 +1302,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 .mb-typing > span:nth-child(3) {
   animation-delay: 0.3s;
 }
-/* the last step: two planets in orbit around the check */
-@keyframes mb-orbit {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.mb-orbit {
-  animation: mb-orbit 9s linear infinite;
-}
-.mb-orbit-slow {
-  animation: mb-orbit 15s linear infinite reverse;
-}
-/* the sun on the brief's line glows softly, like it is rising */
-@keyframes mb-glow {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(232, 160, 60, 0.35);
-  }
-  50% {
-    box-shadow: 0 0 0 6px rgba(232, 160, 60, 0);
-  }
-}
-.mb-glow {
-  animation: mb-glow 2.6s ease-in-out infinite;
-}
-@keyframes mb-rays {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.mb-rays {
-  animation: mb-rays 18s linear infinite;
-}
 /* the morning brief's first card: the sun comes up behind the hills once */
 @keyframes mb-rise {
   from {
@@ -1524,20 +1314,13 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 }
 @media (prefers-reduced-motion: reduce) {
   .mb-rise,
-  .mb-nod-up,
-  .mb-nod-down,
   .mb-draw,
   .mb-fade,
-  .mb-pulse,
   .mb-fill,
   .mb-pop,
   .mb-medal,
   .mb-burst,
-  .mb-typing > span,
-  .mb-orbit,
-  .mb-orbit-slow,
-  .mb-glow,
-  .mb-rays {
+  .mb-typing > span {
     animation: none;
   }
   .mb-draw {
@@ -1580,29 +1363,6 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   .tick-pop {
     animation: none;
   }
-}
-
-/* the results table inside a chat card: rows with hairlines between them, no box and no columns drawn */
-.quiet-table {
-  border-width: 0;
-  border-radius: 0;
-}
-.quiet-table th,
-.quiet-table td {
-  border-right-width: 0;
-}
-.quiet-table td {
-  height: 46px;
-}
-.quiet-table th:first-child,
-.quiet-table td:first-child {
-  padding-left: 6px;
-}
-.quiet-table th {
-  height: 32px;
-  background: transparent;
-  font-size: 11px;
-  color: var(--color-ink-3, #78716c);
 }
 
 /* A clear glass pill: light from above, a soft edge and a small shadow, on a white card. */
