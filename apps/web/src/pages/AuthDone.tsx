@@ -5,6 +5,7 @@ import { ObHeader, ObPrimary, ObQuiet } from '../components/onboarding/Onboardin
 import { adoptAccountUser } from '../engine/accountMode';
 import { installOutboxHooks } from '../engine/serverSync';
 import { completeSignIn, isAccountMode, startGoogleSignIn, takeReturnPage } from '../integrations/orbitApi';
+import { takeAfterSetup } from '../lib/afterSetup';
 import { markTold, track } from '../lib/analytics';
 import { useSession } from '../state/session';
 import { Spinner } from '../ui';
@@ -44,8 +45,10 @@ export function AuthDone() {
       if (newAccount) markTold(user.id);
       await setUserId(user.id);
       track('signed_in', { new_account: newAccount });
-      // signed in from a page that asked for it (an app being connected): back there first
-      nav(takeReturnPage() ?? (user.onboardingCompletedAt ? '/' : onboardingPath(user.onboardingStep)), {
+      // signed in from a page that asked for it (an app being connected): back there first. A friend's invite opened
+      // signed out opens now for someone set up before; someone new gets it at the end of setup
+      const set = user.onboardingCompletedAt;
+      nav(takeReturnPage() ?? (set ? (takeAfterSetup() ?? '/') : onboardingPath(user.onboardingStep)), {
         replace: true,
       });
     })();

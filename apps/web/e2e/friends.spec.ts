@@ -847,3 +847,32 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await expect(grid.getByTestId('friends-to-invite-end')).toBeVisible();
   });
 });
+
+test.describe('an invite link opened signed out', () => {
+  const CODE = 'standinglink0000000001';
+
+  test('someone with an account signs in and lands on the invite, not the home page', async ({ page }) => {
+    const api = await withFakeApi(page);
+    api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
+    await page.goto(`friends/join/${CODE}`);
+    await expect(page.getByTestId('landing-login')).toBeVisible();
+    await page.getByTestId('landing-login').click();
+    await expect(page).toHaveURL(new RegExp(`/friends/join/${CODE}$`), { timeout: 20_000 });
+    await expect(page.getByTestId('friends-join')).toBeVisible();
+    // opened once: the next sign-in goes home
+    expect(await page.evaluate(() => localStorage.getItem('orbit.afterSetup'))).toBeNull();
+  });
+
+  test('kept for the browser, not the tab: a fresh tab later still lands on the invite', async ({ page }) => {
+    const api = await withFakeApi(page);
+    api.state.user.onboarding = { completed_at: '2026-10-05T12:00:00.000Z' };
+    await page.goto(`friends/join/${CODE}`);
+    await expect(page.getByTestId('landing-login')).toBeVisible();
+    // what a new tab starts with: none of this tab's own storage
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto('');
+    await page.getByTestId('landing-login').click();
+    await expect(page).toHaveURL(new RegExp(`/friends/join/${CODE}$`), { timeout: 20_000 });
+    await expect(page.getByTestId('friends-join')).toBeVisible();
+  });
+});
