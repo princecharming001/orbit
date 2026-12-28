@@ -474,6 +474,8 @@ export interface ApiRoutes {
       plan?: { months: number; cents: number; manageUrl?: string };
     },
   ];
+  // Stripe's page for a plan, under Orbit's own logo
+  '/membership/checkout': [{ plan: string }, { url: string }];
   '/membership/code': [{ code: string }, { member: true }];
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
