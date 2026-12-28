@@ -342,3 +342,12 @@ export async function openProfileForm(page: Page) {
   await page.getByTestId('profile-edit').click();
   await expect(page.getByTestId('profile-sheet')).toBeVisible();
 }
+
+/** On the People list: only the people with no chat yet, closest first (picks for Send to many). */
+export async function onlyNoChat(page: Page) {
+  await page.getByTestId('list-filter-stage').click();
+  await page.getByTestId('list-filter-option').filter({ hasText: 'No chat yet' }).click();
+  await page.keyboard.press('Escape');
+  await page.getByTestId('people-sort').click();
+  await page.getByTestId('people-sort-close').click();
+}

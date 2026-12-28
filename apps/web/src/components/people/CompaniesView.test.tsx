@@ -1,5 +1,5 @@
 /**
- * People > Companies: a company's count says what it counts (audit PP-12), and an empty view says where closed chats
+ * People > Companies: a card for each company with everyone there on it, and an empty view that says where closed chats
  * went when Show closed is off (PP-13).
  */
 import type { ChatStage, CoffeeChat, Person } from '@orbit/core';
@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CompaniesView, companiesSummary, companyCount, companyPath, stageCount } from './CompaniesView';
+import { CARD_PEOPLE, CompaniesView, type CompanySort, companiesSummary, companyPath } from './CompaniesView';
 import type { ChatRow } from './PipelineBoard';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -30,46 +30,84 @@ const row = (n: number, company: string, stage: ChatStage): ChatRow => ({
   chat: { id: `c${n}`, personId: `p${n}`, stage, updatedAt: at } as CoffeeChat,
 });
 
-const draw = async (rows: ChatRow[], closedHidden = 0) => {
+const draw = async (
+  rows: ChatRow[],
+  closedHidden = 0,
+  more: { sort?: CompanySort; onShowClosed?: () => void } = {},
+) => {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () =>
     root!.render(
       <MemoryRouter>
-        <CompaniesView rows={rows} targetNames={new Set()} closedHidden={closedHidden} />
+        <CompaniesView rows={rows} targetNames={new Set()} closedHidden={closedHidden} {...more} />
       </MemoryRouter>,
     ),
   );
 };
 
-describe('the Companies view says what its count counts (PP-12)', () => {
-  it('the count is the people on the pipeline, in words that say so', async () => {
-    expect(companyCount(5)).toBe('5 people');
-    expect(companyCount(1)).toBe('1 person');
-    await draw([row(1, 'Figma', 'identified'), row(2, 'Figma', 'replied'), row(3, 'Stripe', 'identified')]);
-    const rows = [...document.querySelectorAll('[data-testid="company-row"]')];
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.textContent).toContain('Figma');
-    expect(rows[0]!.textContent).toContain('2 people');
-    expect(rows[1]!.textContent).toContain('1 person');
+const names = () => [...document.querySelectorAll('[data-testid="company-link"]')].map((l) => l.textContent);
+
+describe('the Companies view', () => {
+  it('has a card for each company with its people on it and how far each chat has got', async () => {
+    await draw([
+      row(1, 'Figma', 'identified'),
+      row(2, 'Figma', 'outreach_sent'),
+      row(3, 'Stripe', 'replied'),
+    ]);
+    const cards = [...document.querySelectorAll('[data-testid="company-row"]')];
+    expect(cards).toHaveLength(2);
+    // the furthest along is first, and a message sent reads in one word
+    expect(cards[0]!.querySelector('[data-testid="company-people"]')!.textContent).toMatch(
+      /Person 2Sent.*Person 1/,
+    );
+    expect(cards[1]!.textContent).toContain('Replied');
   });
 
-  it('the line under the title says how many chats at how many companies (PP-26)', () => {
+  it('the line beside the title counts the companies', () => {
     const rows = [row(1, 'Figma', 'identified'), row(2, 'Figma', 'replied'), row(3, 'Stripe', 'identified')];
-    expect(companiesSummary(rows)).toBe('3 people at 2 companies');
-    expect(companiesSummary([rows[0]!])).toBe('1 person at 1 company');
-    expect(companiesSummary([])).toBe('0 people at 0 companies');
-    const none = {
-      ...row(4, '', 'identified'),
-      person: { ...row(4, '', 'identified').person, currentOrganizationRaw: undefined },
-    };
-    expect(companiesSummary([none])).toBe('1 person at 0 companies');
+    expect(companiesSummary(rows)).toBe('2 companies');
+    expect(companiesSummary([rows[0]!])).toBe('1 company');
+    expect(companiesSummary([])).toBe('0 companies');
   });
 
-  it('with only closed chats hidden, an empty view says where they went', async () => {
-    await draw([], 3);
-    expect(document.body.textContent).toContain('Turn on Show closed to see them.');
+  it('is in the order asked for, with the people who have no company always last', async () => {
+    const none = row(9, '', 'identified');
+    none.person.currentOrganizationRaw = undefined;
+    const rows = [
+      none,
+      row(1, 'Stripe', 'identified'),
+      row(2, 'Stripe', 'identified'),
+      row(3, 'Asana', 'replied'),
+    ];
+    await draw(rows);
+    expect(names()).toEqual(['Stripe', 'Asana']);
+    act(() => root!.unmount());
+    host!.remove();
+    await draw(rows, 0, { sort: 'name' });
+    expect(names()).toEqual(['Asana', 'Stripe']);
+    const cards = [...document.querySelectorAll('[data-testid="company-row"]')];
+    expect(cards.at(-1)!.textContent).toContain('No company');
+  });
+
+  it('a big company shows its first people, and the rest on a press', async () => {
+    await draw(Array.from({ length: CARD_PEOPLE + 4 }, (_, i) => row(i, 'Google', 'identified')));
+    const people = () => document.querySelectorAll('[data-testid="company-people"] > li').length;
+    expect(people()).toBe(CARD_PEOPLE);
+    const more = document.querySelector<HTMLButtonElement>('[data-testid="company-more-people"]')!;
+    expect(more.textContent).toBe('Show 4 more');
+    await act(async () => more.click());
+    expect(people()).toBe(CARD_PEOPLE + 4);
+    expect(document.querySelector('[data-testid="company-more-people"]')).toBeNull();
+  });
+
+  it('with only closed chats hidden, an empty view brings them back', async () => {
+    let shown = 0;
+    await draw([], 3, { onShowClosed: () => shown++ });
+    const show = document.querySelector<HTMLButtonElement>('[data-testid="companies-show-closed"]')!;
+    await act(async () => show.click());
+    expect(shown).toBe(1);
   });
 
   it('with nothing at all it just says there are no companies yet', async () => {
@@ -79,7 +117,7 @@ describe('the Companies view says what its count counts (PP-12)', () => {
   });
 });
 
-describe('a company in the Companies view is a link and its numbers say what they count (PL-29)', () => {
+describe('a company in the Companies view is a link (PL-29)', () => {
   it('the name links to the company page when Orbit knows the company, else to the map by name', async () => {
     expect(companyPath({ name: 'Figma', orgId: 'org1' })).toBe('/companies/org1');
     expect(companyPath({ name: 'AT&T Labs' })).toBe('/map?reach=1&company=AT%26T%20Labs');
@@ -91,34 +129,9 @@ describe('a company in the Companies view is a link and its numbers say what the
     expect(links[0]!.getAttribute('href')).toBe('/companies/org1');
     expect(links[1]!.getAttribute('href')).toBe('/map?reach=1&company=Stripe');
   });
-
-  it('clicking the name leaves the row closed; clicking elsewhere on the row opens its people', async () => {
-    await draw([row(1, 'Figma', 'identified')]);
-    const link = document.querySelector<HTMLAnchorElement>('[data-testid="company-link"]')!;
-    await act(async () => link.click());
-    expect(document.querySelector('[data-testid="company-people"]')).toBeNull();
-    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="company-toggle"]')!;
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    await act(async () => toggle.click());
-    expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('[data-testid="company-people"]')).not.toBeNull();
-    expect(toggle.getAttribute('aria-label')).toBe('Hide the people at Figma');
-  });
-
-  it('every number on the stage legend is "N people" after its stage, never a bare number', async () => {
-    expect(stageCount(1)).toBe('1 person');
-    expect(stageCount(3)).toBe('3 people');
-    await draw([row(1, 'Figma', 'identified'), row(2, 'Figma', 'replied'), row(3, 'Figma', 'replied')]);
-    const legend = document.querySelector('[data-testid="company-stages"]')!;
-    expect(legend.getAttribute('title')).toBe('People at each step');
-    const text = legend.textContent ?? '';
-    expect(text).toContain('Replied: 2 people');
-    expect(text).toMatch(/To contact: 1 person|Identified: 1 person/);
-    expect(text).not.toMatch(/[A-Za-z] \d/);
-  });
 });
 
-describe('one company is one row, whatever the headline written after it', () => {
+describe('one company is one card, whatever the headline written after it', () => {
   it('Amazon with a school or a degree after a bar is still Amazon', async () => {
     const rows = [
       row(1, 'Amazon | MBA Candidate At U.C. Berkeley Haas School of Business', 'identified'),
@@ -126,11 +139,8 @@ describe('one company is one row, whatever the headline written after it', () =>
       row(3, 'Amazon | Stanford MS MS&E | UC Berkeley M.E.T', 'replied'),
       row(4, 'Amazon', 'identified'),
     ];
-    expect(companiesSummary(rows)).toBe('4 people at 1 company');
+    expect(companiesSummary(rows)).toBe('1 company');
     await draw(rows);
-    const names = [...document.querySelectorAll('[data-testid="company-toggle"]')].map((b) =>
-      b.getAttribute('aria-label'),
-    );
-    expect(names).toEqual(['Show the people at Amazon']);
+    expect(names()).toEqual(['Amazon']);
   });
 });

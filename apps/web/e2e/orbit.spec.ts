@@ -1379,11 +1379,11 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(page).toHaveURL(/f=quiet/);
     const quiet = page.locator('[data-testid^="chat-card-"]:not([data-testid="chat-card-move"])');
     await expect(quiet.first()).toBeVisible();
-    for (const t of await quiet.allInnerTexts()) expect(t).toMatch(/quiet/);
+    for (const t of await quiet.allInnerTexts()) expect(t).toMatch(/quiet/i);
     await filter.selectOption('all');
     // the list sorts by name
     await page.getByRole('tab', { name: 'List' }).click();
-    await page.getByLabel('Sort people').selectOption('name');
+    await page.getByTestId('people-head-name').click();
     const names = await page.getByTestId('person-name').allInnerTexts();
     expect(names.length).toBeGreaterThan(3);
     expect(names.slice(0, 10)).toEqual([...names.slice(0, 10)].sort((a, b) => a.localeCompare(b)));
@@ -1956,7 +1956,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(table).toBeVisible();
     const fits = await table.evaluate((t) => t.scrollWidth <= (t.parentElement as HTMLElement).clientWidth);
     expect(fits).toBe(true);
-    await expect(table.getByText('How close', { exact: true })).toBeInViewport();
+    await expect(table.getByText('Close', { exact: true })).toBeInViewport();
     await expect(table.getByText('Next', { exact: true })).toBeInViewport();
     await page.goto('people');
     const needs = page.getByTestId('board-needs');

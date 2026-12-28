@@ -1,5 +1,5 @@
 import type { ChatStage, CoffeeChat, Person, Suggestion } from '@orbit/core';
-import { ACTIVE_STAGES, CLOSED_STAGES, STAGE_HELP, STAGE_LABELS } from '@orbit/core';
+import { ACTIVE_STAGES, CLOSED_STAGES, companyDisplayName, STAGE_HELP, STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
 import {
@@ -16,22 +16,21 @@ import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { useMessageableOnLinkedIn } from '../../engine/linkedinReach';
 import { detectedLabel } from '../../engine/notNetworking';
+import { dayWords, lastTalkedAt, meetingWords } from '../../engine/peopleTable';
 import { isConnectionNote, undoQueued } from '../../engine/send';
 import { runByHandWarmUps } from '../../engine/warmupOneClick';
 import { byHandWarmUps, followUpAfterRequest } from '../../engine/warmupSend';
 import { useSession } from '../../state/session';
 import { readView, writeView } from '../../state/viewState';
-import { Avatar, cx, relDate, Select, useToast } from '../../ui';
+import { Avatar, cx, Select, useToast } from '../../ui';
 import { useSteady } from '../../ui/useSteady';
 import { LogoText } from '../CompanyLogo';
-import { chatTimeLabel } from '../ScheduleChat';
 import { useAutoWarmUp } from '../WarmUpCard';
-import { WarmUpProgress, warmUpProgressSteps } from '../WarmUpProgress';
 import { WarmUpTimeline, warmUpStatusLine } from '../WarmUpTimeline';
 import { boardColumns, columnOf } from './boardColumns';
 import { edgeScroller, edgeSpeed } from './marquee';
-import { NextStepPill, WriteFirstButton } from './NextStep';
-import { daysLabel, STAGE_COLOR, wentQuiet } from './shared';
+import { NextStepPill } from './NextStep';
+import { wentQuiet } from './shared';
 import { pickModeOf } from './useMarquee';
 
 export type ChatRow = { chat: CoffeeChat; person: Person };
@@ -221,6 +220,8 @@ export function PipelineBoard({
   narrow,
   nextFor,
   meetingFor,
+  waiting,
+  onWrite,
   move,
   moveMany,
   remove,
@@ -235,6 +236,9 @@ export function PipelineBoard({
   narrow: boolean;
   nextFor: (chatId: string, personId: string) => Suggestion | undefined;
   meetingFor: (chat: CoffeeChat) => { startAt: string } | undefined;
+  /** people who wrote last with no answer yet (engine/waitingOn) */
+  waiting?: ReadonlySet<string>;
+  onWrite?: (personId: string) => void;
   move: (chat: CoffeeChat, to: ChatStage) => void;
   remove: (chat: CoffeeChat) => void;
   setTime: (chat: CoffeeChat) => void;
@@ -340,33 +344,28 @@ export function PipelineBoard({
                 className={cx(
                   'w-full',
                   items.length
-                    ? '@3xl:flex-1 @3xl:min-w-[224px] @3xl:max-w-[320px]'
-                    : '@3xl:w-[108px] @3xl:shrink-0',
+                    ? '@3xl:flex-1 @3xl:min-w-[264px] @3xl:max-w-[320px]'
+                    : '@3xl:w-[124px] @3xl:shrink-0',
                 )}
                 data-stage={stage}
                 data-needs={items.filter((r) => nextFor(r.chat.id, r.person.id)).length || undefined}
               >
-                <div className="flex items-center gap-2 mb-2 px-1" title={STAGE_HELP[stage]}>
-                  <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ background: STAGE_COLOR[stage] }}
-                  />
-                  <span
-                    className={cx(
-                      'text-[13px] font-medium',
-                      items.length ? 'whitespace-nowrap' : 'leading-tight',
-                    )}
-                  >
+                <h2
+                  className="mb-3 flex items-baseline gap-[7px] px-0.5 text-[15px] font-medium"
+                  title={STAGE_HELP[stage]}
+                >
+                  <span className={items.length ? 'whitespace-nowrap' : 'leading-tight'}>
                     {STAGE_LABELS[stage]}
                   </span>
-                  <span className="text-[12px] text-ink-3 tabular">{items.length}</span>
-                </div>
+                  <span className="font-normal text-ink-3 tabular">{items.length}</span>
+                </h2>
                 <div
                   className={cx(
-                    'space-y-2 min-h-[80px] rounded-[12px] p-2 transition-colors',
+                    // no box round the cards: each one stands on the page, and the column shows itself under a drag
+                    'space-y-3 min-h-[80px] rounded-[14px] transition-colors',
                     dragging?.over === stage && dragging.rows.some((r) => columnOf(r.chat.stage) !== stage)
-                      ? 'bg-accent-soft ring-2 ring-accent/50'
-                      : 'bg-canvas-2/70',
+                      ? 'bg-canvas-2 ring-2 ring-accent/50'
+                      : '',
                   )}
                   data-testid={`board-column-${stage}`}
                 >
@@ -386,6 +385,8 @@ export function PipelineBoard({
                       expanded={expanded[stage] === chat.id}
                       toggle={toggleCard}
                       meetingAt={meetingFor(chat)?.startAt}
+                      waiting={!!waiting?.has(person.id)}
+                      onWrite={onWrite}
                       move={moveCard}
                       remove={removeCard}
                       setTime={setCardTime}
@@ -394,7 +395,7 @@ export function PipelineBoard({
                   {drawn.length < items.length && (
                     <button
                       type="button"
-                      className="w-full h-9 rounded-md text-[12.5px] text-ink-2 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
+                      className="w-full h-9 rounded-md text-[15px] text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20"
                       onClick={() => setOpened((cur) => new Set(cur).add(stage))}
                       data-testid={`board-more-${stage}`}
                     >
@@ -424,22 +425,22 @@ export function PipelineBoard({
           >
             {/* several cards in the hand: the edges of one or two more behind the one that was picked up */}
             {dragging.rows.length > 2 && (
-              <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-[10px] border border-line bg-canvas" />
+              <div className="absolute inset-0 translate-x-2 translate-y-2 rounded-[14px] border border-line bg-canvas" />
             )}
             {dragging.rows.length > 1 && (
-              <div className="absolute inset-0 translate-x-1 translate-y-1 rounded-[10px] border border-line bg-canvas" />
+              <div className="absolute inset-0 translate-x-1 translate-y-1 rounded-[14px] border border-line bg-canvas" />
             )}
-            <div className="relative flex items-center gap-2 rounded-[10px] border border-line bg-canvas p-3 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.28)]">
+            <div className="relative flex items-center gap-2 rounded-[14px] border border-line bg-canvas p-3 shadow-[0_18px_40px_-12px_rgba(0,0,0,0.28)]">
               <Avatar
                 name={dragging.row.person.displayName}
                 src={dragging.row.person.photoUrl}
                 id={dragging.row.person.id}
-                size={28}
+                size={48}
               />
               <div className="min-w-0">
-                <div className="truncate text-[13.5px] font-medium">{dragging.row.person.displayName}</div>
+                <div className="truncate text-[15px] font-medium">{dragging.row.person.displayName}</div>
                 {dragging.over && dragging.rows.some((r) => columnOf(r.chat.stage) !== dragging.over) && (
-                  <div className="text-[12px] text-accent">Move to {STAGE_LABELS[dragging.over]}</div>
+                  <div className="text-[14px] text-accent">Move to {STAGE_LABELS[dragging.over]}</div>
                 )}
               </div>
             </div>
@@ -463,7 +464,7 @@ export function PipelineBoard({
 export function BoardSkeleton() {
   return (
     <div
-      className="flex flex-col @3xl:flex-row gap-3"
+      className="flex flex-col @3xl:flex-row gap-3.5"
       role="status"
       aria-busy="true"
       aria-label="Loading the board"
@@ -471,16 +472,38 @@ export function BoardSkeleton() {
     >
       {boardColumns(ACTIVE_STAGES).map((stage) => (
         <div key={stage} className="w-full @3xl:flex-1 @3xl:min-w-[200px] @3xl:max-w-[320px]">
-          <div className="flex items-center gap-2 mb-2 px-1">
-            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: STAGE_COLOR[stage] }} />
-            <span className="text-[13px] font-medium whitespace-nowrap text-ink-3">
-              {STAGE_LABELS[stage]}
-            </span>
-          </div>
-          <div className="min-h-[80px] rounded-[12px] p-2 bg-canvas-2/70" />
+          <h2 className="mb-3 whitespace-nowrap px-0.5 text-[15px] font-medium text-ink-3">
+            {STAGE_LABELS[stage]}
+          </h2>
+          <div className="min-h-[80px]" />
         </div>
       ))}
     </div>
+  );
+}
+
+/** The card's action when it is not a step from Drafts: the same plain green words. */
+function CardAction({
+  onPress,
+  label,
+  testId,
+  children,
+}: {
+  onPress: () => void;
+  label?: string;
+  testId: string;
+  children: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onPress}
+      aria-label={label}
+      className="relative z-10 ml-auto cursor-pointer whitespace-nowrap rounded-[4px] font-medium text-accent underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3"
+      data-testid={testId}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -493,6 +516,8 @@ const BoardCard = memo(function BoardCard({
   move,
   remove,
   setTime,
+  waiting,
+  onWrite,
   picked,
   lifted,
   lift,
@@ -513,6 +538,10 @@ const BoardCard = memo(function BoardCard({
   move: (chat: CoffeeChat, to: ChatStage) => void;
   remove: (chat: CoffeeChat) => void;
   setTime: (chat: CoffeeChat) => void;
+  /** they wrote last, and nothing went back */
+  waiting?: boolean;
+  /** write the first message, over the board: for someone to contact with no step drafted yet */
+  onWrite?: (personId: string) => void;
   /** Orbit can run LinkedIn warm-ups for this student: a by-hand warm-up offers "Run it" */
   canAuto: boolean;
   /** this card's warm-up is opened in place */
@@ -523,6 +552,10 @@ const BoardCard = memo(function BoardCard({
   const stage = chat.stage;
   // a warm-up card: where it stands is its one line, and what is queued up opens in place
   const warm = !!chat.warmUp && stage === 'warming';
+  const requested =
+    !!chat.connectionRequestedAt &&
+    !person.linkedinConnectedOn &&
+    (stage === 'warming' || stage === 'identified');
   return (
     <div
       onPointerDown={(e) => lift(e, { chat, person })}
@@ -538,7 +571,7 @@ const BoardCard = memo(function BoardCard({
       onDragStart={(e) => e.preventDefault()}
       // pops in on mount, so a card moved to another stage lands visibly in its new column
       className={cx(
-        'group pop-in relative bg-canvas border border-line rounded-[10px] p-3 cursor-grab select-none hover:shadow-[var(--shadow-card)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent transition-[box-shadow,opacity] data-picked:border-accent/55 data-picked:bg-[color-mix(in_srgb,var(--color-accent)_5%,var(--color-canvas))]',
+        'group pop-in relative bg-canvas rounded-[14px] px-4 pt-[15px] pb-3 text-[15px] cursor-grab select-none shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_1px_2px_rgba(0,0,0,0.05),0_4px_12px_rgba(0,0,0,0.04)] hover:shadow-[0_0_0_1px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.05),0_6px_18px_rgba(0,0,0,0.07)] has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent transition-[box-shadow,opacity] data-picked:shadow-[0_0_0_2px_var(--color-accent)]',
         // important: the entrance above holds the opacity it ended on
         lifted && 'opacity-40!',
       )}
@@ -550,8 +583,8 @@ const BoardCard = memo(function BoardCard({
       data-testid={`chat-card-${stage}`}
     >
       {/* the face sits by the name's first line, however many lines the name and title take */}
-      <div className="flex items-start gap-2">
-        <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={28} />
+      <div className="flex items-center gap-[13px]">
+        <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={48} lazy />
         {/* room for the corner menu on the name's line only; the title line below runs to the edge */}
         <div className="min-w-0 flex-1">
           {/* The name link stretches over the whole card, so the card is one tab stop and opens on Enter. */}
@@ -559,19 +592,21 @@ const BoardCard = memo(function BoardCard({
             to={`/people/${person.id}?tab=conversation`}
             title={person.displayName}
             // a long name takes a second line rather than being cut to a first name and a letter
-            className="block pr-6 max-sm:pr-8 pointer-coarse:pr-8 text-[13.5px] font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
+            className="block pr-6 max-sm:pr-8 pointer-coarse:pr-8 font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
           >
             {person.displayName}
           </Link>
           {(person.currentTitle || person.currentOrganizationRaw) && (
-            // one meta line, like a Linear card: the company is the part that matters, so it comes first
+            // where they are, with its logo; the title is the hover (and the line itself when there is no company)
             <div
-              className="text-[12px] text-ink-3"
+              className="text-ink-2"
               title={[person.currentTitle, person.currentOrganizationRaw].filter(Boolean).join(' · ')}
             >
-              <LogoText person={person} size={13} wrap>
-                <span className="line-clamp-2 break-words">
-                  {person.currentTitle ?? person.currentOrganizationRaw}
+              <LogoText person={person} size={16} wrap className="items-center! [&>:first-child]:mt-0!">
+                <span className="line-clamp-2 leading-snug">
+                  {person.currentOrganizationRaw
+                    ? companyDisplayName(person.currentOrganizationRaw)
+                    : person.currentTitle}
                 </span>
               </LogoText>
             </div>
@@ -592,23 +627,42 @@ const BoardCard = memo(function BoardCard({
           />
         </>
       ) : (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[12px] text-ink-3">
-          <CardWhen chat={chat} person={person} meetingAt={meetingAt} onSetTime={() => setTime(chat)} />
-          {/* a first message is a button at the card's foot instead */}
-          {next && next.kind !== 'new_outreach' && <NextLink s={next} />}
+        <div className="mt-3.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ink-3">
+          <CardWhen
+            chat={chat}
+            person={person}
+            meetingAt={meetingAt}
+            waiting={waiting}
+            onSetTime={() => setTime(chat)}
+          />
+          {next ? (
+            <NextStepPill s={next} name={person.displayName} className="ml-auto" />
+          ) : stage === 'scheduled' && !meetingAt ? (
+            <CardAction onPress={() => setTime(chat)} testId="chat-card-set-time">
+              Set time
+            </CardAction>
+          ) : (
+            stage === 'identified' &&
+            !requested &&
+            onWrite && (
+              <CardAction
+                onPress={() => onWrite(person.id)}
+                label={`Write to ${person.displayName}`}
+                testId="chat-card-write"
+              >
+                Write
+              </CardAction>
+            )
+          )}
         </div>
       )}
       {/* a connection request out and not accepted yet: the message waits for it, so the card says so */}
       {/* (a warm-up card says it in its own line) */}
-      {!warm &&
-        chat.connectionRequestedAt &&
-        !person.linkedinConnectedOn &&
-        (stage === 'warming' || stage === 'identified') && <RequestWaiting person={person} />}
-      {/* the card's action: a button at its foot, on the right. A warm-up Orbit runs has none: Orbit sends the
-        request, and the card moves on its own when they answer. A by-hand plan keeps its last step here. */}
-      {next?.kind === 'new_outreach' && (
-        <div className="mt-2.5 flex justify-end">
-          <WriteFirstButton s={next} name={person.displayName} />
+      {!warm && requested && <RequestWaiting person={person} />}
+      {/* a by-hand warm-up keeps its last step here; one Orbit runs has none: Orbit sends the request */}
+      {warm && next?.kind === 'new_outreach' && (
+        <div className="mt-2 flex justify-end">
+          <NextStepPill s={next} name={person.displayName} />
         </div>
       )}
       {/* Move to: a quiet menu in the corner, shown on hover (always on touch); dragging the card does the same */}
@@ -675,7 +729,7 @@ function RequestWaiting({ person }: { person: Person }) {
   const messageable = useMessageableOnLinkedIn(person);
   if (messageable) return null;
   return (
-    <div className="mt-1.5 text-[12px] text-ink-3" data-testid="pipeline-card-request">
+    <div className="mt-1 text-ink-3" data-testid="pipeline-card-request">
       Request sent · waiting
     </div>
   );
@@ -732,7 +786,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
               const col = needs.first;
               if (el && col) el.scrollTo({ left: col.offsetLeft - el.offsetLeft, behavior: 'smooth' });
             }}
-            className="h-8 px-2 rounded-md text-accent text-[12px] font-medium inline-flex items-center gap-0.5 hover:bg-accent-soft"
+            className="h-8 px-2 rounded-md text-accent text-[14px] font-medium inline-flex items-center gap-0.5 hover:bg-accent-soft"
             aria-label={`${needs.count} ${needs.count === 1 ? 'card' : 'cards'} to the right with a next step. Show them.`}
             data-testid="board-needs"
           >
@@ -747,7 +801,7 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
           if (placed.current) writeView(BOARD_X, e.currentTarget.scrollLeft);
         }}
         data-testid="pipeline-board"
-        className="stagger flex flex-col @3xl:flex-row gap-4 @3xl:gap-3 @3xl:overflow-x-auto pb-4 scroll-thin @3xl:items-start"
+        className="stagger flex flex-col @3xl:flex-row gap-6 @3xl:gap-3.5 @3xl:overflow-x-auto px-0.5 pt-0.5 pb-5 scroll-thin @3xl:items-start"
         role="region"
         aria-label={`Board, ${count} columns`}
       >
@@ -758,14 +812,6 @@ function Board({ children, count }: { children: React.ReactNode; count: number }
       )}
     </div>
   );
-}
-
-/**
- * The next step for a chat, on a board card and in the list's Next column. It looks like a chip and is a button: it
- * opens that step in place (NextStepPanel, on the People page), no longer in Drafts. Same name and props as before.
- */
-export function NextLink({ s, wrap }: { s: Suggestion; wrap?: boolean }) {
-  return <NextStepPill s={s} wrap={wrap} />;
 }
 
 /**
@@ -831,19 +877,45 @@ function SentLine({ sent, testId }: { sent: { text: string; undoId?: string }; t
   );
 }
 
+/** What last happened in a chat with nothing pressing, in two words: "Wrote Dec 22", "Talked Dec 19". */
+function lastWords(chat: CoffeeChat, person: Person): string | undefined {
+  const on = (verb: string, iso?: string) => {
+    if (!iso) return undefined;
+    const day = dayWords(iso);
+    return `${verb} ${day === 'Today' || day === 'Yesterday' ? day.toLowerCase() : day}`;
+  };
+  const talked = on('Talked', lastTalkedAt(person, chat) || undefined);
+  switch (columnOf(chat.stage)) {
+    case 'identified':
+      return talked ?? on('Added', chat.createdAt);
+    case 'outreach_sent':
+      return on('Wrote', chat.lastOutboundAt ?? chat.firstOutreachAt ?? chat.stageEnteredAt);
+    case 'replied':
+      return on('Replied', chat.lastInboundAt ?? chat.stageEnteredAt);
+    case 'completed':
+      return on('Talked', chat.completedAt ?? chat.stageEnteredAt);
+    case 'followed_up':
+      return on('Thanked', chat.followedUpAt ?? chat.stageEnteredAt);
+    default:
+      return talked;
+  }
+}
+
 /**
- * The line at the foot of a board card: when a booked chat is (or a button to set it), who went quiet and since when
- * (the same words as Drafts), otherwise how long the card has sat in its stage.
+ * The line at the foot of a board card: when a booked chat is (a press changes it), whose turn it is, who went quiet
+ * and since when, otherwise the last thing that happened.
  */
 function CardWhen({
   chat,
   person,
   meetingAt,
+  waiting,
   onSetTime,
 }: {
   chat: CoffeeChat;
   person: Person;
   meetingAt?: string;
+  waiting?: boolean;
   onSetTime: () => void;
 }) {
   const sent = useSending(chat.id, person);
@@ -851,41 +923,26 @@ function CardWhen({
   if (sent) return <SentLine sent={sent} testId="chat-card-sent" />;
   if (chat.stage === 'scheduled')
     return meetingAt ? (
-      <span className="relative z-10 inline-flex items-center gap-1" data-testid="chat-card-time">
-        Chat {chatTimeLabel(meetingAt)}
-        <button
-          type="button"
-          // on a phone the tap area reaches 44 px tall (a pseudo-element above and below the words, none sideways: it would
-          // count as the button's own overflow), so the card does not grow
-          className="relative underline underline-offset-2 hover:text-ink max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3.5 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3.5"
-          onClick={onSetTime}
-          aria-label="Change the time"
-        >
-          Change
-        </button>
-      </span>
+      <button
+        type="button"
+        // on a phone the tap area reaches 44 px tall, so the card does not grow
+        className="relative z-10 cursor-pointer whitespace-nowrap rounded-[4px] underline-offset-4 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3"
+        onClick={onSetTime}
+        title="Change the time"
+        aria-label={`${meetingWords(meetingAt)}. Change the time`}
+        data-testid="chat-card-time"
+      >
+        {meetingWords(meetingAt)}
+      </button>
     ) : (
-      <span className="relative z-10 inline-flex items-center gap-1.5">
-        <span className="text-warn">Time not set</span>
-        <button
-          type="button"
-          className="relative h-6 px-2 rounded-full border border-line text-ink-2 hover:bg-canvas-2 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-2.5 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-2.5"
-          onClick={onSetTime}
-          data-testid="chat-card-set-time"
-        >
-          Set time
-        </button>
-      </span>
+      <span className="whitespace-nowrap">Time not set</span>
     );
+  if (waiting) return <span className="whitespace-nowrap text-ink">Your turn</span>;
   if (wentQuiet(chat))
     return (
-      // the two parts wrap as wholes on a narrow card, never clipped mid-word
-      <span>
-        <span className="whitespace-nowrap">You wrote {relDate(chat.lastOutboundAt)}</span>{' '}
-        <span className="whitespace-nowrap text-warn">· quiet</span>
-      </span>
+      <span className="whitespace-nowrap">Quiet since {dayWords(chat.lastOutboundAt ?? chat.updatedAt)}</span>
     );
-  return <span className="whitespace-nowrap">{daysLabel(chat.stageEnteredAt)} in stage</span>;
+  return <span className="whitespace-nowrap">{lastWords(chat, person)}</span>;
 }
 
 /** "Request sent" on a warm-up card while a message of the chat is on its way; nothing otherwise. */
@@ -893,7 +950,7 @@ function WarmSending({ chatId, person }: { chatId: string; person: Person }) {
   const sent = useSending(chatId, person);
   if (!sent) return null;
   return (
-    <div className="mt-2 text-[12px] text-ink-3">
+    <div className="mt-3 text-ink-3">
       <SentLine sent={sent} testId="chat-card-sent" />
     </div>
   );
@@ -973,14 +1030,13 @@ function WarmUpFace({
   );
   const now = new Date();
   const words = warmUpStatusLine({ chat, person, now, tz: user?.timezone, followUp: kept });
-  const steps = warmUpProgressSteps({ plan: warmUp, firstName: person.firstName, now, tz: user?.timezone });
   return (
-    <div className="relative mt-2" data-testid="card-warmup" data-auto={status ?? 'manual'}>
+    <div className="relative mt-3.5" data-testid="card-warmup" data-auto={status ?? 'manual'}>
       <button
         type="button"
         // above the card's own link, so a press here opens the warm-up and not the person's page; on a phone the
         // tap area reaches 44 px tall without the card growing
-        className="relative z-10 flex w-full items-start justify-between gap-1.5 rounded-md text-left text-[12px] leading-snug text-ink-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3"
+        className="relative z-10 flex w-full items-start justify-between gap-1.5 rounded-md text-left leading-snug text-ink-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3"
         onClick={(e) => {
           e.preventDefault();
           onToggle(e.currentTarget);
@@ -999,7 +1055,6 @@ function WarmUpFace({
           aria-hidden
         />
       </button>
-      <WarmUpProgress steps={steps} auto={!!warmUp.auto && status !== 'stopped'} plain className="mt-2" />
       {expanded && user && (
         <div
           id={id}

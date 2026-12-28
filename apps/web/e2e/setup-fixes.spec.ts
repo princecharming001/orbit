@@ -158,8 +158,8 @@ test.describe('Setup', () => {
     await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
     // People shows the five it can show: 7 added, 2 hidden
-    await page.goto('people');
-    await expect(page.locator('main')).toContainText(/5 people in your orbit/, { timeout: 15_000 });
+    await page.goto('people?view=list');
+    await expect(page.getByTestId('people-count')).toHaveText('5', { timeout: 15_000 });
   });
 
   test('pressed faster than anything settles, setup ends on the step last asked for, and the star with it', async ({

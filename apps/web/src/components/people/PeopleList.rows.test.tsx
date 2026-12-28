@@ -1,6 +1,6 @@
 /**
  * People rows are the same height whatever the name, company or title (audit PL-28, NU-36): two lines at most, an
- * ellipsis after them, the whole text on hover, a dash for a title not read yet.
+ * ellipsis after them, the whole text on hover, an empty cell for a title not read yet.
  */
 import type { Person } from '@orbit/core';
 import { companyDisplayName } from '@orbit/core';
@@ -100,16 +100,11 @@ describe('a row is the same height whatever the name, company or title (PL-28, N
     expect(heights).toEqual(['h-14', 'h-14', 'h-14']);
   });
 
-  it('a person with no title yet has a dash, never the company where the title belongs', async () => {
+  it('a person with no title yet has an empty cell, never the company where the title belongs', async () => {
     width = 1000;
     await show([noTitle, nothing]);
-    const titles = [...host.querySelectorAll('[data-testid="people-row-title"]')];
-    expect(titles).toHaveLength(2);
-    // a short rule (no dash character in the text), named for a screen reader
-    for (const t of titles) {
-      expect(t.textContent).toBe('');
-      expect(t.querySelector('[aria-label="No title yet"]')).not.toBeNull();
-    }
+    const cells = [...host.querySelectorAll('tbody tr td:nth-child(2)')];
+    expect(cells.map((t) => t.textContent)).toEqual(['', '']);
     expect(host.querySelectorAll('tbody tr')[0]!.textContent).toContain('Stripe');
     expect(host.querySelector('tbody')!.textContent).not.toMatch(/[—–!]/);
   });

@@ -319,6 +319,10 @@ export function filterPeople<P extends Person>(
     talked?: Set<string>;
     notTalked?: Set<string>;
     stageRank?: Map<string, number>;
+    /** an order of the caller's own (the People table's columns) in place of `sort` */
+    by?: (a: P, b: P) => number;
+    /** a typed search lists its best matches first; false when the student chose a column to sort by */
+    bestFirst?: boolean;
   },
 ): P[] {
   const terms = searchTerms(opts.query ?? '');
@@ -343,13 +347,15 @@ export function filterPeople<P extends Person>(
       (a, b) =>
         // cold pitches stay in the list, after everyone else
         (cold.has(a.id) ? 1 : 0) - (cold.has(b.id) ? 1 : 0) ||
-        (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0) ||
-        (sort === 'open'
-          ? place(a) - place(b) || b.strength - a.strength
-          : sort === 'strength'
-            ? b.strength - a.strength
-            : sort === 'recent'
-              ? (lastTouch(b) ?? '').localeCompare(lastTouch(a) ?? '')
-              : a.displayName.localeCompare(b.displayName)),
+        (opts.bestFirst === false ? 0 : (ranks.get(a.id) ?? 0) - (ranks.get(b.id) ?? 0)) ||
+        (opts.by
+          ? opts.by(a, b)
+          : sort === 'open'
+            ? place(a) - place(b) || b.strength - a.strength
+            : sort === 'strength'
+              ? b.strength - a.strength
+              : sort === 'recent'
+                ? (lastTouch(b) ?? '').localeCompare(lastTouch(a) ?? '')
+                : a.displayName.localeCompare(b.displayName)),
     );
 }
