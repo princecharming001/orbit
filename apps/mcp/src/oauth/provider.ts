@@ -186,7 +186,11 @@ export async function finishInteraction(
   const scopes = CONNECT_SCOPES.filter((s) => asked.includes(s));
   const grant = new provider.Grant({ accountId: answer.userId, clientId });
   grant.addOIDCScope('openid offline_access');
-  if (scopes.length) grant.addResourceScope(resourceOf(deps), scopes.join(' '));
+  // some apps name this server without its /mcp: the yes has to cover the name they used (already checked to be this
+  // server's), or they are asked again for ever
+  if (scopes.length)
+    for (const name of new Set([resourceOf(deps), ...[i.params.resource ?? []].flat()]))
+      grant.addResourceScope(String(name), scopes.join(' '));
   const grantId = await grant.save();
   const client = await provider.Client.find(clientId);
   await connectApp(deps.db, {

@@ -29,13 +29,15 @@ test.describe('the API/MCP page', () => {
     await page.getByTestId('api-copy-address').click();
     await expect(page.getByTestId('api-copy-address')).toHaveAccessibleName('Copied');
     expect(await copied()).toBe(ADDRESS);
-    await page.getByRole('tab', { name: 'Claude Code' }).click();
+    await page.evaluate(() => navigator.clipboard.writeText(''));
+    await page.getByRole('tab', { name: 'ChatGPT' }).click();
     await page.getByRole('tabpanel').getByRole('button', { name: 'Copy', exact: true }).click();
-    await expect.poll(copied).toBe(`claude mcp add --transport http orbit ${ADDRESS}`);
+    await expect.poll(copied).toBe(ADDRESS);
+    await expect(page.getByTestId('api-chatgpt')).toHaveAttribute('href', 'https://chatgpt.com/plugins');
     await page.getByRole('button', { name: 'Copy “Who should I follow up with today?”' }).click();
     await expect.poll(copied).toBe('Who should I follow up with today?');
     // the arrow keys go through the ways to connect, and round again
-    await page.getByRole('tab', { name: 'Claude Code' }).press('ArrowRight');
+    await page.getByRole('tab', { name: 'ChatGPT' }).press('ArrowRight');
     await expect(page.getByRole('tab', { name: 'Any app' })).toBeFocused();
     await expect(page.getByTestId('api-code')).toHaveText(ADDRESS);
     await page.getByRole('tab', { name: 'Any app' }).press('ArrowRight');
@@ -61,7 +63,7 @@ test.describe('the API/MCP page', () => {
       await page.getByTestId('landing-menu').click();
       await page.getByRole('navigation', { name: 'Menu' }).getByRole('link', { name: 'API/MCP' }).click();
       await expect(page.getByTestId('api-page')).toBeVisible();
-      for (const way of ['Claude', 'Claude Code', 'Any app', 'Code']) {
+      for (const way of ['Claude', 'ChatGPT', 'Any app', 'Code']) {
         await page.getByRole('tab', { name: way, exact: true }).click();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       }

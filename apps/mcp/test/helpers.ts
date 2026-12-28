@@ -189,7 +189,7 @@ export async function connect(
     code,
     redirect_uri: b.redirect,
     code_verifier: b.verifier,
-    resource: `${r.deps.url}/mcp`,
+    resource: o.resource ?? `${r.deps.url}/mcp`,
   });
   if (t.status !== 200) throw new Error(`token ${t.status} ${JSON.stringify(t.body)}`);
   return { ...t.body, clientId: b.clientId };

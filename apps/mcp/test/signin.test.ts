@@ -1,5 +1,5 @@
 /** Connecting an assistant to Orbit, end to end over HTTP, and what each token may do. */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { decideRequest, disconnectApp, listApps } from '../../../supabase/functions/_shared/connect/apps.ts';
 import { forgetConnectSwitches } from '../../../supabase/functions/_shared/connect/switches.ts';
 import { signedInUser } from '../../../supabase/tests/helpers/agents.ts';
@@ -133,6 +133,56 @@ describe('signing in', () => {
     const { userId } = await signedInUser(t);
     await connect(r, userId, { redirect: 'http://localhost:3118/callback' });
     expect((await listApps(t.db, userId))[0]).toMatchObject({ host: 'other' });
+  });
+
+  it('signs in ChatGPT by the page it describes itself on, though that page also offers a signed way in', async () => {
+    // https://chatgpt.com/oauth/client.json, as it stood in December 2026
+    const id = 'https://chatgpt.com/oauth/client.json';
+    const redirect = 'https://chatgpt.com/connector_platform_oauth_redirect';
+    const about = {
+      client_id: id,
+      client_uri: 'https://chatgpt.com/',
+      client_ip_ranges_uri: 'https://openai.com/chatgpt-connectors-oauth.json',
+      redirect_uris: [redirect],
+      client_name: 'ChatGPT',
+      logo_uri: 'https://persistent.oaistatic.com/sonic/misc/openai-logo.png',
+      token_endpoint_auth_method: 'private_key_jwt',
+      token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+      grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+      response_types: ['code'],
+      token_endpoint_auth_signing_alg: 'RS256',
+      jwks_uri: 'https://chatgpt.com/oauth/jwks.json',
+    };
+    const real = globalThis.fetch;
+    const asked = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async (url, init) =>
+        String(url) === id ? Response.json(about) : real(url as string, init),
+      );
+    try {
+      const { userId } = await signedInUser(t);
+      // it names the server without /mcp
+      const k = await connect(r, userId, { clientId: id, redirect, resource: r.deps.url });
+      expect(await listApps(t.db, userId)).toMatchObject([{ name: 'ChatGPT', host: 'chatgpt' }]);
+      const a = await assistant(r, k.access_token);
+      expect((await a.call('get_goals')).isError).toBe(false);
+      const again = await token(r, {
+        grant_type: 'refresh_token',
+        client_id: id,
+        refresh_token: k.refresh_token,
+      });
+      expect(again.status).toBe(200);
+    } finally {
+      asked.mockRestore();
+    }
+  });
+
+  it('connects an app that names the server without its path, with a slash at the end or not', async () => {
+    const { userId } = await signedInUser(t);
+    for (const end of ['', '/', '/mcp', '/mcp/']) {
+      const k = await connect(r, userId, { resource: `${r.deps.url}${end}` });
+      expect((await mcp(`Bearer ${k.access_token}`)).status, end).toBe(200);
+    }
   });
 
   it('gives an app that asks for nothing in particular what Orbit offers', async () => {

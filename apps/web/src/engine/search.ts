@@ -143,7 +143,7 @@ export function rankPeople<P extends Person>(people: P[], query: string, limit =
 }
 
 /** "March 2024": the month a LinkedIn connection began, or undefined for a date that is not one. */
-function monthAndYear(iso: string | undefined): string | undefined {
+export function monthAndYear(iso: string | undefined): string | undefined {
   if (!iso || !/^\d{4}-\d{2}/.test(iso) || Number.isNaN(Date.parse(iso))) return undefined;
   // a bare date ("2024-03-27") is a day, not a moment: read it in UTC so it never slips to the day before
   return new Date(iso).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -152,7 +152,7 @@ function monthAndYear(iso: string | undefined): string | undefined {
 /**
  * What a LinkedIn connect date says, and no more: "Connected on LinkedIn in March 2024". Accepting a connection is not
  * meeting someone and not being in touch, so nothing built from this date says "met" or "contact" (audit NU-13). The
- * People list, the person page and the chat's cards all say it this way.
+ * People list and the person page say it this way; the chat's card puts the month over the word "Connected".
  */
 export function linkedInConnectedWords(p: Pick<Person, 'linkedinConnectedOn'>): string | undefined {
   const when = monthAndYear(p.linkedinConnectedOn);
