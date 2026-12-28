@@ -190,11 +190,9 @@ describe('Do it on a connection request', () => {
   it('shows the request tile, and Do it takes nobody anywhere', async () => {
     await charlize();
     await mount();
-    // the name is above, so the tile says only the action; the whole sentence is the button's name
-    expect(q('strip-action')!.textContent).toBe('Connection request');
-    expect(q('strip-card')!.textContent).not.toContain('to Charlize');
-    expect(q('strip-do')!.getAttribute('aria-label')).toBe('Do it: LinkedIn connection request to Charlize');
-    expect(q('strip-do')!.getAttribute('title')).toBe('Do it');
+    // the card says who; the press says what it does
+    expect(q('strip-card')!.textContent).not.toContain('request');
+    expect(q('strip-do')!.getAttribute('aria-label')).toBe('LinkedIn connection request to Charlize');
     await click(q('strip-do'));
     await until(() => !!q('connect-ask'), 'the question');
     // the page is the same one, nothing opened over it, nothing went

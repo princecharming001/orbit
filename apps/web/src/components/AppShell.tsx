@@ -33,7 +33,7 @@ import { anyTurnRunning, isRunning, threadActions, useThreadPart } from '../chat
 import { warmRows } from '../db/rows';
 import { db } from '../db/schema';
 import { requestPersistentStorage } from '../db/storageHealth';
-import { unreadBountyChats } from '../engine/bountyChats';
+import { unreadBountyChats } from '../engine/bountyUnread';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
 import { waitingCount } from '../engine/waiting';

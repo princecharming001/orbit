@@ -9,11 +9,11 @@ import { db } from '../db/schema';
 import { dismissedKeys, loadNextActions, TO_WRITE_SKIP, useNextActions } from '../engine/nextActions';
 import { SessionProvider } from '../state/session';
 import { ToastProvider } from '../ui';
-import { NextActionStrip, shortAction } from './NextActionStrip';
+import { NextActionStrip } from './NextActionStrip';
 
 /**
  * The suggestion strip on Drafts: each tile says the exact action, the X puts that one away in one click (kept as a
- * dismissal row, which syncs) with Undo, and the check opens exactly that message on the right channel (a LinkedIn
+ * dismissal row, which syncs) with Undo, and the press opens exactly that message on the right channel (a LinkedIn
  * connection request is done on the tile itself instead).
  */
 
@@ -124,42 +124,18 @@ async function mount(userId: string) {
 }
 
 describe('the next actions strip', () => {
-  it('a bullet shows the whole sentence behind it on hover, and only then', async () => {
+  it('each card is a photo, a name and what they do; the press and the X say the exact action', async () => {
     const userId = await student();
     await mount(userId);
-    await until(() => all('strip-note').length > 0, 'the reasons');
-    const words = all('strip-note')[0]!.querySelector('li')!.children[1] as HTMLElement;
-    expect(all('tooltip')).toHaveLength(0);
-    await act(async () => words.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-    expect(all('tooltip')[0]!.textContent).toBe(
-      'Your first message can ask about product roles at Stealth Startup.',
-    );
-    await act(async () => words.dispatchEvent(new MouseEvent('mouseout', { bubbles: true })));
-    expect(all('tooltip')).toHaveLength(0);
-  });
-
-  it('says the exact action on each tile, with why now', async () => {
-    const userId = await student();
-    await mount(userId);
-    // the name is on the line above, so the tile says only the action
-    expect(all('strip-action').map((e) => e.textContent)).toEqual(['First message', 'Connection request']);
-    await until(() => all('strip-note').length > 0, 'the reasons');
-    // never the day they were added
-    expect(document.body.textContent).not.toMatch(/Added /);
-    // two small round buttons with a mark, a tooltip in plain words and the whole sentence as their name
-    expect(all('strip-do')[0]!.textContent).toBe('');
-    expect(all('strip-do')[0]!.getAttribute('title')).toBe('Do it');
-    expect(all('strip-dismiss')[0]!.getAttribute('title')).toBe('Not now');
-    expect(all('strip-do')[0]!.className).toContain('pointer-coarse:size-11');
-    expect(all('strip-do')[0]!.getAttribute('aria-label')).toBe(
-      'Do it: Email Isa about product roles at Stealth Startup',
-    );
-    expect(all('strip-dismiss')[0]!.getAttribute('aria-label')).toMatch(/^Not now: /);
-    // why now is its own line, so a narrow tile never cuts it off
-    expect([...all('strip-note')[0]!.querySelectorAll('li')].map((e) => e.textContent)).toEqual([
-      'Product roles at Stealth Startup',
-      'By email',
+    expect(all('strip-card')[0]!.textContent).toMatch(/Isa Jailani.*Product Manager at Stealth Startup$/);
+    expect(all('strip-do').map((e) => e.getAttribute('aria-label'))).toEqual([
+      'Email Isa about product roles at Stealth Startup',
+      'LinkedIn connection request to Lena',
     ]);
+    expect(all('strip-dismiss')[0]!.getAttribute('title')).toBe('Not now');
+    expect(all('strip-dismiss')[0]!.className).toContain('pointer-coarse:!size-11');
+    expect(all('strip-dismiss')[0]!.getAttribute('aria-label')).toMatch(/^Not now: /);
+    expect(document.body.textContent).not.toMatch(/Added |First message|Connection request/);
   });
 
   it('puts one action away in one click, keeps it as a dismissal, and Undo brings it back', async () => {
@@ -167,7 +143,7 @@ describe('the next actions strip', () => {
     await mount(userId);
     await act(async () => all('strip-dismiss')[0]!.click());
     await until(() => all('strip-card').length === 1, 'the tile to go');
-    expect(all('strip-action')[0]!.textContent).toBe('Connection request');
+    expect(all('strip-card')[0]!.textContent).toContain('Lena Ortiz');
     const rows = await db.actionDismissals.where('userId').equals(userId).toArray();
     expect(rows).toMatchObject([
       { actionKey: `first:${userId}-isa`, kind: 'email', personId: `${userId}-isa` },
@@ -182,7 +158,7 @@ describe('the next actions strip', () => {
     expect((await db.actionDismissals.get(rows[0]!.id))?.deletedAt).toBeDefined();
   });
 
-  it('the check opens exactly that message, on its channel', async () => {
+  it('the press opens exactly that message, on its channel', async () => {
     const userId = await student();
     await mount(userId);
     await act(async () => all('strip-do')[0]!.click());
@@ -192,7 +168,7 @@ describe('the next actions strip', () => {
     expect(await db.outbound.where('userId').equals(userId).count()).toBe(0);
   });
 
-  it('Do it on a LinkedIn connection request opens nothing: the card answers in place (components/ConnectDoIt.test.tsx)', async () => {
+  it('a press on a LinkedIn connection request opens nothing: the card answers in place (components/ConnectDoIt.test.tsx)', async () => {
     const userId = await student();
     await mount(userId);
     await act(async () => all('strip-do')[1]!.click());
@@ -210,22 +186,5 @@ describe('the next actions strip', () => {
     expect((await loadNextActions(userId)).map((a) => a.label)).toEqual([
       'Email Isa about product roles at Stealth Startup',
     ]);
-  });
-});
-
-describe('the tile is one of three kinds', () => {
-  const act = (o: Record<string, unknown>) => o as never;
-  it.each([
-    ['linkedin_connect', 'Connection request'],
-    ['email', 'First message'],
-    ['linkedin_message', 'First message'],
-    ['intro_ask', 'First message'],
-    ['follow_up', 'Follow-up'],
-  ])('%s says %s', (kind, short) => {
-    expect(shortAction(act({ kind, label: 'x' }))).toBe(short);
-  });
-
-  it('a thank-you is not a next step', () => {
-    expect(['thank_you']).not.toContain('email');
   });
 });

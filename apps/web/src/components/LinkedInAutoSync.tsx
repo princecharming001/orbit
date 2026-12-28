@@ -1,8 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { autoSyncLinkedInActivity } from '../engine/linkedinActivity';
 import { autoSyncLinkedInLive } from '../engine/linkedinLive';
-import { startLogoQueue } from '../engine/logoQueue';
-import { startPhotoQueue } from '../engine/photoQueue';
 import { readOwnProfile } from '../engine/selfProfile';
 import { leaderKnown, someTabLeads } from '../engine/tabLeader';
 import { useSession } from '../state/session';
@@ -34,12 +32,22 @@ export function LinkedInAutoSync() {
       // the student's own profile, in full, so the chat knows them (every two weeks; one read)
       await readOwnProfile(u).catch(() => undefined);
     })();
-    const stopPhotos = startPhotoQueue(u);
-    // company logos from LinkedIn for the tiles that have none yet (engine/logoQueue)
-    const stopLogos = startLogoQueue(u);
+    // photos and company logos from LinkedIn for the people and tiles without one: both start a few seconds in, so
+    // their code is fetched after the page is up
+    let stopped = false;
+    const stops: (() => void)[] = [];
+    const start = (load: Promise<(user: NonNullable<typeof u>) => () => void>) =>
+      void load
+        .then((begin) => {
+          if (!stopped) stops.push(begin(u));
+        })
+        // offline, or a new version is out: the next opening starts it
+        .catch(() => undefined);
+    start(import('../engine/photoQueue').then((m) => m.startPhotoQueue));
+    start(import('../engine/logoQueue').then((m) => m.startLogoQueue));
     return () => {
-      stopPhotos();
-      stopLogos();
+      stopped = true;
+      for (const stop of stops) stop();
     };
   }, [userId]);
   return null;

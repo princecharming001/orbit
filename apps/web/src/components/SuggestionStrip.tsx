@@ -1,57 +1,35 @@
 /**
- * A short row of suggested next actions, as small tiles in a strip that scrolls sideways and snaps (option 5 of
- * docs/suggestion-options.html, "tinted tiles", the owner's pick): soft grey tiles with no border. One row on top: the
- * person's photo, their name (a link to their page) with their role and company under it in grey, and at the right end
- * two small round buttons, a check (do it) and an x (not now). Under it the action in one short line with its mark
- * ("Connection request", never repeating the name above) and why now, quieter, under that. A quiet label above, and on
- * a wide screen two round arrows that page the strip while there is more to see. On a phone the tiles stack one under
- * the other, each as wide as the screen, with 44 px buttons for a thumb. No menus and no big header.
+ * People as a small wall of cards, six at once: a round photo, the name, what they do, and an X (option E of the
+ * Next steps designs, the owner's pick). The card itself is the button. Three across and two down on a wide screen, two
+ * by two on a narrower one, three down on a phone, and two round glass buttons turn to the next ones.
  *
- * Self-contained, so its look can be swapped in one place.
+ * A card that answers in place (a connection request) grows down its own column and leaves its neighbours where they
+ * are. Self-contained, so its look can be swapped in one place.
  */
 import type { Person } from '@orbit/core';
-import { Check, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useInView } from 'react-intersection-observer';
-import { Link } from 'react-router-dom';
-import type { StripBullet } from '../engine/careerFeed';
-import { Avatar, cx, Spinner } from '../ui';
-import { Tooltip } from '../ui/Tooltip';
+import { Avatar, cx } from '../ui';
 
-/** Who a tile is about: someone in Orbit, or a new person from LinkedIn (then `href` is their profile). */
+/** Who a card is about: someone in Orbit, or a new person from LinkedIn. */
 export type StripPerson = Pick<Person, 'id' | 'displayName' | 'firstName' | 'photoUrl'>;
 
 export interface StripItem {
-  /** one tile per key */
+  /** one card per key */
   key: string;
   person: StripPerson;
-  /** where the name goes when it is not the person's page in Orbit (a new person's LinkedIn profile) */
-  href?: string;
-  /** one short line under the name ("Product Manager · Stealth Startup") */
+  /** what they do, in one short line ("Product Manager at Figma") */
   line?: string;
-  /** the action as the tile shows it, without the person (the name is above): "Connection request" */
+  /** what pressing the card does, for a screen reader and on hover ("Email Isa about product roles") */
   action: string;
-  /** the whole sentence, with the person in it, for a screen reader and on hover ("LinkedIn connection request to Lena") */
-  actionFull?: string;
-  /** a small mark for the action's kind, before its words */
-  icon?: ReactNode;
-  /** why now, at the foot on the left ("Added today", "No reply in 6 business days") */
-  note?: string;
-  /**
-   * why now, as two or three short bullets (each a few words, none repeating the person's line above); hovering one
-   * shows the whole sentence behind it
-   */
-  bullets?: StripBullet[];
-  /** what the check does, said to a screen reader and on hover; the action's words by default */
-  doLabel?: string;
   onDo: () => void;
   /**
-   * The whole inside of the tile, when the action is done right here on it (a connection request: a quiet "Warm up
-   * first?", then the request, then "Request sent" the moment it is pressed). Built with `TileBody`; it lives as long
-   * as the tile does.
+   * The whole inside of the card, when the action is done right here on it (a connection request: a quiet "Warm up
+   * first?", then the request, then "Request sent"). Built with `TileBody`; it lives as long as the card does.
    */
   custom?: ReactNode;
-  /** the check is working (an intro ask being drafted) */
+  /** the press is working (an intro ask being drafted) */
   busy?: boolean;
   /** what the X does ("Not now: Email Isa ...") */
   dismissLabel: string;
@@ -112,7 +90,9 @@ export function SuggestionStrip({
   const page = (dir: 1 | -1) => {
     const el = track.current;
     touched();
-    if (el) el.scrollBy({ left: dir * el.clientWidth * 0.8, behavior: 'smooth' });
+    if (!el) return;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el.scrollBy({ left: dir * el.clientWidth, behavior: still ? 'auto' : 'smooth' });
   };
   // the end of the strip comes into view, sideways on a wide screen and down the page on a phone; again after each
   // step that did not move it out of view (a short strip fills up), never in a test (no observer there)
@@ -131,17 +111,20 @@ export function SuggestionStrip({
   // nothing to show: the end tile alone stands in while the first people are found, and goes if there are none
   if (!items.length && (!more || more.note)) return null;
   const scrolls = !(edges.start && edges.end);
+  // while people are being found the first view is full of empty cards: when they land the strip keeps its height, so
+  // it never pushes what is under it down (nor a place kept for Back)
+  const empty = more && !more.note ? Math.max(2, VIEW - items.length) : 0;
   return (
-    <section className="mb-5" aria-label={label} data-testid={testId}>
-      <div className="mb-2 flex h-7 items-center justify-between gap-3">
-        <h2 className="text-[12.5px] font-normal text-ink-3">{label}</h2>
+    <section className="mb-7" aria-label={label} data-testid={testId}>
+      <div className="mb-3 flex h-[34px] items-center justify-between gap-3">
+        <h2 className="text-[17px] font-semibold tracking-[-0.01em]">{label}</h2>
         {scrolls && (
-          <div className="hidden @3xl:flex items-center gap-1.5">
+          <div className="hidden @xl:flex items-center gap-[7px]">
             <ArrowButton label="Previous" disabled={edges.start} onClick={() => page(-1)}>
-              <ChevronLeft size={14} aria-hidden />
+              <ChevronLeft size={15} aria-hidden />
             </ArrowButton>
             <ArrowButton label="Next" disabled={edges.end} onClick={() => page(1)}>
-              <ChevronRight size={14} aria-hidden />
+              <ChevronRight size={15} aria-hidden />
             </ArrowButton>
           </div>
         )}
@@ -153,36 +136,48 @@ export function SuggestionStrip({
         onTouchStart={touched}
         onPointerDown={touched}
         onKeyDown={touched}
-        className="-m-0.5 flex flex-col gap-2 p-0.5 md:snap-x md:snap-mandatory md:flex-row md:overflow-x-auto md:[scrollbar-width:none] md:[&::-webkit-scrollbar]:hidden"
+        className={cx(
+          '-m-1 grid grid-flow-col items-start gap-3 overflow-x-auto p-1 scroll-px-1 snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+          'auto-cols-[92%] @xl:auto-cols-[calc((100%-12px)/2)] @4xl:auto-cols-[calc((100%-24px)/3)]',
+          rowsFor(items.length + empty),
+        )}
       >
         {items.map((it) => (
           <div
             key={it.key}
-            className="pop-in flex w-full shrink-0 flex-col gap-2 rounded-[12px] bg-canvas-2 p-3 md:w-[272px] md:max-w-[86%] md:snap-start"
+            className={cx(CARD, 'pop-in has-[[data-open]]:row-span-full')}
             data-testid="strip-card"
           >
             {it.custom ?? <TileBody it={it} />}
           </div>
         ))}
-        {more && (
+        {Array.from({ length: empty }, (_, i) => (
           <div
-            ref={endRef}
-            className={cx(
-              'flex w-full shrink-0 items-center justify-center rounded-[12px] border border-dashed border-line p-3 text-center text-[12.5px] leading-snug text-ink-3 md:w-[200px] md:snap-start',
-              // while people are being found it is as tall as a tile with its three reasons: when they land the strip
-              // keeps its height, so it never pushes what is under it down (nor a place kept for Back)
-              !more.note && 'md:min-h-[146px]',
-            )}
-            data-testid="strip-end"
-            aria-live="polite"
+            // biome-ignore lint/suspicious/noArrayIndexKey: empty cards, all the same
+            key={`empty-${i}`}
+            ref={i === 0 ? endRef : undefined}
+            className={cx(CARD, 'flex h-[78px] items-center gap-[13px] px-3')}
+            data-testid={i === 0 ? 'strip-end' : undefined}
           >
-            {more.note ? (
-              <span className="text-balance">{more.note}</span>
-            ) : (
-              <span className="inline-flex items-center gap-2">
-                <Spinner /> Finding more people
+            {i === 0 && (
+              <span className="sr-only" role="status">
+                Finding more people
               </span>
             )}
+            <span className="size-[54px] shrink-0 rounded-full bg-ink/[0.05] motion-safe:animate-pulse" />
+            <span className="flex-1 space-y-2 motion-safe:animate-pulse" aria-hidden>
+              <span className="block h-3 w-2/5 rounded-full bg-ink/[0.06]" />
+              <span className="block h-3 w-3/5 rounded-full bg-ink/[0.04]" />
+            </span>
+          </div>
+        ))}
+        {more?.note && (
+          <div
+            className="row-span-full flex min-h-[78px] snap-start items-center self-stretch px-3 text-[14px] leading-5 text-ink-3"
+            data-testid="strip-end"
+            role="status"
+          >
+            <span className="text-balance">{more.note}</span>
           </div>
         )}
       </div>
@@ -190,173 +185,90 @@ export function SuggestionStrip({
   );
 }
 
+/** How many cards one view holds. */
+const VIEW = 6;
+const CARD = 'relative min-w-0 snap-start rounded-[20px] border border-line bg-white';
+
 /**
- * The inside of a tile: the person and the two round buttons on one row, the action and why now under it. `controls`
- * replaces the buttons (null hides them, while the tile is busy with its own answer) and `status` adds a row at the
- * foot (the answer a tile gives in place).
+ * How many rows the cards take, so a few of them sit side by side instead of one under the other. The last row is the
+ * one that grows when a card opens: the rows above it stay where they are.
+ */
+function rowsFor(n: number): string {
+  return cx(
+    n > 2
+      ? 'grid-rows-[78px_78px_minmax(78px,auto)]'
+      : n === 2
+        ? 'grid-rows-[78px_minmax(78px,auto)]'
+        : 'grid-rows-[minmax(78px,auto)]',
+    n > 2 ? '@xl:grid-rows-[78px_minmax(78px,auto)]' : '@xl:grid-rows-[minmax(78px,auto)]',
+    n > 3 ? '@4xl:grid-rows-[78px_minmax(78px,auto)]' : '@4xl:grid-rows-[minmax(78px,auto)]',
+  );
+}
+
+/**
+ * The inside of a card. As it rests, the whole of it is one button with the X beside it. With a `status` it has been
+ * pressed and answers in place: the person stays on top and the answer is under them.
  */
 export function TileBody({
   it,
-  controls,
   status,
   done,
 }: {
   it: StripItem;
-  controls?: ReactNode;
   status?: ReactNode;
-  /** the action is finished and `status` says so: the action and why now step aside */
+  /** the action is finished and `status` says so: what it was steps aside */
   done?: boolean;
 }) {
-  const full = it.actionFull ?? it.action;
-  return (
+  const who = (
     <>
-      <div className="flex items-center gap-2.5">
-        <Avatar name={it.person.displayName} src={it.person.photoUrl} id={it.person.id} size={34} />
-        <div className="min-w-0 flex-1">
-          {it.href ? (
-            <a
-              href={it.href}
-              target="_blank"
-              rel="noreferrer"
-              className="block truncate text-[13.5px] font-medium hover:underline"
-            >
-              {it.person.displayName}
-            </a>
-          ) : (
-            <Link
-              to={`/people/${it.person.id}`}
-              className="block truncate text-[13.5px] font-medium hover:underline"
-            >
-              {it.person.displayName}
-            </Link>
-          )}
-          {it.line && <div className="truncate text-[12px] text-ink-3">{it.line}</div>}
-        </div>
-        {controls === undefined ? (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <IconButton
-              label={it.dismissLabel}
-              title="Not now"
-              onClick={it.onDismiss}
-              testId="strip-dismiss"
-              icon={<X size={15} aria-hidden />}
-            />
-            <IconButton
-              primary
-              label={it.doLabel ?? `Do it: ${full}`}
-              title="Do it"
-              onClick={it.onDo}
-              busy={it.busy}
-              testId="strip-do"
-              icon={<Check size={15} aria-hidden />}
-            />
-          </div>
-        ) : (
-          controls
-        )}
+      <Avatar name={it.person.displayName} src={it.person.photoUrl} id={it.person.id} size={54} />
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-[15px] font-semibold leading-5">{it.person.displayName}</div>
+        {it.line && <div className="truncate text-[14px] leading-5 text-ink-2">{it.line}</div>}
       </div>
-      {!done && (
-        <div className="min-w-0">
-          <p
-            className="flex items-start gap-1.5 text-[13px] leading-snug"
-            title={full}
-            data-testid="strip-action"
-          >
-            {it.icon && <span className="mt-[2px] shrink-0 text-accent">{it.icon}</span>}
-            <span className="line-clamp-2">{it.action}</span>
-          </p>
-          {it.bullets?.length ? (
-            <ul className="mt-1 space-y-0.5 text-[12px] leading-snug text-ink-3" data-testid="strip-note">
-              {it.bullets.slice(0, 3).map((b) => (
-                <Bullet key={b.text} b={b} />
-              ))}
-            </ul>
-          ) : (
-            it.note && (
-              <p className="mt-0.5 text-[12px] text-ink-3" data-testid="strip-note">
-                {it.note}
-              </p>
-            )
-          )}
-        </div>
-      )}
-      {status}
     </>
   );
-}
-
-/**
- * One reason: a line cut to the tile's width, and the whole of it in a tooltip on hover when there is more to read. A
- * touch screen has no hover, so there it wraps instead of being cut.
- */
-function Bullet({ b }: { b: StripBullet }) {
-  const words = useRef<HTMLSpanElement>(null);
-  const [cut, setCut] = useState(false);
-  const line = (
-    <span ref={words} className="block min-w-0 truncate pointer-coarse:whitespace-normal">
-      {b.text}
-    </span>
-  );
+  if (status !== undefined)
+    return (
+      <div className="flex flex-col gap-3 p-3" data-open>
+        <div className="flex items-center gap-[13px]">{who}</div>
+        {!done && (
+          <p className="text-[14px] leading-5" data-testid="strip-action">
+            {it.action}
+          </p>
+        )}
+        {status}
+      </div>
+    );
   return (
-    <li
-      className="flex min-w-0 items-baseline gap-1.5"
-      onPointerEnter={() => {
-        const el = words.current;
-        setCut(!!el && el.scrollWidth > el.clientWidth);
-      }}
-    >
-      <span className="h-[3px] w-[3px] shrink-0 -translate-y-[2px] rounded-full bg-ink-3/70" aria-hidden />
-      <Tooltip
-        text={b.full ?? b.text}
-        off={!b.full && !cut}
-        under='[data-testid="strip-card"]'
-        className="block min-w-0 flex-1"
+    <div className="flex h-[76px] items-center gap-[13px] px-3">
+      <button
+        type="button"
+        onClick={it.onDo}
+        disabled={it.busy}
+        aria-busy={it.busy || undefined}
+        aria-label={it.action}
+        title={it.action}
+        className="absolute inset-0 rounded-[inherit] transition-colors hover:bg-ink/[0.025] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:cursor-progress"
+        data-testid="strip-do"
+      />
+      {who}
+      <button
+        type="button"
+        onClick={it.onDismiss}
+        disabled={it.busy}
+        aria-label={it.dismissLabel}
+        title="Not now"
+        className="btn-glass relative !h-[34px] !w-[34px] !p-0 shrink-0 inline-grid place-items-center text-ink-2 hover:text-ink pointer-coarse:!size-11"
+        data-testid="strip-dismiss"
       >
-        {line}
-      </Tooltip>
-    </li>
-  );
-}
-
-/**
- * A small round button with a mark and no words: 32 px, 44 px on a phone. Its name for a screen reader is the full
- * action, its tooltip the plain word. The check is filled with the accent, the x is a quiet outline.
- */
-export function IconButton({
-  label,
-  title,
-  onClick,
-  primary,
-  busy,
-  testId,
-  icon,
-}: {
-  label: string;
-  title: string;
-  onClick: () => void;
-  primary?: boolean;
-  busy?: boolean;
-  testId?: string;
-  icon: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy}
-      aria-busy={busy || undefined}
-      aria-label={label}
-      title={title}
-      className={cx(
-        'inline-grid size-8 shrink-0 place-items-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 focus-visible:ring-offset-1 disabled:cursor-progress pointer-coarse:size-11',
-        primary
-          ? 'bg-accent text-[#fdfcfc] shadow-[var(--shadow-pill)] hover:bg-accent-2'
-          : 'border border-line bg-transparent text-ink-3 hover:bg-canvas hover:text-ink',
-      )}
-      data-testid={testId}
-    >
-      {busy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : icon}
-    </button>
+        {it.busy ? (
+          <Loader2 size={15} className="animate-spin" aria-hidden />
+        ) : (
+          <X size={15} strokeWidth={1.8} aria-hidden />
+        )}
+      </button>
+    </div>
   );
 }
 
@@ -377,7 +289,7 @@ function ArrowButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
-      className="inline-grid size-7 place-items-center rounded-full border border-line bg-canvas text-ink-2 shadow-[var(--shadow-pill)] transition-colors hover:bg-canvas-2 disabled:opacity-35"
+      className="btn-glass !h-8 !w-8 !p-0 inline-grid place-items-center text-ink-2 hover:text-ink disabled:opacity-40"
     >
       {children}
     </button>

@@ -9,32 +9,16 @@
 import type { BountyChat, BountyChatResponse, BountyMessage, SchoolGroupSlug, User } from '@orbit/core';
 import { db } from '../db/schema';
 import { callApi } from '../integrations/orbitApi';
+import { reachable } from './bountyUnread';
 import { type FriendsResult, fail, friendsAvailable, needsAccount } from './friends';
 import { liveValue, whyFailed } from './instant';
 import { writeFromServer } from './serverSync';
 
+export { reachable, unreadBountyChats } from './bountyUnread';
+
 type Who = Pick<User, 'id'>;
 
-const LISTED_MS = 30 * 86_400_000;
-/**
- * Whether a list still shows this chat. A bounty the student called off, an offer they took back once it ended, and
- * what ended a month ago are on none, so nothing unread there could ever be opened and cleared.
- */
-export const reachable = (c: BountyChat) =>
-  c.bountyState === 'open' ||
-  (Date.now() - Date.parse(c.updatedAt) < LISTED_MS &&
-    (c.role === 'asker' ? c.bountyState !== 'cancelled' : c.state !== 'withdrawn'));
-
-/** How many chats have something the student has not read: a chat counts once, however much is in it. */
-export async function unreadBountyChats(userId: string): Promise<number> {
-  return db.bountyChats
-    .where('userId')
-    .equals(userId)
-    .filter((c) => c.unread > 0 && reachable(c))
-    .count();
-}
-
-/** The same, by the group each is in: the dot on its card and on its Bounties tab. */
+/** The chats with something unread, by the group each is in: the dot on its card and on its Bounties tab. */
 export async function unreadByGroup(userId: string): Promise<Partial<Record<SchoolGroupSlug, number>>> {
   const n: Partial<Record<SchoolGroupSlug, number>> = {};
   for (const c of await db.bountyChats.where('userId').equals(userId).toArray())

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { feedPool, reasonLine } from '../engine/careerFeed';
+import { feedPool, stepRank } from '../engine/careerFeed';
 import type { DiscoverCard } from '../engine/discoverFeed';
 import { ToastProvider } from '../ui';
 
@@ -23,14 +23,12 @@ vi.mock('../engine/discoverFeed', () => ({
   actOnFound: vi.fn(),
   dismissFound: vi.fn(async () => true),
   restoreFound: vi.fn(async () => true),
-  undoFoundSave: vi.fn(),
 }));
 vi.mock('../engine/recommend', async (orig) => ({
   ...(await orig<typeof import('../engine/recommend')>()),
   dismissRecommendation: h.dismiss,
   restoreRecommendation: vi.fn(async () => true),
 }));
-vi.mock('../engine/brief', () => ({ startWarmUpOrOutreach: vi.fn(async () => ({})) }));
 
 import { SuggestionStrip } from './SuggestionStrip';
 import { useCareerFeed } from './useCareerFeed';
@@ -117,16 +115,15 @@ describe('the career feed after the next actions', () => {
   it('keeps the pool strongest first, each person once, with no half names and no save-only strangers', () => {
     const dup = card(0, { id: 'p0' });
     const partial = card(1, { name: 'Grace H.' });
-    const far = { ...card(2), kind: 'found', action: 'save' } as unknown as DiscoverCard;
+    const far = { ...card(2), kind: 'found', action: 'save', entry: {} } as unknown as DiscoverCard;
     const pool = feedPool(
       { suggestions: [card(3)], feed: [card(0), dup, partial, far, card(4)] },
       new Set(['p4']),
     );
     expect(pool.map((c) => c.id)).toEqual(['p0', 'p3']);
-    expect(reasonLine(pool[0]!)).toBe('Works at Stripe, a company you want.');
   });
 
-  it('shows four at a time as the end comes into view, then asks for more, then says so plainly', async () => {
+  it('shows six at a time as the end comes into view, then asks for more, then says so plainly', async () => {
     h.view.mockResolvedValue({ suggestions: [], feed: NAMES.map((_, i) => card(i)) });
     h.more.mockResolvedValue({ status: 'budget' });
     await mount();
@@ -134,6 +131,37 @@ describe('the career feed after the next actions', () => {
     expect(h.more).toHaveBeenCalledTimes(1);
     expect(q('strip-end')?.textContent).toBe('That is all for today. More people come in tomorrow.');
     expect(document.body.textContent).not.toMatch(/[–—!]/);
+  });
+
+  it('leads with people who match the goals and know many of the same people, both at once', () => {
+    const c = (match: number, n: number | undefined, kind = 'found') =>
+      ({
+        ...card(0),
+        kind,
+        ...(kind === 'found' ? { entry: { mutualCount: n } } : { shared: n }),
+        metrics: { match, reach: 0, odds: 0, score: 0 },
+      }) as unknown as DiscoverCard;
+    const best = stepRank(c(0.8, 40));
+    // a great match nobody shares, and a crowd in common with a poor match, both come after
+    expect(best).toBeGreaterThan(stepRank(c(0.95, 0)));
+    expect(best).toBeGreaterThan(stepRank(c(0.3, 200)));
+    // no count known: the match decides, between many shared and none
+    expect(stepRank(c(0.8, undefined))).toBeGreaterThan(stepRank(c(0.8, 0)));
+    expect(stepRank(c(0.8, undefined))).toBeLessThan(best);
+    expect(stepRank(c(0.8, undefined))).toBeGreaterThan(stepRank(c(0.6, undefined)));
+    // two friends who know them well count for more than two of LinkedIn's
+    expect(stepRank(c(0.8, 2, 'network'))).toBeGreaterThan(stepRank(c(0.8, 2)));
+  });
+
+  it('a card that would have started a warm-up opens the message to read, and starts nothing', async () => {
+    h.view.mockResolvedValue({ suggestions: [], feed: [card(1, { action: 'warm_up' } as never)] });
+    h.more.mockResolvedValue({ status: 'exhausted' });
+    await mount();
+    const go = document.body.querySelector<HTMLElement>('[data-testid="strip-do"]')!;
+    expect(go.getAttribute('aria-label')).toBe('Write to Grace Hopper');
+    await act(async () => go.click());
+    await settle(5);
+    expect(q('at')?.textContent).toMatch(/^\/people\/p1\?draft=outreach/);
   });
 
   it('puts a person away from their tile and teaches Orbit why', async () => {

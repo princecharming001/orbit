@@ -15,6 +15,8 @@ import { useWidth } from './useWidth';
 const fmt = new Intl.NumberFormat('en-US');
 /** the size a level is drawn at, before it is scaled into place */
 const DRAWN = 176;
+/** a full round moon fills its picture where the others have rings: a little smaller, it looks the same size */
+const OPTICAL: Record<string, number> = { Moon: 0.8 };
 const CHART = 200;
 /** the line and the months under it */
 const GRAPH = CHART + 32;
@@ -26,13 +28,18 @@ export function Elo({ elo }: { elo: PersonalElo }) {
   const phone = W < 560;
   const cols = phone ? 3 : 6;
   const cell = W / cols;
-  const size = Math.min(cell * 0.92, 118);
-  const rowHeight = size + 60;
+  const size = Math.min(cell * 0.58, 66);
+  /** where the line runs, under the pictures, and the names under it */
+  const line = size + 18;
+  const names = line + 16;
+  const rowHeight = names + 62;
   const alone = phone ? 68 : 156;
   const left = phone ? 0 : 216;
   const under = phone ? 86 : 0;
-  const top = open ? Math.ceil(ELO_LEVELS.length / cols) * rowHeight + 20 : 0;
+  const top = open ? Math.ceil(ELO_LEVELS.length / cols) * rowHeight + 10 : 0;
   const next = elo.level.next;
+  // how far along the levels the score is, in levels: 4.3 is a third of the way from Galaxy to Black hole
+  const along = now + (next ? Math.min(1, (elo.elo - elo.level.floor) / (next.at - elo.level.floor)) : 0);
   const toggle = () => setOpen((o) => !o);
   return (
     <Section
@@ -56,8 +63,9 @@ export function Elo({ elo }: { elo: PersonalElo }) {
         data-testid="elo"
       >
         {ELO_LEVELS.map((l, i) => {
-          const x = (i % cols) * cell + (cell - size) / 2;
-          const y = Math.floor(i / cols) * rowHeight;
+          const drawn = size * (OPTICAL[l.name] ?? 1);
+          const x = (i % cols) * cell + (cell - drawn) / 2;
+          const y = Math.floor(i / cols) * rowHeight + (size - drawn) / 2;
           const shown = open || i === now;
           return (
             <button
@@ -75,7 +83,7 @@ export function Elo({ elo }: { elo: PersonalElo }) {
                 zIndex: i === now ? 2 : 1,
                 transitionDelay: open ? `${Math.abs(i - now) * 35}ms` : '0ms',
                 transform: open
-                  ? `translate(${x}px, ${y}px) scale(${size / DRAWN})`
+                  ? `translate(${x}px, ${y}px) scale(${drawn / DRAWN})`
                   : `translate(0px, ${phone ? 0 : -6}px) scale(${(i === now ? alone : alone / 2) / DRAWN})`,
                 opacity: open ? (i > now ? 0.38 : 1) : i === now ? 1 : 0,
                 pointerEvents: shown ? 'auto' : 'none',
@@ -85,6 +93,7 @@ export function Elo({ elo }: { elo: PersonalElo }) {
             </button>
           );
         })}
+        <Path along={along} cols={cols} cell={cell} top={line} rowHeight={rowHeight} />
         {ELO_LEVELS.map((l, i) => (
           <div
             key={l.name}
@@ -92,7 +101,7 @@ export function Elo({ elo }: { elo: PersonalElo }) {
             aria-hidden={!open}
             style={{
               left: (i % cols) * cell,
-              top: Math.floor(i / cols) * rowHeight + size + 8,
+              top: Math.floor(i / cols) * rowHeight + names,
               width: cell,
             }}
           >
@@ -121,6 +130,48 @@ export function Elo({ elo }: { elo: PersonalElo }) {
         </div>
       </div>
     </Section>
+  );
+}
+
+/**
+ * The way through the levels, under their pictures: a fine line with a stop at each, filled as far as the score has
+ * come. On a phone it carries on from the end of the first row to the start of the second.
+ */
+function Path({
+  along,
+  cols,
+  cell,
+  top,
+  rowHeight,
+}: {
+  along: number;
+  cols: number;
+  cell: number;
+  top: number;
+  rowHeight: number;
+}) {
+  const rows = Math.ceil(ELO_LEVELS.length / cols);
+  return (
+    <div className="pf-path" aria-hidden data-testid="elo-path">
+      {Array.from({ length: rows }, (_, r) => {
+        const from = r === 0 ? cell / 2 : 0;
+        const to = r === rows - 1 ? cols * cell - cell / 2 : cols * cell;
+        const reached = Math.max(from, Math.min(to, (along - r * cols + 0.5) * cell));
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the rows never move
+          <div key={r} className="pf-line" style={{ left: from, top: r * rowHeight + top, width: to - from }}>
+            <span style={{ width: reached - from }} />
+          </div>
+        );
+      })}
+      {ELO_LEVELS.map((l, i) => (
+        <i
+          key={l.name}
+          className={cx('pf-stop', i <= along && 'on', i === Math.floor(along) && 'now')}
+          style={{ left: ((i % cols) + 0.5) * cell, top: Math.floor(i / cols) * rowHeight + top }}
+        />
+      ))}
+    </div>
   );
 }
 

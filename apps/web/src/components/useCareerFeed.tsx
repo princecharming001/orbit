@@ -1,16 +1,14 @@
 /**
- * The tiles that follow the exact next actions in the Next steps strip: people worth meeting for the student's career,
- * from what Discover reads, a few at a time as the end of the strip comes into view (engine/careerFeed.ts). Each tile
- * does what Discover's card does for that person, from the tile: write, warm up, ask for an intro. Nothing is sent
- * from here. When the people in hand are all shown, more are looked for (within Discover's daily search budget), and
- * when there are none the strip says so plainly.
+ * The people that lead the Next steps strip: worth meeting for the student's goals and knowing many of the same people,
+ * from what Discover reads, six at a time as the end of the strip comes into view (engine/careerFeed.ts). Pressing one
+ * opens the message to them (or the ask to a friend who can introduce them) to read first: nothing is sent from here.
+ * When the people in hand are all shown, more are looked for (within Discover's daily search budget), and when there
+ * are none the strip says so plainly.
  */
 import type { User } from '@orbit/core';
-import { Bookmark, MessageSquare, UserPlus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { startWarmUpOrOutreach } from '../engine/brief';
-import { endNote, FEED_STEP, feedPool, reasonBullets } from '../engine/careerFeed';
+import { endNote, FEED_STEP, feedPool } from '../engine/careerFeed';
 import {
   actOnFound,
   type DiscoverCard,
@@ -21,7 +19,6 @@ import {
   loadMoreDiscover,
   type NetworkCard,
   restoreFound,
-  undoFoundSave,
 } from '../engine/discoverFeed';
 import { requestIntro } from '../engine/drafts';
 import {
@@ -36,20 +33,13 @@ import type { StripItem, StripMore } from './SuggestionStrip';
 
 const NOT_NOW: RecommendationDismissReason = 'not_now';
 
-/**
- * The words on a tile: one of three kinds of next step, never more. A warm-up ends in a connection request; an intro
- * ask is a kind of first message (the friend it goes through is in the bullets).
- */
-export function careerAction(c: DiscoverCard): string {
-  return c.action === 'warm_up' ? 'Connection request' : 'First message';
-}
-
-const ICON = { intro: MessageSquare, warm_up: UserPlus, write: MessageSquare, save: Bookmark } as const;
+/** "Product Manager at Figma", or as much of it as is known. */
+export const tagline = (title?: string | null, company?: string | null): string | undefined =>
+  title && company ? `${title} at ${company}` : title || company || undefined;
 
 function lineOf(c: DiscoverCard): string | undefined {
-  if (c.kind === 'found')
-    return [c.role ?? c.entry.title, c.entry.company].filter(Boolean).join(' · ') || undefined;
-  return [c.person.currentTitle, c.person.currentOrganizationRaw].filter(Boolean).join(' · ') || undefined;
+  if (c.kind === 'found') return tagline(c.role ?? c.entry.title, c.entry.company) ?? c.entry.headline;
+  return tagline(c.person.currentTitle, c.person.currentOrganizationRaw);
 }
 
 export function useCareerFeed(user: User | undefined): { items: StripItem[]; more?: StripMore } {
@@ -80,8 +70,10 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
     };
   }, [user, setView]);
 
+  const working = useRef(false);
   const onMore = useCallback(async () => {
-    if (!user || now.current.loading || now.current.note) return;
+    if (!user || working.current || now.current.note) return;
+    working.current = true;
     setLoading(true);
     try {
       let v = now.current.view;
@@ -107,9 +99,14 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
     } catch {
       setNote(endNote({ status: 'error', message: '' }));
     } finally {
+      working.current = false;
       setLoading(false);
     }
   }, [user, setView, setShown, setNote]);
+  // the first of them are looked for as the page opens: they lead the strip
+  useEffect(() => {
+    if (!now.current.view) void onMore();
+  }, [onMore]);
 
   const items = useMemo<StripItem[]>(() => {
     if (!user || !view) return [];
@@ -134,20 +131,10 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
         leave(c.id);
         return askFor(c.introducer?.id, p.id, c.metrics.reach);
       }
-      if (c.action === 'write') return nav(`/people/${p.id}?draft=outreach&channel=${outreachChannelFor(p)}`);
-      const r = await startWarmUpOrOutreach(user, p.id, outreachChannelFor(p), 'recommendation', {});
-      leave(c.id);
-      if (r.draft) return nav(`/people/${p.id}`);
-      toast.push({
-        text: `Warm-up started for ${p.firstName}. The first step is in Drafts.`,
-        tone: 'good',
-        ttl: 8000,
-        action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${p.id}`) },
-      });
+      return nav(`/people/${p.id}?draft=outreach&channel=${outreachChannelFor(p)}`);
     };
     const doFound = async (c: FoundCard) => {
-      const first = c.entry.name.split(/\s+/)[0];
-      const r = await actOnFound(user, c.entry.memberId, c.action);
+      const r = await actOnFound(user, c.entry.memberId, c.action === 'intro' ? 'intro' : 'write');
       if (!r.ok) {
         toast.push({ text: r.message, tone: 'bad', ttl: 6000 });
         return;
@@ -155,38 +142,14 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
       leave(c.id);
       if (c.action === 'intro') return askFor(c.colleague?.personId, r.personId);
       // a first message is written at once, as for someone already in People
-      if (c.action === 'write') return nav(`/people/${r.personId}?draft=outreach`);
-      if (c.action === 'warm_up')
-        toast.push({
-          text: `Warm-up started for ${first}. The first step is in Drafts.`,
-          tone: 'good',
-          ttl: 8000,
-          action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${r.personId}`) },
-        });
-      else
-        toast.push({
-          text: `Added ${first} to To contact.`,
-          tone: 'good',
-          ttl: 8000,
-          action: {
-            label: 'Undo',
-            onClick: () => {
-              back(c.id);
-              void undoFoundSave(user, c.entry.memberId, {
-                personId: r.personId,
-                created: r.created,
-                marked: r.marked,
-                chatId: r.chatId,
-                chatAdded: r.chatAdded,
-              });
-            },
-          },
-        });
+      return nav(`/people/${r.personId}?draft=outreach`);
     };
     return feedPool(view, gone)
       .slice(0, shown)
       .map((c): StripItem => {
-        const Icon = ICON[c.action];
+        const via = c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName;
+        const full =
+          c.action === 'intro' && via ? `Ask ${via} to introduce you to ${c.name}` : `Write to ${c.name}`;
         const key = `disc:${c.id}`;
         return {
           key,
@@ -196,25 +159,11 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
                   id: c.id,
                   displayName: c.name,
                   firstName: c.name.split(/\s+/)[0] ?? c.name,
-                  photoUrl: c.entry.pictureUrl,
+                  photoUrl: c.photoUrl ?? c.entry.pictureUrl,
                 }
               : c.person,
-          href: c.kind === 'found' ? c.entry.profileUrl : undefined,
           line: lineOf(c),
-          action: careerAction(c),
-          actionFull: `${careerAction(c)}: ${c.name}`,
-          icon: <Icon size={13} aria-hidden />,
-          bullets: [
-            ...(c.action === 'intro'
-              ? [
-                  {
-                    text: `Via ${(c.kind === 'found' ? c.colleague?.firstName : c.introducer?.firstName) ?? 'a friend'}`,
-                    full: c.why.find((w) => w.kind === 'warm_path' || w.kind === 'colleague')?.text,
-                  },
-                ]
-              : []),
-            ...reasonBullets(c),
-          ].slice(0, 3),
+          action: full,
           busy: busy === key,
           onDo: async () => {
             setBusy(key);
@@ -224,7 +173,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
               setBusy(undefined);
             }
           },
-          dismissLabel: `Not now: ${careerAction(c)}, ${c.name}`,
+          dismissLabel: `Not now: ${c.name}`,
           onDismiss: async () => {
             leave(c.id);
             if (c.kind === 'found') await dismissFound(user.id, c.entry.memberId, NOT_NOW);

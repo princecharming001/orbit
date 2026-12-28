@@ -260,9 +260,7 @@ export function ConnectDoIt({
   };
   const line = 'text-[12.5px] leading-snug text-ink-2';
 
-  const body = (status: ReactNode, done = false) => (
-    <TileBody it={item} controls={null} status={status} done={done} />
-  );
+  const body = (status: ReactNode, done = false) => <TileBody it={item} status={status} done={done} />;
   switch (phase.kind) {
     case 'rest':
     case 'checking':

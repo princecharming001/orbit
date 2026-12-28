@@ -607,6 +607,8 @@ export interface NetworkCard {
   action: 'intro' | 'warm_up' | 'write';
   reason?: { code: string; text: string };
   introducer?: Person;
+  /** how many people the student knows well who know them too */
+  shared?: number;
   /** the student's own school, for the card's lines */
   mySchool?: string;
   /** their LinkedIn profile, when Orbit has read it (engine/discoverProfiles), and where the student has been */
@@ -1029,9 +1031,8 @@ export async function discoverView(
     const lastHop = rec.bestPath?.hops?.at(-1)?.text?.trim();
     const asksIntro = cold && !!introducer && (!lastHop || !!realHow(lastHop));
     const pctx = { ...pointCtx, dossier: pointCtx.dossiers.get(person.id) };
-    const why = whyThem(whySignalsFor(person, rec, pctx, asksIntro ? introducer : undefined), {
-      filler: false,
-    });
+    const signals = whySignalsFor(person, rec, pctx, asksIntro ? introducer : undefined);
+    const why = whyThem(signals, { filler: false });
     if (!reachOutWorthIt({ rec }, why, waiting)) continue;
     const metrics: CardMetrics = {
       match: rec.fitScore,
@@ -1051,6 +1052,7 @@ export async function discoverView(
       action: asksIntro ? 'intro' : cold && warmUpEnabled ? 'warm_up' : 'write',
       reason: why[0] ? { code: why[0].kind, text: why[0].text } : undefined,
       introducer: asksIntro || !cold ? introducer : undefined,
+      shared: signals.mutuals?.people?.length,
       mySchool: profile.school,
     });
   }

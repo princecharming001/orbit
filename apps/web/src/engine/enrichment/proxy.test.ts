@@ -411,7 +411,7 @@ describe('enrichment routes of the connector proxy', () => {
 
   it('needs the account token for a photo too, and shares one profile ledger by priority', async () => {
     const at = new Date('2026-10-22T09:00:00Z');
-    // a ledger of 10: photos may fill it to 3, enrichment to 5, a route the student is looking at to 9 (/mutuals to 10)
+    // a ledger of 10: photos and enrichment may fill it to 5, a route the student is looking at to 9 (/mutuals to 10)
     const { handler, upstream } = harness({
       ledger: { profile: 10 },
       now: () => at,
@@ -426,7 +426,6 @@ describe('enrichment routes of the connector proxy', () => {
     const route = () =>
       handler(post('/profile', { accountId: 'a1', token: TOKEN, identifier: 'x', purpose: 'route' }));
     for (let i = 0; i < 3; i++) expect(await (await photo()).json()).toMatchObject({ ok: true });
-    expect(await (await photo()).json()).toMatchObject({ ok: false, reason: 'limit' });
     expect(await (await read()).json()).toMatchObject({ ok: true });
     // a company page is not a profile view: it comes out of the company ledger and leaves the profile reads alone
     expect(await (await company()).json()).toMatchObject({ ok: true });
