@@ -75,6 +75,8 @@ export interface AgentEnv {
   /** RESEND_API_KEY (+ RESEND_FROM): the transactional mailer plan 10 §1 names; unset, nothing is mailed */
   resendKey?: string;
   resendFrom?: string;
+  /** RESEND_REPLY_TO: the inbox a reply reaches (the sending domain receives no mail, so without it a reply bounces) */
+  resendReplyTo?: string;
   /** SERPER_API_KEY, PARALLEL_API_KEY: cheaper web searches for sourcing than Claude's web search (plan 34 B5) */
   serperKey?: string;
   parallelKey?: string;
@@ -163,6 +165,7 @@ export function makeMailer(env: AgentEnv, doFetch: typeof fetch): Mailer {
           subject: m.subject,
           text: m.text,
           ...(m.html ? { html: m.html } : {}),
+          ...(env.resendReplyTo?.trim() ? { reply_to: env.resendReplyTo.trim() } : {}),
         }),
       });
       if (!res.ok) return { ok: false, error: `resend ${res.status}${await resendReason(res)}` };
@@ -354,6 +357,7 @@ export const AGENT_SECRET_NAMES = [
   'VILLAGE_BASE_URL',
   'RESEND_API_KEY',
   'RESEND_FROM',
+  'RESEND_REPLY_TO',
   'SERPER_API_KEY',
   'PARALLEL_API_KEY',
   'COMPOSIO_API_KEY',
@@ -410,6 +414,7 @@ export function agentEnvFrom(get: (name: string) => string | undefined): AgentEn
       (supabaseUrl ? `${supabaseUrl}/functions/v1/orbit-api/auth/google/callback` : undefined),
     resendKey: get('RESEND_API_KEY'),
     resendFrom: get('RESEND_FROM'),
+    resendReplyTo: get('RESEND_REPLY_TO'),
     serperKey: get('SERPER_API_KEY'),
     parallelKey: get('PARALLEL_API_KEY'),
     composioKey: get('COMPOSIO_API_KEY'),

@@ -99,10 +99,13 @@ async function winner(o: Parameters<typeof student>[0] = {}) {
 describe('Bring your friends: who gets it', () => {
   it('goes once ever after a chat is booked, names who said yes, and carries both ways to stop it', async () => {
     const u = await winner();
-    const w = world();
+    const w = world({
+      keys: { RESEND_API_KEY: 'k', FRIENDS_EMAIL: 'on', RESEND_REPLY_TO: 'sam@founder.example' },
+    });
     expect((await w.run()).body).toMatchObject({ on: true, looked: 1, sent: 1 });
     const m = w.mails()[0]!.body as Record<string, any>;
     expect(m.to).toEqual([u.email]);
+    expect(m.reply_to).toBe('sam@founder.example');
     expect(m.subject).toBe('Priya said yes. Bring your friends');
     expect(m.html).toContain(`${APP}/email/bring-friends.gif`);
     expect(m.html).toContain(`href="${APP}/friends"`);
