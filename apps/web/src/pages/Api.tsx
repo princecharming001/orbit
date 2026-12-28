@@ -424,7 +424,7 @@ function AccountArt({ way }: { way: Exclude<Way, 'Code'> }) {
               <span className="flex text-[1.65em]">{MARKS[way]}</span>
             </span>
           </span>
-          <span className="mt-[1em] text-[1.3em] font-medium tracking-[-0.04em]">
+          <span className="mt-[1em] text-[1.2em] font-medium tracking-[-0.04em] whitespace-nowrap">
             Connect {way === 'Any app' ? 'your app' : way} to Orbit
           </span>
           <span className="mt-[1.1em] flex items-center gap-[0.6em]">
