@@ -35,6 +35,13 @@ test('asks its five questions the first time it is pressed, one at a time', asyn
   await shot(page, '2-field');
   // the likely cycle is picked already
   await expect(talk(page).locator('[data-testid^="goal-cycle"][aria-pressed="true"]')).toHaveCount(1);
+  // to change the field, it is picked first and the cycle asked after; the way on is always in view
+  await page.getByTestId('goal-field-change').click();
+  await expect(page.getByTestId('goal-question')).toHaveText('What kind of work are you going for?');
+  await expect(page.getByTestId('goal-next')).toBeInViewport({ ratio: 1 });
+  await shot(page, '2b-change');
+  await page.getByTestId('goal-back').click();
+  await expect(page.getByTestId('goal-question')).toContainText('Still right?');
   await page.getByTestId('goal-next').click();
   await expect(talk(page)).toHaveAttribute('data-step', 'habits');
   // nothing picked is nothing to go on with
@@ -133,6 +140,40 @@ const SET = () => {
     }),
   );
 };
+
+test('a change left half way leaves the goal as it was, and typing does not lose the place', async ({
+  page,
+}) => {
+  await open(page, SET);
+  await page.getByTestId('mascot-button').click();
+  const box = page.getByTestId('mascot-input');
+  await box.fill('change my goal');
+  await box.press('Enter');
+  await page.getByTestId('goal-internship').click();
+  await page.getByTestId('goal-next').click();
+  await expect(talk(page)).toHaveAttribute('data-step', 'habits');
+  await box.fill('map');
+  await expect(talk(page)).toHaveCount(0);
+  await box.fill('');
+  await expect(talk(page)).toHaveAttribute('data-step', 'habits');
+  await page.getByTestId('goal-one').click();
+  await expect(page.getByTestId('goal-one')).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
+  expect(await goalOf(page)).toMatchObject({ habits: ['one'] });
+});
+
+test('left alone so often that it stopped, one press starts it again', async ({ page }) => {
+  await open(
+    page,
+    () => localStorage.setItem('orbit:orbi-nudge:demo-user', JSON.stringify({ missed: 4 })),
+    false,
+  );
+  await page.getByTestId('mascot-button').click();
+  await expect(page.getByTestId('mascot-panel')).toBeVisible();
+  expect(
+    await page.evaluate(() => JSON.parse(localStorage.getItem('orbit:orbi-nudge:demo-user') ?? '{}').missed),
+  ).toBeLessThan(4);
+});
 
 test('leans out once with nothing said, and one press shows one thing to do', async ({ page }) => {
   await open(page, SET, false);

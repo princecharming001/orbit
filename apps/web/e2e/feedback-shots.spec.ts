@@ -165,3 +165,19 @@ test('the chat: "/fb" takes them too, and "/email" leaves them for the next mess
   await expect(page.getByTestId('shot-note')).toContainText('/email');
   await expect(page.getByTestId('shot')).toHaveCount(1);
 });
+
+test('the chat: a picture waits through "/email" on Home, and through leaving the page', async ({ page }) => {
+  await open(page, './');
+  const box = page.getByTestId('composer-input');
+  await expect(box).toBeVisible();
+  await give(page, 'paste', '[data-testid="composer-input"]');
+  await expect(page.getByTestId('shot')).toHaveCount(1);
+  await box.fill('/email two people at Stripe');
+  await page.getByTestId('composer-send').click();
+  await expect(page.getByTestId('turn-user')).toBeVisible();
+  await expect(page.getByTestId('shot')).toHaveCount(1);
+  await page.locator('a[href$="/people"]').first().click();
+  await expect(page).toHaveURL(/\/people/);
+  await page.goBack();
+  await expect(page.getByTestId('shot')).toHaveCount(1);
+});

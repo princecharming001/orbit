@@ -3,9 +3,11 @@
  * doing and nothing is in the way, and less and less when it is not pressed. The one thing is picked by what the
  * student said is hard for them. Nothing here says a word or moves anything.
  */
+
 import type { OutboundMessage, Person, Suggestion, User } from '@orbit/core';
 import { pendingSuggestions } from '../db/reads';
 import { db } from '../db/schema';
+import { keepHere, readHere } from './onDevice';
 import { type DailyGoal, readGoal, readToday, type Today } from './orbiGoals';
 import { dayOf } from './orbiMind';
 import { stillTrue } from './today';
@@ -27,7 +29,7 @@ export interface NudgeMind {
 const keyOf = (userId: string) => `orbit:orbi-nudge:${userId}`;
 export function readNudges(userId: string): NudgeMind {
   try {
-    const m = JSON.parse(localStorage.getItem(keyOf(userId)) ?? 'null') as Partial<NudgeMind> | null;
+    const m = JSON.parse(readHere(keyOf(userId)) ?? 'null') as Partial<NudgeMind> | null;
     if (m) return { ...m, missed: typeof m.missed === 'number' ? m.missed : 0 };
   } catch {
     // a blocked store: it starts over
@@ -38,7 +40,7 @@ export function changeNudges(userId: string, change: (m: NudgeMind) => Partial<N
   const was = readNudges(userId);
   const next = { ...was, ...change(was) };
   try {
-    localStorage.setItem(keyOf(userId), JSON.stringify(next));
+    keepHere(keyOf(userId), JSON.stringify(next));
   } catch {
     // as above
   }
@@ -73,14 +75,15 @@ export function mayPeek(m: NudgeMind, now: Date): boolean {
 
 export type Nudge =
   | { kind: 'reply'; who: Person; at: string }
-  | { kind: 'followUp'; who: Person; days?: number; draftId?: string }
+  /** `accepted`: they said yes to the invite, and the first message is what is due */
+  | { kind: 'followUp'; who: Person; days?: number; draftId?: string; accepted?: boolean }
   | { kind: 'write'; who: Person; draftId?: string }
   | { kind: 'find' }
   | { kind: 'prep'; who: Person };
 
 export interface Waiting {
   replies: { who: Person; at: string }[];
-  followUps: { who: Person; draftId?: string; days?: number }[];
+  followUps: { who: Person; draftId?: string; days?: number; accepted?: boolean }[];
   drafts: { who: Person; draftId?: string }[];
   calls: { who: Person }[];
 }
@@ -89,13 +92,20 @@ export interface Waiting {
  * The one thing to bring up, or nothing. Someone who wrote back or a follow up that is due is worth it on any day and
  * at any hour; a goal that is not done only on a day they picked, later in the day.
  */
-export function nudgeFor(w: Waiting, g: DailyGoal, t: Today, now: Date): Nudge | undefined {
+export function nudgeFor(
+  w: Waiting,
+  g: DailyGoal,
+  t: Today,
+  now: Date,
+  /** they asked what is left: the hour does not matter */
+  asked = false,
+): Nudge | undefined {
   const reply = w.replies[0] && ({ kind: 'reply', ...w.replies[0] } as const);
   const due = w.followUps[0] && ({ kind: 'followUp', ...w.followUps[0] } as const);
   // whoever forgets is told about the follow up first
   const useful = g.blocks.includes('forget') ? (due ?? reply) : (reply ?? due);
   if (useful) return useful;
-  if (!t.on || t.done || t.stopped || now.getHours() < LATER_IN_THE_DAY) return undefined;
+  if (!t.on || t.done || t.stopped || (!asked && now.getHours() < LATER_IN_THE_DAY)) return undefined;
   const left = t.parts.filter((p) => p.done < 1).map((p) => p.habit);
   const write = w.drafts[0];
   if ((left.includes('one') || left.includes('three')) && write) return { kind: 'write', ...write };
@@ -144,7 +154,12 @@ export async function readWaitingFor(user: Pick<User, 'id'>, now = new Date()): 
   const from = (kinds: ReadonlySet<Suggestion['kind']>) =>
     live
       .filter((s) => kinds.has(s.kind) && people.has(s.personId!))
-      .map((s) => ({ s, who: people.get(s.personId!)!, ...written(s) }))
+      .map((s) => ({
+        s,
+        who: people.get(s.personId!)!,
+        ...written(s),
+        ...(s.payload?.afterAccept ? { accepted: true } : {}),
+      }))
       // the one already written comes first: that is the two minutes it takes
       .sort((a, b) => Number(!!b.draftId) - Number(!!a.draftId))
       .map(({ s: _, ...x }) => x);
@@ -157,7 +172,10 @@ export async function readWaitingFor(user: Pick<User, 'id'>, now = new Date()): 
       .map((r) => ({ who: people.get(r.personId)!, at: r.at })),
     followUps: from(new Set<Suggestion['kind']>(['follow_up_bump'])).map((x) => {
       const at = lastTo.get(x.who.id);
-      return { ...x, ...(at ? { days: Math.floor((now.getTime() - Date.parse(at)) / DAY) } : {}) };
+      return {
+        ...x,
+        ...(at && !x.accepted ? { days: Math.floor((now.getTime() - Date.parse(at)) / DAY) } : {}),
+      };
     }),
     drafts: from(FIRSTS),
     calls: events
@@ -172,11 +190,16 @@ export interface Look {
   nudge?: Nudge;
 }
 /** Everything it needs to know to draw its ring and to decide whether to lean out. */
-export async function lookAtToday(user: Pick<User, 'id' | 'timezone'>, now = new Date()): Promise<Look> {
+export async function lookAtToday(
+  user: Pick<User, 'id' | 'timezone'>,
+  now = new Date(),
+  asked = false,
+): Promise<Look> {
   const goal = readGoal(user.id);
-  const today = await readToday(user, goal, now);
-  // without a goal it still knows who wrote back, but it does not lean out for someone who never told it a thing
-  if (!goal.setAt) return { goal, today };
-  const nudge = nudgeFor(await readWaitingFor(user, now), goal, today, now);
+  // it does not lean out for someone who never told it a thing
+  if (!goal.setAt) return { goal, today: await readToday(user, goal, now) };
+  const waiting = await readWaitingFor(user, now);
+  const today = await readToday(user, goal, now, waiting.replies.length);
+  const nudge = nudgeFor(waiting, goal, today, now, asked);
   return { goal, today, ...(nudge ? { nudge } : {}) };
 }

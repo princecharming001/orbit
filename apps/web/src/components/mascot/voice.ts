@@ -157,11 +157,12 @@ export const LINES = {
   todayNoGoal: ['You never told me one. Wanna pick a goal?'],
   todayDone: ["You're done for today. Nothing left."],
   todayOff: ["Today's a day off. Nothing to do."],
-  todayLeft: ["{n} of {all} done today. Here's the next one.", "You're at {n} of {all} for today."],
+  todayLeft: ['{n} of {all} done today.', "You're at {n} of {all} for today."],
   todayStart: [
     'Nothing done yet today, and that is fine. Wanna start with one?',
     'Fresh day. Wanna start with one?',
   ],
+  todayNone: ['Nothing done yet today. No rush.', 'Nothing yet. You got time.'],
   // what is going on (status.ts)
   limitHit: [
     "Yo, that's all your LinkedIn messages for today. Good place to stop, keeps your account safe.",

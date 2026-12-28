@@ -300,6 +300,7 @@ export function Composer({
     const n = shots.count;
     const sent = slash && !forFb ? undefined : shots.take(forFb ? 'feedback' : 'chat');
     setText('');
+    if (slash && !forFb && size === 'home') shots.moveOn();
     if (!sent) onSend(t);
     else onSend(forFb ? `/fb ${slash.args || onlyShots(n)}` : t || onlyShots(n), sent);
   };

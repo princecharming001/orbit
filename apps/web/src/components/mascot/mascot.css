@@ -596,9 +596,16 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.goal-pills[data-second],
-.goal-field + .goal-pills {
+.goal-pills[data-second] {
   margin-top: 18px;
+}
+/* a long list moves inside itself, so the way on is always in view */
+.goal-field {
+  max-height: min(310px, 38dvh);
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 :is(.goal-pill, .goal-field button, .goal-day) {
   background: rgb(255 255 255 / 0.62);
@@ -674,6 +681,20 @@
 }
 .goal-quiet:first-child {
   margin-left: -12px;
+}
+@media (max-height: 660px) {
+  .goal-pills {
+    gap: 6px;
+  }
+  .goal-step .goal-pill {
+    height: 32px;
+  }
+  .goal-step h2 {
+    margin-bottom: 12px;
+  }
+  .goal-foot {
+    margin-top: 12px;
+  }
 }
 /* what the two of them said */
 .mascot-talk {

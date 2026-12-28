@@ -38,3 +38,24 @@ it('sends the newest pictures again, and names an older one that no longer fits'
   const again = new ChatStore();
   expect(JSON.stringify(await again.messages(c.id)).length).toBeGreaterThan(PICTURES_MAX * 1.2);
 });
+
+it('leaves room for the pictures of the message going now, and for a long talk', async () => {
+  const store = new ChatStore();
+  const c = await store.createConversation({ userId: 'u1', model: 'm', temporary: false });
+  await store.append(c.id, {
+    role: 'user',
+    content: [
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'a'.repeat(300_000) } },
+      { type: 'text', text: 'look' },
+    ],
+  });
+  await store.append(c.id, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] });
+  const kept = async (coming?: { size: number; count: number }) =>
+    JSON.stringify(await store.history(c.id, coming)).includes('"image"');
+  expect(await kept()).toBe(true);
+  expect(await kept({ size: 600_000, count: 4 })).toBe(false);
+  expect(await kept({ size: 100, count: 20 })).toBe(false);
+  await store.append(c.id, { role: 'user', content: [{ type: 'text', text: 'w'.repeat(900_000) }] });
+  await store.append(c.id, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] });
+  expect(await kept()).toBe(false);
+});

@@ -197,12 +197,16 @@ export class ChatStore {
   }
 
   /** The API history: replayable rows mapped verbatim to `BetaMessageParam`. */
-  async history(conversationId: string): Promise<BetaMessageParam[]> {
+  async history(
+    conversationId: string,
+    /** the pictures of the message about to go with it, which take their share of the room first */
+    coming: { size: number; count: number } = { size: 0, count: 0 },
+  ): Promise<BetaMessageParam[]> {
     const rows = await this.replayableRows(conversationId);
     // the API takes a system row only after a user row (or an assistant turn that ended in a server tool result):
     // an Orbit nudge stored right after an assistant row (one build did that) replays as Orbit's own user message,
     // which the prompt reads the same way, so an old conversation never refuses every later turn
-    return withinBody(answeredTools(rows.map(withoutUnfinishedCode))).map((r, i, rows) =>
+    return withinBody(answeredTools(rows.map(withoutUnfinishedCode)), coming).map((r, i, rows) =>
       r.meta === 'effort' && r.outputConfig
         ? effortMessage(r.outputConfig.effort)
         : {
@@ -299,28 +303,44 @@ export function sinceCompaction<R extends Pick<ChatMessage, 'content'>>(rows: R[
   return rows;
 }
 
-/** How much of the pictures in a conversation goes with one request, in characters: the server takes 1.5 MB in all. */
+/** How much of the pictures in a conversation goes with one request at most, in characters. */
 export const PICTURES_MAX = 760_000;
+/** The server takes 1.5 MB in all; this is what is left of it beside the tools and what a turn adds as it runs. */
+const BODY_ROOM = 1_100_000;
+/** Past this many the API holds each picture to a smaller size and refuses the request (Anthropic, Vision limits). */
+const PICTURES_COUNT = 20;
 
-/** The newest pictures as they are; one too far back to fit is named in its place. */
-function withinBody(rows: ChatMessage[]): ChatMessage[] {
-  let left = PICTURES_MAX;
+const pictureSize = (b: BetaContentBlockParam) =>
+  b.type === 'image' && b.source.type === 'base64' ? b.source.data.length : 0;
+/** What the pictures of a message take. */
+export const picturesIn = (blocks: BetaContentBlockParam[]) => ({
+  size: blocks.reduce((n, b) => n + pictureSize(b), 0),
+  count: blocks.filter((b) => b.type === 'image').length,
+});
+
+/** The newest pictures as they are, as far as they fit beside the words; an older one is named in its place. */
+function withinBody(rows: ChatMessage[], coming: { size: number; count: number }): ChatMessage[] {
+  const of = (r: ChatMessage) =>
+    Array.isArray(r.content) ? picturesIn(r.content as BetaContentBlockParam[]) : { size: 0, count: 0 };
+  if (!rows.some((r) => of(r).count)) return rows;
+  const words = rows.reduce(
+    (n, r) => n + new TextEncoder().encode(JSON.stringify(r.content)).length - of(r).size,
+    0,
+  );
+  let left = Math.min(PICTURES_MAX, BODY_ROOM - words) - coming.size;
+  let more = PICTURES_COUNT - coming.count;
   const out = [...rows];
   for (let i = out.length - 1; i >= 0; i--) {
-    const blocks = out[i]!.content as BetaContentBlockParam[] | string;
-    if (!Array.isArray(blocks)) continue;
-    const size = blocks.reduce(
-      (n, b) => n + (b.type === 'image' && b.source.type === 'base64' ? b.source.data.length : 0),
-      0,
-    );
-    if (!size) continue;
+    const { size, count } = of(out[i]!);
+    if (!count) continue;
     left -= size;
-    if (left >= 0) continue;
+    more -= count;
+    if (left >= 0 && more >= 0) continue;
     // one that does not fit ends it: an older one never goes in its place
     left = -1;
     out[i] = {
       ...out[i]!,
-      content: blocks.map((b) =>
+      content: (out[i]!.content as BetaContentBlockParam[]).map((b) =>
         b.type === 'image' ? { type: 'text', text: '[A screenshot from earlier, no longer attached]' } : b,
       ),
     };

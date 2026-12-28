@@ -24,6 +24,7 @@ const goal = (over: Partial<DailyGoal> = {}): DailyGoal => ({
   ...over,
 });
 const today = (over: Partial<Today> = {}): Today => ({
+  day: '2026-12-16',
   on: true,
   parts: [{ habit: 'one', done: 0 }],
   share: 0,
@@ -40,6 +41,11 @@ const waiting = (over: Partial<Waiting> = {}): Waiting => ({
   ...over,
 });
 beforeEach(() => localStorage.clear());
+
+it('says what is next before the afternoon only when it was asked', () => {
+  expect(nudgeFor(waiting(), goal(), today(), at(10))).toBeUndefined();
+  expect(nudgeFor(waiting(), goal(), today(), at(10), true)).toBeDefined();
+});
 
 describe('when it may lean out', () => {
   const m = (over: Partial<NudgeMind> = {}): NudgeMind => ({ missed: 0, ...over });

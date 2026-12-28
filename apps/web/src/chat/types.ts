@@ -128,6 +128,8 @@ export interface ToolContext {
   tapped?: boolean;
   /** the student's own latest message, as they typed it: what they asked for, before the model restated it */
   said?: string;
+  /** that message came with pictures, which only the model has read */
+  pictures?: boolean;
 }
 
 /**

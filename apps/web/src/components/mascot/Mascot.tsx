@@ -47,6 +47,7 @@ import { feedbackList, feedbackSaid, ownerAsksFeedback, saidAt } from '../../eng
 import { featureOn } from '../../engine/features';
 import type { Sent } from '../../engine/feedbackShots';
 import { parseMapQuery } from '../../engine/mapSearch';
+import { keepHere, readHere } from '../../engine/onDevice';
 import {
   closeness,
   type Event as Felt,
@@ -216,19 +217,22 @@ const MAKES: Record<Flash, { face: Mood; does?: Does }> = {
 };
 /** How long it stays leaned out. */
 const LEAN_MS = 14_000;
-/** What it opens with today, once: kept by day in this browser. */
-const saidToday = (userId: string, what: string, now = new Date()): boolean => {
+/** Whether it said this already, today or (`once`) ever; asking is what marks it said. */
+const saidToday = (userId: string, what: string, now = new Date(), once = false): boolean => {
   const key = `orbit:orbi-said:${userId}`;
+  let was: string[] = [];
   try {
-    const was = JSON.parse(localStorage.getItem(key) ?? '[]') as string[];
-    const id = `${what}|${dayOf(now)}`;
-    if (was.includes(id) || was.includes(what)) return true;
-    localStorage.setItem(key, JSON.stringify([...was, id].slice(-60)));
+    was = JSON.parse(readHere(key) ?? '[]') as string[];
   } catch {
-    // it only means a line could come twice
+    // broken: it starts over
   }
+  const id = once ? what : `${what}|${dayOf(now)}`;
+  if (was.includes(id)) return true;
+  keepHere(key, JSON.stringify([...was, id].slice(-60)));
   return false;
 };
+/** how long the questions stand down after "Later", or after something else was asked first */
+const ASK_AGAIN_MS = 4 * 60 * 60_000;
 const whoOf = (n: Nudge) => ('who' in n ? n.who.id : '');
 /** "a week", "5 days" */
 const longAgo = (days: number) =>
@@ -279,7 +283,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   /** today's goal, and what there is to bring up */
   const [today, setToday] = useState<TodayLook>();
   /** the five questions, while they are up */
-  const [asking, setAsking] = useState<{ from: Step; again: boolean }>();
+  const [asking, setAsking] = useState<{ from: Step; again: boolean; n: number }>();
   const [goal, setGoal] = useState<DailyGoal>();
   const awake = open || !!line || !!check || working || (mood !== 'sleep' && mood !== 'peek');
 
@@ -439,7 +443,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   /** a small thing it does with its whole body, once */
   const doOnce = useCallback((what: Does, ms: number) => {
     if (reduced()) return;
-    setDoes(what);
+    // leaning out is not cut short by a scroll
+    setDoes((d) => (d === 'lean' && what === 'wobble' ? d : what));
     setTimeout(() => setDoes((d) => (d === what ? undefined : d)), ms);
   }, []);
   /** Something happened to it: its face says so for a moment, and what it feels stays a while. */
@@ -923,7 +928,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const first: Line[] = opener ? [{ id: ++lineId.current, text: opener.text, acts: [] }] : [];
     const asked = opener?.q;
     setOpener(undefined);
-    if (asking) skipAsk.current = true;
+    if (asking) skipAsk.current = Date.now();
     setAsking(undefined);
     setLog((was) => (was.length ? [...was, mine] : [...first, mine]));
     if (FB.test(t) || pictures) return void feedback(t.replace(FB, '').trim(), pictures);
@@ -941,7 +946,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       const n = `${m.bumps} ${m.bumps === 1 ? 'thing' : 'things'}`;
       return void say(says(m.landings >= 40 ? 'upToGood' : 'upToNew', { n, landings: m.landings }));
     }
-    if (asked && user && !ASKS_WAITING.test(t)) {
+    // something said about itself is never the answer to its question ("I'm bad at this" may well be one)
+    const me = toOrbi(t);
+    if (asked && user && me && me.kind !== 'down') askAgain(user.id, asked);
+    else if (asked && user && !ASKS_WAITING.test(t)) {
       const how = readAnswer(t);
       // a page or a person by name is somewhere to go, not an answer
       if (how === 'pass') {
@@ -958,7 +966,6 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       setMood('idle');
       return tellWaiting();
     }
-    const me = toOrbi(t);
     if (me && userId) return aboutOrbi(me);
     const small = smallTalk(t);
     if (small) {
@@ -993,7 +1000,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (!userId) return;
     setOpener(undefined);
     setGoal(readGoal(userId));
-    setAsking({ from, again });
+    setAsking({ from, again, n: ++lineId.current });
   };
   const manner = (m: Manner) => {
     if (!userId) return;
@@ -1055,7 +1062,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         });
       }
       case 'today':
-        return void lookAtToday(user!).then((l) => {
+        return void lookAtToday(user!, new Date(), true).then((l) => {
           if (turn.current !== id) return;
           setToday(l);
           const t = l.today;
@@ -1067,9 +1074,14 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           if (!t.on) return void say(says('todayOff'));
           if (t.done || t.stopped || !t.parts.length) return void say(says('todayDone'));
           const next = l.nudge ? nudgeWords(l.nudge, l.goal).acts.slice(0, 1) : [];
-          say(t.share ? says('todayLeft', { n: doneOf, all: t.parts.length }) : says('todayStart'), {
-            acts: next,
-          });
+          say(
+            t.share
+              ? says('todayLeft', { n: doneOf, all: t.parts.length })
+              : says(next.length ? 'todayStart' : 'todayNone'),
+            {
+              acts: next,
+            },
+          );
         });
     }
   };
@@ -1133,7 +1145,11 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         };
       case 'followUp':
         return {
-          text: n.days ? says('followUp', { who, time: longAgo(n.days) }) : says('followUpDue', { who }),
+          text: n.accepted
+            ? says('accepted', { who })
+            : n.days
+              ? says('followUp', { who, time: longAgo(n.days) })
+              : says('followUpDue', { who }),
           person: n.who,
           acts: [seeDraft(n.who, n.draftId, n.draftId ? 'See it' : 'Write it'), later],
         };
@@ -1319,8 +1335,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   /** what it saw the last time it looked, so that opening it never waits */
   const offer = useRef<{ nudge: Nudge; day: string } | undefined>(undefined);
   const status = useRef<Status[]>([]);
-  /** the questions stood down for something they asked first: not again until it is next woken */
-  const skipAsk = useRef(false);
+  /** when the questions stood down */
+  const skipAsk = useRef(0);
   const saw = useRef<{ week: Week; known: Parameters<typeof remarkFor>[2] } | undefined>(undefined);
   openWith.current = () => {
     setOpener(undefined);
@@ -1334,9 +1350,11 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const n = offer.current;
     offer.current = undefined;
     setDoes((d) => (d === 'lean' ? undefined : d));
-    if (n?.day === dayOf(now)) pressed(userId);
+    // left unpressed so often that it stopped, any press starts it again
+    if (n?.day === dayOf(now) || readNudges(userId).missed >= 4) pressed(userId);
     // only while it still holds: a message that went since is not brought up
-    const due = today?.nudge;
+    const fresh = today?.today.day === dayOf(now) ? today : undefined;
+    const due = fresh?.nudge;
     const same = !!n && !!due && n.nudge.kind === due.kind && whoOf(n.nudge) === whoOf(due);
     const quiet = readNudges(userId);
     const spare = !quiet.off && !(quiet.until && Date.parse(quiet.until) > now.getTime());
@@ -1355,10 +1373,11 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (log.length && Date.now() - spoke.current <= TALK_MS) return;
     if (hello) stir('hello');
     const g = readGoal(userId);
-    if (shouldAsk(g) && !goalsHeldBack() && !skipAsk.current) return setOut(stepOf(g));
-    if (today?.today.done && today.today.on && !saidToday(userId, 'goalDone', now))
+    if (shouldAsk(g) && !goalsHeldBack() && Date.now() - skipAsk.current > ASK_AGAIN_MS)
+      return setOut(stepOf(g));
+    if (fresh?.today.done && fresh.today.on && !saidToday(userId, 'goalDone', now))
       return setOpener({ text: says('goalDone'), kind: 'goalDone' });
-    const st = status.current.find((x) => !saidToday(userId, x.id, now));
+    const st = status.current.find((x) => !saidToday(userId, x.id, now, x.once));
     if (st) {
       const act = st.act;
       return setOpener({
@@ -1450,6 +1469,12 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const now = new Date();
     const [week, goals] = await Promise.all([readWeek(userId, now), db.goals.get(userId)]);
     saw.current = { week, known: goals ?? {} };
+    // read before anything below can stop here, so what it says when pressed is never yesterday's
+    const [l, st] = user
+      ? await Promise.all([lookAtToday(user, now), readStatus(user, now).catch(() => [])])
+      : [undefined, []];
+    if (l) setToday(l);
+    status.current = st;
     const m = readMind(userId, now);
     const moment = momentFor(week, m);
     // a moment waits until it interrupts nothing, and until the morning
@@ -1461,10 +1486,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       return void lap(moment.who);
     }
     if (moment) return void quietly(moment.kind === 'nod' ? 'reply' : moment.kind);
-    if (!user) return;
-    const [l, st] = await Promise.all([lookAtToday(user, now), readStatus(user, now).catch(() => [])]);
-    setToday(l);
-    status.current = st;
+    if (!l) return;
     const free = () =>
       !document.hidden &&
       document.hasFocus() &&
@@ -1476,7 +1498,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (!free()) return;
     // it is done for today: once, it is proud, and then it leaves them alone
     if (l.today.done && l.today.on && !saidToday(userId, 'proud', now)) return void quietly('goal');
-    const big = st.find((x) => x.wakes && !saidToday(userId, x.id, now));
+    const big = st.find((x) => x.wakes && !saidToday(userId, x.id, now, x.once));
     if (big) return wakeFor(big);
     if (l.nudge && mayPeek(readNudges(userId), now)) void leanOut(l.nudge);
   };
@@ -1510,14 +1532,20 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     changeNudges(userId, () => ({ peeked: day }));
     setDoes('lean');
     let seen = 0;
+    let busy = false;
     for (let t = 0; t < LEAN_MS; t += 500) {
       await wait(500);
       if (offer.current !== mine) return;
       if (!document.hidden && document.hasFocus()) seen += 500;
       if (awakeRef.current || isGuiding()) break;
+      // they turned to something: it sits back, and that is not a no
+      if (studentBusy(lastKey.current)) {
+        busy = true;
+        break;
+      }
     }
     setDoes((d) => (d === 'lean' ? undefined : d));
-    if (offer.current !== mine) return;
+    if (offer.current !== mine || busy) return;
     // one nobody could have seen counts for nothing, and may come again
     if (seen >= LEAN_MS * 0.6) ignored(userId);
     else changeNudges(userId, () => ({ peeked: undefined }));
@@ -1529,10 +1557,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     () => (userId ? db.outbound.where('[userId+status]').equals([userId, 'sent']).count() : 0),
     [userId],
   );
+  const prep = new URLSearchParams(loc.search).get('prep');
   // biome-ignore lint/correctness/useExhaustiveDependencies: each time a message went, or a prep was opened
   useEffect(() => {
     if (!user) return;
-    const prep = new URLSearchParams(loc.search).get('prep');
     if (prep) prepped(user.id, prep);
     if (!readGoal(user.id).setAt) return;
     let on = true;
@@ -1542,7 +1570,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     return () => {
       on = false;
     };
-  }, [went, user?.id, loc.search]);
+  }, [went, user?.id, prep]);
   const ringShare =
     today?.goal.setAt &&
     today.today.on &&
@@ -1803,21 +1831,22 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     !prefix && !menuShut && /^\/[a-z]*$/i.test(q)
       ? HERE.filter((c) => c.name.startsWith(q.slice(1).toLowerCase()))
       : [];
-  // a command alone has nothing to send yet
-  const typed = (!commands.length && !!q.slice(prefix.length).trim()) || holding.current;
-  const count = q.trim() && !holding.current && !q.startsWith('/') ? rows.length : 0;
-  const asksPlace = !!q.trim() && (!!smallTalk(q) || !!readLocally(q, { actions, people }));
-  const chosen = pick ?? (sure && !asksPlace && count ? 0 : -1);
-  // a picture given to Orbi is always feedback, so it needs no "/fb" first
-  const fbOn = !!prefix || holding.current;
   const pane = useRef<HTMLDivElement>(null);
   const shots = useShots({
-    on: open && fbOn,
+    on: open && (!!prefix || holding.current),
     zone: pane,
     onStart: () => setQ((was) => `/fb ${was.replace(/^\/[a-z]*\s*/i, '')}`),
     onAdded: () => input.current?.focus({ preventScroll: true }),
     onProblem: (why) => say(why),
   });
+  holding.current = shots.count > 0;
+  // a command alone has nothing to send yet
+  const typed = (!commands.length && !!q.slice(prefix.length).trim()) || shots.count > 0;
+  const count = q.trim() && !shots.count && !q.startsWith('/') ? rows.length : 0;
+  const asksPlace = !!q.trim() && (!!smallTalk(q) || !!readLocally(q, { actions, people }));
+  const chosen = pick ?? (sure && !asksPlace && count ? 0 : -1);
+  // a picture given to Orbi is always feedback, so it needs no "/fb" first
+  const fbOn = !!prefix || shots.count > 0;
   // where the cursor goes once the box shows the words without the command, counted in the whole text
   const caret = useRef<number | undefined>(undefined);
   const write = (next: string, at: number) => {
@@ -1837,7 +1866,6 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     input.current?.focus({ preventScroll: true });
     write(`/${c.name} `, c.name.length + 2);
   };
-  holding.current = shots.count > 0;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (commands[0]) return pickCommand(commands[0]);
@@ -1893,17 +1921,25 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 </div>
               ) : asking && goal && user ? (
                 <GoalTalk
+                  key={asking.n}
+                  onStep={(from) => setAsking((a) => a && { ...a, from })}
                   goal={goal}
                   functions={targets?.targetFunctions ?? NO_WORK}
                   savedCycle={targets?.cycleLabel}
                   gradYear={user.graduationYear}
                   from={asking.from}
-                  onGoal={(patch) => setGoal(changeGoal(user.id, patch))}
+                  // a goal that is set is changed as a whole, once they say it is right: left half way, the old one stands
+                  onGoal={(patch) =>
+                    setGoal((g) => (asking.again && g ? { ...g, ...patch } : changeGoal(user.id, patch)))
+                  }
                   onFunctions={(next) => void saveGoals(user.id, { targetFunctions: next })}
                   onDone={async () => {
-                    await saveGoal(user, readGoal(user.id));
+                    const id = turn.current;
+                    await saveGoal(user, goal);
                     const l = await lookAtToday(user);
                     setToday(l);
+                    // closed, or on to something else, while it was being saved
+                    if (turn.current !== id || !isOpen.current) return true;
                     setAsking(undefined);
                     stir('helped');
                     say(says('goalSet'));
@@ -1914,7 +1950,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                       ? undefined
                       : () => {
                           const g = changeGoal(user.id, { putOff: readGoal(user.id).putOff + 1 });
-                          skipAsk.current = true;
+                          skipAsk.current = Date.now();
                           setAsking(undefined);
                           say(says(g.putOff >= 2 ? 'goalNever' : 'goalLater'));
                         }
@@ -2050,7 +2086,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                       ? `mascot-row-${chosen}`
                       : undefined
                 }
-                aria-describedby={prefix ? 'mascot-command' : undefined}
+                aria-describedby={prefix ? 'mascot-command' : asking ? 'goal-question' : undefined}
                 aria-label="Ask Orbi"
                 placeholder={
                   shots.count

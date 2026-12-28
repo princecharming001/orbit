@@ -3,6 +3,7 @@
  * it has become to the student, which only ever grows. They change its face and how it says a thing, never what it
  * does or how fast. Nothing runs in the background: the numbers are worked out when they are read.
  */
+import { keepHere, readHere } from './onDevice';
 import { dayOf } from './orbiMind';
 
 const HOUR = 3_600_000;
@@ -140,7 +141,7 @@ export const closeness = (f: Pick<Feelings, 'bond'>): 'new' | 'familiar' | 'clos
 const keyOf = (userId: string) => `orbit:orbi-feels:${userId}`;
 export function readFeelings(userId: string, now = new Date()): Feelings {
   try {
-    const f = JSON.parse(localStorage.getItem(keyOf(userId)) ?? 'null') as Partial<Feelings> | null;
+    const f = JSON.parse(readHere(keyOf(userId)) ?? 'null') as Partial<Feelings> | null;
     if (f && typeof f.mood === 'number' && typeof f.at === 'string')
       return feelingsNow({ ...fresh(now), ...f }, now);
   } catch {
@@ -150,7 +151,7 @@ export function readFeelings(userId: string, now = new Date()): Feelings {
 }
 const keep = (userId: string, f: Feelings) => {
   try {
-    localStorage.setItem(keyOf(userId), JSON.stringify(f));
+    keepHere(keyOf(userId), JSON.stringify(f));
   } catch {
     // as above
   }
@@ -169,8 +170,8 @@ export function firstToday(userId: string, now = new Date()): boolean {
   const key = `orbit:orbi-day:${userId}`;
   const today = dayOf(now);
   try {
-    if (localStorage.getItem(key) === today) return false;
-    localStorage.setItem(key, today);
+    if (readHere(key) === today) return false;
+    keepHere(key, today);
   } catch {
     return false;
   }

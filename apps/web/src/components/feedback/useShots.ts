@@ -20,6 +20,11 @@ interface Held extends Tile {
 }
 
 let made = 0;
+/** What is waiting in a box that is not on screen now, by the message it is for: leaving the page does not lose it. */
+const kept = new Map<string, Held[]>();
+/** On its way to the chat a command just opened, whose box is another one. */
+let moving: { held: Held[]; at: number } | undefined;
+const MOVING_MS = 10_000;
 /** as long as the shrinking takes (shots.css) */
 const GONE_MS = 170;
 const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -35,7 +40,21 @@ export interface Shots {
   clear(): void;
   /** all of them, on their way out: the strip is empty after this. undefined when there are none. */
   take(to: 'feedback' | 'chat'): Sent | undefined;
+  /** a message goes without them: they wait in the box that comes next, whichever that is */
+  moveOn(): void;
   onPaste(e: ClipboardEvent): void;
+}
+
+function waitingFor(of: string | undefined): Held[] {
+  const next = moving;
+  moving = undefined;
+  if (next && Date.now() - next.at < MOVING_MS) {
+    for (const [k, v] of kept) if (v === next.held) kept.delete(k);
+    return next.held;
+  }
+  const mine = of ? kept.get(of) : undefined;
+  if (of) kept.delete(of);
+  return mine ?? [];
 }
 
 export function useShots(opts: {
@@ -122,15 +141,34 @@ export function useShots(opts: {
     [put],
   );
 
-  const kept = useRef(new Map<string, Held[]>());
   const of = useRef(opts.of);
+  const came = useRef(false);
   useEffect(() => {
     if (of.current === opts.of) return;
-    kept.current.set(of.current ?? '', held.current);
+    // sent on to a chat that had no name of its own yet, and has one now
+    if (came.current) {
+      came.current = false;
+      of.current = opts.of;
+      return;
+    }
+    if (of.current) kept.set(of.current, held.current);
     of.current = opts.of;
-    put(kept.current.get(opts.of ?? '') ?? []);
-    kept.current.delete(opts.of ?? '');
+    put(waitingFor(opts.of));
   }, [opts.of, put]);
+  // a box that comes back has what was left in it, or what was sent on to it
+  useEffect(() => {
+    if (of.current) {
+      came.current = !!moving && of.current.endsWith(':new');
+      put(waitingFor(of.current));
+    }
+    return () => {
+      if (of.current && held.current.length) kept.set(of.current, held.current);
+      held.current = [];
+    };
+  }, [put]);
+  const moveOn = useCallback(() => {
+    if (held.current.length) moving = { held: held.current, at: Date.now() };
+  }, []);
 
   const listens = opts.on || !!opts.zone;
   useEffect(() => {
@@ -159,7 +197,11 @@ export function useShots(opts: {
       e.preventDefault();
       add([...(e.dataTransfer?.files ?? [])]);
     };
-    const leave = (e: DragEvent) => !e.relatedTarget && off();
+    // some browsers never say what a drag went on to: only one at the edge has left the window
+    const leave = (e: DragEvent) =>
+      !e.relatedTarget &&
+      (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= innerWidth - 1 || e.clientY >= innerHeight - 1) &&
+      off();
     // Orbi, open over the chat, is asked before the chat's own box
     const first = !!o.current.zone;
     window.addEventListener('dragover', drag, first);
@@ -186,5 +228,5 @@ export function useShots(opts: {
     [add],
   );
   const count = tiles.filter((t) => !t.gone).length;
-  return { tiles, count, over, add, remove, clear, take, onPaste };
+  return { tiles, count, over, add, remove, clear, take, moveOn, onPaste };
 }

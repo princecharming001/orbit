@@ -4,10 +4,12 @@
  * first messages a week, what is hard for them) go where it already reads them. How far today has come is counted
  * from what really happened, never from what was pressed.
  */
+
 import { functionLabel, type RecruitingGoals, type User } from '@orbit/core';
 import { outboundIn, pendingSuggestions } from '../db/reads';
 import { db } from '../db/schema';
-import { dailyLinkedInCap, linkedInTaken, studentZone } from './linkedinPace';
+import { dailyLinkedInCap, linkedInToday, studentZone } from './linkedinPace';
+import { keepHere, readHere } from './onDevice';
 import { dayOf } from './orbiMind';
 import { saveOwnWords } from './ownWords';
 import { saveGoals, updateLimits } from './settings';
@@ -64,7 +66,7 @@ const list = <T>(v: unknown, known: readonly T[]): T[] =>
 export function readGoal(userId: string): DailyGoal {
   let g: Partial<DailyGoal> = {};
   try {
-    g = (JSON.parse(localStorage.getItem(keyOf(userId)) ?? 'null') as Partial<DailyGoal> | null) ?? {};
+    g = (JSON.parse(readHere(keyOf(userId)) ?? 'null') as Partial<DailyGoal> | null) ?? {};
   } catch {
     // a blocked or broken store: nothing was said yet
   }
@@ -85,7 +87,7 @@ export function readGoal(userId: string): DailyGoal {
 export function changeGoal(userId: string, patch: Partial<DailyGoal>): DailyGoal {
   const next = { ...readGoal(userId), ...patch };
   try {
-    localStorage.setItem(keyOf(userId), JSON.stringify(next));
+    keepHere(keyOf(userId), JSON.stringify(next));
   } catch {
     // as above
   }
@@ -240,6 +242,8 @@ export const weekday = (d: Date) => (d.getDay() + 6) % 7;
 export const isGoalDay = (g: DailyGoal, now: Date): boolean => !!g.setAt && g.days.includes(weekday(now));
 
 export interface Today {
+  /** which day this is about */
+  day: string;
   /** one of the days they picked */
   on: boolean;
   /** each part of the goal that has something to it today, from 0 to 1 */
@@ -257,9 +261,9 @@ const PREPPED = (userId: string) => `orbit:orbi-prep:${userId}`;
 /** The student opened the prep for a call: what "Prep for a call" counts. */
 export function prepped(userId: string, personId: string, now = new Date()): void {
   try {
-    const was = JSON.parse(localStorage.getItem(PREPPED(userId)) ?? '{}') as Record<string, string>;
+    const was = JSON.parse(readHere(PREPPED(userId)) ?? '{}') as Record<string, string>;
     const lately = Object.entries(was).filter(([, at]) => now.getTime() - Date.parse(at) < 3 * 86_400_000);
-    localStorage.setItem(
+    keepHere(
       PREPPED(userId),
       JSON.stringify({ ...Object.fromEntries(lately), [personId]: now.toISOString() }),
     );
@@ -269,7 +273,7 @@ export function prepped(userId: string, personId: string, now = new Date()): voi
 }
 const readPrepped = (userId: string): Record<string, string> => {
   try {
-    return (JSON.parse(localStorage.getItem(PREPPED(userId)) ?? '{}') as Record<string, string>) ?? {};
+    return (JSON.parse(readHere(PREPPED(userId)) ?? '{}') as Record<string, string>) ?? {};
   } catch {
     return {};
   }
@@ -280,14 +284,14 @@ export async function readToday(
   user: Pick<User, 'id' | 'timezone'>,
   g: DailyGoal,
   now = new Date(),
+  /** how many wait for an answer, when that was read already */
+  waitingNow?: number,
 ): Promise<Today> {
   const zone = studentZone(user);
-  const [cap, taken] = await Promise.all([
-    dailyLinkedInCap(user.id),
-    linkedInTaken(user.id, zone, now).then((all) => all.length),
-  ]);
+  const [cap, taken] = await Promise.all([dailyLinkedInCap(user.id), linkedInToday(user.id, zone, now)]);
   const linkedInLeft = Math.max(0, cap - taken);
   const none: Today = {
+    day: dayOf(now),
     on: isGoalDay(g, now),
     parts: [],
     share: 0,
@@ -298,11 +302,14 @@ export async function readToday(
   if (!g.setAt || !g.habits.length) return none;
   const midnight = new Date(now);
   midnight.setHours(0, 0, 0, 0);
+  // today's calls and tomorrow's, the whole of both days: one that began stays counted
+  const dayAfter = new Date(midnight);
+  dayAfter.setDate(dayAfter.getDate() + 2);
   const isToday = (iso: string | undefined) => !!iso && Date.parse(iso) >= midnight.getTime();
   const wants = (h: Habit) => g.habits.includes(h);
   const [sent, waiting, cards, people, events] = await Promise.all([
     outboundIn(user.id, 'sent').then((all) => all.filter((o) => isToday(o.sentAt))),
-    wants('answer') ? waitingOnYou(user.id, now) : [],
+    wants('answer') ? (waitingNow ?? waitingOnYou(user.id, now).then((all) => all.length)) : 0,
     wants('followUp') ? pendingSuggestions(user.id) : [],
     wants('find')
       ? db.people
@@ -321,7 +328,7 @@ export async function readToday(
     wants('prep')
       ? db.events
           .where('startAt')
-          .between(now.toISOString(), new Date(now.getTime() + 36 * 3_600_000).toISOString())
+          .between(midnight.toISOString(), dayAfter.toISOString())
           .filter((e) => e.userId === user.id && e.status !== 'cancelled' && !!e.attendeePersonIds[0])
           .toArray()
       : [],
@@ -337,7 +344,7 @@ export async function readToday(
     of(wanted === 3 ? 'three' : 'one', Math.min(wrote, wanted), Math.max(0, wanted - wrote));
   }
   if (wants('answer'))
-    of('answer', new Set(sent.filter((o) => o.kind === 'reply').map((o) => o.personId)).size, waiting.length);
+    of('answer', new Set(sent.filter((o) => o.kind === 'reply').map((o) => o.personId)).size, waiting);
   if (wants('followUp'))
     of(
       'followUp',
@@ -353,6 +360,3 @@ export async function readToday(
   const share = parts.length ? parts.reduce((n, p) => n + p.done, 0) / parts.length : 0;
   return { ...none, parts, share, done: parts.length > 0 && share >= 1 };
 }
-
-/** Today by its date, for what is said once a day. */
-export const todayKey = (now: Date) => dayOf(now);

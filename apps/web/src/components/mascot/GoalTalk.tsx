@@ -60,6 +60,7 @@ export function GoalTalk({
   onFunctions,
   onDone,
   onLater,
+  onStep,
 }: {
   goal: DailyGoal;
   functions: string[];
@@ -70,6 +71,8 @@ export function GoalTalk({
   onGoal: (patch: Partial<DailyGoal>) => void;
   onFunctions: (next: string[]) => void;
   onDone: () => Promise<boolean>;
+  /** where it is, so that it comes back there */
+  onStep: (step: Step) => void;
   /** put off; without it (changing a goal) there is nothing to put off */
   onLater?: () => void;
 }) {
@@ -77,7 +80,9 @@ export function GoalTalk({
   const [back, setBack] = useState(false);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [picking, setPicking] = useState(!functions.length);
+  /** the field is said back; to change it, it is picked first and the cycle asked after, never both in one long list */
+  const had = useRef(functions.length > 0);
+  const [view, setView] = useState<'said' | 'picking' | 'picked'>(functions.length ? 'said' : 'picking');
   const [now] = useState(() => new Date());
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -87,6 +92,7 @@ export function GoalTalk({
     clearTimeout(timer.current);
     setBack(by < 0);
     setStep(GOAL_STEPS[at + by]!);
+    onStep(GOAL_STEPS[at + by]!);
   };
   /** the pill is seen to fill before the next question comes */
   const thenNext = () => {
@@ -118,14 +124,31 @@ export function GoalTalk({
   useEffect(() => {
     if (first.current) first.current = false;
     else title.current?.focus({ preventScroll: true });
-  }, [step]);
+    // on a short screen the window scrolls: a new question starts at its top
+    const scroller = inner.current?.closest('.mascot-talk');
+    if (scroller) scroller.scrollTop = 0;
+  }, [step, view]);
 
-  const ask = (words: string, body: ReactNode, next?: { on: boolean; run?: () => void; label?: string }) => (
+  const turn = (to: typeof view, by: 1 | -1) => {
+    setBack(by < 0);
+    setView(to);
+  };
+
+  const ask = (
+    words: string,
+    body: ReactNode,
+    next?: { on: boolean; run?: () => void; label?: string },
+    before: () => void = () => go(-1),
+  ) => (
     <>
-      <h2 ref={title} tabIndex={-1} data-testid="goal-question">
+      <h2 ref={title} id="goal-question" tabIndex={-1} data-testid="goal-question">
         {words}
       </h2>
-      {body}
+      {body && (
+        <div role="group" aria-labelledby="goal-question">
+          {body}
+        </div>
+      )}
       <div className="goal-foot">
         {next && (
           <button
@@ -139,7 +162,7 @@ export function GoalTalk({
           </button>
         )}
         {at > 0 && (
-          <button type="button" className="goal-quiet" onClick={() => go(-1)} data-testid="goal-back">
+          <button type="button" className="goal-quiet" onClick={before} data-testid="goal-back">
             {step === 'back' ? 'Change it' : 'Back'}
           </button>
         )}
@@ -192,31 +215,39 @@ export function GoalTalk({
           other ? { on: true } : undefined,
         );
       case 'field':
+        if (view === 'picking')
+          return ask(
+            'What kind of work are you going for?',
+            <div className="goal-field">
+              <FunctionPicker
+                value={functions}
+                onChange={onFunctions}
+                testIdPrefix="goal-fn"
+                variant="pill"
+              />
+            </div>,
+            { on: true, run: () => turn('picked', 1) },
+            had.current ? () => turn('said', -1) : undefined,
+          );
         return ask(
-          picking
-            ? 'What kind of work? And which cycle?'
-            : `You said ${field}. Still right? And which cycle?`,
+          view === 'said' && field ? `You said ${field}. Still right? And which cycle?` : 'And which cycle?',
           <>
-            {picking ? (
-              <div className="goal-field">
-                <FunctionPicker
-                  value={functions}
-                  onChange={onFunctions}
-                  testIdPrefix="goal-fn"
-                  variant="pill"
-                />
-              </div>
-            ) : (
+            {view === 'said' && field && (
               <div className="goal-pills">
                 <Pill id="field-yes" on onClick={() => undefined}>
                   Yes
                 </Pill>
-                <Pill id="field-change" on={false} onClick={() => setPicking(true)}>
+                <Pill id="field-change" on={false} onClick={() => turn('picking', 1)}>
                   Change
                 </Pill>
               </div>
             )}
-            <div className="goal-pills" data-second role="group" aria-label="Which cycle">
+            <div
+              className="goal-pills"
+              data-second={(view === 'said' && !!field) || undefined}
+              role="group"
+              aria-label="Which cycle"
+            >
               {[...cycles.map((c) => c.label), NOT_SURE].map((l) => (
                 <Pill key={l} id={`cycle-${l}`} on={cycle === l} onClick={() => onGoal({ cycle: l })}>
                   {l}
@@ -231,6 +262,7 @@ export function GoalTalk({
               go(1);
             },
           },
+          view === 'picked' ? () => turn('picking', -1) : undefined,
         );
       case 'habits':
         return ask(
@@ -332,7 +364,7 @@ export function GoalTalk({
       data-step={step}
     >
       <div ref={inner}>
-        <div key={step} className={cx('goal-step', back && 'goal-step-back')}>
+        <div key={`${step}-${view}`} className={cx('goal-step', back && 'goal-step-back')}>
           {body()}
         </div>
       </div>

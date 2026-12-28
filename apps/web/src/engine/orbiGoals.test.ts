@@ -201,3 +201,19 @@ describe('how far today has come', () => {
     expect((await readToday(user, g, NOW)).done).toBe(true);
   });
 });
+
+it("LinkedIn messages planned for tomorrow do not use up today's", async () => {
+  await db.outbound.bulkPut(
+    Array.from({ length: 10 }, (_, i) =>
+      sent(`q${i}`, {
+        channel: 'linkedin',
+        status: 'queued',
+        sentAt: undefined,
+        sendAt: '2026-12-17T15:00:00Z',
+      }),
+    ),
+  );
+  const t = await readToday(user, goal(), NOW);
+  expect(t.stopped).toBe(false);
+  expect(t.linkedInLeft).toBeGreaterThan(0);
+});

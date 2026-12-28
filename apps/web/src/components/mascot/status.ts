@@ -8,7 +8,7 @@ import { outboundIn } from '../../db/reads';
 import { db } from '../../db/schema';
 import { activityProblems } from '../../engine/activity';
 import { linkedInPaused, readBudget } from '../../engine/enrichment/store';
-import { dailyLinkedInCap, linkedInTaken, studentZone } from '../../engine/linkedinPace';
+import { dailyLinkedInCap, linkedInToday, studentZone } from '../../engine/linkedinPace';
 import { dayOf } from '../../engine/orbiMind';
 import { conversationHref } from '../ConversationPeek';
 import { says } from './voice';
@@ -16,6 +16,8 @@ import { says } from './voice';
 export interface Status {
   /** once for each time it happens */
   id: string;
+  /** said one time ever, not once a day */
+  once?: boolean;
   /** worth waking up for: something stops until the student does something, or it is time to stop */
   wakes: boolean;
   text: () => string;
@@ -32,7 +34,7 @@ export async function readStatus(user: User, now = new Date()): Promise<Status[]
   const [problems, cap, taken, budget, sent, notes, linkedIn] = await Promise.all([
     activityProblems(user, now).catch(() => []),
     dailyLinkedInCap(user.id),
-    linkedInTaken(user.id, zone, now),
+    linkedInToday(user.id, zone, now),
     readBudget(user.id, now),
     outboundIn(user.id, 'sent'),
     import('../../engine/blankRequest').then((m) => m.noteLimitKnown(user.id, now)).catch(() => false),
@@ -49,30 +51,43 @@ export async function readStatus(user: User, now = new Date()): Promise<Status[]
       act: { label: 'Fix it', href: p.link },
     });
   }
-  const left = cap - taken.length;
+  const left = cap - taken;
   if (left <= 0) out.push({ id: `limit-${today}`, wakes: true, text: () => says('limitHit') });
   // a low limit of their own is not "nearly out" from the first message on
-  else if (left <= FEW && taken.length >= FEW)
+  else if (left <= FEW && taken >= FEW)
     out.push({
       id: `few-${today}`,
       wakes: false,
       text: () => says(left === 1 ? 'limitOne' : 'limitClose', { n: left }),
     });
   if (linkedIn && linkedInPaused(budget, now))
-    out.push({ id: `paused-${budget.pausedUntil}`, wakes: false, text: () => says('linkedInPaused') });
+    out.push({
+      once: true,
+      id: `paused-${budget.pausedUntil}`,
+      wakes: false,
+      text: () => says('linkedInPaused'),
+    });
   if (notes)
     out.push({
+      once: true,
       id: `notes-${now.getFullYear()}-${now.getMonth()}`,
       wakes: false,
       text: () => says('notesOut'),
     });
   const accepted = sent
-    .filter((o) => o.acceptedAt && now.getTime() - Date.parse(o.acceptedAt) < 48 * HOUR)
+    .filter(
+      (o) =>
+        o.acceptedAt &&
+        now.getTime() - Date.parse(o.acceptedAt) < 48 * HOUR &&
+        // written to since: there is nothing left to say
+        !sent.some((x) => x.personId === o.personId && (x.sentAt ?? '') > o.acceptedAt!),
+    )
     .sort((a, b) => b.acceptedAt!.localeCompare(a.acceptedAt!))[0];
   if (accepted) {
     const who = await db.people.get(accepted.personId);
     if (who && !who.hiddenAt)
       out.push({
+        once: true,
         id: `accepted-${accepted.id}`,
         wakes: false,
         text: () => says('accepted', { who: who.firstName || who.displayName }),
@@ -86,7 +101,7 @@ export async function readStatus(user: User, now = new Date()): Promise<Status[]
 export async function leftToday(user: User, now = new Date()): Promise<number> {
   const [cap, taken] = await Promise.all([
     dailyLinkedInCap(user.id),
-    linkedInTaken(user.id, studentZone(user), now),
+    linkedInToday(user.id, studentZone(user), now),
   ]);
-  return Math.max(0, cap - taken.length);
+  return Math.max(0, cap - taken);
 }
