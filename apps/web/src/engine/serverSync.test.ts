@@ -120,6 +120,18 @@ describe('pull', () => {
     expect(api.calls[0]).toMatchObject({ route: '/sync/pull', body: { cursor: 'c2' } });
   });
 
+  it('the larger photo Orbit stores stays when a later copy of the person carries LinkedIn’s small one', async () => {
+    const small = 'https://media.licdn.com/dms/image/v2/a/profile-displayphoto-shrink_100_100/x?e=4000000000';
+    const stored = 'https://orbit.test/storage/v1/object/public/people-photos/abc.jpg';
+    api.state.pages.push({ changes: { people: [personRow(P1, 'Priya Shah', { photoUrl: small })] } });
+    await pullNow(user.id);
+    expect((await db.people.get(P1))?.photoUrl).toBe(small);
+    await db.people.update(P1, { photoUrl: stored });
+    api.state.pages.push({ changes: { people: [personRow(P1, 'Priya S.', { photoUrl: small })] } });
+    await pullNow(user.id);
+    expect(await db.people.get(P1)).toMatchObject({ displayName: 'Priya S.', photoUrl: stored });
+  });
+
   describe('whether the student has talked to them (plan 48)', () => {
     const score = (contactState: string | null, extra: Record<string, unknown> = {}) => ({
       personId: P1,

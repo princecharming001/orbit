@@ -94,7 +94,7 @@ export function cleanAnswer(v: unknown, max = OWN_WORDS_MAX): string | undefined
 
 /** Something said to Orbit ("yoo take me to discover") that a chat once saved as the student's story: never their story. */
 const TOLD_TO_ORBIT =
-  /^(?:(?:yo+|hey|hi|ok(?:ay)?|pls|please|orbit|orbi|can you|could you)[,!]?\s+)*(?:take me|show me|bring me|go to|open|find me|draft|send|search|give me|help me|tell me)\b/i;
+  /^(?:(?:yo+|hey|hi|ok(?:ay)?|pls|please|orbit|orbi|can you|could you)[,!]?\s+)*(?:(?:take|show|bring|find|give|help|tell) me|go to|open (?:up|my|the|discover|drafts?|chats?|people|settings|map|inbox|roles)|draft (?:me|my|an?|the)|send (?:me|my|an?|the|this|it|him|her|them)|search (?:for|my|up))\b/i;
 
 /** Their story as kept: an answer about themselves, never a request made to Orbit. */
 export function cleanStory(v: unknown): string | undefined {

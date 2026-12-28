@@ -270,7 +270,9 @@ function coverSummary(x: {
   if (researched) out.push(researched);
   else if (org) {
     const been = now?.length && spoken(now.length);
-    const founded = /\b(co-?)?founder\b/i.exec(title ?? '');
+    // "Founder's Office" and "Chief of Staff to the Founder" are jobs beside a founder, not founding
+    const beside = /\bfounders?['\u2019]|\bfounders\b|\b(?:to|for|of)\s+(?:the\s+|our\s+)?(?:co-?)?founder/i;
+    const founded = beside.test(title ?? '') ? null : /\b(co-?)?founder\b/i.exec(title ?? '');
     out.push(
       founded
         ? `${first} ${founded[1] ? 'co-founded' : 'founded'} ${org}${been ? ` ${been} ago` : ''}`
@@ -314,9 +316,16 @@ function coverSummary(x: {
 
 /** A timeline entry said plainly, for when the words themselves are not here. */
 function plainly(text: string): string {
-  const mail = /^Email (?:from|to) [^:]+:\s*(?:(?:re|fwd?):\s*)*(.*)$/i.exec(text);
-  if (mail) return mail[1] ? `You emailed about "${mail[1]}"` : 'You emailed';
-  if (/^LinkedIn message (?:from|to) /i.test(text)) return 'You messaged on LinkedIn';
+  const mail = /^Email (from|to) ([^:]+):\s*(?:(?:re|fwd?):\s*)*(.*)$/i.exec(text);
+  if (mail) {
+    const who = mail[1]!.toLowerCase() === 'from' ? `${mail[2]!.trim()} emailed you` : 'You emailed';
+    return mail[3] ? `${who} about "${mail[3]}"` : who;
+  }
+  const li = /^LinkedIn message (from|to) ([^:]+)/i.exec(text);
+  if (li)
+    return li[1]!.toLowerCase() === 'from'
+      ? `${li[2]!.trim()} messaged you on LinkedIn`
+      : 'You messaged on LinkedIn';
   return text;
 }
 
@@ -463,7 +472,8 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
     const seen = new Set<string>();
     for (const t of x.timeline) {
       const text = plainly(t.text);
-      const key = norm(text);
+      // one line for each subject, whoever wrote: the newest says who
+      const key = norm(text.replace(/^.*?(emailed|messaged)( you)?\b/, '$1'));
       if (seen.has(key)) continue;
       seen.add(key);
       thread.unshift({ at: t.at, day: x.when(t.at), mine: true, text, note: true });
@@ -488,7 +498,8 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
 
   // the cover's few sentences, now that the path and the messages are known
   const cover = cards[0]!;
-  const newest = thread.filter((m) => !m.note).at(-1);
+  // who wrote last is the newest message itself: a bare "Thanks" is no line of the thread, but it was the last word
+  const newest = [...(x.messages ?? [])].sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   if (cover.kind === 'call')
     cover.summary = coverSummary({
       first,
@@ -500,7 +511,7 @@ export function buildPrepDeck(x: PrepDeckInput): PrepDeck {
       goal: plan.goal,
       story: cards.find((c) => c.kind === 'who'),
       school: sharedSchool?.nameRaw ?? (person.isAlumni ? x.user.school : undefined),
-      last: newest && { mine: newest.mine, text: newest.text, ago: ago(newest.at, x.now) },
+      last: newest && { mine: newest.mine, text: messageGist(newest.text), ago: ago(newest.at, x.now) },
     });
 
   // 4. Your intro, with how long it takes to say

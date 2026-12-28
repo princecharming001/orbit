@@ -247,6 +247,11 @@ export async function refreshOnePhoto(
     r = await source.photo(photoIdentifier(p)!, { fresh: true });
   // answered from Orbit's kept copy: nothing was read, so it does not count against today's reads
   if (!keeping && r.ok && r.value.kept) await db.kv.put({ key: dayKey(user.id), value: { day, used } });
+  // nobody was read (a limit, a pause, no network): the larger photo is asked for again tomorrow, not in a month
+  if (enlarging && !r.ok && r.reason !== 'not_found') {
+    tried[largerKey(p)] = new Date(now.getTime() - LARGER_RETRY_MS + 86_400_000).toISOString();
+    await db.kv.put({ key: triedKey(user.id), value: tried });
+  }
   if (!r.ok) {
     if (r.reason === 'throttled') {
       await pauseLinkedIn(user.id, now, 'LinkedIn asked Orbit to slow down. It carries on tomorrow.');

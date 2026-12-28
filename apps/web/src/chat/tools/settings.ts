@@ -458,7 +458,8 @@ export const updateSettings = defineTool({
         const words: OwnWordsPatch = {};
         for (const k of OWN_WORDS_KEYS) if (input[k] !== undefined) words[k] = input[k];
         // a request made to Orbit is not their story: the one they have stays
-        if (words.story?.trim() && !cleanStory(words.story)) delete words.story;
+        const notStory = !!words.story?.trim() && !cleanStory(words.story);
+        if (notStory) delete words.story;
         if (input.currentJob !== undefined) words.currentJob = parseCurrentJob(input.currentJob);
         const goals = await saveOwnWords(ctx.user, words);
         const out = {
@@ -467,12 +468,17 @@ export const updateSettings = defineTool({
           // for the model's reply when something typed is not one of them; the sentence below does not list them
           knownFunctions: unknown?.length ? Object.values(FUNCTION_LABELS) : undefined,
         };
-        const changed = Object.keys(GOAL_WORDS).filter((k) => input[k as keyof typeof input] !== undefined);
+        const changed = Object.keys(GOAL_WORDS).filter(
+          (k) => input[k as keyof typeof input] !== undefined && !(k === 'story' && notStory),
+        );
+        const kept = notStory ? 'That reads as a request to Orbit, so your story stays as it was.' : '';
         return ok(
           'settings',
           { ...out, changes: [] },
           out,
-          `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${unknown?.length ? ` "${unknown.join('", "')}" ${unknown.length === 1 ? 'is' : 'are'} not in Orbit's list, so ${unknown.length === 1 ? 'it is' : 'they are'} saved as typed.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
+          !changed.length && kept
+            ? kept
+            : `Updated your ${andList(changed.map((k) => GOAL_WORDS[k]!))}.${kept ? ` ${kept}` : ''}${unknown?.length ? ` "${unknown.join('", "')}" ${unknown.length === 1 ? 'is' : 'are'} not in Orbit's list, so ${unknown.length === 1 ? 'it is' : 'they are'} saved as typed.` : ''}${input.ambition ? ' Your weekly goal follows the pace.' : ''}`,
           '/settings/goals',
         );
       }

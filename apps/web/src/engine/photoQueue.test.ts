@@ -431,6 +431,16 @@ describe('a photo too small for the large card it is on', () => {
     expect((await refreshOnePhoto(user, { now: at(LARGER_RETRY_MS + GAP) })).step).toBe('asked');
   });
 
+  it('is asked for again the next day when nobody was read (today\u2019s allowance is used up)', async () => {
+    await shown([ann(SMALL)]);
+    photoSmall('p1', SMALL);
+    answers.m1 = { ok: false, reason: 'limit', message: 'later' };
+    expect((await refreshOnePhoto(user, { now: NOW })).step).toBe('paused');
+    answers.m1 = { ok: true, photo: { pictureUrl: KEPT } };
+    expect((await refreshOnePhoto(user, { now: at(86_400_000 + GAP) })).step).toBe('asked');
+    expect(await photo()).toBe(KEPT);
+  });
+
   it('keeps the small photo when LinkedIn has no answer, and never touches the student\u2019s own', async () => {
     await shown([ann(SMALL)]);
     photoSmall('p1', SMALL);

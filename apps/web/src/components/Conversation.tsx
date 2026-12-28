@@ -10,7 +10,7 @@ import type { Person, Suggestion } from '@orbit/core';
 import { dateText } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowUp, MessagesSquare } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { sendRequestWithoutNote } from '../engine/blankRequest';
@@ -105,6 +105,27 @@ export function Conversation({ person }: { person: Person }) {
   // years of messages would bury the top of the page: the newest few, and the rest when asked for
   const [older, setOlder] = useState(0);
   useEffect(() => setOlder(0), [person.id, filter]);
+  // the message being read stays where it is when older ones come in above it
+  const list = useRef<HTMLOListElement>(null);
+  const reading = useRef<{ row: Element; top: number }>(undefined);
+  const showEarlier = () => {
+    const row = list.current?.firstElementChild;
+    reading.current = row ? { row, top: row.getBoundingClientRect().top } : undefined;
+    setOlder((n) => n + EARLIER);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the older messages are drawn
+  useLayoutEffect(() => {
+    const was = reading.current;
+    reading.current = undefined;
+    if (!was?.row.isConnected) return;
+    let box = was.row.parentElement;
+    while (
+      box &&
+      !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))
+    )
+      box = box.parentElement;
+    (box ?? document.scrollingElement)?.scrollBy(0, was.row.getBoundingClientRect().top - was.top);
+  }, [older]);
   const recent = shown.slice(-(AT_FIRST + older));
   // an email Orbit kept without its text: its thread is read again from Gmail (once a session), and the bubble says so
   useEffect(() => {
@@ -376,17 +397,12 @@ export function Conversation({ person }: { person: Person }) {
         <>
           {recent.length < shown.length && (
             <div className="flex justify-center pt-1 pb-2">
-              <Button
-                variant="glass"
-                size="sm"
-                onClick={() => setOlder((n) => n + EARLIER)}
-                data-testid="conversation-earlier"
-              >
+              <Button variant="glass" size="sm" onClick={showEarlier} data-testid="conversation-earlier">
                 Earlier messages
               </Button>
             </div>
           )}
-          <ol className="pt-1" aria-label={`Messages with ${person.firstName}`}>
+          <ol ref={list} className="pt-1" aria-label={`Messages with ${person.firstName}`}>
             {recent.map((m, i) => {
               // an email's subject when it starts a new email thread (a "Re:" or a LinkedIn message between is not one)
               const prevMail = recent

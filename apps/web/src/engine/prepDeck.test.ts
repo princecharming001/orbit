@@ -270,7 +270,10 @@ describe('the Prep deck', () => {
       }),
     );
     const { thread } = card(d, 'left_off');
-    expect(thread.map((m) => m.text)).toEqual(['You emailed about "Coffee?"', 'You messaged on LinkedIn']);
+    expect(thread.map((m) => m.text)).toEqual([
+      'You emailed about "Coffee?"',
+      'Dana messaged you on LinkedIn',
+    ]);
     expect(thread.every((m) => m.note)).toBe(true);
   });
 
@@ -345,6 +348,20 @@ describe('the Prep deck', () => {
     expect(summary('Building marketing agents for small teams')).toBe(
       `Dana is a Prompt overlord at Tidewater. On LinkedIn, Dana says "Building marketing agents for small teams". ${goal}`,
     );
+  });
+
+  it('who wrote last is the newest message, even a bare Thanks that is no line of the thread', () => {
+    const deck = buildPrepDeck(
+      base({
+        messages: [
+          { at: '2026-10-10T10:00:00Z', mine: true, text: 'Does Tuesday at 3 work for you?' },
+          { at: '2026-10-20T10:00:00Z', mine: false, text: 'Thanks!' },
+        ],
+      }),
+    );
+    const cover = deck.cards[0] as { summary?: string };
+    expect(cover.summary).toContain('last wrote to you');
+    expect(cover.summary).not.toContain('You wrote last');
   });
 
   it('a message is its gist: no greeting, no sign-off, at most a few sentences', () => {
