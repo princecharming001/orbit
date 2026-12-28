@@ -408,7 +408,7 @@ function CompanyBody({
         <Stat
           label="You know there"
           value={known}
-          why="People there you have any tie with, a LinkedIn connection included. The same people the Map lists under people you know there."
+          why="People there you have any tie with, a LinkedIn connection included."
         />
         <Stat
           label="Warm there"

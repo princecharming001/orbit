@@ -1,6 +1,6 @@
 /**
  * What a person's page does besides writing to them. The More menu is gone: beside "Write to" there is one button,
- * Find intro, and the rest (audit PL-13, PL-35) is a quiet row at the foot of About: Edit details, Merge duplicates,
+ * Find intro, and the rest (audit PL-13, PL-35) is a quiet menu beside it: Edit details, Merge duplicates,
  * the two ways to set someone aside named in plain words, and Remove with Undo. A hidden person has the way back beside
  * the word Hidden.
  */
@@ -16,7 +16,7 @@ import { db, wipeDatabase } from '../../db/schema';
 import { createLocalUser } from '../../engine/account';
 import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
-import { editProblems, FindIntroButton, HiddenMark, PersonManage } from './PersonManage';
+import { editProblems, FindIntroButton, HiddenMark, PersonMenu, PersonRelationship } from './PersonManage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 vi.setConfig({ testTimeout: 30_000 });
@@ -55,7 +55,7 @@ function Probe() {
 }
 /** how many times Find intro asked for the intro lookup (the page opens Who they know) */
 let asked = 0;
-/** The page's own wiring: the person read live, the mark beside the name, Find intro, and the foot of About. */
+/** The page's own wiring: the person read live, the mark beside the name, Find intro, the row for how you know them, and the menu. */
 function Host({ id }: { id: string }) {
   const person = useLiveQuery(() => db.people.get(id), [id]);
   if (!person) return <p data-testid="gone">No such person</p>;
@@ -69,7 +69,10 @@ function Host({ id }: { id: string }) {
           asked++;
         }}
       />
-      <PersonManage person={person} />
+      <PersonRelationship person={person} />
+      <div data-testid="person-manage">
+        <PersonMenu person={person} onFacts={() => undefined} />
+      </div>
     </div>
   );
 }
@@ -162,9 +165,9 @@ describe('Find intro', () => {
     // the menu is gone: no More, no dropdown, no chevron
     expect(host!.querySelector('details, summary')).toBeNull();
     expect(q('person-find-intro')!.querySelector('svg')).toBeNull();
-    // the only menu on the page is the quiet one at the foot of About, never beside Write to
-    expect(host!.querySelectorAll('[aria-haspopup]').length).toBe(1);
-    expect(q('person-manage')!.contains(host!.querySelector('[aria-haspopup]'))).toBe(true);
+    // the only menu on the page is the quiet "…", and the row that says how you know them
+    expect(host!.querySelectorAll('[aria-haspopup]').length).toBe(2);
+    expect(q('person-manage')!.contains(q('person-manage-menu'))).toBe(true);
     expect([...host!.querySelectorAll('button')].some((b) => /^More\b/.test(b.textContent ?? ''))).toBe(
       false,
     );
@@ -203,15 +206,16 @@ const openMenu = async () => {
   if (!q('person-edit') && !q('person-unhide')) await click(q('person-manage-menu'));
 };
 
-describe('the foot of About', () => {
+describe('the quiet menu and how you know them', () => {
   it('keeps Edit details, Merge duplicates, hide, selling and Remove in one quiet menu, each plain, with no dash or bang', async () => {
     await mount();
-    const row = q('person-manage-links')!;
+    const row = q('person-manage')!;
     expect(q('person-edit')).toBeNull();
     await openMenu();
     const links = [...row.querySelectorAll('[role="menuitem"]')] as HTMLButtonElement[];
     expect(links.map((b) => b.textContent)).toEqual([
       'Edit details',
+      'What Orbit remembers',
       'Merge duplicates',
       'Hide from my lists',
       'I’ve talked to them',
@@ -229,17 +233,17 @@ describe('the foot of About', () => {
     expect(q('person-mark-cold-pitch')!.title).toContain('stops suggesting');
   });
 
-  it('How you know them is one tap, filled once chosen, with Undo', async () => {
+  it('How you know them is one row that shows the choice, with Undo', async () => {
     await mount();
-    const chip = () =>
-      [...q('person-relationship')!.querySelectorAll('button')].find((b) => b.textContent === 'Mentor')!;
-    expect(chip().getAttribute('aria-pressed')).toBe('false');
-    await click(chip());
+    const row = () => q('person-relationship')!;
+    expect(row().textContent).toBe('Choose');
+    await click(row());
+    await click(q('person-relationship-mentor'));
     await until(
       async () => (await db.people.get('lena'))!.relationshipType === 'mentor',
       'Mentor to be saved',
     );
-    await until(() => chip().getAttribute('aria-pressed') === 'true', 'the chip to fill');
+    await until(() => row().textContent === 'Mentor', 'the row to say it');
     expect(toastText()).toContain('Mentor saved. Drafts to Lena will fit.');
     await click(toastButton('Undo'));
     await until(async () => (await db.people.get('lena'))!.relationshipType === 'unknown', 'Undo');

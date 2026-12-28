@@ -5,6 +5,7 @@
  */
 import type { User } from '@orbit/core';
 import type { z } from 'zod/v4';
+import type { Sent } from '../engine/feedbackShots';
 
 /** read: never changes data. write: local bookkeeping, runs at once, idempotent. risky: needs an explicit Approve. */
 export type ToolKind = 'read' | 'write' | 'risky';
@@ -127,6 +128,8 @@ export interface ToolContext {
   tapped?: boolean;
   /** the student's own latest message, as they typed it: what they asked for, before the model restated it */
   said?: string;
+  /** that message came with pictures, which only the model has read */
+  pictures?: boolean;
 }
 
 /**
@@ -334,6 +337,8 @@ export interface ChatEngine {
     text: string,
     onEvent: (e: TurnEvent) => void,
     signal?: AbortSignal,
+    /** the screenshots it was sent with */
+    sent?: Sent,
   ): Promise<void>;
   /**
    * Pick up the last turn from what is stored, without storing the student's message a second time: after the

@@ -19,7 +19,7 @@ import { copyText } from '../../components/approve';
 import { isStaleChunk } from '../../components/ErrorBoundary';
 import { SentShots } from '../../components/feedback/Shots';
 import { WaitGame } from '../../components/waitGame/WaitGame';
-import { sentOn } from '../../engine/feedbackShots';
+import { onlyShots, type Sent } from '../../engine/feedbackShots';
 import { useEveryWhileVisible } from '../../lib/visibleClock';
 import { useSession } from '../../state/session';
 import { useShowReasoning } from '../../state/showReasoning';
@@ -62,23 +62,23 @@ export interface ThreadConversation {
 /** a message this long is a paste: the bubble shows the start, and "Show more" opens the rest */
 export const LONG_MESSAGE = 400;
 
-export function UserBubble({ text, id = '' }: { text: string; id?: string }) {
+export function UserBubble({ text: said, sent }: { text: string; sent?: Sent }) {
+  // pictures sent by themselves say it by themselves
+  const only = sent && onlyShots(sent.urls.length);
+  const text = said === only ? '' : said === `/fb ${only}` ? '/fb' : said;
   const long = text.length > LONG_MESSAGE;
   const [open, setOpen] = useState(false);
   const shown = long && !open ? `${text.slice(0, LONG_MESSAGE).trimEnd()}...` : text;
   // a message that ran a command shows its name as the message box did; the words are the same either way
   const name = parseSlash(text) ? (/^\/[a-z]+/i.exec(text)?.[0] ?? '') : '';
-  const [shots] = useState(() =>
-    name.toLowerCase() === '/fb' ? sentOn(id, parseSlash(text)?.args ?? '') : undefined,
-  );
   return (
     <div
       className="max-w-[85%] rounded-[8px] px-4 py-2.5 whitespace-pre-wrap break-words bg-[rgba(14,20,36,0.06)]"
       data-testid="turn-user"
     >
-      {shots && (
-        <div className="mt-1 mb-2.5">
-          <SentShots urls={shots.urls} />
+      {sent && (
+        <div className={cx('mt-1', text ? 'mb-2.5' : 'mb-1')}>
+          <SentShots urls={sent.urls} />
         </div>
       )}
       {name && <span className={COMMAND_LOOK}>{name}</span>}
@@ -159,7 +159,7 @@ export function Thread({
               )}
               {t.role === 'user' ? (
                 <div className="flex justify-end">
-                  <UserBubble text={withoutRefs(t.text)} id={t.id} />
+                  <UserBubble text={withoutRefs(t.text)} sent={t.sent} />
                 </div>
               ) : t.role === 'assistant' ? (
                 <Assistant

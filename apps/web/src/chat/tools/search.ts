@@ -863,15 +863,18 @@ export function withoutUnstatedSchool(f: FlatSearch, said: string | undefined): 
 }
 
 /** What the student typed in this chat, this message and the ones before it (saved chats only), newest last. */
-export async function studentWordsInChat(ctx: Pick<ToolContext, 'conversationId' | 'said'>): Promise<string> {
+export async function studentWordsInChat(
+  ctx: Pick<ToolContext, 'conversationId' | 'said'>,
+): Promise<string | undefined> {
   const rows = await db.chatMessages
     .where('conversationId')
     .equals(ctx.conversationId)
     .toArray()
     .catch(() => []);
-  const earlier = rows
-    .filter((r) => r.role === 'user' && !r.meta && Array.isArray(r.content))
-    .slice(-8)
+  const asked = rows.filter((r) => r.role === 'user' && !r.meta && Array.isArray(r.content)).slice(-8);
+  // a picture says things too, and only the model has read it: what was stated cannot be told from the words
+  if (asked.some((r) => (r.content as { type?: string }[]).some((b) => b.type === 'image'))) return undefined;
+  const earlier = asked
     .flatMap((r) => r.content as { type?: string; text?: unknown }[])
     .map((b) =>
       b.type === 'text' && typeof b.text === 'string' && !b.text.startsWith('[Orbit]') ? b.text : '',

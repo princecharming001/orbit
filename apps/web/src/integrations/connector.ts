@@ -7,3 +7,6 @@ export const ADD_TO_CLAUDE = `https://claude.ai/customize/connectors?${new URLSe
   connectorName: 'Orbit',
   connectorUrl: MCP_URL,
 })}`;
+
+/** Where ChatGPT adds a server of one's own. It has no link that fills Orbit in. */
+export const CHATGPT_PLUGINS = 'https://chatgpt.com/plugins';

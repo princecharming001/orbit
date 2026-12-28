@@ -264,6 +264,8 @@ export interface FakeState {
     warmUpAuto?: boolean;
     /** "Email me about bounty chats" (users.settings.bounty_emails): false is off, unset is on */
     bountyEmails?: boolean;
+    /** "Email me about inviting friends" (users.settings.friends_emails): false is off, unset is on */
+    friendsEmails?: boolean;
   };
   /** what the next /memory/extract finds (each added like /memory/add) */
   extractable: { text: string; kind: MemoryKind }[];
@@ -304,6 +306,10 @@ export interface FakeState {
     told: string[];
     runs: WarmUpRun[];
   };
+  /** what the Chrome extension brought; undefined is a server that does not say */
+  extension?: { connections: number; lastImportAt: string | null } | null;
+  /** /membership offers going on without paying */
+  freeTier?: boolean;
   /** `sendError`: what the server's LinkedIn send answers with instead of sending (`linkedin_note_too_long`, ...) */
   linkedin: {
     status: string;
@@ -471,6 +477,8 @@ export interface FakeGroupMember extends SchoolGroupMember {
 
 /** A school group in the fake. */
 export interface FakeGroup {
+  /** what the card counts; the members' people when not set */
+  connections?: number;
   slug: SchoolGroupSlug;
   joined: boolean;
   verifiedBy?: 'email' | 'open';
@@ -1244,7 +1252,7 @@ export function createFakeOrbitApi(
             return error(
               403,
               'needs_proof',
-              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect your ${g.slug}.edu Google account in Settings, then join.`,
+              `This group is for ${GROUP_NAMES[g.slug].name} students and alumni. Connect your ${g.slug}.edu Google account, then join.`,
             );
           g.joined = true;
           g.verifiedBy = g.proof;
@@ -1641,6 +1649,21 @@ export function createFakeOrbitApi(
                   },
                 ]
               : []),
+            ...(state.extension
+              ? [
+                  {
+                    provider: 'linkedin_extension',
+                    status: 'active',
+                    email: null,
+                    scopes: [],
+                    linked: true,
+                    lastSyncedAt: state.extension.lastImportAt,
+                    lastError: null,
+                    watchExpiresAt: null,
+                    backfill: null,
+                  },
+                ]
+              : []),
           ],
           jobs: { pending: 0 },
           ...(state.status.marks ? { marks: state.status.marks } : {}),
@@ -1661,6 +1684,7 @@ export function createFakeOrbitApi(
           payUrl: 'https://buy.stripe.com/test?client_reference_id=fake',
           ...((state as { plans?: unknown }).plans ? { plans: (state as { plans?: unknown }).plans } : {}),
           ...((state as { plan?: unknown }).plan ? { plan: (state as { plan?: unknown }).plan } : {}),
+          ...(state.freeTier ? { freeTier: true } : {}),
         });
       case '/membership/checkout':
         return json(200, { url: `https://checkout.stripe.com/c/pay/test-${body.plan}` });
@@ -1819,9 +1843,17 @@ export function createFakeOrbitApi(
       }
       // mail through Composio: the way out, and what the server found once the student was back
       case '/google/connect/start':
-        return json(200, { url: 'https://connect.composio.test/link/ca_1', service: 'mail' });
+        return json(200, {
+          url: 'https://connect.composio.test/link/ca_1',
+          service: body.group ? 'calendar' : 'mail',
+        });
       case '/google/connect/finish': {
         const r = state.googleConnect ?? { status: 'expired' as const };
+        const school = r.status === 'joined' ? state.groups.find((g) => g.slug === r.group) : undefined;
+        if (school) {
+          school.joined = true;
+          school.verifiedBy = 'email';
+        }
         if (r.status === 'connected')
           Object.assign(state.status.google, {
             via: 'composio',
@@ -1844,7 +1876,21 @@ export function createFakeOrbitApi(
           accountId: state.linkedin.status === 'active' ? 'acc_1' : null,
           lastSyncedAt: null,
           relations: state.linkedin.relations,
+          ...(state.extension === undefined ? {} : { extension: state.extension }),
         });
+      // the Chrome extension: a one-time code, and taking out what only it brought
+      case '/extension/pair':
+        return json(200, {
+          code: 'pair-code-1',
+          expiresAt: iso(clock + 120_000),
+        });
+      case '/extension/keep':
+        return json(200, { kept: (body as { personIds?: string[] })?.personIds?.length ?? 0 });
+      case '/extension/remove': {
+        const removed = state.extension?.connections ?? 0;
+        state.extension = null;
+        return json(200, { removed });
+      }
       case '/linkedin/sync':
         return json(200, { queued: true });
       // people on LinkedIn a typed name finds, from the account linked on the server
@@ -2440,6 +2486,8 @@ export function createFakeOrbitApi(
         }
         if (typeof body.bountyEmails === 'boolean')
           state.profile.bountyEmails = body.bountyEmails ? undefined : false;
+        if (typeof body.friendsEmails === 'boolean')
+          state.profile.friendsEmails = body.friendsEmails ? undefined : false;
         return json(200, state.profile);
       }
       case '/cadence/due':
@@ -2910,6 +2958,7 @@ function groupView(g: FakeGroup): SchoolGroup {
     ...(g.joined && g.verifiedBy ? { verifiedBy: g.verifiedBy } : {}),
     members: g.members.length + (g.joined ? 1 : 0),
     people: g.members.reduce((n, m) => n + m.people.length, 0),
+    connections: g.connections ?? g.members.reduce((n, m) => n + m.people.length, 0),
     faces:
       g.yours || g.joined
         ? g.members.slice(0, 5).map((m) => ({ userId: m.userId, name: m.name, avatarUrl: m.avatarUrl }))
@@ -3555,12 +3604,14 @@ export function withSchoolGroup(
     proof?: SchoolGroup['proof'];
     yours?: boolean;
     joined?: boolean;
+    connections?: number;
   } = {},
 ): FakeGroup {
   const g = api.state.groups.find((x) => x.slug === slug)!;
   g.proof = opts.proof ?? 'email';
   g.yours = opts.yours ?? true;
   g.joined = opts.joined ?? false;
+  g.connections = opts.connections;
   g.verifiedBy = g.joined && g.proof !== 'none' ? g.proof : undefined;
   g.members = (opts.members ?? []).map((m, i) => {
     const userId = `u_${slug}_${i + 1}`;

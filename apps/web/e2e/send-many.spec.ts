@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type FakeOrbitApi, withReplies } from '../src/test/fakeOrbitApi';
 import { withFakeApi } from './fakeApi';
-import { loadDemo } from './helpers';
+import { loadDemo, onlyNoChat } from './helpers';
 
 /**
  * Plan 38: Send to many. Pick people on People, read the messages, and press one button: every message goes on that
@@ -27,12 +27,14 @@ async function demoSendsItself(page: Page) {
 
 async function pickRecruitersOrEveryone(page: Page, n?: number) {
   await page.goto('people?view=list');
+  await page.getByTestId('people-more').click();
   await page.getByTestId('people-select').click();
   if (n === undefined) await page.getByTestId('people-select-all').click();
   else {
+    // Send to many leaves anyone already talking out: pick from the people with no chat, the least close first
+    await onlyNoChat(page);
     const boxes = page.getByTestId('people-row-select');
     await expect(boxes.first()).toBeVisible();
-    // the people at the top are the open chats, and Send to many leaves anyone already talking out: pick from the end
     const total = await boxes.count();
     for (let i = 0; i < n; i++) await boxes.nth(total - 1 - i).check();
   }
@@ -195,6 +197,7 @@ test.describe('Send to many, in the demo (plan 38)', () => {
     test.setTimeout(180_000);
     await loadDemo(page);
     await page.goto('people?view=list&f=chats');
+    await page.getByTestId('people-more').click();
     await page.getByTestId('people-select').click();
     await page.getByTestId('people-select-all').click();
     // said here, before the page opens
@@ -334,6 +337,7 @@ async function sendManyToRecruiters(page: Page): Promise<{ api: FakeOrbitApi; id
   const r = await signedInWithRecruiters(page);
   await page.goto('people?view=list&f=recruiters');
   await expect(page.getByTestId('people-row')).toHaveCount(3);
+  await page.getByTestId('people-more').click();
   await page.getByTestId('people-select').click();
   await page.getByTestId('people-select-all').click();
   await expect(page.getByTestId('people-selected-count')).toHaveText('3 selected');
@@ -524,6 +528,7 @@ test.describe('Send to many, LinkedIn and email together (an account)', () => {
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 20_000 });
     await page.goto('people?view=list');
     await expect(page.getByTestId('people-row')).toHaveCount(4, { timeout: 30_000 });
+    await page.getByTestId('people-more').click();
     await page.getByTestId('people-select').click();
     await page.getByTestId('people-select-all').click();
     await page.getByTestId('people-write-selected').click();

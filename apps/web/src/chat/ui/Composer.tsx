@@ -2,6 +2,7 @@ import {
   ArrowUp,
   ChevronDown,
   FileText,
+  ImagePlus,
   Linkedin,
   Mail,
   Mic,
@@ -23,7 +24,7 @@ import {
 import { Link } from 'react-router-dom';
 import { AddShots, DropHere, ShotStrip } from '../../components/feedback/Shots';
 import { useShots } from '../../components/feedback/useShots';
-import { onlyShots, sendWith } from '../../engine/feedbackShots';
+import { onlyShots, type Sent } from '../../engine/feedbackShots';
 import { useOnline } from '../../state/useOnline';
 import { cx } from '../../ui';
 import { inWalkFrame } from '../../walkFrame';
@@ -115,7 +116,7 @@ export function Composer({
   draftKey,
   needsNetwork = false,
 }: {
-  onSend: (text: string) => void;
+  onSend: (text: string, sent?: Sent) => void;
   onStop: () => void;
   /** `said`: what the student typed, when the text came from the box and not a file */
   onAttach: (file: File, kind: AttachKind, said?: string) => void;
@@ -139,11 +140,14 @@ export function Composer({
   // front of words already in the box; 'closed' is Escape or a click elsewhere.
   const [commands, setCommands] = useState<'asked' | 'closed' | undefined>();
   const [active, setActive] = useState(0);
+  /** why a screenshot was not added */
+  const [shotNote, setShotNote] = useState<string | undefined>();
   // every change is kept as it is made, so a reload, a crash or a closed lid loses nothing typed
   const setText = (next: string) => {
     setTextState(next);
     writeComposerDraft(draftKey, next);
     setActive(0);
+    setShotNote(undefined);
     // either choice lasts for the name it was made on
     const same = commands === 'closed' ? TYPING_NAME : NAME_FIRST;
     if (!same.test(next) || commandPrefix(next)) setCommands(undefined);
@@ -263,21 +267,27 @@ export function Composer({
     window.addEventListener('pointerdown', onDown);
     return () => window.removeEventListener('pointerdown', onDown);
   }, [listOpen]);
-  // "/fb" takes screenshots too: dropped anywhere on the page, pasted, or picked
+  // screenshots, with any message or a "/fb": dropped anywhere on the page, pasted, or picked
   const fb = command?.name === 'fb';
-  const [shotNote, setShotNote] = useState<string | undefined>();
-  const shots = useShots({ on: fb, of: draftKey, onProblem: setShotNote });
-  const { clear: clearShots } = shots;
-  useEffect(() => {
-    if (fb) return;
-    setShotNote(undefined);
-    // one key too many turns "/fb " back into typed text: they wait for it to be a command again
-    if (!text.startsWith('/')) clearShots();
-  }, [fb, text, clearShots]);
+  const shotInput = useRef<HTMLInputElement>(null);
+  // the other commands write to people, and a screenshot has no place in that
+  const refuse = command && !fb ? `Screenshots can't go with /${command.name}.` : undefined;
+  const shots = useShots({
+    on: true,
+    of: draftKey,
+    refuse,
+    onAdded: () => {
+      setShotNote(undefined);
+      ref.current?.focus({ preventScroll: true });
+    },
+    onProblem: setShotNote,
+  });
+  const note =
+    shotNote ?? (refuse && shots.count ? `${refuse} They stay here for your next message.` : undefined);
   // a command that needs words waits for them; a screenshot says enough by itself
   const ready = (t: string) => {
     const slash = parseSlash(t);
-    if (slash?.command.name === 'fb' && shots.count) return true;
+    if (shots.count && (!slash || slash.command.name === 'fb')) return true;
     return !!t && !(slash?.command.needsArgs && !slash.args);
   };
   const send = (what = text) => {
@@ -286,15 +296,13 @@ export function Composer({
     if (!ready(t) || running || waiting) return;
     recog.current?.stop();
     const slash = parseSlash(t);
-    if (slash?.command.name === 'fb') {
-      const words = slash.args.trim() || onlyShots(shots.count);
-      sendWith(words, shots.take());
-      setText('');
-      return onSend(`/fb ${words}`);
-    }
-    clearShots();
+    const forFb = slash?.command.name === 'fb';
+    const n = shots.count;
+    const sent = slash && !forFb ? undefined : shots.take(forFb ? 'feedback' : 'chat');
     setText('');
-    onSend(t);
+    if (slash && !forFb && size === 'home') shots.moveOn();
+    if (!sent) onSend(t);
+    else onSend(forFb ? `/fb ${slash.args || onlyShots(n)}` : t || onlyShots(n), sent);
   };
   const pickCommand = (c: SlashCommand) => {
     const name = `/${c.name} `;
@@ -478,8 +486,8 @@ export function Composer({
         <CommandMenu id={listId} commands={fits} active={active} onActive={setActive} onPick={pickCommand} />
       )}
       {shots.over && <DropHere />}
-      {fb && shots.tiles.length > 0 && (
-        <div className="px-1 pt-1 pb-2.5">
+      {shots.tiles.length > 0 && (
+        <div className="px-1">
           <ShotStrip
             tiles={shots.tiles}
             onRemove={(id) => {
@@ -532,7 +540,7 @@ export function Composer({
           onPaste={shots.onPaste}
           rows={1}
           placeholder={
-            fb && shots.count ? 'Add a few words, or just send' : (command?.argHint ?? 'Message Orbit')
+            shots.count && !refuse ? 'Add a few words, or just send' : (command?.argHint ?? 'Message Orbit')
           }
           className={cx(
             'block w-full resize-none bg-transparent border-0 outline-none text-[16px] leading-[1.5] placeholder:text-ink-3 px-1 py-1 max-h-[200px] overflow-y-auto scroll-thin',
@@ -583,6 +591,18 @@ export function Composer({
             className="glass glass-strong absolute left-0 bottom-[calc(100%+8px)] z-20 min-w-[260px] p-1.5 rounded-[6px] fade-up"
             data-testid="attach-menu"
           >
+            <button
+              role="menuitem"
+              type="button"
+              className="w-full h-11 sm:h-10 px-2.5 rounded-[6px] flex items-center gap-2.5 text-[14px] hover:bg-canvas-2 focus-visible:outline-none focus-visible:bg-accent-soft"
+              onClick={() => {
+                setMenu(undefined);
+                shotInput.current?.click();
+              }}
+              data-testid="attach-shot"
+            >
+              <ImagePlus size={16} className="text-ink-3" aria-hidden /> Add a screenshot
+            </button>
             {ATTACH.map(({ kind, label, icon: Icon }) => (
               <button
                 key={kind}
@@ -670,17 +690,13 @@ export function Composer({
           </div>
         )}
         <span className="ml-auto flex items-center gap-1.5">
-          {fb && (
-            <AddShots
-              onFiles={(files) => {
-                setShotNote(undefined);
-                shots.add(files);
-                ref.current?.focus({ preventScroll: true });
-              }}
-              size={18}
-              className="w-11 h-11 sm:w-10 sm:h-10 rounded-full inline-flex items-center justify-center text-ink-2 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-            />
-          )}
+          <AddShots
+            onFiles={shots.add}
+            inputRef={shotInput}
+            hidden={!fb}
+            size={18}
+            className="w-11 h-11 sm:w-10 sm:h-10 rounded-full inline-flex items-center justify-center text-ink-2 hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 fade-up"
+          />
           {ready(text.trim()) && !running && (
             <button
               type="button"
@@ -724,13 +740,13 @@ export function Composer({
           )}
         </span>
       </div>
-      {fb && shotNote && (
+      {note && (
         <p
           role="status"
-          className="mt-2 px-1 text-[12.5px] leading-[1.45] text-ink-3"
+          className="mt-2 px-1 text-[13px] leading-[1.45] text-ink-2 fade-up"
           data-testid="shot-note"
         >
-          {shotNote}
+          {note}
         </p>
       )}
       {waiting && (

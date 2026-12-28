@@ -24,11 +24,12 @@ import { zoomKeys, zoomRevoke } from '../_shared/zoom.ts';
 import type { Ctx } from './api.ts';
 
 /** Never exported: auth plumbing whose only content is hashes or verifiers. */
-const SKIP_TABLES = new Set(['login_codes', 'oauth_states']);
+const SKIP_TABLES = new Set(['login_codes', 'oauth_states', 'extension_codes']);
 /** Never exported columns, per table ('*' = every table). */
 const SKIP_COLUMNS: Record<string, string[]> = {
   '*': ['embedding'],
   sessions: ['refresh_hash'],
+  extension_tokens: ['token_hash'],
   // pictures, up to 40 MB a day: which there were is listed, the pictures themselves would not fit an answer
   feedback_shots: ['bytes'],
   integration_accounts: ['token_secret_id'],

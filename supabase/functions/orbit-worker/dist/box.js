@@ -8,9 +8,12 @@ var QUEUES = [
   "orbit_cadence",
   // the first import of a mailbox: 30 to 200 jobs of about a minute each, on their own so nothing waits behind them
   "orbit_import",
+  // what the Chrome extension sent: up to a hundred jobs a student, taken by student in turn (FAIR_QUEUES)
+  "orbit_extension",
   "orbit_score",
   "orbit_enrich"
 ];
+var FAIR_QUEUES = /* @__PURE__ */ new Set(["orbit_extension"]);
 var KIND_QUEUE = {
   "send.draft": "orbit_send",
   "classify.message": "orbit_classify",
@@ -22,6 +25,8 @@ var KIND_QUEUE = {
   "sync.calendar": "orbit_sync",
   "sync.contacts": "orbit_sync",
   "sync.linkedin": "orbit_sync",
+  // connections the Chrome extension sent (at most 100 a job)
+  "sync.linkedin.extension": "orbit_extension",
   // plan 43: Instagram's first days and refreshes, the words of a chat that entered the pipeline
   "sync.instagram": "orbit_sync",
   // plan 43 §5: the student's own X following list, read to the end once on connect
@@ -97,8 +102,27 @@ function sqlQueue(db) {
       return row?.id == null ? null : Number(row.id);
     },
     async read(queue, vtSec, qty) {
-      const rows = await db.sql`
-        select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
+      const rows = FAIR_QUEUES.has(queue) ? await db.query(
+        // the name is one of QUEUES, never a caller's words
+        `with first as (
+               select distinct on (m.message->>'userId') m.msg_id, m.message->>'userId' as who
+                 from pgmq.q_${queue} m where m.vt <= clock_timestamp()
+                order by m.message->>'userId', m.msg_id),
+             next as (
+               select f.msg_id from first f
+                order by (select max(r.started_at) from orbit.job_runs r
+                           where r.user_id = case when f.who ~ '^[0-9a-fA-F-]{36}$' then f.who::uuid end and r.queue = $1) nulls first, f.msg_id
+                limit $3::int),
+             held as (
+               select q.msg_id from pgmq.q_${queue} q join next using (msg_id)
+                where q.vt <= clock_timestamp() for update of q skip locked)
+             update pgmq.q_${queue} q
+                set vt = clock_timestamp() + make_interval(secs => $2::int), read_ct = q.read_ct + 1
+               from held where q.msg_id = held.msg_id
+             returning q.msg_id, q.read_ct, q.enqueued_at, q.message`,
+        [queue, vtSec, qty]
+      ) : await db.sql`
+            select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
       return rows.map((r) => ({
         msgId: Number(r.msg_id),
         readCt: Number(r.read_ct),
@@ -2338,6 +2362,338 @@ function createSemanticScholar(opts) {
   };
 }
 
+// supabase/functions/_shared/providers/linkedinCompanies.ts
+var pickAnswer = (p2) => ({
+  status: "found",
+  companyId: p2.companyId,
+  publicIdentifier: p2.publicIdentifier,
+  name: p2.name,
+  logoUrl: p2.logoUrl,
+  exact: true
+});
+var COMPANY_RETRY_MS = 30 * 864e5;
+var LOGO_MAX_BYTES = 3e5;
+var text = (v, max = 120) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
+function isLinkedInImage(url) {
+  try {
+    const u2 = new URL(url);
+    return u2.protocol === "https:" && (u2.hostname === "licdn.com" || u2.hostname.endsWith(".licdn.com"));
+  } catch {
+    return false;
+  }
+}
+function linkedInImageSize(url) {
+  return Number(/(?:shrink|scale|crop)_(\d+)_\d+/.exec(url ?? "")?.[1] ?? 0);
+}
+function largestLinkedInImage(...urls) {
+  return urls.map((u2) => typeof u2 === "string" ? u2.trim() : "").filter((u2) => u2.length <= 1e3 && isLinkedInImage(u2)).reduce(
+    (best, u2) => !best || linkedInImageSize(u2) > linkedInImageSize(best) ? u2 : best,
+    void 0
+  );
+}
+var licdn = (v) => {
+  const u2 = text(v, 1e3);
+  return u2 && isLinkedInImage(u2) ? u2 : void 0;
+};
+var headers = (u2) => ({
+  "content-type": "application/json",
+  accept: "application/json",
+  "X-API-KEY": u2.key
+});
+async function unipileError(res) {
+  try {
+    const b = await res.json();
+    return String(b.detail ?? b.title ?? b.message ?? `LinkedIn refused it (${res.status}).`);
+  } catch {
+    return `LinkedIn refused it (${res.status}).`;
+  }
+}
+var THROTTLED = {
+  ok: false,
+  reason: "throttled",
+  message: "LinkedIn asked Orbit to slow down. It carries on later."
+};
+function companyNameKey(name) {
+  return String(name ?? "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(
+    /\b(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\b/g,
+    " "
+  ).replace(/\s+/g, " ").trim();
+}
+function searchName(name) {
+  let n = String(name ?? "").replace(/\s*[([{][^)\]}]*[)\]}]?/g, " ").replace(/\b(?:yc|y combinator)\s*[-']?\s*[wsfx]?\s*'?\d{2,4}\b/gi, " ").replace(/\b(?:yc|y combinator)\b\s*$/i, " ");
+  n = n.split(/\s+[-–—|·•/]\s+|\s*[|·•]\s*|,\s+|\s+@\s+/)[0] ?? n;
+  n = n.replace(/\s+/g, " ").trim();
+  return n.length >= 2 ? n.slice(0, 120) : String(name ?? "").trim();
+}
+function sameCompanyName(theirs, asked) {
+  const wide = (v) => String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(
+    /(^| )(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)(?= |$)/g,
+    " "
+  ).replace(/\s+/g, " ").trim();
+  const want = wide(asked);
+  if (!want) return false;
+  if (wide(theirs) === want) return true;
+  const short3 = /\(([^)]{2,40})\)\s*$/.exec(String(theirs ?? ""))?.[1];
+  return !!short3 && wide(short3) === want;
+}
+var LOOKUP_RULES = 2;
+function rowSettled(r, now) {
+  if (!r) return false;
+  if (r.status === "found" && r.logoUrl) return true;
+  const at2 = Date.parse(r.checkedAt);
+  return (r.rules ?? 1) >= LOOKUP_RULES && now.getTime() - at2 < COMPANY_RETRY_MS;
+}
+var answerOf = (r) => ({
+  status: r.status,
+  companyId: r.companyId,
+  publicIdentifier: r.publicIdentifier,
+  name: r.name,
+  logoUrl: r.logoUrl
+});
+function words(v) {
+  return String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
+}
+var SMALL_WORDS = /* @__PURE__ */ new Set(["of", "the", "and", "at", "for", "in", "de", "la"]);
+function namesCompany(theirs, asked) {
+  if (sameCompanyName(theirs, asked)) return true;
+  const t = String(theirs ?? "");
+  const head = /^(.+?)\s*(?:\s[-–—|:]\s|\()/.exec(t)?.[1];
+  if (head && sameCompanyName(head, asked)) return true;
+  const want = words(asked).join("");
+  if (want.length < 3 || want.length > 8 || words(asked).length !== 1) return false;
+  const all = words(t);
+  const initials = (ws) => ws.map((w) => w[0]).join("");
+  return initials(all) === want || initials(all.filter((w) => !SMALL_WORDS.has(w))) === want;
+}
+var ESTABLISHED_RATIO = 2e3;
+function chooseCompany(items, asked) {
+  const listed = items.filter(
+    (c) => typeof c.id === "string" && /^\d+$/.test(c.id) || typeof c.id === "number" && c.id > 0
+  );
+  const idOf = (c) => Number(c.id);
+  const same2 = listed.filter((c) => sameCompanyName(c.name, asked) || namesCompany(c.name, asked));
+  const first = listed[0];
+  if (first && namesCompany(first.name, asked)) {
+    const rivals = listed.slice(1).filter((c) => sameCompanyName(c.name, asked) || sameCompanyName(bare(c.name), asked));
+    if (rivals.every((r) => idOf(r) >= ESTABLISHED_RATIO * idOf(first)))
+      return { id: String(first.id), item: first };
+    return { reason: "ambiguous", sameIds: [first, ...rivals].map((c) => String(c.id)) };
+  }
+  const exact = listed.filter((c) => sameCompanyName(c.name, asked));
+  if (exact.length === 1) return { id: String(exact[0].id), item: exact[0] };
+  if (exact.length > 1) return { reason: "ambiguous", sameIds: exact.map((c) => String(c.id)) };
+  return same2.length > 1 ? { reason: "ambiguous", sameIds: same2.map((c) => String(c.id)) } : { reason: "not_found", sameIds: [] };
+}
+var bare = (v) => String(v ?? "").replace(/\s*\([^)]*\)\s*$/, "");
+async function searchCompanies(u2, accountId, keywords, doFetch) {
+  const q = new URLSearchParams({ account_id: accountId, limit: "10" });
+  const res = await doFetch(`${u2.base}/api/v1/linkedin/search?${q}`, {
+    method: "POST",
+    headers: headers(u2),
+    body: JSON.stringify({ api: "classic", category: "companies", keywords })
+  });
+  if (res.status === 429) return THROTTLED;
+  if (res.status >= 400 && res.status < 500)
+    return { ok: false, reason: "refused", message: await unipileError(res) };
+  if (!res.ok) throw new Error(`unipile ${res.status}`);
+  return (await res.json()).items ?? [];
+}
+async function companyPage(u2, accountId, identifier, doFetch) {
+  const q = new URLSearchParams({ account_id: accountId });
+  const res = await doFetch(`${u2.base}/api/v1/linkedin/company/${encodeURIComponent(identifier)}?${q}`, {
+    headers: headers(u2)
+  });
+  if (res.status === 404 || res.status === 422)
+    return { ok: false, reason: "not_found", message: "LinkedIn could not find that company." };
+  if (res.status === 429) return THROTTLED;
+  if (res.status >= 400 && res.status < 500)
+    return { ok: false, reason: "refused", message: await unipileError(res) };
+  if (!res.ok) throw new Error(`unipile ${res.status}`);
+  const c = await res.json();
+  const industry = Array.isArray(c.industry) ? c.industry.find((x) => typeof x === "string") : c.industry;
+  return {
+    ok: true,
+    company: {
+      id: text(c.id, 60),
+      name: text(c.name, 160),
+      publicIdentifier: text(c.public_identifier, 160),
+      logoUrl: licdn(c.logo),
+      website: text(c.website, 300),
+      industry: text(industry, 120)
+    }
+  };
+}
+async function keepCompany(cache4, key2, c, doFetch, now) {
+  let kept;
+  if (c.logo && cache4) {
+    try {
+      const res = await doFetch(c.logo);
+      const type = res.headers.get("content-type") ?? "image/jpeg";
+      const bytes = await res.arrayBuffer();
+      if (res.ok && type.startsWith("image/") && bytes.byteLength && bytes.byteLength <= LOGO_MAX_BYTES)
+        kept = await cache4.storeLogo(c.id, bytes, type);
+    } catch {
+    }
+  }
+  const row = {
+    key: key2,
+    status: "found",
+    companyId: c.id,
+    publicIdentifier: c.publicIdentifier,
+    name: c.name,
+    logoUrl: kept,
+    checkedAt: now.toISOString(),
+    rules: LOOKUP_RULES
+  };
+  if (kept || !c.logo) await cache4?.put(row).catch(() => void 0);
+  return { ...answerOf(row), logoUrl: kept ?? c.logo };
+}
+async function copyLogo(cache4, id, url, doFetch) {
+  try {
+    const res = await doFetch(url);
+    const type = res.headers.get("content-type") ?? "image/jpeg";
+    const bytes = await res.arrayBuffer();
+    if (!res.ok || !type.startsWith("image/") || !bytes.byteLength || bytes.byteLength > LOGO_MAX_BYTES)
+      return void 0;
+    return await cache4.storeLogo(id, bytes, type);
+  } catch {
+    return void 0;
+  }
+}
+async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
+  if (!cache4) return 0;
+  const linked = orgs.filter(
+    (o) => o.logoUrl && isLinkedInImage(o.logoUrl) && /^\d+$/.test(o.companyId ?? o.schoolId ?? "")
+  );
+  if (!linked.length) return 0;
+  const keyOf4 = (o) => companyNameKey(o.company ?? o.school ?? "");
+  const keys = [...new Set(linked.map(keyOf4).filter(Boolean))];
+  const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
+  const copies = /* @__PURE__ */ new Map();
+  let kept = 0;
+  await Promise.all(
+    linked.map(async (o) => {
+      const id = o.companyId ?? o.schoolId;
+      const key2 = keyOf4(o);
+      const row = key2 ? rows[key2] : void 0;
+      let url;
+      if (row?.companyId === id && row.logoUrl) url = row.logoUrl;
+      else {
+        let copy2 = copies.get(id);
+        if (!copy2) {
+          copy2 = copyLogo(cache4, id, o.logoUrl, doFetch);
+          copies.set(id, copy2);
+        }
+        url = await copy2;
+        if (!url) return;
+        kept++;
+        if (row?.status === "found" && row.companyId === id && !row.logoUrl)
+          await cache4.put({ ...row, logoUrl: url, checkedAt: now.toISOString() }).catch(() => void 0);
+      }
+      o.logoUrl = url;
+      if (opts.accountId && key2 && cache4.putPick)
+        await cache4.putPick(opts.accountId, {
+          key: key2,
+          companyId: id,
+          publicIdentifier: o.companySlug,
+          name: o.company ?? o.school,
+          logoUrl: url,
+          source: "position"
+        }).catch(() => void 0);
+    })
+  );
+  return kept;
+}
+async function keptLogoFor(id, doFetch, publicBase) {
+  if (!publicBase) return void 0;
+  for (const ext of ["png", "jpg", "webp"]) {
+    const url = `${publicBase.replace(/\/+$/, "")}/${id}.${ext}`;
+    const r = await doFetch(url, { method: "HEAD" }).catch(() => void 0);
+    if (r?.ok) return url;
+  }
+  return void 0;
+}
+async function lookupCompany(u2, o) {
+  const { accountId, key: key2, cache: cache4, doFetch, now, spend } = o;
+  if (!await spend()) return { looked: false, stopped: "limit" };
+  if (o.companyId && /^\d+$/.test(o.companyId)) {
+    const page2 = await companyPage(u2, accountId, o.companyId, doFetch).catch(() => void 0);
+    if (page2 && "company" in page2 && page2.company) {
+      const c2 = page2.company;
+      const logoUrl = c2.logoUrl && cache4 ? await copyLogo(cache4, c2.id ?? o.companyId, c2.logoUrl, doFetch) : void 0;
+      const pick2 = {
+        key: key2,
+        companyId: c2.id ?? o.companyId,
+        publicIdentifier: c2.publicIdentifier,
+        name: c2.name,
+        logoUrl,
+        source: "position"
+      };
+      await cache4?.putPick?.(accountId, pick2).catch(() => void 0);
+      return { looked: true, answer: { ...pickAnswer(pick2), logoUrl: logoUrl ?? c2.logoUrl } };
+    }
+    if (page2 && !("company" in page2) && page2.reason === "throttled")
+      return { looked: true, stopped: "throttled" };
+    if (o.idOnly) return { looked: true };
+    if (!await spend()) return { looked: true, stopped: "limit" };
+  }
+  const name = searchName(o.name);
+  const items = await searchCompanies(u2, accountId, name, doFetch);
+  if (!Array.isArray(items)) {
+    if (items.reason === "throttled") return { looked: true, stopped: "throttled" };
+    return { looked: true };
+  }
+  const chosen = chooseCompany(items, name);
+  if (!("id" in chosen)) {
+    const first = items[0];
+    if (o.recheck?.status === "found" && o.recheck.companyId && first && String(first.id) === o.recheck.companyId) {
+      const row2 = { ...o.recheck, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
+      await cache4?.put(row2).catch(() => void 0);
+      return { looked: true, answer: answerOf(row2) };
+    }
+    const row = { key: key2, status: chosen.reason, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
+    await cache4?.put(row).catch(() => void 0);
+    return { looked: true, answer: answerOf(row) };
+  }
+  let c = {
+    id: chosen.id,
+    name: text(chosen.item.name, 160),
+    publicIdentifier: text(chosen.item.public_identifier, 160),
+    logo: licdn(chosen.item.logo)
+  };
+  if (!c.logo && await spend()) {
+    const page2 = await companyPage(u2, accountId, c.id, doFetch).catch(() => void 0);
+    if (page2 && "company" in page2 && page2.company)
+      c = {
+        id: c.id,
+        name: page2.company.name ?? c.name,
+        publicIdentifier: page2.company.publicIdentifier ?? c.publicIdentifier,
+        logo: page2.company.logoUrl
+      };
+  }
+  return { looked: true, answer: await keepCompany(cache4, key2, c, doFetch, now) };
+}
+var STORED_IMAGE_CACHE = "max-age=2592000";
+var logosPublicBase = (url) => `${url.replace(/\/+$/, "")}/storage/v1/object/public/company-logos`;
+function storageLogoWriter(url, serviceKey, doFetch = fetch) {
+  return async (companyId, bytes, contentType) => {
+    const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
+    const path = `${companyId.replace(/[^\w-]/g, "")}.${ext}`;
+    const r = await doFetch(`${url}/storage/v1/object/company-logos/${path}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "content-type": contentType,
+        "x-upsert": "true",
+        "cache-control": STORED_IMAGE_CACHE
+      },
+      body: bytes
+    });
+    return r.ok ? `${url}/storage/v1/object/public/company-logos/${path}` : void 0;
+  };
+}
+
 // supabase/functions/_shared/providers/unipileResearch.ts
 var dateish = z.union([z.string(), z.number(), z.looseObject({})]).nullish();
 var unipileProfileSchema = z.looseObject({
@@ -2785,11 +3141,7 @@ function linkedInSlugOf(url) {
 }
 function pictureOf(i) {
   const o = i;
-  for (const k of ["profile_picture_url", "profile_picture_url_large", "picture_url"]) {
-    const v = o[k];
-    if (typeof v === "string" && /^https:\/\/[a-z0-9.-]*licdn\.com\//i.test(v)) return v;
-  }
-  return void 0;
+  return largestLinkedInImage(o.profile_picture_url_large, o.profile_picture_url, o.picture_url);
 }
 function linkedInPerson(i) {
   const name = (i.name ?? `${i.first_name ?? ""} ${i.last_name ?? ""}`).trim();
@@ -18449,7 +18801,7 @@ var listSchema = z.looseObject({
 });
 var ACCOUNTS_PAGE = 250;
 var ACCOUNTS_MAX_PAGES = 20;
-var headers = (opts) => ({ "X-API-KEY": opts.apiKey ?? "" });
+var headers2 = (opts) => ({ "X-API-KEY": opts.apiKey ?? "" });
 var configured = (opts) => !!opts.apiKey && !!opts.baseUrl;
 async function listUnipileAccounts(opts) {
   if (!configured(opts)) return unconfigured("unipile", "API key or base URL");
@@ -18460,7 +18812,7 @@ async function listUnipileAccounts(opts) {
     const r = await requestJson(opts, {
       provider: "unipile",
       url: `${base2}/api/v1/accounts${query({ limit: ACCOUNTS_PAGE, cursor })}`,
-      headers: headers(opts),
+      headers: headers2(opts),
       schema: listSchema
     });
     if (!r.ok) return r;
@@ -18475,7 +18827,7 @@ async function getUnipileAccount(opts, id) {
   return requestJson(opts, {
     provider: "unipile",
     url: `${trimBase(opts.baseUrl ?? "")}/api/v1/accounts/${encodeURIComponent(id)}`,
-    headers: headers(opts),
+    headers: headers2(opts),
     schema: unipileAccountSchema.nullable(),
     emptyOn: [404],
     onEmpty: () => null
@@ -18487,7 +18839,7 @@ async function deleteUnipileAccount(opts, id) {
     provider: "unipile",
     url: `${trimBase(opts.baseUrl ?? "")}/api/v1/accounts/${encodeURIComponent(id)}`,
     method: "DELETE",
-    headers: headers(opts),
+    headers: headers2(opts),
     schema: z.looseObject({ object: z.string().nullish() }).nullable(),
     emptyOn: [404],
     onEmpty: () => null
@@ -19303,7 +19655,7 @@ var JOIN = /\s(?:and|but|because|which|where|while|although|though)\s/gi;
 var WAITS_FOR_MORE = /^(?:after|before|when|while|since|because|if|as|although|though|given|having|being|once|unless|until)\b/i;
 var DANGLING = /[\s,;:([—–-]+(?:and|or|but|so|to|the|a|an|of|in|on|at|for|with|from|by|about|that|which|who|as|if|is|are|was|were|be|my|your|our|their|his|her|its|this|these|those|i|i'm|i've|i'd|you|we|would|could|can|will|how|what|when|where|why|because|since|while|than|then|into|over|not|also|just|very|really)$/i;
 var LOWER_AFTER_GREETING = /^(?:Would|Could|Can|Do|Does|Did|Are|Is|Was|We|My|Your|You|The|A|An|It|It's|Hope|Saw|Just|Really|Curious|Quick|Fellow|Congrats|Congratulations|Thanks|Thank|Loved|Love|Enjoyed|Read|Noticed|Been|Also|Any|Happy|Excited|Wanted|Reaching|Got|As|After|Since|When|While|If|So|Our|Both|This|That|There|Here|What|How|Who|Which|Where|Why|May|Might|Will|Should|Have|Has|Had|One|Some|Most|Many|Still|Currently|Recently|Last|Came|Found|Heard|Looking|Hoping|Trying|Working|Building|Studying|Applying|Writing|Following)\b/;
-var words = (s) => s.trim().split(/\s+/).filter(Boolean).length;
+var words2 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function tidy(text6, wasCapital) {
   let t = text6.replace(/\s{2,}/g, " ").replace(/\s+([,.?!;:])/g, "$1").replace(/,([.?!])/g, "$1").replace(/^[,;:\s]+/, "").trim();
   if (wasCapital && t) t = t.charAt(0).toUpperCase() + t.slice(1);
@@ -19389,7 +19741,7 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
   if (fits()) return done2();
   const without = (u2, re) => {
     const next = tidy(u2.text.replace(re, ""), isCapital(u2.text));
-    if (next === u2.text || words(next) < 3) return false;
+    if (next === u2.text || words2(next) < 3) return false;
     u2.text = next;
     return true;
   };
@@ -19405,7 +19757,7 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
         `${u2.text.slice(0, at2).trimEnd()}${u2.text.slice(at2 + aside[0].length)}`,
         isCapital(u2.text)
       );
-      if (words(next) < 3) break;
+      if (words2(next) < 3) break;
       u2.text = next;
       if (fits()) return done2();
     }
@@ -19422,7 +19774,7 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
   }
   if (ask) {
     const whole = ask.text;
-    const heads = [...whole.matchAll(ASK_TAIL)].map((m) => headOf(whole, m.index)).filter((h) => ASK_ANCHOR.test(h) && words(h) >= 4).reverse();
+    const heads = [...whole.matchAll(ASK_TAIL)].map((m) => headOf(whole, m.index)).filter((h) => ASK_ANCHOR.test(h) && words2(h) >= 4).reverse();
     askForms = [whole, ...heads];
     for (const h of heads) {
       ask.text = h;
@@ -19436,7 +19788,7 @@ function fitConnectionNoteParts(text6, max = LINKEDIN_NOTE_TARGET) {
   const lead = body2()[0];
   if (lead) {
     const whole = lead.text;
-    const heads = [...whole.matchAll(CLAUSE)].map((m) => headOf(whole, m.index)).filter((h) => words(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, "")));
+    const heads = [...whole.matchAll(CLAUSE)].map((m) => headOf(whole, m.index)).filter((h) => words2(h) >= 3 && !WAITS_FOR_MORE.test(h) && !DANGLING.test(h.replace(/[.?!]+$/, "")));
     for (const h of heads.reverse()) {
       lead.text = h;
       if (fits()) return done2();
@@ -21961,7 +22313,7 @@ function isKnownGivenName(word) {
   if (w.length < 2) return false;
   return isBroadGivenName(w) || NICKNAME_VARIANTS.has(w) || NICKNAME_VARIANTS.has(w.split("-")[0]);
 }
-function words2(s) {
+function words3(s) {
   return fold(s).replace(/['’`]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
 }
 function domainName(email) {
@@ -21975,22 +22327,22 @@ var NAME_WORD = /^\p{L}[\p{L}\p{M}'’.-]*$/u;
 function readName(displayName, email) {
   const raw = (displayName ?? "").normalize("NFC").replace(/\s+/g, " ").trim();
   if (!raw || raw.includes("@") || raw === "Unknown") return { shape: "none" };
-  const all = words2(raw);
+  const all = words3(raw);
   if (!all.length) return { shape: "none" };
   const squashed = all.join("");
   const local = email?.includes("@") ? email.slice(0, email.lastIndexOf("@")).toLowerCase() : "";
   const typedAsName = /^\p{Lu}[\p{Ll}\p{M}'’-]+$/u.test(raw);
-  if (local && !/\s/.test(raw) && !typedAsName && squashed === words2(local.replace(/\+.*$/, "")).join(""))
+  if (local && !/\s/.test(raw) && !typedAsName && squashed === words3(local.replace(/\+.*$/, "")).join(""))
     return { shape: "none" };
   if (/\S\s+via\s+\S/i.test(raw)) return { shape: "org", why: "via" };
   if (all[0] === "the" && all.length > 1 && !isKnownGivenName(all[1])) return { shape: "org", why: "the" };
   if (/&\s*co(mpany)?\b/i.test(raw)) return { shape: "org", why: "&" };
   const head = parseName(headOf2(raw));
   const headWords = head.full ? head.full.split(" ") : [];
-  const headKeys = words2(head.full);
+  const headKeys = words3(head.full);
   const nameLike = headWords.length > 0 && headWords.every((w) => NAME_WORD.test(w));
   const eastAsian = writtenSurnameFirst(head.full);
-  const syllables2 = eastAsian ? words2(transliterate(head.full, { syllables: true })) : [];
+  const syllables2 = eastAsian ? words3(transliterate(head.full, { syllables: true })) : [];
   const givenFirst = eastAsian ? syllables2.some(isKnownGivenName) : headWords.length > 0 && (isKnownGivenName(headWords[0]) || /^\p{L}\.?$/u.test(headWords[0]) && headWords.length > 2 && isKnownGivenName(headWords[1]));
   const given = givenFirst || headWords.length === 2 && isKnownGivenName(headWords[1]);
   const company = PERSON_NAMED_COMPANIES.has(squashed) || PERSON_NAMED_COMPANIES.has(headKeys.join(""));
@@ -22027,7 +22379,7 @@ function personNamedOnSharedInbox(displayName, email) {
   if (r.shape !== "person" || !r.givenFirst) return false;
   const label3 = domainName(email);
   if (!label3) return true;
-  const keys = words2(parseName(headOf2((displayName ?? "").normalize("NFC"))).full);
+  const keys = words3(parseName(headOf2((displayName ?? "").normalize("NFC"))).full);
   return !keys.includes(label3) && !label3.includes(keys.join("")) && keys.join("") !== label3;
 }
 
@@ -22445,18 +22797,18 @@ var TITLE_WORDS = /\b(engineer|engineering manager|manager|director|analyst|asso
 var TEAM_WORDS = /\b(team|group|growth|banking|engineering|marketing|sales|operations|ops|research|strategy|product|design|data|platform|infrastructure|infra|finance|technology|tech|division|coverage|m&a|capital markets|consulting|recruiting|talent|people|legal|security|ads|cloud|payments|analytics|investments?|equity|credit|trading|wealth|risk|ai|ml|machine learning|mobile|web|backend|frontend|core|search|commerce|partnerships|business development|bd|corporate development|communications|policy|healthcare|consumer|enterprise|americas|emea|apac|north america|east|west|university relations|campus)\b/i;
 var NAME_LINE = /^(?:(?:dr|prof|mr|ms|mrs|mx)\.?\s+)?[A-Z][A-Za-z'’-]+(?:\s+(?:[A-Z][A-Za-z'’.-]*|de|del|da|van|von|der|la|le|bin|al))*(?:,?\s+(?:phd|ph\.d\.|mba|cfa|cpa|md|jd|pe|she\/her|he\/him|they\/them))*$/i;
 var ORG_HINT = /\b(inc|llc|llp|ltd|corp|co|company|group|partners|capital|bank|university|college|school|institute|labs?|technologies|systems|ventures|holdings|foundation|associates)\b\.?/i;
-function words3(l) {
+function words4(l) {
   return l.trim() ? l.trim().split(/\s+/).length : 0;
 }
 function sigLike(line) {
   const l = line.trim();
   if (!l) return true;
   if (MOBILE_FOOTER.test(l) || DISCLAIMER.test(l)) return true;
-  if (MEETING_URL.test(l) && words3(l) > 1) return false;
+  if (MEETING_URL.test(l) && words4(l) > 1) return false;
   if (l.includes("?")) return false;
   const piped = /\s[|•·]\s/.test(l);
-  if (l.length > (piped ? 140 : 100) || words3(l) > (piped ? 18 : 10)) return false;
-  if (/[.!]$/.test(l) && words3(l) >= 4 && !CONTACT.test(l)) return false;
+  if (l.length > (piped ? 140 : 100) || words4(l) > (piped ? 18 : 10)) return false;
+  if (/[.!]$/.test(l) && words4(l) >= 4 && !CONTACT.test(l)) return false;
   return true;
 }
 function contentBefore(lines, idx) {
@@ -22481,7 +22833,7 @@ function findSignatureStart(lines) {
     const next = lines.slice(i + 1).find((x) => x.trim()) ?? "";
     const isName = /^[A-Z][a-z'-]+(\s[A-Z][a-z'.-]*){0,3}$/.test(l);
     if (isName && (TITLE_WORDS.test(next) || CONTACT.test(next) && !MEETING_URL.test(next))) return i;
-    if (CONTACT.test(l) && !MEETING_URL.test(l) && words3(l) <= 5 && !/[.!?]$/.test(l)) return i;
+    if (CONTACT.test(l) && !MEETING_URL.test(l) && words4(l) <= 5 && !/[.!?]$/.test(l)) return i;
     if (MOBILE_FOOTER.test(l)) return i;
   }
   return -1;
@@ -24962,7 +25314,7 @@ async function studentWroteSince(db, userId, personId, acceptedAt) {
 }
 
 // supabase/functions/_shared/sending/reach.ts
-var text = (v) => typeof v === "string" && v ? v : void 0;
+var text2 = (v) => typeof v === "string" && v ? v : void 0;
 async function linkedinThreadFacts(db, userId, personId) {
   const rows = await db.sql`
     select t.external_id, t.content_type, t.last_at,
@@ -25000,11 +25352,11 @@ async function linkedinFacts(db, userId, person) {
       const d = c.data ?? {};
       return {
         stage: c.stage,
-        outreachChannel: text(d.outreachChannel),
-        lastInboundAt: text(d.lastInboundAt),
-        completedAt: text(d.completedAt),
-        followedUpAt: text(d.followedUpAt),
-        connectionRequestedAt: text(d.connectionRequestedAt),
+        outreachChannel: text2(d.outreachChannel),
+        lastInboundAt: text2(d.lastInboundAt),
+        completedAt: text2(d.completedAt),
+        followedUpAt: text2(d.followedUpAt),
+        connectionRequestedAt: text2(d.connectionRequestedAt),
         ...c.archived_at ? { archivedAt: new Date(c.archived_at).toISOString() } : {}
       };
     }),
@@ -26039,15 +26391,15 @@ function prospectScore(inbound, opts = {}) {
   return { score, aimed: topics > 0 || framed || titled && repeated && strong, reasons };
 }
 var PROSPECT_PITCH = 4;
-var words4 = (t) => t.split(/\s+/).filter(Boolean).length;
+var words5 = (t) => t.split(/\s+/).filter(Boolean).length;
 function isBriefReply(text6) {
-  const n = words4(text6);
+  const n = words5(text6);
   const asks2 = text6.includes("?");
   return n <= 15 || n <= 20 && !asks2 || n <= 40 && BRUSH_OFF.test(text6) && !asks2;
 }
 function openingKey(text6) {
   const body2 = text6.toLowerCase().replace(/^\s*(hi|hey|hello|dear|good (morning|afternoon|evening))\b[^\n,!.]{0,40}[,!.\n]/, "").replace(/https?:\/\/\S+/g, " ").replace(/[0-9]+/g, "#").replace(/[^a-z#\s]/g, " ").replace(/\s+/g, " ").trim();
-  return words4(body2) >= 12 ? body2.slice(0, 140) : "";
+  return words5(body2) >= 12 ? body2.slice(0, 140) : "";
 }
 function coldPitchVerdict(inp) {
   if (inp.warm || inp.met) return NONE;
@@ -27196,7 +27548,7 @@ function mergeVoiceNotes(current, learned, opts) {
 }
 var MAX_TOKENS = 400;
 var tokens = (s) => s.split(/\s+/).filter(Boolean);
-var bare = (w) => w.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, "");
+var bare2 = (w) => w.toLowerCase().replace(/^[^a-z0-9']+|[^a-z0-9']+$/g, "");
 function align(a, b, key2) {
   const A = a.map(key2);
   const B = b.map(key2);
@@ -27226,7 +27578,7 @@ function align(a, b, key2) {
   return out2;
 }
 var unitsOf = (s) => s.split("\n").flatMap((l) => l.trim().split(/(?<=[.?!])\s+/)).map((u2) => u2.trim()).filter(Boolean);
-var unitKey = (u2) => tokens(u2).map(bare).join(" ");
+var unitKey = (u2) => tokens(u2).map(bare2).join(" ");
 function hunksOf(before, after) {
   const a = unitsOf(before);
   const b = unitsOf(after);
@@ -27234,8 +27586,8 @@ function hunksOf(before, after) {
     return void 0;
   const out2 = [];
   const similar = (x, y) => {
-    const xw = tokens(x).map(bare);
-    const yw = tokens(y).map(bare);
+    const xw = tokens(x).map(bare2);
+    const yw = tokens(y).map(bare2);
     const shared2 = xw.filter((w) => yw.includes(w)).length;
     return shared2 / Math.max(xw.length, yw.length, 1);
   };
@@ -27252,7 +27604,7 @@ function hunksOf(before, after) {
         }
       if (best) {
         best.used = true;
-        for (const w of align(tokens(best.u), tokens(i), bare)) out2.push(w);
+        for (const w of align(tokens(best.u), tokens(i), bare2)) out2.push(w);
       } else ins.push(i);
     }
     const left = dels.filter((d) => !d.used).map((d) => d.u);
@@ -27274,7 +27626,7 @@ var GLUE = new Set(
   )
 );
 var phraseOf = (ws) => ws.join(" ").replace(/^[^A-Za-z0-9']+|[^A-Za-z0-9')]+$/g, "").trim();
-var meaningful = (ws) => ws.map(bare).some((w) => w.length >= 4 && !GLUE.has(w)) || ws.length >= 2 && ws.some((w) => !GLUE.has(bare(w)));
+var meaningful = (ws) => ws.map(bare2).some((w) => w.length >= 4 && !GLUE.has(w)) || ws.length >= 2 && ws.some((w) => !GLUE.has(bare2(w)));
 var avoidable = (p2) => wordCount(p2) >= 2 ? p2 : null;
 function editObservations(edits, max = VOICE_NOTES_MAX) {
   const cuts = /* @__PURE__ */ new Map();
@@ -27387,18 +27739,18 @@ var GREETING3 = /^(hi|hey|hello|dear|good (?:morning|afternoon|evening)|hiya|yo|
 var SIGNOFF2 = /^(best|thanks|thank you|thanks so much|thanks again|many thanks|cheers|regards|best regards|kind regards|warmly|sincerely|talk soon|take care|all the best)[,.!]?$/i;
 var EMOJI = /\p{Extended_Pictographic}/u;
 var SHORT_FORMS = /\b(lmk|rn|nw|tbh|idk|ngl|btw|hmu|wbu|hbu|fs|bet|ty|tysm|np|thx|pls|plz|gonna|wanna|gotta|kinda|imo|asap|w\/|u|ur|yea|yeah|yup|nah|tmrw|tmr|lol|haha|bc|cuz|def|prob|convo|deets|dm|omw|ig|fr)\b/gi;
-var words5 = (s) => s.trim() ? s.trim().split(/\s+/).length : 0;
+var words6 = (s) => s.trim() ? s.trim().split(/\s+/).length : 0;
 var esc2 = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function orbitsOwn(m) {
   const from = m.orbitWrote?.trim();
   if (!from) return false;
-  return wordEditDistance(from, m.text) < Math.max(1, words5(from)) * 0.15;
+  return wordEditDistance(from, m.text) < Math.max(1, words6(from)) * 0.15;
 }
 function learnable(sent) {
   const times2 = /* @__PURE__ */ new Map();
   const shape = (t) => t.toLowerCase().replace(/^(hi|hey|hello|dear)\s+\S+/, "$1").replace(/\s+/g, " ").trim();
   const own2 = sent.filter((m) => !orbitsOwn(m)).map((m) => ({ ...m, raw: stripQuotedReply(m.text), text: writtenWords(m.text) || m.text.trim() })).filter((m) => m.text);
-  for (const m of own2) if (words5(m.text) >= 12) times2.set(shape(m.text), (times2.get(shape(m.text)) ?? 0) + 1);
+  for (const m of own2) if (words6(m.text) >= 12) times2.set(shape(m.text), (times2.get(shape(m.text)) ?? 0) + 1);
   const kept = /* @__PURE__ */ new Set();
   return own2.filter((m) => {
     const k = shape(m.text);
@@ -27427,7 +27779,7 @@ function signed(text6, firstName) {
 }
 function habitsOf(texts, lengths, firstName) {
   const share = (f) => texts.length ? texts.filter(f).length / texts.length : 0;
-  const sorted = lengths.map(words5).sort((a, b) => a - b);
+  const sorted = lengths.map(words6).sort((a, b) => a - b);
   return {
     lower: share(({ text: text6 }) => /^[a-z]/.test(text6.replace(/^[^A-Za-z]+/, ""))),
     greets: share(({ text: text6 }) => GREETING3.test(firstLine2(text6))),
@@ -27595,7 +27947,7 @@ function pickExamples(sent, r, o = {}) {
   const max = o.max ?? 5;
   const chars = o.chars ?? 1500;
   const fits = (t) => {
-    const n = words5(t);
+    const n = words6(t);
     if (n < 2) return false;
     return !r.words || n <= Math.max(12, r.words.p90 * 1.5);
   };
@@ -27633,7 +27985,7 @@ var STOP2 = new Set(
 );
 var contentWords = (t) => [...new Set(t.toLowerCase().match(/[a-z][a-z'’]{3,}/g) ?? [])].map((w) => w.replace(/['’].*$/, "")).filter((w) => w.length > 3 && !STOP2.has(w));
 var stem = (w) => w.replace(/(?:ing|ed|es|s|ly)$/, "");
-var words6 = (s) => s.trim() ? s.trim().split(/\s+/).length : 0;
+var words7 = (s) => s.trim() ? s.trim().split(/\s+/).length : 0;
 function dealsWith(body2, item) {
   const said = new Set(contentWords(body2).map(stem));
   if (contentWords(item.text).some((w) => said.has(stem(w)))) return true;
@@ -27707,11 +28059,11 @@ function fitCheck(d, c) {
   if (r?.words && r.basis !== "preset") {
     const jobs = plan2.addresses.length + (plan2.kind === "reply" || plan2.noAsk ? 0 : 1);
     const most = Math.max(12, r.words.p90) * Math.max(1, Math.min(3, jobs));
-    if (words6(body2) > most)
+    if (words7(body2) > most)
       notes.push(`Longer than you usually write${r.basis === "person" ? ` to ${c.first}` : ""}`);
   }
   const before = b.conversation.filter((m) => m.from === "student").flatMap((m) => sentences2(m.text).map(plain));
-  if (sentences2(body2).some((s) => words6(s) >= 6 && before.includes(plain(s))))
+  if (sentences2(body2).some((s) => words7(s) >= 6 && before.includes(plain(s))))
     notes.push(`Repeats something you already sent ${c.first}`);
   if (r && r.basis !== "preset") {
     if (r.emoji === 0 && /\p{Extended_Pictographic}/u.test(body2))
@@ -28183,8 +28535,8 @@ import { z as z2 } from "npm:zod@3.25.76/v4";
 var CARD_EMAILS = 60;
 var CARD_LINKEDIN = 60;
 var CARD_RECHECK_MS = 60 * 6e4;
-var text2 = (max) => z2.string().max(max);
-var list = (n, max) => z2.array(text2(max)).max(n);
+var text3 = (max) => z2.string().max(max);
+var list = (n, max) => z2.array(text3(max)).max(n);
 var StyleCardS = z2.object({
   greetingPatterns: list(6, 80),
   signoffs: list(6, 160),
@@ -28196,7 +28548,7 @@ var StyleCardS = z2.object({
   emoji: z2.boolean(),
   characteristicPhrases: list(12, 120),
   avoid: list(50, 120),
-  notes: text2(4e3),
+  notes: text3(4e3),
   builtFromCount: z2.number().int().min(0).max(1e6),
   version: z2.number().int().min(0).max(1e3),
   sources: z2.partialRecord(z2.enum(["email", "linkedin", "orbit", "pasted"]), z2.number().int().min(0)).optional(),
@@ -30032,6 +30384,7 @@ var unipileRelationSchema = z.looseObject({
   last_name: z.string().nullish(),
   headline: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   created_at: when
 });
 var unipileChatSchema = z.looseObject({
@@ -30072,6 +30425,7 @@ var unipileSearchItemSchema2 = z.looseObject({
   public_profile_url: z.string().nullish(),
   profile_url: z.string().nullish(),
   profile_picture_url: z.string().nullish(),
+  profile_picture_url_large: z.string().nullish(),
   network_distance: z.union([z.string(), z.number()]).nullish(),
   shared_connections_count: z.number().nullish()
 });
@@ -30173,7 +30527,7 @@ function createUnipileSync(opts) {
             headline: p2.headline?.trim() || void 0,
             location: p2.location?.trim() || void 0,
             profileUrl: p2.public_profile_url || p2.profile_url || void 0,
-            pictureUrl: p2.profile_picture_url || void 0,
+            pictureUrl: largestLinkedInImage(p2.profile_picture_url_large, p2.profile_picture_url) ?? (p2.profile_picture_url || void 0),
             distance: degree(p2.network_distance),
             mutualCount: typeof p2.shared_connections_count === "number" && p2.shared_connections_count >= 0 ? p2.shared_connections_count : void 0
           })),
@@ -33791,10 +34145,14 @@ async function upsertOrganization(db, userId, name, known) {
   if (cached2) return cached2;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
-  const rows = await db.sql`
-    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm4, ...alts]}::text[]) or ${site}::text = any(domains))
-     order by created_at, id`;
+  const rows = site ? await db.sql`
+        select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+         where user_id = ${userId}::uuid
+           and (name_norm = any(${[norm4, ...alts]}::text[]) or ${site}::text = any(domains))
+         order by created_at, id` : await db.sql`
+        select id, name_norm, null::boolean as listed from orbit.organizations
+         where user_id = ${userId}::uuid and name_norm = any(${[norm4, ...alts]}::text[])
+         order by created_at, id`;
   const have = rows.find((r) => r.name_norm === norm4) ?? rows.find((r) => r.listed === true) ?? alts.map((k) => rows.find((r) => r.name_norm === k)).find((r) => r !== void 0);
   const [row] = have ? [have] : await db.sql`
         insert into orbit.organizations (user_id, name, name_norm) values (${userId}::uuid, ${name.trim()}, ${norm4})
@@ -33990,6 +34348,7 @@ async function insertIdentities(ctx, personId, i) {
     ctx.identities.add(`${kind}:${norm4}`);
   }
 }
+var PHOTO_SIZE = "(?:shrink|scale|crop)_([0-9]+)_[0-9]+";
 var REPLACEABLE_PHOTO = "^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/";
 function linkedInPhotoExpiry(url) {
   if (!url) return 0;
@@ -34010,6 +34369,7 @@ async function attach(ctx, personId, i) {
   const orgId = i.companyRaw ? await upsertOrganization(ctx.db, ctx.userId, i.companyRaw, ctx.orgIds) : null;
   const slug = slugOf(i) ?? null;
   const email = i.email ? normalizeEmail(i.email) : null;
+  const size = linkedInImageSize(i.photoUrl);
   await ctx.db.sql`
     update orbit.people set
       display_name = case when ${rename}::boolean then ${n.full} else display_name end,
@@ -34038,7 +34398,17 @@ async function attach(ctx, personId, i) {
         -- LinkedIn's picture links expire after a few weeks: a newer one replaces an older one (or a Gravatar), so
         -- every pass over the connections keeps the photos working; a photo from anywhere else is kept
         when ${linkedInPhotoExpiry(i.photoUrl)}::bigint > 0 and photo_url ~* ${REPLACEABLE_PHOTO}
-             and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+             and case
+               -- LinkedIn's lists give any size, now 100 pixels wide and now 800: the larger one is kept while it works
+               when ${size}::int > 0 and ${size}::int < coalesce(substring(photo_url from ${PHOTO_SIZE})::int, 0)
+                    and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0)
+                        > extract(epoch from now() + interval '7 days')
+                 then false
+               when coalesce(substring(photo_url from ${PHOTO_SIZE})::int, 0) between 1 and ${size}::int - 1
+                    and ${linkedInPhotoExpiry(i.photoUrl)}::bigint > extract(epoch from now() + interval '1 day')
+                 then true
+               else coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+             end
           then ${i.photoUrl ?? null}::text
         else photo_url end,
       sources = case when ${i.source} = any(sources) then sources else sources || ${[i.source]}::text[] end,
@@ -35174,7 +35544,7 @@ function relationFromUnipile(r) {
     firstName: r.first_name,
     lastName: r.last_name,
     headline: r.headline,
-    photoUrl: r.profile_picture_url,
+    photoUrl: largestLinkedInImage(r.profile_picture_url_large, r.profile_picture_url) ?? r.profile_picture_url,
     connectedAt: unipileTime(r.created_at)
   };
 }
@@ -38061,7 +38431,7 @@ function registrable(host) {
   const keep2 = parts.length >= 3 && /^(co|com|ac|org|net|gov|edu)$/.test(parts.at(-2)) && parts.at(-1).length === 2 ? 3 : 2;
   return parts.slice(-keep2).join(".");
 }
-var words7 = (s) => norm2(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP3.has(w));
+var words8 = (s) => norm2(s).split(/[^a-z0-9+#]+/).filter((w) => w.length >= 3 && !STOP3.has(w));
 var STOP3 = /* @__PURE__ */ new Set([
   "the",
   "and",
@@ -38337,7 +38707,7 @@ function warmthOf(c, input) {
     return { tier: 4, why: "Their page invites students to reach out" };
   if (recentGrad(text6, input.year))
     return { tier: 4, why: "Graduated recently, so likely to remember being a student" };
-  const hook = student.interests.find((i) => words7(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm2(i)));
+  const hook = student.interests.find((i) => words8(i).length > 0 && !isBroad(i) && hasPhrase2(work, norm2(i)));
   return hook ? { tier: 5, why: `Works on ${hook}, which is on your résumé` } : { tier: 5 };
 }
 function schoolLabel(hit, school) {
@@ -40877,7 +41247,7 @@ var PATTERNS2 = [
   ],
   ["hostile", /\b(spam(ming)?|annoying|inappropriate|unprofessional|harass(ing|ment)?)\b/i]
 ];
-var words8 = (text6) => text6.toLowerCase().match(/[a-z']+/g) ?? [];
+var words9 = (text6) => text6.toLowerCase().match(/[a-z']+/g) ?? [];
 var FUNCTION_CLASSES = {
   personal: new Set(
     "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his she her hers they them their theirs".split(
@@ -40914,8 +41284,8 @@ var FUNCTION_CLASSES = {
   quantifiers: new Set("all some many much more most few several any each every both lot lots".split(" "))
 };
 function styleMatch(a, b) {
-  const wa = words8(a);
-  const wb = words8(b);
+  const wa = words9(a);
+  const wb = words9(b);
   if (wa.length < 15 || wb.length < 15) return void 0;
   const share = (ws, set) => ws.filter((w) => set.has(w)).length / ws.length;
   const parts = Object.values(FUNCTION_CLASSES).map((set) => {
@@ -40928,13 +41298,13 @@ function styleMatch(a, b) {
 var clamp = (x, lo = -1, hi = 1) => Math.max(lo, Math.min(hi, x));
 function replyRapport(input) {
   const text6 = input.text.trim();
-  const ws = words8(text6);
+  const ws = words9(text6);
   const cues = /* @__PURE__ */ new Set();
   for (const [cue, re] of PATTERNS2) if (re.test(text6)) cues.add(cue);
   const name = input.studentFirstName?.trim();
   if (name && name.length >= 2 && new RegExp(`\\b${name.replace(/[^\p{L}\p{N}' -]/gu, "")}\\b`, "iu").test(text6))
     cues.add("uses_your_name");
-  const theirs = input.answering ? words8(input.answering).length : 0;
+  const theirs = input.answering ? words9(input.answering).length : 0;
   if (ws.length >= 60 && ws.length >= Math.max(20, theirs)) cues.add("thoughtful");
   if (cues.has("formal")) cues.delete("uses_your_name");
   let sum = 0;
@@ -48564,7 +48934,7 @@ function createUnipileWarmup(opts) {
             ...a?.public_identifier ? { slug: a.public_identifier } : {},
             ...a?.headline || a?.description ? { headline: a.headline ?? a.description } : {},
             ...a?.profile_url ? { url: a.profile_url } : {},
-            ...photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url) } : {},
+            ...photoOf(a?.profile_picture_url_large ?? a?.profile_picture_url ?? a?.picture_url) ? { photo: photoOf(a?.profile_picture_url_large ?? a?.profile_picture_url ?? a?.picture_url) } : {},
             ...a?.is_company === true || a?.type === "company" || a?.type === "organization" ? { company: true } : {}
           }
         });
@@ -48819,7 +49189,7 @@ var isoOf2 = (v) => {
   const t = Date.parse(v);
   return Number.isFinite(t) ? new Date(t).toISOString() : void 0;
 };
-var text3 = (v) => typeof v === "string" && v ? v : void 0;
+var text4 = (v) => typeof v === "string" && v ? v : void 0;
 function warmupRunFrom(r) {
   const steps = (Array.isArray(r.steps) ? r.steps : []).map((s) => {
     const o = s;
@@ -48831,29 +49201,29 @@ function warmupRunFrom(r) {
       status: o.status,
       attempts: Number(o.attempts ?? 0),
       ...isoOf2(o.ranAt) ? { ranAt: isoOf2(o.ranAt) } : {},
-      ...text3(o.note) ? { note: text3(o.note) } : {}
+      ...text4(o.note) ? { note: text4(o.note) } : {}
     };
   });
-  const post = text3(r.postUrl) || text3(r.postExcerpt) || text3(r.postTopic);
+  const post = text4(r.postUrl) || text4(r.postExcerpt) || text4(r.postTopic);
   const started2 = isoOf2(r.startedAt) ?? isoOf2(r.createdAt) ?? (/* @__PURE__ */ new Date(0)).toISOString();
   return {
     id: String(r.id),
     userId: String(r.userId),
     personId: String(r.personId),
     status: r.status,
-    ...text3(r.stopReason) ? { stopReason: text3(r.stopReason) } : {},
+    ...text4(r.stopReason) ? { stopReason: text4(r.stopReason) } : {},
     ...post ? {
       post: {
-        ...text3(r.postUrl) ? { url: text3(r.postUrl) } : {},
-        ...text3(r.postExcerpt) ? { excerpt: text3(r.postExcerpt) } : {},
-        ...text3(r.postTopic) ? { topic: text3(r.postTopic) } : {},
+        ...text4(r.postUrl) ? { url: text4(r.postUrl) } : {},
+        ...text4(r.postExcerpt) ? { excerpt: text4(r.postExcerpt) } : {},
+        ...text4(r.postTopic) ? { topic: text4(r.postTopic) } : {},
         ...isoOf2(r.postAt) ? { postedAt: isoOf2(r.postAt) } : {}
       }
     } : {},
     comment: typeof r.comment === "string" ? r.comment : null,
     // the draft only while it waits for the OK, on a run that has a comment step to wait for (a run of today has
     // none): once decided, the approved words are the comment
-    ...text3(r.commentDraft) && !isoOf2(r.commentApprovedAt) && steps.some((x) => x.kind === "comment_post") ? { commentDraft: text3(r.commentDraft) } : {},
+    ...text4(r.commentDraft) && !isoOf2(r.commentApprovedAt) && steps.some((x) => x.kind === "comment_post") ? { commentDraft: text4(r.commentDraft) } : {},
     ...isoOf2(r.commentApprovedAt) ? { commentApprovedAt: isoOf2(r.commentApprovedAt) } : {},
     // the request's note and the follow-up, as they stand (null: none)
     note: typeof r.note === "string" && r.note ? r.note : null,
@@ -53359,7 +53729,7 @@ function dropUncited(d, allowed2) {
     confidence: "low"
   };
 }
-var words9 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
+var words10 = (s) => s.trim().split(/\s+/).filter(Boolean).length;
 function finish2(d, history, noOutsideSources) {
   const clean5 = (xs) => xs.filter((x) => !sensitiveCategory(x.text));
   return {
@@ -53367,7 +53737,7 @@ function finish2(d, history, noOutsideSources) {
     who: stripSensitiveSentences(d.who),
     recently: clean5(d.recently).slice(0, 3),
     in_common: clean5(d.in_common),
-    openers: clean5(d.openers).filter((o) => words9(o.text) <= 25).slice(0, 3),
+    openers: clean5(d.openers).filter((o) => words10(o.text) <= 25).slice(0, 3),
     // company context only, each line cited; nothing about the person's own life (guards.ts)
     careful: carefulItems(d.careful).filter((c) => carefulAllowed(c.text) && c.source_ids.length > 0),
     career: (d.career ?? []).slice(0, 12),
@@ -55361,327 +55731,99 @@ async function scorePeople2(ctx, userId, personIds, key2) {
   });
 }
 
-// supabase/functions/_shared/providers/linkedinCompanies.ts
-var pickAnswer = (p2) => ({
-  status: "found",
-  companyId: p2.companyId,
-  publicIdentifier: p2.publicIdentifier,
-  name: p2.name,
-  logoUrl: p2.logoUrl,
-  exact: true
-});
-var COMPANY_RETRY_MS = 30 * 864e5;
-var LOGO_MAX_BYTES = 3e5;
-var text4 = (v, max = 120) => typeof v === "string" && v.trim() ? v.trim().slice(0, max) : void 0;
-function isLinkedInImage(url) {
-  try {
-    const u2 = new URL(url);
-    return u2.protocol === "https:" && (u2.hostname === "licdn.com" || u2.hostname.endsWith(".licdn.com"));
-  } catch {
-    return false;
-  }
-}
-var licdn = (v) => {
-  const u2 = text4(v, 1e3);
-  return u2 && isLinkedInImage(u2) ? u2 : void 0;
-};
-var headers2 = (u2) => ({
-  "content-type": "application/json",
-  accept: "application/json",
-  "X-API-KEY": u2.key
-});
-async function unipileError(res) {
-  try {
-    const b = await res.json();
-    return String(b.detail ?? b.title ?? b.message ?? `LinkedIn refused it (${res.status}).`);
-  } catch {
-    return `LinkedIn refused it (${res.status}).`;
-  }
-}
-var THROTTLED = {
-  ok: false,
-  reason: "throttled",
-  message: "LinkedIn asked Orbit to slow down. It carries on later."
-};
-function companyNameKey(name) {
-  return String(name ?? "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").replace(
-    /\b(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\b/g,
-    " "
-  ).replace(/\s+/g, " ").trim();
-}
-function searchName(name) {
-  let n = String(name ?? "").replace(/\s*[([{][^)\]}]*[)\]}]?/g, " ").replace(/\b(?:yc|y combinator)\s*[-']?\s*[wsfx]?\s*'?\d{2,4}\b/gi, " ").replace(/\b(?:yc|y combinator)\b\s*$/i, " ");
-  n = n.split(/\s+[-–—|·•/]\s+|\s*[|·•]\s*|,\s+|\s+@\s+/)[0] ?? n;
-  n = n.replace(/\s+/g, " ").trim();
-  return n.length >= 2 ? n.slice(0, 120) : String(name ?? "").trim();
-}
-function sameCompanyName(theirs, asked) {
-  const wide = (v) => String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").replace(
-    /(^| )(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)(?= |$)/g,
-    " "
-  ).replace(/\s+/g, " ").trim();
-  const want = wide(asked);
-  if (!want) return false;
-  if (wide(theirs) === want) return true;
-  const short3 = /\(([^)]{2,40})\)\s*$/.exec(String(theirs ?? ""))?.[1];
-  return !!short3 && wide(short3) === want;
-}
-var LOOKUP_RULES = 2;
-function rowSettled(r, now) {
-  if (!r) return false;
-  if (r.status === "found" && r.logoUrl) return true;
-  const at2 = Date.parse(r.checkedAt);
-  return (r.rules ?? 1) >= LOOKUP_RULES && now.getTime() - at2 < COMPANY_RETRY_MS;
-}
-var answerOf = (r) => ({
-  status: r.status,
-  companyId: r.companyId,
-  publicIdentifier: r.publicIdentifier,
-  name: r.name,
-  logoUrl: r.logoUrl
-});
-function words10(v) {
-  return String(v ?? "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/&/g, " and ").replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-}
-var SMALL_WORDS = /* @__PURE__ */ new Set(["of", "the", "and", "at", "for", "in", "de", "la"]);
-function namesCompany(theirs, asked) {
-  if (sameCompanyName(theirs, asked)) return true;
-  const t = String(theirs ?? "");
-  const head = /^(.+?)\s*(?:\s[-–—|:]\s|\()/.exec(t)?.[1];
-  if (head && sameCompanyName(head, asked)) return true;
-  const want = words10(asked).join("");
-  if (want.length < 3 || want.length > 8 || words10(asked).length !== 1) return false;
-  const all = words10(t);
-  const initials = (ws) => ws.map((w) => w[0]).join("");
-  return initials(all) === want || initials(all.filter((w) => !SMALL_WORDS.has(w))) === want;
-}
-var ESTABLISHED_RATIO = 2e3;
-function chooseCompany(items, asked) {
-  const listed = items.filter(
-    (c) => typeof c.id === "string" && /^\d+$/.test(c.id) || typeof c.id === "number" && c.id > 0
-  );
-  const idOf = (c) => Number(c.id);
-  const same2 = listed.filter((c) => sameCompanyName(c.name, asked) || namesCompany(c.name, asked));
-  const first = listed[0];
-  if (first && namesCompany(first.name, asked)) {
-    const rivals = listed.slice(1).filter((c) => sameCompanyName(c.name, asked) || sameCompanyName(bare2(c.name), asked));
-    if (rivals.every((r) => idOf(r) >= ESTABLISHED_RATIO * idOf(first)))
-      return { id: String(first.id), item: first };
-    return { reason: "ambiguous", sameIds: [first, ...rivals].map((c) => String(c.id)) };
-  }
-  const exact = listed.filter((c) => sameCompanyName(c.name, asked));
-  if (exact.length === 1) return { id: String(exact[0].id), item: exact[0] };
-  if (exact.length > 1) return { reason: "ambiguous", sameIds: exact.map((c) => String(c.id)) };
-  return same2.length > 1 ? { reason: "ambiguous", sameIds: same2.map((c) => String(c.id)) } : { reason: "not_found", sameIds: [] };
-}
-var bare2 = (v) => String(v ?? "").replace(/\s*\([^)]*\)\s*$/, "");
-async function searchCompanies(u2, accountId, keywords, doFetch) {
-  const q = new URLSearchParams({ account_id: accountId, limit: "10" });
-  const res = await doFetch(`${u2.base}/api/v1/linkedin/search?${q}`, {
-    method: "POST",
-    headers: headers2(u2),
-    body: JSON.stringify({ api: "classic", category: "companies", keywords })
-  });
-  if (res.status === 429) return THROTTLED;
-  if (res.status >= 400 && res.status < 500)
-    return { ok: false, reason: "refused", message: await unipileError(res) };
-  if (!res.ok) throw new Error(`unipile ${res.status}`);
-  return (await res.json()).items ?? [];
-}
-async function companyPage(u2, accountId, identifier, doFetch) {
-  const q = new URLSearchParams({ account_id: accountId });
-  const res = await doFetch(`${u2.base}/api/v1/linkedin/company/${encodeURIComponent(identifier)}?${q}`, {
-    headers: headers2(u2)
-  });
-  if (res.status === 404 || res.status === 422)
-    return { ok: false, reason: "not_found", message: "LinkedIn could not find that company." };
-  if (res.status === 429) return THROTTLED;
-  if (res.status >= 400 && res.status < 500)
-    return { ok: false, reason: "refused", message: await unipileError(res) };
-  if (!res.ok) throw new Error(`unipile ${res.status}`);
-  const c = await res.json();
-  const industry = Array.isArray(c.industry) ? c.industry.find((x) => typeof x === "string") : c.industry;
+// supabase/functions/_shared/extension.ts
+var EXTENSION_PROVIDER = "linkedin_extension";
+var EXTENSION_JOB = "sync.linkedin.extension";
+var QUIET_MS = 60 * 6e4;
+
+// supabase/functions/orbit-worker/handlers/linkedinExtension.ts
+function linkedinExtensionHandlers() {
   return {
-    ok: true,
-    company: {
-      id: text4(c.id, 60),
-      name: text4(c.name, 160),
-      publicIdentifier: text4(c.public_identifier, 160),
-      logoUrl: licdn(c.logo),
-      website: text4(c.website, 300),
-      industry: text4(industry, 120)
-    }
-  };
-}
-async function keepCompany(cache4, key2, c, doFetch, now) {
-  let kept;
-  if (c.logo && cache4) {
-    try {
-      const res = await doFetch(c.logo);
-      const type = res.headers.get("content-type") ?? "image/jpeg";
-      const bytes = await res.arrayBuffer();
-      if (res.ok && type.startsWith("image/") && bytes.byteLength && bytes.byteLength <= LOGO_MAX_BYTES)
-        kept = await cache4.storeLogo(c.id, bytes, type);
-    } catch {
-    }
-  }
-  const row = {
-    key: key2,
-    status: "found",
-    companyId: c.id,
-    publicIdentifier: c.publicIdentifier,
-    name: c.name,
-    logoUrl: kept,
-    checkedAt: now.toISOString(),
-    rules: LOOKUP_RULES
-  };
-  if (kept || !c.logo) await cache4?.put(row).catch(() => void 0);
-  return { ...answerOf(row), logoUrl: kept ?? c.logo };
-}
-async function copyLogo(cache4, id, url, doFetch) {
-  try {
-    const res = await doFetch(url);
-    const type = res.headers.get("content-type") ?? "image/jpeg";
-    const bytes = await res.arrayBuffer();
-    if (!res.ok || !type.startsWith("image/") || !bytes.byteLength || bytes.byteLength > LOGO_MAX_BYTES)
-      return void 0;
-    return await cache4.storeLogo(id, bytes, type);
-  } catch {
-    return void 0;
-  }
-}
-async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
-  if (!cache4) return 0;
-  const linked = orgs.filter(
-    (o) => o.logoUrl && isLinkedInImage(o.logoUrl) && /^\d+$/.test(o.companyId ?? o.schoolId ?? "")
-  );
-  if (!linked.length) return 0;
-  const keyOf4 = (o) => companyNameKey(o.company ?? o.school ?? "");
-  const keys = [...new Set(linked.map(keyOf4).filter(Boolean))];
-  const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
-  const copies = /* @__PURE__ */ new Map();
-  let kept = 0;
-  await Promise.all(
-    linked.map(async (o) => {
-      const id = o.companyId ?? o.schoolId;
-      const key2 = keyOf4(o);
-      const row = key2 ? rows[key2] : void 0;
-      let url;
-      if (row?.companyId === id && row.logoUrl) url = row.logoUrl;
-      else {
-        let copy2 = copies.get(id);
-        if (!copy2) {
-          copy2 = copyLogo(cache4, id, o.logoUrl, doFetch);
-          copies.set(id, copy2);
-        }
-        url = await copy2;
-        if (!url) return;
-        kept++;
-        if (row?.status === "found" && row.companyId === id && !row.logoUrl)
-          await cache4.put({ ...row, logoUrl: url, checkedAt: now.toISOString() }).catch(() => void 0);
+    [EXTENSION_JOB]: async (job, ctx) => {
+      const userId = job.userId;
+      const p2 = job.payload;
+      const now = ctx.now();
+      const account2 = await loadAccount(ctx.db, userId, EXTENSION_PROVIDER);
+      if (account2?.status !== "active") throw new JobSkipped("removed");
+      await ctx.queue.setVt(job.queue, job.msgId, LONG_VT_SEC);
+      const connections = p2.connections ?? [];
+      const ids = await ctx.db.begin(async (tx) => {
+        const [held] = await tx.sql`
+          select 1 from orbit.integration_accounts
+           where user_id = ${userId}::uuid and provider = ${EXTENSION_PROVIDER} and status = 'active' for key share`;
+        if (!held) throw new JobSkipped("removed");
+        if (p2.self) await attachSelf(tx, userId, p2.self);
+        if (!connections.length) return [];
+        const r = await ingestRelations(
+          tx,
+          userId,
+          connections.map((c) => ({
+            memberId: c.memberId,
+            publicIdentifier: c.slug,
+            profileUrl: c.slug ? `https://www.linkedin.com/in/${c.slug}` : void 0,
+            firstName: c.firstName,
+            lastName: c.lastName,
+            headline: c.headline,
+            photoUrl: c.photoUrl,
+            connectedAt: c.connectedAt
+          })),
+          now,
+          { queue: sqlQueue(tx) }
+        );
+        const made = [...new Set(r.byMember.values())];
+        await tx.sql`
+          insert into orbit.extension_people (user_id, person_id)
+          select p.user_id, p.id from orbit.people p
+           where p.user_id = ${userId}::uuid and p.id = any(${made}::uuid[]) and p.created_at >= ${p2.at}::timestamptz
+          on conflict do nothing`;
+        return made;
+      });
+      if (ids.length) {
+        await ctx.queue.enqueue({
+          kind: "score.person",
+          userId,
+          payload: { personIds: ids },
+          dedupeKey: `score.person:${userId}:linkedin:${job.msgId}`
+        });
+        await markColdPitches(ctx.db, userId, now, { personIds: ids }).catch(
+          (e) => console.warn(`[orbit ${EXTENSION_JOB}] cold pitches`, e instanceof Error ? e.message : e)
+        );
       }
-      o.logoUrl = url;
-      if (opts.accountId && key2 && cache4.putPick)
-        await cache4.putPick(opts.accountId, {
-          key: key2,
-          companyId: id,
-          publicIdentifier: o.companySlug,
-          name: o.company ?? o.school,
-          logoUrl: url,
-          source: "position"
-        }).catch(() => void 0);
-    })
-  );
-  return kept;
-}
-async function keptLogoFor(id, doFetch, publicBase) {
-  if (!publicBase) return void 0;
-  for (const ext of ["png", "jpg", "webp"]) {
-    const url = `${publicBase.replace(/\/+$/, "")}/${id}.${ext}`;
-    const r = await doFetch(url, { method: "HEAD" }).catch(() => void 0);
-    if (r?.ok) return url;
-  }
-  return void 0;
-}
-async function lookupCompany(u2, o) {
-  const { accountId, key: key2, cache: cache4, doFetch, now, spend } = o;
-  if (!await spend()) return { looked: false, stopped: "limit" };
-  if (o.companyId && /^\d+$/.test(o.companyId)) {
-    const page2 = await companyPage(u2, accountId, o.companyId, doFetch).catch(() => void 0);
-    if (page2 && "company" in page2 && page2.company) {
-      const c2 = page2.company;
-      const logoUrl = c2.logoUrl && cache4 ? await copyLogo(cache4, c2.id ?? o.companyId, c2.logoUrl, doFetch) : void 0;
-      const pick2 = {
-        key: key2,
-        companyId: c2.id ?? o.companyId,
-        publicIdentifier: c2.publicIdentifier,
-        name: c2.name,
-        logoUrl,
-        source: "position"
-      };
-      await cache4?.putPick?.(accountId, pick2).catch(() => void 0);
-      return { looked: true, answer: { ...pickAnswer(pick2), logoUrl: logoUrl ?? c2.logoUrl } };
+      if (!p2.done) return;
+      const state = account2.syncState?.linkedin ?? {};
+      await patchSyncState(
+        ctx.db,
+        userId,
+        EXTENSION_PROVIDER,
+        "linkedin",
+        // a newer run may be posting already: that one says when it is done
+        { syncedAt: now.toISOString(), ...state.runId === p2.runId ? { stage: "done" } : {} },
+        { lastSyncedAt: now }
+      );
+      await ctx.queue.enqueue({
+        kind: "score.user",
+        userId,
+        payload: { reason: "linkedin" },
+        dedupeKey: `score.user:${userId}:linkedin:extension:${p2.runId}`
+      });
     }
-    if (page2 && !("company" in page2) && page2.reason === "throttled")
-      return { looked: true, stopped: "throttled" };
-    if (o.idOnly) return { looked: true };
-    if (!await spend()) return { looked: true, stopped: "limit" };
-  }
-  const name = searchName(o.name);
-  const items = await searchCompanies(u2, accountId, name, doFetch);
-  if (!Array.isArray(items)) {
-    if (items.reason === "throttled") return { looked: true, stopped: "throttled" };
-    return { looked: true };
-  }
-  const chosen = chooseCompany(items, name);
-  if (!("id" in chosen)) {
-    const first = items[0];
-    if (o.recheck?.status === "found" && o.recheck.companyId && first && String(first.id) === o.recheck.companyId) {
-      const row2 = { ...o.recheck, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
-      await cache4?.put(row2).catch(() => void 0);
-      return { looked: true, answer: answerOf(row2) };
-    }
-    const row = { key: key2, status: chosen.reason, checkedAt: now.toISOString(), rules: LOOKUP_RULES };
-    await cache4?.put(row).catch(() => void 0);
-    return { looked: true, answer: answerOf(row) };
-  }
-  let c = {
-    id: chosen.id,
-    name: text4(chosen.item.name, 160),
-    publicIdentifier: text4(chosen.item.public_identifier, 160),
-    logo: licdn(chosen.item.logo)
   };
-  if (!c.logo && await spend()) {
-    const page2 = await companyPage(u2, accountId, c.id, doFetch).catch(() => void 0);
-    if (page2 && "company" in page2 && page2.company)
-      c = {
-        id: c.id,
-        name: page2.company.name ?? c.name,
-        publicIdentifier: page2.company.publicIdentifier ?? c.publicIdentifier,
-        logo: page2.company.logoUrl
-      };
-  }
-  return { looked: true, answer: await keepCompany(cache4, key2, c, doFetch, now) };
 }
-var STORED_IMAGE_CACHE = "max-age=2592000";
-var logosPublicBase = (url) => `${url.replace(/\/+$/, "")}/storage/v1/object/public/company-logos`;
-function storageLogoWriter(url, serviceKey, doFetch = fetch) {
-  return async (companyId, bytes, contentType) => {
-    const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : "jpg";
-    const path = `${companyId.replace(/[^\w-]/g, "")}.${ext}`;
-    const r = await doFetch(`${url}/storage/v1/object/company-logos/${path}`, {
-      method: "POST",
-      headers: {
-        apikey: serviceKey,
-        Authorization: `Bearer ${serviceKey}`,
-        "content-type": contentType,
-        "x-upsert": "true",
-        "cache-control": STORED_IMAGE_CACHE
-      },
-      body: bytes
-    });
-    return r.ok ? `${url}/storage/v1/object/public/company-logos/${path}` : void 0;
-  };
+var SELF_SOURCE = "linkedin_extension_me";
+async function attachSelf(db, userId, self) {
+  const { selfId } = await loadSelf(db, userId);
+  for (const [kind, value] of [
+    ["linkedin_member", self.memberId],
+    ...self.slug ? [["linkedin_slug", self.slug]] : []
+  ])
+    await db.sql`
+      insert into orbit.person_identities (user_id, person_id, kind, value_norm, value_raw, source)
+      values (${userId}::uuid, ${selfId}::uuid, ${kind}, ${value}, ${value}, ${SELF_SOURCE})
+      on conflict (user_id, kind, value_norm) do nothing`;
+  await db.sql`
+    update orbit.people set linkedin_member_id = coalesce(linkedin_member_id, ${self.memberId}),
+           linkedin_slug = coalesce(linkedin_slug, ${self.slug ?? null})
+     where id = ${selfId}::uuid`;
 }
 
 // supabase/functions/orbit-connectors/people.ts
@@ -60980,7 +61122,7 @@ var SWEEP_JOB_MS = 45e3;
 var SWEEP_MAX_PARTS = 12;
 var SWEEP_CANDIDATES = 2e3;
 var SUFFIX_RE = "\\m(the|inc|incorporated|llc|ltd|limited|corp|corporation|co|company|gmbh|plc|sa|ag|bv|lp|llp)\\M";
-async function sweepCandidates(db) {
+async function sweepCandidates(db, ownerId) {
   const rows = await db.sql`
     with named as (
       select coalesce(o.name, p.org_raw) as name
@@ -60988,6 +61130,8 @@ async function sweepCandidates(db) {
         join orbit.users u on u.id = p.user_id and u.deleted_at is null
         left join orbit.organizations o on o.id = p.org_id
        where p.deleted_at is null and p.merged_into is null and not p.is_self and p.hidden_at is null
+         and (u.id::text = ${ownerId?.trim().toLowerCase() || null}::text
+              or exists (select 1 from orbit.memberships m where m.user_id = u.id and m.revoked_at is null))
          and coalesce(o.name, p.org_raw) is not null
     )
     select mode() within group (order by name) as name, count(*)::int as n
@@ -61083,7 +61227,7 @@ async function rowsFor(cache4, names) {
 }
 async function runLogoSweep(db, deps2, now) {
   const deadline = deps2.clock() + SWEEP_JOB_MS;
-  const candidates = await sweepCandidates(db);
+  const candidates = await sweepCandidates(db, deps2.ownerId);
   const cache4 = sqlCompanyCache(db, deps2.storeLogo);
   const rows = await rowsFor(cache4, candidates);
   const todo = missing(candidates, rows, now);
@@ -61686,7 +61830,8 @@ function searchHandlers(deps2) {
           storeLogo: storageLogoWriter(url, serviceKey, doFetch),
           sleep: deps2.sleep ?? ((ms3) => new Promise((res) => setTimeout(res, ms3))),
           random: deps2.random ?? Math.random,
-          clock: deps2.clock ?? Date.now
+          clock: deps2.clock ?? Date.now,
+          ownerId: deps2.cost?.ownerId
         },
         now
       );
@@ -62706,6 +62851,7 @@ function defaultHandlers(opts = {}) {
     ...calendarHandlers(deps2),
     ...contactsHandlers(deps2),
     ...linkedinHandlers(deps2),
+    ...linkedinExtensionHandlers(),
     ...scoreHandlers(deps2),
     ...friendHandlers(deps2),
     ...sourceHandlers(deps2),
@@ -62745,10 +62891,12 @@ var HEAVY_PER_TICK = 1;
 var HEAVY_QUEUES = new Set(
   [...HEAVY_KINDS].map((k) => KIND_QUEUE[k]).filter((q) => !!q)
 );
-var ONCE_PER_TICK = /* @__PURE__ */ new Set(["sync.linkedin"]);
+var ONCE_PER_TICK = /* @__PURE__ */ new Set(["sync.linkedin", "sync.linkedin.extension"]);
 var HEAVY_AFTER_JOBS = 6;
 var RESERVE_MS = {
   "sync.linkedin": 65e3,
+  // 100 connections filed; no calls to wait for
+  "sync.linkedin.extension": 6e4,
   "sync.gmail.backfill": 58e3,
   // up to 20 full thread reads at the pacer's 90 units a second (about 9 s), with room for Google's retries
   "sync.gmail.fill_bodies": 3e4,
@@ -62789,7 +62937,18 @@ var PAID_ERROR_PREFIX = "[paid] ";
 var LINGER_LOOKS = 2;
 var LINGER_MS = 1500;
 var LINGER_DUE_SEC = 30;
-var WITHOUT_MEMBERSHIP = /* @__PURE__ */ new Set(["friend_shares_refresh", "sources.switch"]);
+var WITHOUT_MEMBERSHIP = /* @__PURE__ */ new Set([
+  "friend_shares_refresh",
+  "sources.switch",
+  "sync.linkedin.extension"
+]);
+var WITH_EXTENSION = /* @__PURE__ */ new Set([
+  "score.person",
+  "score.user",
+  "score.page",
+  "score.ties",
+  "connectors.build"
+]);
 function parse(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) return void 0;
   const m = message;
@@ -62838,7 +62997,8 @@ async function runTick(deps2) {
   outer: while (clock() < deadline && !stopping2()) {
     for (const q of order) {
       if (closed.has(q)) continue;
-      const batch = await queue.read(q, VT_SEC, deps2.box || HEAVY_QUEUES.has(q) ? HEAVY_PER_TICK : BATCH);
+      const single = deps2.box || HEAVY_QUEUES.has(q) || FAIR_QUEUES.has(q);
+      const batch = await queue.read(q, VT_SEC, single ? 1 : BATCH);
       if (!batch.length) continue;
       const readAt = clock();
       const handBack = async (rest) => {
@@ -62854,7 +63014,7 @@ async function runTick(deps2) {
           break outer;
         }
         if (!deps2.box && kind && ONCE_PER_TICK.has(kind)) {
-          if (once.has(kind)) {
+          if (once.size) {
             await handBack(batch.slice(i));
             closed.add(q);
             s.stoppedBy = "cpu";
@@ -62915,7 +63075,10 @@ async function runTick(deps2) {
              exists (select 1 from orbit.users u
                       where u.id = ${m?.userId ?? null}::uuid and u.deleted_at is null) as here,
              exists (select 1 from orbit.memberships ms
-                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member`;
+                      where ms.user_id = ${m?.userId ?? null}::uuid and ms.revoked_at is null) as member,
+             exists (select 1 from orbit.integration_accounts ia
+                      where ia.user_id = ${m?.userId ?? null}::uuid and ia.provider = 'linkedin_extension'
+                        and ia.status = 'active') as brought`;
     const attempt = Number(before?.n ?? 0) + 1;
     if (!m) {
       await db.sql`insert into orbit.job_runs (queue, msg_id, kind, status, attempt, error, finished_at, duration_ms)
@@ -62944,7 +63107,8 @@ async function runTick(deps2) {
         s.skipped++;
         return;
       }
-      if (!before.member && !isOwnerId(deps2.ownerId, m.userId) && !WITHOUT_MEMBERSHIP.has(m.kind)) {
+      const free = WITHOUT_MEMBERSHIP.has(m.kind) || before.brought && WITH_EXTENSION.has(m.kind);
+      if (!before.member && !isOwnerId(deps2.ownerId, m.userId) && !free) {
         await queue.delete(q, msgId);
         await record("skipped", "not_member");
         s.skipped++;

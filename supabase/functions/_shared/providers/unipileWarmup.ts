@@ -553,8 +553,8 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
             ...(a?.public_identifier ? { slug: a.public_identifier } : {}),
             ...(a?.headline || a?.description ? { headline: (a.headline ?? a.description)! } : {}),
             ...(a?.profile_url ? { url: a.profile_url } : {}),
-            ...(photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url)
-              ? { photo: photoOf(a?.profile_picture_url ?? a?.profile_picture_url_large ?? a?.picture_url)! }
+            ...(photoOf(a?.profile_picture_url_large ?? a?.profile_picture_url ?? a?.picture_url)
+              ? { photo: photoOf(a?.profile_picture_url_large ?? a?.profile_picture_url ?? a?.picture_url)! }
               : {}),
             ...(a?.is_company === true || a?.type === 'company' || a?.type === 'organization'
               ? { company: true }

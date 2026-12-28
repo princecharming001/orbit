@@ -28,7 +28,14 @@ import type { Effort } from './effort';
 import { knowledgeTextFor } from './knowledge';
 import { isOrbitText } from './orbitNote';
 import { buildSnapshot, memoryLineOf, snapshotIsStale, snapshotKeyOf, snapshotText } from './snapshot';
-import { type ChatStore, conversationNonce, effortMessage, toolResultsOf, toolUsesOf } from './store';
+import {
+  type ChatStore,
+  conversationNonce,
+  effortMessage,
+  picturesIn,
+  toolResultsOf,
+  toolUsesOf,
+} from './store';
 import { SHARED_PREFIX_CACHE, systemBlocks } from './system';
 import { WEB_SEARCH_TOOL, WEB_SEARCH_TURN_BUDGET, webSources } from './webSearch';
 
@@ -162,6 +169,8 @@ export function connectionLost(err: unknown): boolean {
 /** What a turn that picks up a stored one needs: the student's own words of that turn, as they typed them. */
 export interface ResumeTurn {
   said: string;
+  /** the message being answered came with pictures */
+  pictures?: boolean;
 }
 
 /**
@@ -618,10 +627,13 @@ export async function runTurn(
   const clock = deps.now ?? (() => new Date());
   // the student's own words this turn: a tool that reads an ask (find_people) checks the model's restating against them
   const typed = (
-    resume ? resume.said : userBlocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join(' ')
+    resume
+      ? resume.said
+      : userBlocks.flatMap((b) => (b.type === 'text' && !isOrbitText(b.text) ? [b.text] : [])).join(' ')
   )
     .replace(/\s+/g, ' ')
     .trim();
+  const pictured = resume ? !!resume.pictures : userBlocks.some((b) => b.type === 'image');
   const nonce = conversationNonce(conversation.id);
   const { wrap } = makeWrap(nonce);
   // the words of the request now streaming, as shown: kept if the connection drops before the message is whole
@@ -661,7 +673,7 @@ export async function runTurn(
   // the history, the student's turn and, when stale, a fresh snapshot: all appended, nothing edited. What the turn
   // reads is read at once, side by side, not one after another
   const [history, storedEffort, knowledge, previous] = await Promise.all([
-    store.history(conversation.id),
+    store.history(conversation.id, picturesIn(userBlocks)),
     store.currentEffort(conversation.id),
     // the playbook for this student's goals, after the frozen block (plan 28); a failure here is never a failed turn
     knowledgeTextFor(user.id).catch(() => undefined),
@@ -813,6 +825,7 @@ export async function runTurn(
             signal,
             caller: 'llm',
             ...(typed ? { said: typed } : {}),
+            ...(pictured ? { pictures: true } : {}),
           });
           if (once.used()) markUntrusted(env);
         } catch (e) {

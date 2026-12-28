@@ -6,31 +6,6 @@ import { STAGE_COLOR } from './stageColor';
 // the rule lives in the engine so the chat, Drafts and People share it; re-exported for the pages that show it
 export { QUIET_DAYS, STAGE_COLOR, wentQuiet };
 
-/** A short rule where a title has not been read yet: a row never goes blank or shows the company in the title's place. */
-export function NoTitle({ className }: { className?: string }) {
-  return (
-    <span
-      role="img"
-      aria-label="No title yet"
-      title="No title yet"
-      className={cx('inline-block h-px w-3 bg-ink-3 align-middle', className)}
-      data-testid="no-title"
-    />
-  );
-}
-
-export function NoCompany({ className }: { className?: string }) {
-  return (
-    <span
-      role="img"
-      aria-label="No company yet"
-      title="No company yet"
-      className={cx('inline-block h-px w-3 bg-ink-3 align-middle', className)}
-      data-testid="no-company"
-    />
-  );
-}
-
 /** How many of the four steps of closeness a strength (0 to 1) fills. */
 export const strengthSteps = (v: number): number =>
   v >= 0.6 ? 4 : v >= 0.4 ? 3 : v >= 0.2 ? 2 : v > 0.02 ? 1 : 0;
@@ -63,10 +38,15 @@ export function StrengthDots({
   );
 }
 
-/** "Under a day", "1 day", "12 days": how long a chat has sat in its stage. */
-export function daysLabel(since: string): string {
-  const d = Math.max(0, Math.floor((Date.now() - new Date(since).getTime()) / 86_400_000));
-  return d === 0 ? 'Under a day' : d === 1 ? '1 day' : `${d} days`;
+/** How close someone is, as a thin bar: more of it filled, the closer. */
+export function ClosenessBar({ v }: { v: number }) {
+  const of100 = Math.round(Math.max(0, Math.min(1, v)) * 100);
+  const text = `How well you know them ${of100} of 100`;
+  return (
+    <span className="block h-[3px] rounded-full bg-[#e6e3de]" role="img" aria-label={text} title={text}>
+      <span className="block h-full rounded-full bg-accent" style={{ width: `${of100}%` }} />
+    </span>
+  );
 }
 
 /**

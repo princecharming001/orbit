@@ -11,6 +11,7 @@
  */
 
 import type { AppFeedbackRow, OutboundMessage, Person } from '@orbit/core';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowRight,
   ArrowUp,
@@ -35,8 +36,10 @@ import {
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { SLASH_COMMANDS, type SlashCommand } from '../../chat/commands';
 import { useChatEngine } from '../../chat/engineContext';
 import { settingById } from '../../chat/settingsMap';
+import { COMMAND_LOOK, CommandMenu, commandRowId } from '../../chat/ui/CommandMenu';
 import { RESTARTS, threadActions } from '../../chat/ui/threadStore';
 import { usePeople } from '../../db/rows';
 import { db } from '../../db/schema';
@@ -44,10 +47,34 @@ import { feedbackList, feedbackSaid, ownerAsksFeedback, saidAt } from '../../eng
 import { featureOn } from '../../engine/features';
 import type { Sent } from '../../engine/feedbackShots';
 import { parseMapQuery } from '../../engine/mapSearch';
+import { keepHere, readHere } from '../../engine/onDevice';
+import {
+  closeness,
+  type Event as Felt,
+  FLASH_MS,
+  type Flash,
+  feel,
+  firstToday,
+  isShort,
+  type Manner,
+  readFeelings,
+  restingFace,
+  setManner,
+} from '../../engine/orbiFeelings';
+import {
+  changeGoal,
+  type DailyGoal,
+  notStarted,
+  prepped,
+  readGoal,
+  saveGoal,
+  shouldAsk,
+} from '../../engine/orbiGoals';
 import {
   askAgain,
   changeMind,
   clumsiness,
+  dayOf,
   hear,
   keepAnswer,
   momentFor,
@@ -60,8 +87,21 @@ import {
   saidIt,
   type Week,
 } from '../../engine/orbiMind';
+import {
+  changeNudges,
+  firstStep,
+  ignored,
+  leaveAlone,
+  lookAtToday,
+  mayPeek,
+  type Nudge,
+  pressed,
+  readNudges,
+  type Look as TodayLook,
+} from '../../engine/orbiNudge';
 import { confirmHandoff, revertHandoff, undoQueued } from '../../engine/send';
 import { pulledOnce } from '../../engine/serverSync';
+import { saveGoals } from '../../engine/settings';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { Avatar } from '../../ui';
@@ -71,12 +111,15 @@ import { AddShots, DropHere, SentShots, ShotStrip, TheirShots } from '../feedbac
 import { useShots } from '../feedback/useShots';
 import { openMorningBrief } from '../morningAsk';
 import { useOpenPrep } from '../people/PrepHost';
+import { goalsHeldBack } from '../tour/automated';
 import { startTour } from '../tour/startTour';
 import { Face, type Mood } from './Face';
 import { find, inSight, type Look, OWN, searchField, waitFor } from './find';
+import { GoalTalk, stepOf } from './GoalTalk';
 import { isGuiding, useGuiding } from './guiding';
+import { toOrbi } from './hearing';
 import { inWords, type Notice, newsLine, quietHours, studentBusy, useNews, useNotices } from './notices';
-import { onOpenMascot } from './openMascot';
+import { onAskGoals, onOpenMascot } from './openMascot';
 import {
   elsewhere,
   hrefOf,
@@ -90,12 +133,14 @@ import {
 } from './readLocally';
 import { known, mentioned, named, whoFor } from './readSearch';
 import { listen, type Reply, replyOf, sentWords } from './reply';
+import { leftToday, readStatus, type Status } from './status';
 import { fill, send, until } from './typeInto';
 import { lastSeen, reduced, useMotion } from './useMotion';
-import { hearWords, type Says, says } from './voice';
+import { hearWords, type Says, says, speak } from './voice';
 import './mascot.css';
 
 const NOBODY: Person[] = [];
+const NO_WORK: string[] = [];
 const LINE_MS = 8000;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -124,6 +169,7 @@ interface Line {
   /** what students said about Orbit, for the owner */
   rows?: AppFeedbackRow[];
 }
+type Step = ReturnType<typeof stepOf>;
 type Check = Extract<Reply, { kind: 'check' }> & { draft?: OutboundMessage; to?: Person };
 
 /** Three things worth asking for on the page that is up: a question, something to do and somewhere to go. */
@@ -145,6 +191,8 @@ function ideasFor(path: string): string[] {
 const ASKS_WAITING =
   /^(?:what(?:'s|’s| is| have)?|anything|is there anything|show me (?:what|everything)(?:'s|’s| is)?)\s*(?:i|did i)?\s*(?:waiting(?: (?:for|on) me)?|new|miss(?:ed)?|needs? me)\s*(?:today|here)?[?.! ]*$/i;
 const FB = /^\/fb\b\s*/i;
+/** the commands Orbi itself runs: the ones that write to people open a card, which the chat has room for */
+const HERE = SLASH_COMMANDS.filter((c) => c.name === 'fb');
 const WRONG_PAGE =
   /^(?:no[,. ]+|nah[,. ]+|wait[,. ]+|uh[,. ]+)?(?:(?:that'?s |this is )?(?:the )?wrong (?:page|place|one|spot|person)|not (?:that|this) (?:page|place|one|person))[.! ]*$/i;
 const UP_TO =
@@ -163,6 +211,41 @@ const ICONS: Record<Notice['kind'], typeof Sun> = {
   drafts: Inbox,
   ready: Users,
 };
+
+type Does = 'nod' | 'bump' | 'smile' | 'hop' | 'bounce' | 'wobble' | 'spin' | 'lean';
+/** The face a feeling makes for a moment, and what the rest of it does. */
+const MAKES: Record<Flash, { face: Mood; does?: Does }> = {
+  glad: { face: 'happy' },
+  pleased: { face: 'happy' },
+  proud: { face: 'proud', does: 'spin' },
+  excited: { face: 'excited', does: 'bounce' },
+  touched: { face: 'touched', does: 'hop' },
+  hurt: { face: 'hurt' },
+  sheepish: { face: 'sheepish' },
+  dizzy: { face: 'dizzy' },
+};
+/** How long it stays leaned out. */
+const LEAN_MS = 14_000;
+/** Whether it said this already, today or (`once`) ever; asking is what marks it said. */
+const saidToday = (userId: string, what: string, now = new Date(), once = false): boolean => {
+  const key = `orbit:orbi-said:${userId}`;
+  let was: string[] = [];
+  try {
+    was = JSON.parse(readHere(key) ?? '[]') as string[];
+  } catch {
+    // broken: it starts over
+  }
+  const id = once ? what : `${what}|${dayOf(now)}`;
+  if (was.includes(id)) return true;
+  keepHere(key, JSON.stringify([...was, id].slice(-60)));
+  return false;
+};
+/** how long the questions stand down after "Later", or after something else was asked first */
+const ASK_AGAIN_MS = 4 * 60 * 60_000;
+const whoOf = (n: Nudge) => ('who' in n ? n.who.id : '');
+/** "a week", "5 days" */
+const longAgo = (days: number) =>
+  days < 2 ? 'a day' : days === 7 ? 'a week' : days < 12 ? `${days} days` : `${Math.round(days / 7)} weeks`;
 
 export default function Mascot({ account, onAddPerson }: { account: boolean; onAddPerson: () => void }) {
   const { user, userId } = useSession();
@@ -195,14 +278,22 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   /** a press or the keyboard is on it while it sleeps: it opens one eye */
   const [near, setNear] = useState(false);
   /** a small thing it does with its whole body, once */
-  const [does, setDoes] = useState<'nod' | 'bump' | 'smile'>();
+  const [does, setDoes] = useState<Does>();
   /** what it opens with, on the few days it has something to say */
   const [opener, setOpener] = useState<{
     text: string;
-    kind: Remark['kind'];
+    kind: Remark['kind'] | 'nudge' | 'status' | 'goalDone';
     q?: Question;
     person?: Person;
+    acts?: Act[];
   }>();
+  /** a feeling on its face for a moment */
+  const [flash, setFlash] = useState<Flash>();
+  /** today's goal, and what there is to bring up */
+  const [today, setToday] = useState<TodayLook>();
+  /** the five questions, while they are up */
+  const [asking, setAsking] = useState<{ from: Step; again: boolean; whole: boolean; n: number }>();
+  const [goal, setGoal] = useState<DailyGoal>();
   const awake = open || !!line || !!check || working || (mood !== 'sleep' && mood !== 'peek');
 
   // one thing at a time: anything new the student starts ends what it was doing
@@ -250,16 +341,11 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
 
   // ---- resting, waking, speaking ------------------------------------------------------------------------
 
-  /** the next thing said is what they think of Orbit: "/fb" was sent by itself. Anything else done ends that. */
-  const fbNext = useRef(false);
-  const [fbAsked, setFbAsked] = useState(false);
   /** screenshots being added to it. They outlast a closed window: going to take another one is why it was closed. */
   const holding = useRef(false);
   /** when it last took the student to a page */
   const moved = useRef(0);
   const begin = useCallback(() => {
-    fbNext.current = false;
-    setFbAsked(false);
     abort.current?.abort();
     abort.current = undefined;
     setWorking(false);
@@ -347,6 +433,44 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   }, [rest]);
 
   // ---- who it is ----------------------------------------------------------------------------------------
+
+  /** how it talks right now: stiff after someone was rude, or for someone who wants only the helper */
+  const tune = useCallback(() => {
+    if (!userId) return;
+    const f = readFeelings(userId);
+    speak(
+      f.manner === 'plain' || isShort(f, new Date())
+        ? 'stiff'
+        : f.manner === 'full' && closeness(f) !== 'new'
+          ? 'close'
+          : 'usual',
+    );
+  }, [userId]);
+  useEffect(() => tune(), [tune]);
+  const flashing = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(flashing.current), []);
+  /** a small thing it does with its whole body, once */
+  const doOnce = useCallback((what: Does, ms: number) => {
+    if (reduced()) return;
+    // leaning out is not cut short by a scroll
+    setDoes((d) => (d === 'lean' && what === 'wobble' ? d : what));
+    setTimeout(() => setDoes((d) => (d === what ? undefined : d)), ms);
+  }, []);
+  /** Something happened to it: its face says so for a moment, and what it feels stays a while. */
+  const stir = useCallback(
+    (what: Felt) => {
+      if (!userId) return;
+      const f = feel(userId, what);
+      tune();
+      if (!f) return;
+      clearTimeout(flashing.current);
+      setFlash(f);
+      flashing.current = setTimeout(() => setFlash(undefined), FLASH_MS[f]);
+      const d = MAKES[f].does;
+      if (d) doOnce(d, d === 'bounce' ? 1400 : d === 'spin' ? 1100 : 640);
+    },
+    [doOnce, tune, userId],
+  );
 
   /** A landing: it is new at this, and now and then it comes in a little hot. It gets better with the months. */
   const landed = useCallback(() => {
@@ -813,25 +937,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const first: Line[] = opener ? [{ id: ++lineId.current, text: opener.text, acts: [] }] : [];
     const asked = opener?.q;
     setOpener(undefined);
+    if (asking) skipAsk.current = Date.now();
+    setAsking(undefined);
     setLog((was) => (was.length ? [...was, mine] : [...first, mine]));
-    const forFb = fbNext.current;
-    if (FB.test(t) || forFb || pictures) {
-      const words = t.replace(FB, '').trim();
-      if (pictures) return void feedback(words, pictures);
-      if (forFb && readAnswer(words) === 'pass') {
-        begin();
-        setMood('idle');
-        return void say(says('notNow'));
-      }
-      if (!words) {
-        begin();
-        fbNext.current = true;
-        setFbAsked(true);
-        setMood('ask');
-        return void say(says('fbAsk'));
-      }
-      return void feedback(words);
-    }
+    if (FB.test(t) || pictures) return void feedback(t.replace(FB, '').trim(), pictures);
     if (ownerAsksFeedback(t)) return void feedback('list');
     if (WRONG_PAGE.test(t) && Date.now() - moved.current < 60_000) {
       moved.current = 0;
@@ -846,7 +955,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       const n = `${m.bumps} ${m.bumps === 1 ? 'thing' : 'things'}`;
       return void say(says(m.landings >= 40 ? 'upToGood' : 'upToNew', { n, landings: m.landings }));
     }
-    if (asked && user && !ASKS_WAITING.test(t)) {
+    // something said about itself is never the answer to its question ("I'm bad at this" may well be one)
+    const me = toOrbi(t);
+    if (asked && user && me && me.kind !== 'down') askAgain(user.id, asked);
+    else if (asked && user && !ASKS_WAITING.test(t)) {
       const how = readAnswer(t);
       // a page or a person by name is somewhere to go, not an answer
       if (how === 'pass') {
@@ -863,10 +975,12 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       setMood('idle');
       return tellWaiting();
     }
+    if (me && userId) return aboutOrbi(me);
     const small = smallTalk(t);
     if (small) {
       begin();
-      setMood('happy');
+      setMood(small === 'thanks' ? 'idle' : 'happy');
+      if (small === 'thanks') stir('thanks');
       if (small === 'thanks') return void say(says('thanks'));
       return void say(
         small === 'hello'
@@ -887,6 +1001,257 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const local = readLocally(said, { actions, people });
     if (local) void doLocal(local, said);
     else void ask(said);
+  };
+
+  // ---- its goal, its nudges, and itself -----------------------------------------------------------------
+
+  const setOut = (from: Step, again = false) => {
+    if (!userId) return;
+    setOpener(undefined);
+    const g = readGoal(userId);
+    setGoal(g);
+    // one that is set, from before the numbers too, stands until the new one is saved
+    setAsking({ from, again, whole: again || !!g.setAt, n: ++lineId.current });
+  };
+  const manner = (m: Manner) => {
+    if (!userId) return;
+    setManner(userId, m);
+    tune();
+    begin();
+    setMood('idle');
+    say(says(m === 'full' ? 'mannerFull' : m === 'calm' ? 'mannerCalm' : 'mannerPlain'));
+  };
+  /** What was said to it about itself. */
+  const aboutOrbi = (me: NonNullable<ReturnType<typeof toOrbi>>) => {
+    const id = begin();
+    setMood('idle');
+    switch (me.kind) {
+      case 'thanks':
+        stir('thanks');
+        return void say(says('kind'));
+      case 'sorry':
+        stir('sorry');
+        return void say(says('sorry'));
+      case 'rude':
+        stir('rude');
+        return void say(says('rude'));
+      case 'down':
+        return void say(says('down'));
+      case 'goal':
+        setLog([]);
+        return setOut('why', true);
+      case 'week':
+        leaveAlone(userId!, 7);
+        return void say(says('nudgeWeek'));
+      case 'stop':
+        changeNudges(userId!, () => ({ off: true }));
+        return void say(says('nudgeStop'));
+      case 'start':
+        changeNudges(userId!, () => ({ off: false, until: undefined, missed: 0 }));
+        return void say(says('nudgeStart'));
+      case 'manner':
+        if (me.manner) return manner(me.manner);
+        return void say(says('mannerAsk'), {
+          list: true,
+          acts: [
+            { label: 'All of me', run: () => manner('full') },
+            { label: 'A bit calmer', run: () => manner('calm') },
+            { label: 'Just the helper', run: () => manner('plain') },
+          ],
+        });
+      case 'left':
+        return void leftToday(user!).then((n) => {
+          if (turn.current === id) say(n ? says('limitLeft', { n }) : says('limitNone'));
+        });
+      case 'whyFailed': {
+        const n = notices.find((x) => x.kind === 'failed');
+        if (!n) return void say(says('noneFailed'));
+        const who = n.person?.firstName || n.person?.displayName || 'That one';
+        return void say(says('whyFailed', { who }), {
+          quote: n.sub,
+          acts: [{ label: 'Fix it', run: () => openNotice(n) }],
+        });
+      }
+      case 'today':
+        return void lookAtToday(user!, new Date(), true).then((l) => {
+          if (turn.current !== id) return;
+          setToday(l);
+          const t = l.today;
+          const doneOf = t.parts.filter((p) => p.done >= 1).length;
+          if (!l.goal.setAt)
+            return void say(says('todayNoGoal'), {
+              acts: [{ label: 'Pick one', run: () => (setLog([]), setOut(stepOf(readGoal(userId!)))) }],
+            });
+          if (!t.on) return void say(says('todayOff'));
+          const guess = guessOf(t);
+          if (t.done || t.stopped || !t.parts.length)
+            return void say([says('todayDone'), guess].filter(Boolean).join(' '));
+          const next = l.nudge ? nudgeWords(l.nudge, l.goal).acts.slice(0, 1) : [];
+          // each number and how far it is, in the words of its card
+          const far = t.parts.flatMap((p) => (p.name ? [`${p.name}: ${p.did} of ${p.of}.`] : [])).join(' ');
+          const first = t.ahead
+            ? says('todayAhead')
+            : far && t.share
+              ? ''
+              : t.share
+                ? says('todayLeft', { n: doneOf, all: t.parts.length })
+                : says(next.length ? 'todayStart' : 'todayNone');
+          say([t.ahead ? '' : far, first, guess].filter(Boolean).join(' '), { acts: next });
+        });
+    }
+  };
+
+  /** What it leans out for, in words, and the one press that does it. */
+  const nudgeWords = (n: Nudge, g: DailyGoal): { text: string; acts: Act[]; person?: Person } => {
+    const who = 'who' in n ? n.who.firstName || n.who.displayName : '';
+    const later: Act = {
+      label: 'Later',
+      quiet: true,
+      run: () => {
+        if (!userId) return;
+        leaveAlone(userId, 1);
+        begin();
+        setMood('idle');
+        say(says('nudgeLater'), {
+          acts: [
+            { label: 'Skip this week', quiet: true, run: () => aboutOrbi({ kind: 'week' }) },
+            { label: 'No more nudges', quiet: true, run: () => aboutOrbi({ kind: 'stop' }) },
+          ],
+        });
+      },
+    };
+    const helped = (run: () => void) => () => {
+      stir('helped');
+      run();
+    };
+    const seeDraft = (p: Person, draftId: string | undefined, label: string): Act => ({
+      label,
+      run: helped(() =>
+        draftId
+          ? void travel(`/inbox?draft=${draftId}`, says('arrived'), [{ words: p.displayName }], begin(), {
+              person: p,
+            })
+          : request(`Write to ${p.displayName}`),
+      ),
+    });
+    switch (n.kind) {
+      case 'reply':
+        return {
+          text: says('replied', { who }),
+          person: n.who,
+          acts: [
+            {
+              label: 'Read it',
+              run: helped(
+                () =>
+                  void travel(
+                    conversationHref(n.who.id),
+                    says('theySaid'),
+                    looksFor('', [n.who.displayName]),
+                    begin(),
+                    {
+                      person: n.who,
+                    },
+                  ),
+              ),
+            },
+            later,
+          ],
+        };
+      case 'followUp':
+        return {
+          text: n.accepted
+            ? says('accepted', { who })
+            : n.days
+              ? says('followUp', { who, time: longAgo(n.days) })
+              : says('followUpDue', { who }),
+          person: n.who,
+          acts: [seeDraft(n.who, n.draftId, n.draftId ? 'See it' : 'Write it'), later],
+        };
+      case 'write': {
+        const lead: Says = !n.draftId
+          ? 'writeNew'
+          : g.blocks.includes('nerves')
+            ? 'writeNerves'
+            : g.blocks.includes('time')
+              ? 'writeTime'
+              : g.blocks.includes('words')
+                ? 'writeWords'
+                : 'write';
+        return {
+          text: says(lead, { who }),
+          person: n.who,
+          acts: [
+            seeDraft(
+              n.who,
+              n.draftId,
+              !n.draftId ? 'Write it' : lead === 'writeNerves' ? 'Just read it' : 'Look at it',
+            ),
+            later,
+          ],
+        };
+      }
+      case 'prep':
+        return {
+          text: says('prepCall', { who }),
+          person: n.who,
+          acts: [
+            {
+              label: 'Prep',
+              run: helped(() => {
+                void rest();
+                openPrep(n.who.id);
+              }),
+            },
+            later,
+          ],
+        };
+      case 'catch':
+        return {
+          text: says('catchUp'),
+          acts: [
+            { label: 'Show me who', run: helped(() => void travel('/people', says('arrived'), [], begin())) },
+            later,
+          ],
+        };
+      case 'find':
+        return {
+          text: says('findSomeone'),
+          acts: [
+            { label: 'Show me', run: helped(() => void travel('/discover', says('arrived'), [], begin())) },
+            later,
+          ],
+        };
+    }
+  };
+
+  /** A goal was just set: one thing to start with, and then they are left to it. */
+  const sayFirst = (l: TodayLook) => {
+    const f = firstStep(l.goal, l.waiting ?? { replies: [], followUps: [], drafts: [], calls: [] });
+    const who = 'who' in f ? f.who.firstName || f.who.displayName : '';
+    const go =
+      (href: string, looks: Look[] = [], person?: Person) =>
+      () => {
+        stir('helped');
+        void travel(href, says('allYours'), looks, begin(), person ? { person } : {});
+      };
+    const [text, label, run] =
+      f.kind === 'write' || f.kind === 'followUp'
+        ? ([
+            says(f.kind === 'write' ? 'startWrite' : 'startFollowUp', { who }),
+            'Take a look',
+            go(`/inbox?draft=${f.draftId}`, [{ words: f.who.displayName }], f.who),
+          ] as const)
+        : f.kind === 'catch'
+          ? ([says('startCatch'), 'Show me who', go('/people')] as const)
+          : ([says('startFind'), 'Find someone', go('/discover')] as const);
+    say(`${says('goalSet')} ${text}`, {
+      acts: [
+        { label, run },
+        { label: "I'll look around", quiet: true, run: () => close() },
+      ],
+      ...('who' in f ? { person: f.who } : {}),
+    });
   };
 
   const decide = async (yes: boolean, edited?: { body: string; subject?: string }) => {
@@ -1020,12 +1385,70 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   // ---- what just happened -------------------------------------------------------------------------------
 
   /** what it saw the last time it looked, so that opening it never waits */
+  const offer = useRef<{ nudge: Nudge; day: string } | undefined>(undefined);
+  const status = useRef<Status[]>([]);
+  /** when the questions stood down */
+  const skipAsk = useRef(0);
   const saw = useRef<{ week: Week; known: Parameters<typeof remarkFor>[2] } | undefined>(undefined);
   openWith.current = () => {
     setOpener(undefined);
     const s = saw.current;
-    if (!s || !userId || (log.length && Date.now() - spoke.current <= TALK_MS)) return;
+    setAsking(undefined);
+    if (!userId) return;
     const now = new Date();
+    const hello = firstToday(userId, now);
+    if (now.getHours() < 5 && !saidToday(userId, 'late', now)) feel(userId, 'late', now);
+    // what it leaned out for is what it says when it is pressed
+    const n = offer.current;
+    offer.current = undefined;
+    setDoes((d) => (d === 'lean' ? undefined : d));
+    // left unpressed so often that it stopped, any press starts it again
+    if (n?.day === dayOf(now) || readNudges(userId).missed >= 4) pressed(userId);
+    // only while it still holds: a message that went since is not brought up
+    const fresh = today?.today.day === dayOf(now) ? today : undefined;
+    const due = fresh?.nudge;
+    const same = !!n && !!due && n.nudge.kind === due.kind && whoOf(n.nudge) === whoOf(due);
+    const quiet = readNudges(userId);
+    const spare = !quiet.off && !(quiet.until && Date.parse(quiet.until) > now.getTime());
+    if (due && (same || (spare && !log.length && !saidToday(userId, 'nudge', now)))) {
+      const g = readGoal(userId);
+      setLog([]);
+      const w = nudgeWords(due, g);
+      if (w.person) nowAbout(w.person);
+      return setOpener({
+        text: w.text,
+        kind: 'nudge',
+        acts: w.acts,
+        ...(w.person ? { person: w.person } : {}),
+      });
+    }
+    if (log.length && Date.now() - spoke.current <= TALK_MS) return;
+    if (hello) stir('hello');
+    const g = readGoal(userId);
+    if (shouldAsk(g) && !goalsHeldBack() && Date.now() - skipAsk.current > ASK_AGAIN_MS)
+      return setOut(stepOf(g));
+    if (fresh?.today.done && fresh.today.on && !saidToday(userId, 'goalDone', now))
+      return setOpener({
+        text: [says('goalDone'), guessOf(fresh.today)].filter(Boolean).join(' '),
+        kind: 'goalDone',
+      });
+    const st = status.current.find((x) => !saidToday(userId, x.id, now, x.once));
+    if (st) {
+      const act = st.act;
+      return setOpener({
+        text: st.text(),
+        kind: 'status',
+        acts: act
+          ? [
+              {
+                label: act.label,
+                run: () => void travel(act.href, says('arrived'), looksFor(act.href, []), begin()),
+              },
+            ]
+          : [],
+      });
+    }
+    if (!s || readFeelings(userId, now).manner === 'plain') return;
     const r = remarkFor(s.week, readMind(userId, now), s.known, new Map(people.map((p) => [p.id, p])), now);
     if (!r) return;
     saidIt(userId, r, now);
@@ -1045,15 +1468,21 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   };
 
   /** It looks up, does its small thing, and goes back to sleep without a word. */
-  const quietly = async (what: 'nod' | 'smile') => {
+  const quietly = async (what: 'nod' | 'smile' | 'reply' | 'goal') => {
     const id = begin();
     setMood('peek');
     await wait(reduced() ? 0 : 320);
     if (turn.current !== id) return;
     setMood('happy');
-    setDoes(what);
-    await wait(1500);
-    setDoes((d) => (d === what ? undefined : d));
+    if (what === 'goal' || what === 'reply') {
+      stir(what);
+      if (what === 'reply') doOnce('nod', 1300);
+      await wait(what === 'goal' ? FLASH_MS.proud : 1500);
+    } else {
+      setDoes(what);
+      await wait(1500);
+      setDoes((d) => (d === what ? undefined : d));
+    }
     if (turn.current === id) void rest();
   };
   /** The first reply ever: once round the screen, and then who it was. */
@@ -1095,21 +1524,157 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     const now = new Date();
     const [week, goals] = await Promise.all([readWeek(userId, now), db.goals.get(userId)]);
     saw.current = { week, known: goals ?? {} };
+    // read before anything below can stop here, so what it says when pressed is never yesterday's
+    const [l, st] = user
+      ? await Promise.all([lookAtToday(user, now), readStatus(user, now).catch(() => [])])
+      : [undefined, []];
+    if (l) setToday(l);
+    status.current = st;
     const m = readMind(userId, now);
     const moment = momentFor(week, m);
     // a moment waits until it interrupts nothing, and until the morning
     if (moment && (quietHours(now) || isGuiding() || awakeRef.current || studentBusy(lastKey.current)))
       return;
     changeMind(userId, () => ({ replies: week.replied.length, sent: week.sent }), now);
-    if (moment?.kind === 'lap') void lap(moment.who);
-    else if (moment) void quietly(moment.kind);
+    if (moment?.kind === 'lap') {
+      feel(userId, 'reply', now);
+      return void lap(moment.who);
+    }
+    if (moment) return void quietly(moment.kind === 'nod' ? 'reply' : moment.kind);
+    if (!l) return;
+    const free = () =>
+      !document.hidden &&
+      document.hasFocus() &&
+      !isGuiding() &&
+      !awakeRef.current &&
+      !does &&
+      !quietHours(now) &&
+      !studentBusy(lastKey.current);
+    if (!free()) return;
+    // it is done for today: once, it is proud, and then it leaves them alone
+    if (l.today.done && l.today.on && !saidToday(userId, 'proud', now)) return void quietly('goal');
+    const big = st.find((x) => x.wakes && !saidToday(userId, x.id, now, x.once));
+    if (big) return wakeFor(big);
+    if (l.nudge && mayPeek(readNudges(userId), now)) void leanOut(l.nudge);
+  };
+  /** Something that cannot wait to be asked about: it wakes and says it, once. */
+  const wakeFor = (st: Status) => {
+    const id = begin();
+    setMood('nudge');
+    void motion.home();
+    const act = st.act;
+    say(st.text(), {
+      acts: [
+        ...(act
+          ? [
+              {
+                label: act.label,
+                run: () => void travel(act.href, says('arrived'), looksFor(act.href, []), begin()),
+              },
+            ]
+          : []),
+        { label: act ? 'Later' : 'Okay', quiet: true, run: () => void rest() },
+      ],
+    });
+    void settle(id, 12_000);
+  };
+  /** One eye open, out of its corner a little, and not a word. Not pressed, it sits back and thinks nothing of it. */
+  const leanOut = async (nudge: Nudge) => {
+    if (!userId) return;
+    const day = dayOf(new Date());
+    const mine = { nudge, day };
+    offer.current = mine;
+    changeNudges(userId, () => ({ peeked: day }));
+    setDoes('lean');
+    let seen = 0;
+    let busy = false;
+    for (let t = 0; t < LEAN_MS; t += 500) {
+      await wait(500);
+      if (offer.current !== mine) return;
+      if (!document.hidden && document.hasFocus()) seen += 500;
+      if (awakeRef.current || isGuiding()) break;
+      // they turned to something: it sits back, and that is not a no
+      if (studentBusy(lastKey.current)) {
+        busy = true;
+        break;
+      }
+    }
+    setDoes((d) => (d === 'lean' ? undefined : d));
+    if (offer.current !== mine || busy) return;
+    // one nobody could have seen counts for nothing, and may come again
+    if (seen >= LEAN_MS * 0.6) ignored(userId);
+    else changeNudges(userId, () => ({ peeked: undefined }));
   };
   const awakeRef = useRef(awake);
   awakeRef.current = awake;
+  // the ring follows what happened within a moment of it, not at the next look
+  const went = useLiveQuery(async () => {
+    if (!userId) return '';
+    const mine = { userId };
+    return (
+      await Promise.all([
+        db.outbound.where('[userId+status]').equals([userId, 'sent']).count(),
+        db.chats.where(mine).count(),
+        db.chats
+          .where(mine)
+          .filter((c) => !!c.connectionRequestedAt)
+          .count(),
+        db.stageEvents.where(mine).count(),
+        db.people.where(mine).count(),
+      ])
+    ).join();
+  }, [userId]);
+  const prep = new URLSearchParams(loc.search).get('prep');
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time something a number counts happened, or a prep was opened
+  useEffect(() => {
+    if (!user) return;
+    if (prep) prepped(user.id, prep);
+    if (!readGoal(user.id).setAt) return;
+    let on = true;
+    void lookAtToday(user)
+      .then((l) => on && setToday(l))
+      .catch(() => undefined);
+    return () => {
+      on = false;
+    };
+  }, [went, user?.id, prep]);
+  const ringNow =
+    today?.goal.setAt && today.today.on && !today.today.stopped
+      ? today.today.parts.length
+        ? today.today.done
+          ? undefined
+          : today.today.share
+        : today.goal.acts?.length
+          ? 0
+          : undefined
+      : // a full ring before the first day would look like a day already done
+        today && notStarted(today.goal, new Date())
+        ? 0
+        : undefined;
+  // right after a goal is set the ring empties and fills once, piece by piece, so that what it says can be seen
+  const [ringShown, setRingShown] = useState<number>();
+  const showing = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => showing.current.forEach(clearTimeout), []);
+  const showRing = () => {
+    showing.current.forEach(clearTimeout);
+    if (reduced()) return;
+    const at = (ms: number, share: number | undefined) => setTimeout(() => setRingShown(share), ms);
+    setRingShown(0);
+    showing.current = [at(1300, 0.34), at(2500, 0.67), at(3700, 1), at(5600, undefined)];
+  };
+  const ringShare = ringShown ?? ringNow;
+  // the walkthrough is over: the questions come next, while they have a minute for it
+  const startGoals = useRef(() => {});
+  startGoals.current = () => {
+    if (!userId || goalsHeldBack() || !shouldAsk(readGoal(userId)) || openNow.current.open) return;
+    wake();
+    setOut(stepOf(readGoal(userId)));
+  };
+  useEffect(() => onAskGoals(() => startGoals.current()), []);
+  const targets = useLiveQuery(async () => (userId ? await db.goals.get(userId) : undefined), [userId]);
   useEffect(() => {
     if (!userId) return;
     saw.current = undefined;
-    fbNext.current = false;
     setOpener(undefined);
     const look = () => void lookNow.current().catch(() => undefined);
     // what it saw before the page was left is old by the time they are back
@@ -1136,8 +1701,86 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   useEffect(() => feedbackList.onAsk(() => listFeedback.current()), []);
 
   // asleep, whatever is waiting; it opens one eye for someone about to press it
-  const resting: Mood = near ? 'peek' : 'sleep';
-  const face = mood === 'sleep' ? resting : mood;
+  const [spying, setSpying] = useState(false);
+  const resting: Mood = near || does === 'lean' || spying ? 'peek' : 'sleep';
+  const [yawns, setYawns] = useState(false);
+  const calm = ((): Mood => {
+    if (!awake || !userId) return 'idle';
+    const f = restingFace(readFeelings(userId), new Date());
+    return f === 'content' ? 'idle' : f === 'groggy' && yawns ? 'yawn' : f;
+  })();
+  // busy faces win over a feeling, and asleep always looks asleep
+  const face: Mood =
+    mood === 'sleep'
+      ? resting
+      : flash && (mood === 'idle' || mood === 'happy')
+        ? MAKES[flash].face
+        : mood === 'idle'
+          ? calm
+          : mood;
+  // slow in the morning and at night: it yawns now and then
+  useEffect(() => {
+    if (!awake || reduced()) return;
+    let shut: ReturnType<typeof setTimeout> | undefined;
+    const yawn = () => {
+      setYawns(true);
+      shut = setTimeout(() => setYawns(false), 1500);
+    };
+    const t = setInterval(yawn, 9000);
+    return () => {
+      clearInterval(t);
+      clearTimeout(shut);
+      setYawns(false);
+    };
+  }, [awake]);
+  // habits, asleep only: a fast scroll rocks it, and it opens one eye at what is being written
+  useEffect(() => {
+    if (!userId || awake || reduced() || readFeelings(userId).manner !== 'full') return;
+    let rocked = 0;
+    let peeked = 0;
+    let since = 0;
+    let shut: ReturnType<typeof setTimeout> | undefined;
+    const last = new WeakMap<EventTarget, { y: number; at: number; far: number }>();
+    const scroll = (e: globalThis.Event) => {
+      const el = e.target === document ? document.scrollingElement : (e.target as Element | null);
+      if (!el || (el as Element).closest?.(OWN)) return;
+      const now = performance.now();
+      const was = last.get(el);
+      const y = el.scrollTop;
+      const far = was && now - was.at < 120 ? was.far * 0.8 + Math.abs(y - was.y) : 0;
+      last.set(el, { y, at: now, far });
+      if (far > 1500 && now - rocked > 20_000) {
+        rocked = now;
+        doOnce('wobble', 900);
+      }
+    };
+    const typing = (e: globalThis.Event) => {
+      const el = e.target as HTMLElement | null;
+      if (!el || el.closest?.(OWN) || !(el.isContentEditable || el instanceof HTMLTextAreaElement)) return;
+      const now = performance.now();
+      if (!since || now - since > 20_000) since = now;
+      if (now - since < 3000 || (peeked && now - peeked < 180_000)) return;
+      peeked = now;
+      since = 0;
+      const b = el.getBoundingClientRect();
+      const at = motion.at();
+      const dx = b.left + b.width / 2 - at.x;
+      const dy = b.top + b.height / 2 - at.y;
+      const d = Math.hypot(dx, dy) || 1;
+      motion.look({ x: dx / d, y: dy / d }, 0.8);
+      setSpying(true);
+      shut = setTimeout(() => setSpying(false), 3200);
+    };
+    window.addEventListener('scroll', scroll, { passive: true, capture: true });
+    window.addEventListener('input', typing, { passive: true, capture: true });
+    return () => {
+      window.removeEventListener('scroll', scroll, { capture: true });
+      window.removeEventListener('input', typing, { capture: true });
+      clearTimeout(shut);
+      setSpying(false);
+      motion.look({ x: 0, y: 0 }, 0);
+    };
+  }, [awake, doOnce, motion, userId]);
 
   // ---- keys, pointer ------------------------------------------------------------------------------------
 
@@ -1200,11 +1843,24 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     };
   }, [awake, motion]);
 
-  const drag = useRef<{ x: number; y: number; moved: boolean } | undefined>(undefined);
+  const drag = useRef<
+    | {
+        x: number;
+        y: number;
+        moved: boolean;
+        lx: number;
+        ly: number;
+        at: number;
+        fast: number;
+        dizzy?: boolean;
+      }
+    | undefined
+  >(undefined);
   const wasDragged = useRef(false);
   const onDown = (e: ReactPointerEvent) => {
     if (e.button) return;
-    drag.current = { x: e.clientX, y: e.clientY, moved: false };
+    const at = { x: e.clientX, y: e.clientY };
+    drag.current = { ...at, moved: false, lx: at.x, ly: at.y, at: performance.now(), fast: 0 };
     wasDragged.current = false;
     e.currentTarget.setPointerCapture?.(e.pointerId);
   };
@@ -1219,6 +1875,14 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       setLine(undefined);
       setMood('nudge');
     }
+    // swung about fast for a third of a second is enough to make anyone dizzy
+    const t = performance.now();
+    const speed = Math.hypot(e.clientX - d.lx, e.clientY - d.ly) / Math.max(1, t - d.at);
+    d.fast = speed > 0.95 ? d.fast + (t - d.at) : Math.max(0, d.fast - (t - d.at) * 0.5);
+    d.lx = e.clientX;
+    d.ly = e.clientY;
+    d.at = t;
+    if (d.fast > 330) d.dizzy = true;
     motion.hold({ x: e.clientX, y: e.clientY });
   };
   const onUp = (e: ReactPointerEvent) => {
@@ -1226,7 +1890,15 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     drag.current = undefined;
     if (!d?.moved) return;
     wasDragged.current = true;
-    void motion.drop({ x: e.clientX, y: e.clientY }).then(() => setMood('sleep'));
+    const id = turn.current;
+    void motion.drop({ x: e.clientX, y: e.clientY }).then(async () => {
+      if (d.dizzy) {
+        setMood('idle');
+        stir('dizzy');
+        await wait(FLASH_MS.dizzy);
+      }
+      if (turn.current === id) setMood('sleep');
+    });
   };
 
   // ---- the box ------------------------------------------------------------------------------------------
@@ -1236,24 +1908,54 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     [open, q, actions, people],
   );
   // what is typed is said to it, unless it is plainly the name of someone or somewhere: then that is first
-  const typed = !!q.trim() || holding.current;
-  const count = q.trim() && !holding.current ? rows.length : 0;
-  const asksPlace = !!q.trim() && (!!smallTalk(q) || !!readLocally(q, { actions, people }));
-  const chosen = pick ?? (sure && !asksPlace && count ? 0 : -1);
-  // a picture given to Orbi is always feedback, so it needs no "/fb" first
-  const fbOn = FB.test(q) || fbAsked || holding.current;
+  // "/": the commands, as in the chat. One picked stands in the box by itself, and what is typed is its words.
+  const prefix = /^\/fb\s/i.exec(q)?.[0] ?? '';
+  const [menuShut, setMenuShut] = useState(false);
+  const commands =
+    !prefix && !menuShut && /^\/[a-z]*$/i.test(q)
+      ? HERE.filter((c) => c.name.startsWith(q.slice(1).toLowerCase()))
+      : [];
   const pane = useRef<HTMLDivElement>(null);
   const shots = useShots({
-    on: open && fbOn,
+    on: open && (!!prefix || holding.current),
     zone: pane,
-    onStart: () => setQ((was) => (FB.test(was) ? was : `/fb ${was}`)),
+    onStart: () => setQ((was) => `/fb ${was.replace(/^\/[a-z]*\s*/i, '')}`),
+    onAdded: () => input.current?.focus({ preventScroll: true }),
     onProblem: (why) => say(why),
   });
   holding.current = shots.count > 0;
+  // a command alone has nothing to send yet
+  const typed = (!commands.length && !!q.slice(prefix.length).trim()) || shots.count > 0;
+  const count = q.trim() && !shots.count && !q.startsWith('/') ? rows.length : 0;
+  const asksPlace = !!q.trim() && (!!smallTalk(q) || !!readLocally(q, { actions, people }));
+  const chosen = pick ?? (sure && !asksPlace && count ? 0 : -1);
+  // a picture given to Orbi is always feedback, so it needs no "/fb" first
+  const fbOn = !!prefix || shots.count > 0;
+  // where the cursor goes once the box shows the words without the command, counted in the whole text
+  const caret = useRef<number | undefined>(undefined);
+  const write = (next: string, at: number) => {
+    const cut = /^\/fb\s/i.exec(next)?.[0].length ?? 0;
+    // only when the box is about to show something other than what was typed
+    if (cut !== prefix.length) caret.current = Math.max(0, at - cut);
+    setQ(next);
+    setPick(undefined);
+    setMenuShut(false);
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time the text changes
+  useLayoutEffect(() => {
+    if (caret.current !== undefined) input.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = undefined;
+  }, [q]);
+  const pickCommand = (c: SlashCommand) => {
+    input.current?.focus({ preventScroll: true });
+    write(`/${c.name} `, c.name.length + 2);
+  };
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
-    if (shots.count) return request(q.replace(/^\/fb\s*$/i, ''), shots.take());
-    if (!q.trim()) return;
+    if (commands[0]) return pickCommand(commands[0]);
+    if (shots.count) return request(FB.test(q) ? q : `/fb ${q}`, shots.take('feedback'));
+    // the command waits for its words
+    if (!q.trim() || /^\/fb\s*$/i.test(q)) return;
     const row = rows[chosen];
     if (row) {
       setQ('');
@@ -1301,18 +2003,80 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                     />
                   ))}
                 </div>
+              ) : asking && goal && user ? (
+                <GoalTalk
+                  key={asking.n}
+                  onStep={(from) => setAsking((a) => a && { ...a, from })}
+                  goal={goal}
+                  functions={targets?.targetFunctions ?? NO_WORK}
+                  savedCycle={targets?.cycleLabel}
+                  gradYear={user.graduationYear}
+                  from={asking.from}
+                  // a goal that is set is changed as a whole, once they say it is right: left half way, the old one stands
+                  onGoal={(patch) =>
+                    setGoal((g) => (asking.whole && g ? { ...g, ...patch } : changeGoal(user.id, patch)))
+                  }
+                  onFunctions={(next) => void saveGoals(user.id, { targetFunctions: next })}
+                  onDone={async () => {
+                    const id = turn.current;
+                    await saveGoal(user, goal);
+                    const l = await lookAtToday(user);
+                    setToday(l);
+                    // closed, or on to something else, while it was being saved
+                    if (turn.current !== id || !isOpen.current) return true;
+                    setAsking(undefined);
+                    stir('helped');
+                    sayFirst(l);
+                    showRing();
+                    return true;
+                  }}
+                  onLater={
+                    asking.again
+                      ? undefined
+                      : () => {
+                          const g = changeGoal(user.id, { putOff: readGoal(user.id).putOff + 1 });
+                          skipAsk.current = Date.now();
+                          setAsking(undefined);
+                          say(says(g.putOff >= 2 ? 'goalNever' : 'goalLater'));
+                        }
+                  }
+                />
               ) : log.length ? null : (
                 <div className="mascot-hello">
                   <h2 data-testid="mascot-opener" data-kind={opener?.kind}>
                     {opener?.text ?? 'What can I do for you?'}
                   </h2>
+                  {opener?.acts && opener.acts.length > 0 && (
+                    <div className="mascot-does">
+                      {opener.acts.map((a) => (
+                        <button
+                          key={a.label}
+                          type="button"
+                          className={a.quiet ? 'goal-quiet' : 'mascot-go'}
+                          onClick={() => {
+                            // what it opened with stays the first thing said in the talk
+                            const said = opener.text;
+                            setOpener(undefined);
+                            setLog([{ id: ++lineId.current, text: said, acts: [] }]);
+                            a.run();
+                          }}
+                          data-testid={a.quiet ? 'mascot-later' : 'mascot-do'}
+                        >
+                          {a.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {opener?.q && (
                     <button type="button" onClick={() => request('Not now')} data-testid="mascot-pass">
                       Not now
                     </button>
                   )}
                   {/* on a hard day it asks for nothing, and its own question stands alone */}
-                  {(fbOn || opener?.q || opener?.kind === 'dayOff' ? [] : ideasFor(loc.pathname)).map((t) => (
+                  {(fbOn || opener?.q || opener?.acts?.length || opener?.kind === 'dayOff'
+                    ? []
+                    : ideasFor(loc.pathname)
+                  ).map((t) => (
                     <button key={t} type="button" onClick={() => request(t)} data-testid="mascot-idea">
                       {t}
                     </button>
@@ -1334,7 +2098,22 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 ))}
               </div>
             </div>
-            <form className="mascot-bar" data-shots={shots.tiles.length > 0 || undefined} onSubmit={submit}>
+            <form
+              className="mascot-bar"
+              data-shots={shots.tiles.length > 0 || undefined}
+              // a question card is only for answering it: nothing to type under it
+              hidden={!!(asking && goal && user)}
+              onSubmit={submit}
+            >
+              {commands.length > 0 && (
+                <CommandMenu
+                  id="mascot-commands"
+                  commands={commands}
+                  active={0}
+                  onActive={() => undefined}
+                  onPick={pickCommand}
+                />
+              )}
               <ShotStrip
                 tiles={shots.tiles}
                 onRemove={(id) => {
@@ -1342,15 +2121,46 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   input.current?.focus({ preventScroll: true });
                 }}
               />
+              {prefix && (
+                <span
+                  className={`mascot-command ${COMMAND_LOOK}`}
+                  id="mascot-command"
+                  data-testid="command-token"
+                >
+                  {prefix.trim()}
+                </span>
+              )}
               <input
                 ref={input}
-                value={q}
+                value={q.slice(prefix.length)}
+                className={commands.length ? COMMAND_LOOK : undefined}
                 onChange={(e) => {
-                  setQ(e.target.value);
-                  setPick(undefined);
+                  const typed = e.target.value;
+                  const next = prefix && FB.test(typed) ? typed : prefix + typed;
+                  write(next, next.length - typed.length + (e.target.selectionStart ?? typed.length));
                 }}
                 onPaste={shots.onPaste}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
+                  if (commands[0] && e.key === 'Tab' && !e.shiftKey) {
+                    e.preventDefault();
+                    return pickCommand(commands[0]);
+                  }
+                  // the first Escape puts the list away, the next one Orbi
+                  if (commands[0] && e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.nativeEvent.stopImmediatePropagation();
+                    return setMenuShut(true);
+                  }
+                  const { selectionStart, selectionEnd } = e.currentTarget;
+                  if (prefix && e.key === 'Backspace' && !selectionStart && !selectionEnd) {
+                    e.preventDefault();
+                    // held down to clear the words, it stops at the command while that has pictures with it
+                    if (!(shots.count && e.repeat))
+                      write(prefix.trim() + q.slice(prefix.length), prefix.trim().length);
+                    return;
+                  }
                   if (!count || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
                   e.preventDefault();
                   // up from the first goes back to what was typed
@@ -1358,32 +2168,33 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   setPick(to >= count ? -1 : to < -1 ? count - 1 : to);
                 }}
                 role="combobox"
-                aria-expanded={count > 0}
-                aria-controls="mascot-list"
-                aria-activedescendant={count && chosen >= 0 ? `mascot-row-${chosen}` : undefined}
+                aria-expanded={count > 0 || commands.length > 0}
+                aria-controls={commands.length ? 'mascot-commands' : 'mascot-list'}
+                aria-activedescendant={
+                  commands[0]
+                    ? commandRowId('mascot-commands', commands[0].name)
+                    : count && chosen >= 0
+                      ? `mascot-row-${chosen}`
+                      : undefined
+                }
+                aria-describedby={prefix ? 'mascot-command' : asking ? 'goal-question' : undefined}
                 aria-label="Ask Orbi"
                 placeholder={
                   shots.count
                     ? 'Add a few words, or just send'
-                    : fbAsked
-                      ? 'Tell me, or drop a screenshot'
+                    : prefix
+                      ? "What's good, or what's broken?"
                       : opener?.q
                         ? 'Tell me'
-                        : 'Ask, or tell me what to do'
+                        : asking
+                          ? 'Or ask me anything'
+                          : 'Ask, or tell me what to do'
                 }
                 autoComplete="off"
                 enterKeyHint="go"
                 data-testid="mascot-input"
               />
-              {fbOn && !working && (
-                <AddShots
-                  onFiles={(files) => {
-                    shots.add(files);
-                    input.current?.focus({ preventScroll: true });
-                  }}
-                  className="mascot-key"
-                />
-              )}
+              {fbOn && !working && <AddShots onFiles={shots.add} className="mascot-key" />}
               {working && !typed ? (
                 <button
                   type="button"
@@ -1413,6 +2224,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         data-awake={awake}
         data-mood={face}
         data-does={does}
+        data-share={ringShare?.toFixed(2)}
+        style={{ '--way': motion.corner().endsWith('l') ? 1 : -1 } as React.CSSProperties}
         data-testid="mascot-button"
         data-tour="search-button"
         aria-label="Ask Orbi"
@@ -1438,7 +2251,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       >
         <span className="mascot-breath">
           <span className="mascot-body" data-part="body">
-            <Face mood={face} />
+            <Face mood={face} {...(ringShare === undefined ? {} : { share: ringShare })} />
           </span>
         </span>
       </button>
@@ -1470,6 +2283,22 @@ function callWhen(at: string, now: Date): string {
 }
 
 /** What to circle on a page it was sent to: the setting the address names, else who it is about. */
+/** One of the people a number is about, for saying it is not sure they are one. */
+const AS_ONE: Record<string, string> = {
+  customers: 'a customer',
+  cofounders: 'a cofounder',
+  investors: 'an investor',
+  sponsors: 'a sponsor',
+  advisors: 'an advisor',
+  professors: 'a professor',
+  lab: 'in a lab',
+  grads: 'a grad student',
+  program: 'in the program',
+};
+/** Who was counted today without being sure, said out loud. */
+const guessOf = (t: { unsure?: { name: string; k: string } }): string =>
+  t.unsure ? says('notSure', { who: t.unsure.name, what: AS_ONE[t.unsure.k] ?? 'who you mean' }) : '';
+
 function looksFor(href: string, names: string[]): Look[] {
   const spot = settingById(href.split('#')[1]);
   return [...(spot ? settingLooks(spot).filter((l) => !l.title) : []), ...names.map((words) => ({ words }))];
@@ -1491,7 +2320,12 @@ function Said({ line, last, children }: { line: Line; last: boolean; children?: 
     return (
       <div className="mascot-mine">
         {line.shots && <SentShots urls={line.shots} />}
-        {line.text && <p>{line.text}</p>}
+        {line.text && (
+          <p>
+            {FB.test(line.text) && <span className={COMMAND_LOOK}>{line.text.slice(0, 3)}</span>}
+            {line.text.replace(/^\/fb\b/i, '')}
+          </p>
+        )}
       </div>
     );
   return (

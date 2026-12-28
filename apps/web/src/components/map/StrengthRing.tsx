@@ -1,6 +1,6 @@
 import type { ReachPath } from '@orbit/core';
-import { isColdDirect, type WarmReachPath } from '../../engine/graph';
-import { cx } from '../../ui';
+import { isColdDirect, type WarmReachPath } from '../../engine/routeTie';
+import { cx } from '../../ui/basics';
 import { directWhy, directWord, ROUTE_SCORE_WHY, routeScore } from './RouteBadge';
 
 /**

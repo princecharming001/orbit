@@ -788,7 +788,8 @@ export const findPeopleTool = defineTool({
     // The model restates the ask, and adds what it knows of the student ("early-stage", "biotech") that they never
     // asked for. The criteria are the student's own: read from the message they typed whenever that message says who
     // they want. A message that only points back ("yes, find them") leaves the restated ask to stand.
-    const own = ctx.said && ctx.caller === 'llm' ? ctx.said.slice(0, 300) : undefined;
+    // with a picture, who they want may be in it: the restated ask, which has read it, stands
+    const own = ctx.said && !ctx.pictures && ctx.caller === 'llm' ? ctx.said.slice(0, 300) : undefined;
     const [read, mine] = await Promise.all([
       interpretAsk(restated),
       own ? interpretAsk(own) : Promise.resolve(undefined),

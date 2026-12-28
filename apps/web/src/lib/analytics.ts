@@ -18,6 +18,7 @@ export const PAGES = [
   '/api',
   '/login',
   '/remove-me',
+  '/email/stop',
   '/onboarding/:step',
   '/people',
   '/people/:id',
@@ -36,6 +37,7 @@ export const PAGES = [
   '/settings/:section',
   '/connect',
   '/connect/send/:id',
+  '/extension',
   '/other',
 ] as const;
 export type Page = (typeof PAGES)[number];

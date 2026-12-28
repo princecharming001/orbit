@@ -15,6 +15,7 @@ const QUEUES = [
   'orbit_sync',
   'orbit_cadence',
   'orbit_import',
+  'orbit_extension',
   'orbit_score',
   'orbit_enrich',
 ];
@@ -31,6 +32,9 @@ describe('orbit core migration', () => {
       'sessions',
       'oauth_states',
       'login_codes',
+      'extension_codes',
+      'extension_tokens',
+      'extension_people',
       'integration_accounts',
       'organizations',
       'people',
@@ -124,6 +128,8 @@ describe('orbit core migration', () => {
       'orbit-connect-clean',
       // plan 34 E2: the morning cost digest, scheduled by 20261115_orbit_housekeeping.sql
       'orbit-cost-digest',
+      // "Bring your friends", hourly while someone is in their first week, scheduled by 20270225_orbit_friends_email.sql
+      'orbit-friends-email',
       // plan 29 §A4: the nightly projection refresh, scheduled by 20261101_orbit_friends.sql
       'orbit-friends-nightly',
       'orbit-health',

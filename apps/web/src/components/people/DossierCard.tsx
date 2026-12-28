@@ -12,7 +12,7 @@ import {
   type ResearchResult,
   researchPerson,
 } from '../../engine/research';
-import { Button, Card, Spinner, StateCard } from '../../ui';
+import { Button, Spinner, StateCard } from '../../ui';
 import { IconButton } from '../../ui/IconButton';
 
 const POLL_MS = 5_000;
@@ -60,7 +60,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /**
  * The research card on the person page (plan 16 §5.3), account mode only: who they are, what they do now, recent
  * items, what you have in common, your history, three openers and anything to be careful about, every web claim with
- * its numbered source. "Research" asks the server for it; a name shared by two people asks which one.
+ * its numbered source. "Look up" asks the server for it; a name shared by two people asks which one.
  */
 export function DossierCard({ person, userId }: { person: Person; userId: string }) {
   const stored = useLiveQuery(
@@ -122,9 +122,9 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
   const v = d ? dossierView(d) : undefined;
   const pending = waiting || v?.status === 'pending';
   return (
-    <Card data-testid="dossier-card">
+    <div data-testid="dossier-card">
       <div className="flex items-center justify-between gap-2">
-        <div className="font-medium">Research</div>
+        <h2 className="section-title">Deep research</h2>
         {v && !pending && v.status !== 'needs_disambiguation' ? (
           <IconButton
             icon={RefreshCw}
@@ -145,17 +145,16 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
           <Spinner /> Researching {person.firstName || 'them'}. This takes about a minute.
         </p>
       ) : !v ? (
-        <div className="mt-2">
+        <div className="mt-3">
           <Button
             size="sm"
-            variant="secondary"
-            className="shrink-0"
+            variant="glass"
             onClick={() => research(false)}
             disabled={busy}
             title="Their work, posts and what to bring up."
             data-testid="dossier-research"
           >
-            {busy ? <Spinner /> : null} Research
+            {busy ? <Spinner /> : null} Look up {person.firstName || 'them'}
           </Button>
         </div>
       ) : v.status === 'needs_disambiguation' ? (
@@ -223,6 +222,6 @@ export function DossierCard({ person, userId }: { person: Person; userId: string
           {error}
         </p>
       ) : null}
-    </Card>
+    </div>
   );
 }

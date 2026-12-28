@@ -800,6 +800,28 @@ describe("LinkedIn photos: the links expire, so a sync's newer one replaces the 
     expect(await photoOf(u)).toBe(li('B', OLD + 1_814_400));
   });
 
+  it('keeps the larger photo while it works, and takes a larger one that expires the same day', async () => {
+    const u = await connectedUser(t.db);
+    const day = 86_400;
+    const at = Math.floor(Date.now() / 1000);
+    const link = (size: number, e: number) =>
+      `https://media.licdn.com/dms/image/v2/A/profile-displayphoto-scale_${size}_${size}/0/1?e=${e}&v=beta&t=x`;
+    const pass = async (url: string) => {
+      await resolvePeople(t.db, u, [relation(url)], { now: new Date(NOW) });
+      return photoOf(u);
+    };
+    const small = link(100, at + 14 * day);
+    const large = link(400, at + 14 * day);
+    expect(await pass(small)).toBe(small);
+    expect(await pass(large)).toBe(large);
+    // the next pass lists a small one that lasts a week longer: the large one still works
+    expect(await pass(link(100, at + 21 * day))).toBe(large);
+    // it is about to stop working: any newer link takes its place
+    const ending = link(400, at + 2 * day);
+    await t.db.sql`update orbit.people set photo_url = ${ending} where user_id = ${u}::uuid`;
+    expect(await pass(small)).toBe(small);
+  });
+
   it("never replaces a photo that is not LinkedIn's or a Gravatar", async () => {
     const u = await connectedUser(t.db);
     const now = new Date(NOW);

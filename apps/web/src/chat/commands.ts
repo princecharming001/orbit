@@ -82,7 +82,7 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     name: 'fb',
     title: 'Feedback',
     description: 'Tell us about Orbit',
-    argHint: 'the map is slow on my laptop',
+    argHint: "What's good, or what's broken?",
     needsArgs: true,
     async run(ctx, args) {
       if (args.trim()) await ctx.leaveFeedback(args.trim());

@@ -69,6 +69,7 @@ export function searchHandlers(deps: HandlerDeps): Record<string, JobHandler> {
           sleep: deps.sleep ?? ((ms) => new Promise<void>((res) => setTimeout(res, ms))),
           random: deps.random ?? Math.random,
           clock: deps.clock ?? Date.now,
+          ownerId: deps.cost?.ownerId,
         },
         now,
       );

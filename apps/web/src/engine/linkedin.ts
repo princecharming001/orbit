@@ -15,6 +15,7 @@ import { allPeople } from '../db/rows';
 import { db, type IntegrationAccount } from '../db/schema';
 import { generateBrief, recommendationsRefresh } from './brief';
 import { recomputeEdges } from './graph';
+import { keepFilePeople } from './linkedinExtension';
 import { loadPeopleCache, suggestDuplicateMerges, upsertOrganization, upsertPerson } from './people';
 import { freshPhoto } from './photos';
 
@@ -415,6 +416,8 @@ export async function importLinkedInExport(
     connectedAt: existing?.connectedAt ?? at,
     lastSyncedAt: at,
   });
+  // people the Chrome extension also brought stay when what it brought is removed; said again then if this fails
+  void keepFilePeople(user.id).catch(() => false);
   const fresh = (await db.users.get(user.id)) ?? user;
   let recommended = 0;
   if (r.imported + r.updated > 0) {

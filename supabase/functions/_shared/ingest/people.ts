@@ -42,6 +42,7 @@ import {
 } from '@orbit/core/text/normalize';
 import type { Person, PersonSource } from '@orbit/core/types';
 import type { Db } from '../db.ts';
+import { linkedInImageSize } from '../providers/linkedinCompanies.ts';
 import { refuseSocialMerge, SocialMergeRefused } from '../social/links.ts';
 import { KEPT_FIELDS, type MergeUndo, MOVED_LISTS, pick } from './unmerge.ts';
 import { PERSON_COLUMNS, toPerson } from './util.ts';
@@ -161,10 +162,18 @@ export async function upsertOrganization(
   if (cached) return cached;
   const alts = companyKeyAlternatives(id);
   const site = id.domain ?? null;
-  const rows = await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
-    select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
-     where user_id = ${userId}::uuid and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
-     order by created_at, id`;
+  // most names hold no site: then the names' own index answers, and the student's other companies are not read
+  // (an import asks this for every person, so reading them all grew with the network)
+  const rows = site
+    ? await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
+        select id, name_norm, ${site}::text = any(domains) as listed from orbit.organizations
+         where user_id = ${userId}::uuid
+           and (name_norm = any(${[norm, ...alts]}::text[]) or ${site}::text = any(domains))
+         order by created_at, id`
+    : await db.sql<{ id: string; name_norm: string; listed: boolean | null }>`
+        select id, name_norm, null::boolean as listed from orbit.organizations
+         where user_id = ${userId}::uuid and name_norm = any(${[norm, ...alts]}::text[])
+         order by created_at, id`;
   const have =
     rows.find((r) => r.name_norm === norm) ??
     rows.find((r) => r.listed === true) ??
@@ -434,6 +443,9 @@ async function insertIdentities(ctx: Ctx, personId: string, i: Incoming) {
   }
 }
 
+/** The width in a LinkedIn picture link's name, as linkedInImageSize reads it. */
+const PHOTO_SIZE = '(?:shrink|scale|crop)_([0-9]+)_[0-9]+';
+
 /** A stored photo a newer LinkedIn link may replace: LinkedIn's own (they expire) or a Gravatar. */
 const REPLACEABLE_PHOTO = '^https?://([a-z0-9-]+\\.)*(licdn\\.com|gravatar\\.com)/';
 
@@ -464,6 +476,7 @@ async function attach(ctx: Ctx, personId: string, i: Incoming) {
   // an address the person wrote from takes the place of one Orbit only built or found invalid, and nothing is left
   // saying it is unconfirmed (a guess used to stay for good, even after they replied from their real address)
   const email = i.email ? normalizeEmail(i.email) : null;
+  const size = linkedInImageSize(i.photoUrl);
   await ctx.db.sql`
     update orbit.people set
       display_name = case when ${rename}::boolean then ${n.full} else display_name end,
@@ -492,7 +505,17 @@ async function attach(ctx: Ctx, personId: string, i: Incoming) {
         -- LinkedIn's picture links expire after a few weeks: a newer one replaces an older one (or a Gravatar), so
         -- every pass over the connections keeps the photos working; a photo from anywhere else is kept
         when ${linkedInPhotoExpiry(i.photoUrl)}::bigint > 0 and photo_url ~* ${REPLACEABLE_PHOTO}
-             and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+             and case
+               -- LinkedIn's lists give any size, now 100 pixels wide and now 800: the larger one is kept while it works
+               when ${size}::int > 0 and ${size}::int < coalesce(substring(photo_url from ${PHOTO_SIZE})::int, 0)
+                    and coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0)
+                        > extract(epoch from now() + interval '7 days')
+                 then false
+               when coalesce(substring(photo_url from ${PHOTO_SIZE})::int, 0) between 1 and ${size}::int - 1
+                    and ${linkedInPhotoExpiry(i.photoUrl)}::bigint > extract(epoch from now() + interval '1 day')
+                 then true
+               else coalesce(substring(photo_url from '[?&]e=([0-9]+)')::bigint, 0) < ${linkedInPhotoExpiry(i.photoUrl)}::bigint
+             end
           then ${i.photoUrl ?? null}::text
         else photo_url end,
       sources = case when ${i.source} = any(sources) then sources else sources || ${[i.source]}::text[] end,

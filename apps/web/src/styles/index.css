@@ -719,6 +719,41 @@ button.underline:focus-visible {
     stroke-dashoffset: 0;
   }
 }
+/* a button turning into the next one: the width glides, the old words fade out as the new ones come in */
+.morph {
+  transition:
+    width 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.15s ease;
+}
+@keyframes morph-in {
+  from {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+@keyframes morph-out {
+  to {
+    opacity: 0;
+    filter: blur(3px);
+  }
+}
+.morph-in {
+  animation: morph-in 0.32s ease-out 0.1s both;
+}
+.morph-out {
+  animation: morph-out 0.2s ease-in both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .morph {
+    transition: none;
+  }
+  .morph-in {
+    animation: none;
+  }
+  .morph-out {
+    display: none;
+  }
+}
 /* a menu or list that opens under a field: grows from its top edge */
 @keyframes pop-in {
   from {
@@ -1568,4 +1603,56 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
   background: transparent;
   font-size: 11px;
   color: var(--color-ink-3, #78716c);
+}
+
+/* A clear glass pill: light from above, a soft edge and a small shadow, on a white card. */
+.btn-glass {
+  height: 36px;
+  padding-inline: 16px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff, #f4f4f3);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -6px 10px -6px rgba(0, 0, 0, 0.07),
+    0 0 0 1px rgba(0, 0, 0, 0.07),
+    0 3px 10px rgba(0, 0, 0, 0.09);
+}
+.btn-glass:hover:not(:disabled) {
+  background: linear-gradient(180deg, #ffffff, #eeeeec);
+}
+
+/* LinkedIn or Gmail: a sunken clear track, and a raised glass pill that slides under the one in use. */
+.glass-switch {
+  position: relative;
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.055), rgba(0, 0, 0, 0.025));
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.09),
+    inset 0 0 0 1px rgba(0, 0, 0, 0.04),
+    0 1px 0 #ffffff;
+}
+.glass-switch::before {
+  content: "";
+  position: absolute;
+  inset-block: 3px;
+  left: 3px;
+  width: calc(50% - 3px);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ffffff, #f4f4f3);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    inset 0 -6px 10px -6px rgba(0, 0, 0, 0.07),
+    0 0 0 1px rgba(0, 0, 0, 0.06),
+    0 2px 7px rgba(0, 0, 0, 0.12);
+  transition: transform 260ms cubic-bezier(0.3, 1.25, 0.5, 1);
+}
+.glass-switch[data-on="gmail"]::before {
+  transform: translateX(100%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass-switch::before {
+    transition: none;
+  }
 }

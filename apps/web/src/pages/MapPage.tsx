@@ -75,7 +75,7 @@ import { allCompanies, allPeople as everyoneNow, useOrgs, usePeople } from '../d
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { draftMessage } from '../engine/brief';
-import { hasWarmPath, longShots } from '../engine/companyFinds';
+import { longShots } from '../engine/companyFinds';
 import { useFeature } from '../engine/features';
 import {
   friendRouteOn,
@@ -118,7 +118,7 @@ import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { planFromInput } from '../engine/targetPlan';
 import { introChainNote, introWay } from '../engine/warmIntros';
-import { isWarmTie, warmNote, warmCount as warmPeopleCount } from '../engine/warmWord';
+import { isWarmTie } from '../engine/warmWord';
 import { belowWays, strongestWaysIn } from '../engine/waysIn';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
@@ -2190,18 +2190,9 @@ export function MapPage() {
                     }}
                   />
                 )}
-                {/* every way in is a long shot: the people to write to directly, under the routes that say so */}
-                {companyWays && companyWays.warm > 0 && (
-                  <CompanyPeopleFound
-                    company={company.org?.name ?? company.label}
-                    enabled={!hasWarmPath(company)}
-                    weak
-                    testId="map-company-people"
-                  />
-                )}
+                {/* the people you know there are the cards above: no second list of the same names */}
                 {(
                   [
-                    ['People you know there', company.direct],
                     ['Saved to contact', company.saved],
                     ['Used to work there', company.former],
                   ] as const
@@ -2213,14 +2204,7 @@ export function MapPage() {
                     const list = belowWays(all, waysShown);
                     return (
                       <div key={title} data-testid="company-list" data-count={list.length}>
-                        <PanelLabel
-                          title={title}
-                          count={list.length}
-                          // the same count the legend line and the chip on the map say, from the same rule
-                          note={
-                            title === 'People you know there' ? warmNote(warmPeopleCount(list)) : undefined
-                          }
-                        />
+                        <PanelLabel title={title} count={list.length} />
                         <ul className="space-y-1.5">
                           {(showAll === title ? list : list.slice(0, LIST_SHOWN)).map((d) => (
                             <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
@@ -2232,11 +2216,6 @@ export function MapPage() {
                                 {d.person.displayName}
                               </button>
                               {d.person.isAlumni && <Chip>Alum</Chip>}
-                              {title === 'People you know there' && isWarmTie(d.strength) && (
-                                <span className="text-[12px] text-ink-3" data-testid="company-person-warm">
-                                  Warm
-                                </span>
-                              )}
                               <span className="ml-auto">
                                 <StrengthDots v={d.strength} />
                               </span>

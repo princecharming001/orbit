@@ -38,8 +38,6 @@ export const TOOL_GROUPS: { title: string; tools: [name: string, does: string][]
   },
 ];
 
-export const CLAUDE_CODE_COMMAND = `claude mcp add --transport http orbit ${MCP_URL}`;
-
 export const CODE_SAMPLE = `import {
   Client,
   StreamableHTTPClientTransport,
@@ -71,18 +69,25 @@ export const API_FAQ: [question: string, answer: string][] = [
     'Yes, connecting is part of an Orbit membership. If you are not a member yet, you can join on the way and come straight back.',
   ],
   [
-    'Can Claude send messages without me?',
+    'Can it send messages without me?',
     'No. A box shows the exact words, and nothing goes out until you press Send.',
   ],
   [
     'Who pays for the AI?',
-    'Your own Claude account does the thinking, so nothing extra is charged by Orbit. A free Claude account works too. It can have one connector of its own.',
+    'Your own Claude or ChatGPT account does the thinking, so nothing extra is charged by Orbit. A free Claude account works too. It can have one connector of its own.',
   ],
   [
-    'What can Claude see?',
-    'Only what it looks up to answer you: your people, messages, goals and free times. It goes to Claude under your own Claude account.',
+    'What can it see?',
+    'Only what it looks up to answer you: your people, messages, goals and free times. It goes to Claude or ChatGPT under your own account there.',
   ],
-  ['Does it work in ChatGPT?', 'Not yet. OpenAI has to approve it first.'],
+  [
+    'Does it work in Claude Code?',
+    `Yes. Sign in to Claude Code with the same Claude account and Orbit is already there. If you use an API key instead, run: claude mcp add --transport http orbit ${MCP_URL}`,
+  ],
+  [
+    'Does it work in ChatGPT?',
+    'Yes, on the web with a Business, Enterprise or Edu plan. Your admin may have to allow it. OpenAI does not list personal plans yet.',
+  ],
   [
     'Do I need an API key?',
     'No, there are none. Each app signs in with your Orbit account, and you can disconnect any of them in Settings, under Integrations.',

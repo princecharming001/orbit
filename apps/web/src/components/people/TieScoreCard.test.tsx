@@ -83,6 +83,9 @@ async function mount(personId = 'dana') {
     ),
   );
   await settle();
+  // the reasons open from the word and its steps
+  await act(async () => q('person-score-open')!.click());
+  await settle();
 }
 
 afterEach(async () => {

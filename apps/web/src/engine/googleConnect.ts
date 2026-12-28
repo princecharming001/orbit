@@ -3,6 +3,7 @@
  * `google_via_composio`). The student leaves for Google's screen and comes back to the same page with `?connect=…`; the
  * server is then asked how it went (orbit-api routes/googleConnect.ts). Onboarding and Settings both use this hook.
  */
+import { type GoogleConnectFinishResponse, type SchoolGroupSlug, schoolGroup } from '@orbit/core';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { callApi, type SyncIntegration } from '../integrations/orbitApi';
@@ -33,21 +34,90 @@ const ASKS = 8;
 /** One question for each return, however often the page is drawn. */
 const asked = new Map<string, Promise<string | undefined>>();
 
-async function finish(state: string): Promise<string | undefined> {
+/** What the server found once the student was back, asked until it knows. A string: it could not be asked. */
+async function answer(state: string): Promise<GoogleConnectFinishResponse | string> {
   for (let i = 0; i < ASKS; i++) {
     if (i) await new Promise((r) => setTimeout(r, ASK_EVERY_MS));
     const r = await callApi('/google/connect/finish', { state });
     if (!r.ok) return r.message;
-    if (r.value.status === 'waiting') continue;
-    await refreshSyncStatus().catch(() => undefined);
-    if (r.value.status === 'connected') return undefined;
-    if (r.value.status === 'wrong_account')
-      return r.value.email
-        ? `Pick ${r.value.email}, the account you signed in to Orbit with.`
-        : 'Pick the account you signed in to Orbit with.';
-    return PROBLEMS[r.value.status] ?? PROBLEMS.failed;
+    if (r.value.status !== 'waiting') return r.value;
   }
-  return PROBLEMS.waiting;
+  return { status: 'waiting' };
+}
+
+async function finish(state: string): Promise<string | undefined> {
+  const r = await answer(state);
+  if (typeof r === 'string') return r;
+  if (r.status === 'waiting') return PROBLEMS.waiting;
+  await refreshSyncStatus().catch(() => undefined);
+  if (r.status === 'connected') return undefined;
+  if (r.status === 'wrong_account')
+    return r.email
+      ? `Pick ${r.email}, the account you signed in to Orbit with.`
+      : 'Pick the account you signed in to Orbit with.';
+  return PROBLEMS[r.status] ?? PROBLEMS.failed;
+}
+
+/** What Google's screen and Composio leave in the address on the way back. */
+export const CONNECT_PARAMS = ['connect', 'status', 'connected_account_id'];
+
+const SCHOOL_KEY = 'orbit:school-check';
+const checks = new Map<string, Promise<{ group?: SchoolGroupSlug; problem?: string }>>();
+
+/** The group whose school is being checked, from before the student left for Google. */
+export function schoolBeingChecked(): SchoolGroupSlug | undefined {
+  try {
+    return schoolGroup(sessionStorage.getItem(SCHOOL_KEY))?.slug;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Google's screen, to show an address at the group's school with any account there. Leaves the page; the reason in
+ * plain words when it could not open.
+ */
+export async function startSchoolCheck(group: SchoolGroupSlug): Promise<string | undefined> {
+  const r = await callApi('/google/connect/start', { group });
+  if (!r.ok) return r.message;
+  try {
+    sessionStorage.setItem(SCHOOL_KEY, group);
+  } catch {
+    // private browsing: the server's answer names the group anyway
+  }
+  window.location.assign(r.value.url);
+  return undefined;
+}
+
+/** How a school check went, once for each return. No `problem`: the student is in. */
+export function finishSchoolCheck(state: string): Promise<{ group?: SchoolGroupSlug; problem?: string }> {
+  const known = checks.get(state);
+  if (known) return known;
+  const from = schoolBeingChecked();
+  const run = answer(state)
+    .catch(() => PROBLEMS.failed!)
+    .then((r) => {
+      try {
+        sessionStorage.removeItem(SCHOOL_KEY);
+      } catch {
+        // nothing was kept
+      }
+      if (typeof r === 'string') return { group: from, problem: r };
+      const group = r.group ?? from;
+      if (r.status === 'joined') return { group };
+      const domain = schoolGroup(group)?.emailDomains[0] ?? 'school';
+      if (r.status === 'wrong_school')
+        return {
+          group,
+          problem: `${r.email ?? 'That account'} is not a ${domain} address. Pick your school one.`,
+        };
+      if (r.status === 'in_use')
+        return { group, problem: 'That school address belongs to another Orbit account.' };
+      if (r.status === 'denied') return { group, problem: 'Google did not confirm your school. Try again.' };
+      return { group, problem: PROBLEMS[r.status] ?? PROBLEMS.failed };
+    });
+  checks.set(state, run);
+  return run;
 }
 
 export function useGoogleConnect(from: 'onboarding' | 'settings') {
@@ -74,7 +144,7 @@ export function useGoogleConnect(from: 'onboarding' | 'settings') {
     });
     // out of the address with what Composio adds to it, so a reload does not ask again
     const rest = new URLSearchParams(params);
-    for (const k of ['connect', 'status', 'connected_account_id']) rest.delete(k);
+    for (const k of CONNECT_PARAMS) rest.delete(k);
     setParams(rest, { replace: true });
   }, [state]);
   const start = async () => {

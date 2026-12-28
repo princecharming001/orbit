@@ -3,9 +3,7 @@ import {
   type CoffeeChat,
   composeKindFor,
   composeKinds,
-  conflictingFacts,
   dateText,
-  FACT_TYPE_LABELS,
   keepTouch,
   linkedInProfileUrl,
   MESSAGE_KIND_LABELS,
@@ -20,19 +18,8 @@ import {
   withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  ChevronDown,
-  History,
-  Linkedin,
-  Mail,
-  NotebookPen,
-  Plus,
-  RefreshCw,
-  Telescope,
-  Trash2,
-  Waypoints,
-} from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, RefreshCw, Telescope } from 'lucide-react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { BackLink } from '../components/BackLink';
@@ -40,24 +27,33 @@ import { PersonCompanyLogo } from '../components/CompanyLogo';
 import { ConnectButton } from '../components/ConnectComposer';
 import { Conversation, composesHere, newestReply } from '../components/Conversation';
 import { DraftEditor, handoffWhere, OutboxStatus } from '../components/DraftEditor';
-import { MutualConnections } from '../components/MutualConnections';
+import { CardPhoto } from '../components/discover/CardPhoto';
+import { MutualsRow } from '../components/MutualConnections';
 import { NeedWayToReach } from '../components/NeedWayToReach';
 import { ColdPitchLine } from '../components/people/ColdPitchLine';
 import { DetectedMark } from '../components/people/DetectedMark';
-import { DossierCard } from '../components/people/DossierCard';
 import { DraftWaitCard } from '../components/people/DraftWaitCard';
+import { HistoryLine, historyDay, historyWhen } from '../components/people/HistoryLine';
 import { InPlanChip } from '../components/people/InPlanChip';
 import { LinkedInHistory } from '../components/people/LinkedInHistory';
-import { PersonIntros } from '../components/people/PersonIntros';
-import { FindIntroButton, HiddenMark, PersonManage } from '../components/people/PersonManage';
+import { PersonFacts } from '../components/people/PersonFacts';
+import {
+  FindIntroButton,
+  HiddenMark,
+  PersonMenu,
+  PersonMerged,
+  PersonRelationship,
+} from '../components/people/PersonManage';
 import { PersonNoteCard } from '../components/people/PersonNoteCard';
 import { PrepButton } from '../components/people/PrepButton';
 import { PrepDeck } from '../components/people/PrepDeck';
 import { prepLeft, stepFromAddress } from '../components/people/prepAddress';
 import { ResearchDebrief } from '../components/people/ResearchDebrief';
-import { STAGE_COLOR, StrengthDots } from '../components/people/shared';
+import { STAGE_COLOR } from '../components/people/shared';
 import { TieScoreCard } from '../components/people/TieScoreCard';
 import { ownNoteEntries, TimelineNote } from '../components/people/TimelineNote';
+import { GoodWaysIn, WaysIn } from '../components/people/WaysIn';
+import { WhoTheyKnow } from '../components/people/WhoTheyKnow';
 import { WritingToCard } from '../components/people/WritingToCard';
 import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
@@ -79,18 +75,10 @@ import { conversationWith } from '../engine/conversation';
 import { composeDraft, discardDraft as discardDraftRow, lastInboundOf } from '../engine/drafts';
 import { emailDraftFor } from '../engine/emailDraft';
 import { enrichOnView } from '../engine/enrichment';
-import {
-  addFact,
-  deleteFact,
-  MANUAL_FACT_TYPES,
-  type ManualFactType,
-  markActionItemDone,
-  restoreFact,
-} from '../engine/facts';
+import { markActionItemDone } from '../engine/facts';
 import { mailAddress } from '../engine/mailAddress';
 import { moveChat } from '../engine/move';
 import { checkNotesForPerson } from '../engine/notesCheck';
-import { isOwnFact } from '../engine/ownFacts';
 import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
@@ -104,18 +92,17 @@ import { isServerUser } from '../integrations/orbitApi';
 import { track } from '../lib/analytics';
 import { useSession } from '../state/session';
 import {
-  Avatar,
   Button,
   ButtonLink,
-  Card,
   Chip,
+  cx,
+  GmailLogo,
+  LinkedInGlyph,
   NotFound,
   relDate,
   Select,
   Skeleton,
   SkeletonRows,
-  SkeletonText,
-  StateCard,
   Tabs,
   useToast,
   useWorking,
@@ -179,15 +166,6 @@ const TP_ICON: Record<string, string> = {
   intro_observed: '⇄',
 };
 
-const timelineWhen = (at: string) =>
-  dateText(new Date(at), 'en-US', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-
 const dayWords = (at: string) =>
   dateText(new Date(at), 'en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 
@@ -203,18 +181,15 @@ function ConversationRow({
   const from = dayWords(row.from);
   const to = dayWords(row.at);
   return (
-    <li className="pl-5" data-testid="timeline-conversation">
-      <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-canvas border border-line text-[10px] inline-flex items-center justify-center text-ink-3">
-        {row.icon}
-      </span>
+    <HistoryLine at={row.at} testId="timeline-conversation">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className="group block text-left"
       >
-        <span className="block text-[13.5px] group-hover:underline">{row.text}</span>
-        <span className="block text-[12px] text-ink-3">
+        <span className="block text-[14.5px] font-medium group-hover:underline">{row.text}</span>
+        <span className="block text-[14px] text-ink-2">
           {conversationCounts(row, firstName || 'them')} · {from === to ? from : `${from} to ${to}`}
         </span>
       </button>
@@ -224,33 +199,27 @@ function ConversationRow({
           data-testid="timeline-conversation-messages"
         >
           {row.entries.map((e) => (
-            <li key={e.at + e.kind} className="text-[12.5px]">
+            <li key={e.at + e.kind} className="text-[13.5px]">
               <span className="text-ink-2">
                 {e.kind.endsWith('_in') ? `From ${firstName || 'them'}` : 'From you'}
               </span>
-              <span className="ml-2 text-ink-3">{timelineWhen(e.at)}</span>
+              <span className="ml-2 text-ink-3">{historyWhen(e.at)}</span>
             </li>
           ))}
         </ol>
       )}
-    </li>
+    </HistoryLine>
   );
 }
 
-/** Where a fact came from, for its tooltip. */
-function factSource(table: string | undefined): string {
-  return table === 'notes'
-    ? 'From notes'
-    : table === 'manual'
-      ? 'Added by you'
-      : table === 'outbound'
-        ? 'From a message you wrote'
-        : table === 'messages'
-          ? 'From email'
-          : table === 'dossiers'
-            ? 'From research'
-            : 'From Orbit';
-}
+/** On a phone the photo card fills the screen: a draft opened from it is brought into view. */
+const bringIntoView = (el: HTMLElement | null) => {
+  if (!el) return;
+  requestAnimationFrame(() => {
+    const top = el.getBoundingClientRect().top;
+    if (top < 0 || top > window.innerHeight * 0.6) el.scrollIntoView({ block: 'start' });
+  });
+};
 
 export function PersonPage() {
   const { id } = useParams();
@@ -263,7 +232,7 @@ export function PersonPage() {
   const prepOpen = params.get('prep') === '1' || rawTab === 'prep';
   // opened to add a note (a call's "Add a note", the timeline's): the person's one running note, never a new one
   const noteParam = params.get('note') ?? undefined;
-  const [noteTick, setNoteTick] = useState(0);
+  const [remembering, setRemembering] = useState(false);
   const nav = useNavigate();
   const discardWithUndo = useDiscardDraft(user);
   const toast = useToast();
@@ -606,13 +575,9 @@ export function PersonPage() {
         kind: 'sent',
       })),
   ].sort((a, b) => b.at.localeCompare(a.at));
-  // what the student learned themselves (notes, emails, their own words): research has its own section above, and
-  // their LinkedIn history its own, so neither is listed again here (drafts still use every fact)
-  const ownFacts = facts.filter(isOwnFact);
-  const grouped = new Map<string, typeof facts>();
-  for (const f of ownFacts) grouped.set(f.type, [...(grouped.get(f.type) ?? []), f]);
-  // two answers to the same question (two hometowns, two teams): point at both so the wrong one gets deleted
-  const conflicts = conflictingFacts(facts);
+  const openItems = items.filter((i) => i.status === 'open');
+  // a connection is not a conversation: until there is one, History opens with the ways in
+  const neverTalked = timeline.every((t) => t.kind === 'linkedin_connected');
   const nextEvent = events
     .filter((e) => new Date(e.endAt).getTime() > Date.now())
     .sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
@@ -630,745 +595,676 @@ export function PersonPage() {
     // overflow-wrap is inherited: a fact, a note or a subject that is one long word or link breaks where it is
     <div className="[overflow-wrap:anywhere]">
       <BackLink />
-      <div className="flex flex-col @4xl:flex-row @4xl:items-start gap-4 mb-5" data-testid="person-header">
-        <div className="flex items-start gap-4 min-w-0 flex-1">
-          <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={56} />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-[22px] font-semibold tracking-[-0.01em]">{person.displayName}</h1>
-              {/* a hidden person's page looks like any other without this; the way back is right beside it */}
-              <HiddenMark person={person} />
-              {/* an alum whose school is already in the line below needs no chip saying it again */}
-              {person.isAlumni && !person.school && <Chip tone="accent">{user.school} alum</Chip>}
-              {chat && (
-                // the stage, as a chip that opens the stages to move the chat to
-                <label
-                  className="relative inline-flex items-center gap-1 rounded-full border border-line bg-canvas px-2 h-[22px] text-[12px] font-medium leading-none whitespace-nowrap shrink-0 text-ink-2 cursor-pointer hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40"
-                  title="Move this chat to another stage"
-                  data-testid="person-stage"
-                >
-                  <span
-                    className="w-1.5 h-1.5 rounded-full"
-                    style={{ background: STAGE_COLOR[chat.stage] }}
-                  />
-                  {/* a warm-up whose request went reads as that, not as still going */}
-                  {chat.stage === 'warming' && chat.connectionRequestedAt
-                    ? 'Request sent'
-                    : chat.stage === 'warming' && chat.warmUp?.auto?.status === 'done'
-                      ? 'Warmed up'
-                      : STAGE_LABELS[chat.stage]}
-                  <ChevronDown size={12} aria-hidden className="text-ink-3" />
-                  <div className="absolute inset-0 opacity-0">
-                    <Select
-                      value={chat.stage}
-                      onChange={async (e) => {
-                        const to = e.target.value as CoffeeChat['stage'];
-                        // a chat still ahead is not done yet: ask before drafting a thank-you for it
-                        const r = await moveChatGuarded(user, chat, to, 'user:select', { later: true });
-                        if (r.outcome === 'meeting_ahead') setEarly(r.meetingAt);
-                        else if (r.outcome === 'applied') {
-                          if (r.needsTime) setAsking(true);
-                          saidMoved(chat.id, r.from, to);
-                        }
-                      }}
-                      className="h-full w-full"
-                      aria-label="Chat stage"
-                    >
-                      {Object.entries(STAGE_LABELS).map(([k, v]) => (
-                        <option key={k} value={k}>
-                          {v}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                </label>
-              )}
-            </div>
-            <p className="text-ink-2 mt-0.5 flex items-center gap-2 min-w-0">
-              <PersonCompanyLogo person={person} size={18} />
-              <span className="min-w-0" data-testid="person-position">
-                {positionLine(person)}
-              </span>
-              {user && <InPlanChip userId={user.id} personId={person.id} />}
-            </p>
-            {chat && <DetectedMark chat={chat} firstName={person.firstName} />}
-            <ColdPitchLine person={person} />
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-ink-3">
-              {person.location && <span>{person.location}</span>}
-              {person.school && <span>{person.school}</span>}
-              {person.primaryEmail && (
-                <button
-                  type="button"
-                  onClick={() => void emailThem()}
-                  disabled={busy}
-                  className="inline-flex items-center gap-1 rounded-sm hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-wait"
-                  title={`Write an email to ${person.firstName}`}
-                  data-testid="person-email"
-                >
-                  <Mail size={13} /> {mailAddress(person)}
-                </button>
-              )}
-              {person.linkedinUrl && (
-                <a
-                  href={linkedInProfileUrl(person.linkedinUrl, person.linkedinMemberId)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 hover:text-ink"
-                >
-                  <Linkedin size={13} /> LinkedIn
-                </a>
-              )}
-              <span className="whitespace-nowrap">{lastTouchLabel(person, tps, chat)}</span>
-            </div>
-            {chat && (chat.stage === 'scheduled' || nextEvent) && (
+      <div className="grid grid-cols-1 items-start gap-8 @4xl:grid-cols-[336px_minmax(0,1fr)] @4xl:gap-14">
+        <div className="min-w-0">
+          {/* the photo card: who they are, writing to them, how things stand, and the student's notes. In a middling
+            width the photo sits beside the rest; on a phone and on a laptop it is on top */}
+          <section
+            className="rounded-[22px] border border-line-2 bg-canvas shadow-[0_1px_2px_rgba(0,0,0,0.03)] @xl:grid @xl:grid-cols-[250px_minmax(0,1fr)] @4xl:block"
+            aria-label={person.displayName}
+            data-testid="person-header"
+          >
+            <div className="relative h-[250px] overflow-hidden rounded-t-[21px] @xl:h-full @xl:rounded-tr-none @xl:rounded-l-[21px] @4xl:h-auto @4xl:aspect-square @4xl:rounded-b-none @4xl:rounded-t-[21px]">
+              <CardPhoto src={person.photoUrl} id={person.id} large className="!absolute inset-0" />
               <div
-                className="mt-2 flex flex-wrap items-center gap-2 text-[13px]"
-                data-testid="person-chat-time"
-              >
-                {nextEvent ? (
-                  <>
-                    <span>
-                      Chat <span className="font-medium">{chatTimeLabel(nextEvent.startAt)}</span> (
-                      {relDate(nextEvent.startAt)})
-                    </span>
+                className="absolute inset-0 bg-[linear-gradient(180deg,transparent_48%,rgba(0,0,0,0.42)_72%,rgba(0,0,0,0.82))]"
+                aria-hidden
+              />
+              <div className="absolute inset-x-5 bottom-[18px] text-white">
+                <h1 className="text-[25px] font-medium leading-tight tracking-[-0.01em]">
+                  {person.displayName}
+                </h1>
+                <p className="mt-1.5 flex items-start gap-2 text-[14.5px] leading-snug">
+                  <PersonCompanyLogo person={person} size={18} />
+                  <span
+                    className="min-w-0 line-clamp-2"
+                    data-testid="person-position"
+                    title={positionLine(person)}
+                  >
+                    {positionLine(person)}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="min-w-0">
+              <div className="p-5">
+                <div className="flex items-center gap-1">
+                  <div className="min-w-0 flex-1">
+                    <Button
+                      variant="glass"
+                      size="sm"
+                      disabled={busy}
+                      loading={drafting.isBusy('write')}
+                      onClick={() => {
+                        // the stage and the calendar together: no check-in minutes after a thank-you
+                        const next = composeKindFor(chat, new Date(), {
+                          lastInbound: lastInbound ?? undefined,
+                          timezone: user?.timezone,
+                          talkedAt: inTouchAt(person, lastTouch(person)),
+                        });
+                        if ('wait' in next)
+                          toast.push({
+                            text:
+                              next.wait.reason === 'away' && next.wait.until
+                                ? `${person.firstName} is away. A follow-up fits from ${dateText(new Date(next.wait.until), 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, once they have had a couple of days back, and Orbit will suggest it then.`
+                                : next.wait.reason === 'too_soon' && next.wait.until
+                                  ? `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A follow-up fits from ${dateText(new Date(next.wait.until), 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, and Orbit will suggest it then.`
+                                  : `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A check-in fits in a few weeks, and Orbit will suggest one.`,
+                            tone: 'neutral',
+                            ttl: 6000,
+                          });
+                        else compose(next.kind, {}, 'write');
+                      }}
+                      data-testid="person-write"
+                    >
+                      Write to {person.firstName}
+                    </Button>
+                  </div>
+                  {person.linkedinUrl && (
+                    <a
+                      href={linkedInProfileUrl(person.linkedinUrl, person.linkedinMemberId)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={ICON_LINK}
+                      aria-label={`${person.firstName} on LinkedIn`}
+                      title="Open their LinkedIn"
+                      data-testid="person-linkedin"
+                    >
+                      <LinkedInGlyph size={18} />
+                    </a>
+                  )}
+                  {person.primaryEmail && (
                     <button
                       type="button"
-                      className="text-[12px] text-ink-3 underline underline-offset-2 hover:text-ink"
-                      onClick={() => setAsking(true)}
+                      onClick={() => void emailThem()}
+                      disabled={busy}
+                      className={cx(ICON_LINK, 'disabled:cursor-wait')}
+                      title={`Write an email to ${person.firstName} (${mailAddress(person)})`}
+                      data-testid="person-email"
                     >
-                      Change the time
+                      <GmailLogo size={20} />
+                      <span className="sr-only">{mailAddress(person)}</span>
                     </button>
-                    {nextEvent.inviteSentAt ? (
-                      <span className="text-[12px] text-good" data-testid="person-invite-sent">
-                        Invite sent
-                        {nextEvent.conferenceUrl && (
-                          <>
-                            {' · '}
-                            <a
-                              href={nextEvent.conferenceUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="underline underline-offset-2"
+                  )}
+                  <PersonMenu person={person} onFacts={() => setRemembering(true)} />
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
+                  {/* a LinkedIn connection request, with its note and follow-up, when the one rule says Connect. Not while
+                a warm-up is on: it ends with that request, and its card has "Send request now" */}
+                  {!(chat?.warmUp && chat.stage === 'warming') && (
+                    <ConnectButton
+                      personId={person.id}
+                      first={person.firstName || person.displayName}
+                      size="sm"
+                      variant="glass"
+                    />
+                  )}
+                  {/* while a draft is open here, the option is beside its Send (WarmUpFirst) */}
+                  {!composing && <StartWarmUpOffer personId={person.id} chat={chat} />}
+                  {/* who could introduce them, under Who they know */}
+                  <FindIntroButton
+                    person={person}
+                    onFindIntro={() => setParams({ tab: 'connections' }, { replace: true })}
+                  />
+                </div>
+                {/* what is out of the ordinary about them; nothing for most people */}
+                <div className="mt-3 flex flex-col items-start gap-1.5 empty:hidden">
+                  <HiddenMark person={person} />
+                  {person.isAlumni && !person.school && <Chip tone="accent">{user.school} alum</Chip>}
+                  <InPlanChip userId={user.id} personId={person.id} />
+                  {chat && <DetectedMark chat={chat} firstName={person.firstName} />}
+                  <ColdPitchLine person={person} />
+                </div>
+                {chat && (chat.stage === 'scheduled' || nextEvent) && (
+                  <div
+                    className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px]"
+                    data-testid="person-chat-time"
+                  >
+                    {nextEvent ? (
+                      <>
+                        <span>
+                          Chat <span className="font-medium">{chatTimeLabel(nextEvent.startAt)}</span> (
+                          {relDate(nextEvent.startAt)})
+                        </span>
+                        <button
+                          type="button"
+                          className="text-[13px] text-ink-3 underline underline-offset-2 hover:text-ink"
+                          onClick={() => setAsking(true)}
+                        >
+                          Change the time
+                        </button>
+                        {nextEvent.inviteSentAt ? (
+                          <span className="text-[13px] text-good" data-testid="person-invite-sent">
+                            Invite sent
+                            {nextEvent.conferenceUrl && (
+                              <>
+                                {' · '}
+                                <a
+                                  href={nextEvent.conferenceUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="underline underline-offset-2"
+                                >
+                                  {callLinkName(nextEvent.conferenceUrl).replace(/^l/, 'L')}
+                                </a>
+                              </>
+                            )}
+                          </span>
+                        ) : (
+                          canInviteFor(nextEvent) &&
+                          !!person.primaryEmail &&
+                          calendarInvitesAvailable(user) && (
+                            <Button
+                              size="sm"
+                              variant="glass"
+                              onClick={async () => {
+                                if (inviting) return;
+                                setInviting(true);
+                                // said at once; Google's answer comes behind, and only a refusal or a note about the
+                                // call link needs a second line
+                                toast.push({
+                                  text: `On your calendar. The invite is on its way to ${person.firstName}.`,
+                                  tone: 'good',
+                                });
+                                try {
+                                  const r = await sendCalendarInvite(user, chat);
+                                  if (!r.ok) toast.push({ text: r.message, tone: 'bad', ttl: 9000 });
+                                  else if (r.linkNote) toast.push({ text: r.linkNote, ttl: 9000 });
+                                } finally {
+                                  setInviting(false);
+                                }
+                              }}
+                              title={`Add it to your Google Calendar and email ${person.firstName} the invite, with your call link`}
+                              data-testid="person-send-invite"
                             >
-                              {callLinkName(nextEvent.conferenceUrl).replace(/^l/, 'L')}
-                            </a>
-                          </>
+                              Send invite
+                            </Button>
+                          )
                         )}
-                      </span>
-                    ) : (
-                      canInviteFor(nextEvent) &&
-                      !!person.primaryEmail &&
-                      calendarInvitesAvailable(user) && (
+                      </>
+                    ) : pastEvent ? (
+                      <>
+                        <span data-testid="person-chat-past">
+                          Your chat was{' '}
+                          <span className="font-medium">{chatTimeLabel(pastEvent.startAt)}</span>.
+                        </span>
+                        <ButtonLink to={`/notes/new?person=${person.id}`} size="sm" variant="glass">
+                          Add notes
+                        </ButtonLink>
                         <Button
                           size="sm"
-                          onClick={async () => {
-                            if (inviting) return;
-                            setInviting(true);
-                            // said at once; Google's answer comes behind, and only a refusal or a note about the
-                            // call link needs a second line
-                            toast.push({
-                              text: `On your calendar. The invite is on its way to ${person.firstName}.`,
-                              tone: 'good',
-                            });
-                            try {
-                              const r = await sendCalendarInvite(user, chat);
-                              if (!r.ok) toast.push({ text: r.message, tone: 'bad', ttl: 9000 });
-                              else if (r.linkNote) toast.push({ text: r.linkNote, ttl: 9000 });
-                            } finally {
-                              setInviting(false);
+                          variant="ghost"
+                          onClick={() => void markDone(chat)}
+                          data-testid="person-mark-done"
+                        >
+                          Mark it done
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-warn">Your chat is booked, but the time is not set.</span>
+                        <Button
+                          size="sm"
+                          variant="glass"
+                          onClick={() => setAsking(true)}
+                          data-testid="person-set-time"
+                        >
+                          Set the time
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+                <div className="mt-5 space-y-[18px]">
+                  <TieScoreCard person={person} userId={user.id} />
+                  {chat && (
+                    // the stage opens the stages to move the chat to
+                    <label
+                      className="relative flex items-center justify-between gap-3 rounded-[4px] cursor-pointer text-ink-2 hover:text-ink focus-within:ring-2 focus-within:ring-ink/20"
+                      title="Move this chat to another stage"
+                      data-testid="person-stage"
+                    >
+                      <span className="text-[14px] text-ink">Stage</span>
+                      <span className="inline-flex items-center gap-1.5 text-[13px]">
+                        <span
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{ background: STAGE_COLOR[chat.stage] }}
+                        />
+                        {/* a warm-up whose request went reads as that, not as still going */}
+                        {chat.stage === 'warming' && chat.connectionRequestedAt
+                          ? 'Request sent'
+                          : chat.stage === 'warming' && chat.warmUp?.auto?.status === 'done'
+                            ? 'Warmed up'
+                            : STAGE_LABELS[chat.stage]}
+                        <ChevronDown size={14} aria-hidden className="-ml-0.5 text-ink-3" />
+                      </span>
+                      <div className="absolute inset-0 opacity-0">
+                        <Select
+                          value={chat.stage}
+                          onChange={async (e) => {
+                            const to = e.target.value as CoffeeChat['stage'];
+                            // a chat still ahead is not done yet: ask before drafting a thank-you for it
+                            const r = await moveChatGuarded(user, chat, to, 'user:select', { later: true });
+                            if (r.outcome === 'meeting_ahead') setEarly(r.meetingAt);
+                            else if (r.outcome === 'applied') {
+                              if (r.needsTime) setAsking(true);
+                              saidMoved(chat.id, r.from, to);
                             }
                           }}
-                          title={`Add it to your Google Calendar and email ${person.firstName} the invite, with your call link`}
-                          data-testid="person-send-invite"
+                          className="h-full w-full"
+                          aria-label="Chat stage"
                         >
-                          Send invite
-                        </Button>
-                      )
-                    )}
-                  </>
-                ) : pastEvent ? (
-                  <>
-                    <span data-testid="person-chat-past">
-                      Your chat was <span className="font-medium">{chatTimeLabel(pastEvent.startAt)}</span>.
-                    </span>
-                    <ButtonLink to={`/notes/new?person=${person.id}`} size="sm">
-                      Add notes
-                    </ButtonLink>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => void markDone(chat)}
-                      data-testid="person-mark-done"
-                    >
-                      Mark it done
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-warn">Your chat is booked, but the time is not set.</span>
-                    <Button size="sm" onClick={() => setAsking(true)} data-testid="person-set-time">
-                      Set the time
-                    </Button>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 w-full @4xl:w-auto @4xl:shrink-0 @4xl:justify-end">
-          <div className="contents">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={busy}
-              loading={drafting.isBusy('write')}
-              onClick={() => {
-                // the stage and the calendar together: no check-in minutes after a thank-you
-                const next = composeKindFor(chat, new Date(), {
-                  lastInbound: lastInbound ?? undefined,
-                  timezone: user?.timezone,
-                  talkedAt: inTouchAt(person, lastTouch(person)),
-                });
-                if ('wait' in next)
-                  toast.push({
-                    text:
-                      next.wait.reason === 'away' && next.wait.until
-                        ? `${person.firstName} is away. A follow-up fits from ${dateText(new Date(next.wait.until), 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, once they have had a couple of days back, and Orbit will suggest it then.`
-                        : next.wait.reason === 'too_soon' && next.wait.until
-                          ? `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A follow-up fits from ${dateText(new Date(next.wait.until), 'en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: user?.timezone })}, and Orbit will suggest it then.`
-                          : `You wrote to ${person.firstName} ${relTime(next.wait.since, new Date())}. A check-in fits in a few weeks, and Orbit will suggest one.`,
-                    tone: 'neutral',
-                    ttl: 6000,
-                  });
-                else compose(next.kind, {}, 'write');
-              }}
-              data-testid="person-write"
-            >
-              Write to {person.firstName}
-            </Button>
-            {/* a LinkedIn connection request, with its note and follow-up, when the one rule says Connect. Not while
-                a warm-up is on: it ends with that request, and its card has "Send request now" */}
-            {!(chat?.warmUp && chat.stage === 'warming') && (
-              <ConnectButton personId={person.id} first={person.firstName || person.displayName} />
-            )}
-            {/* while a draft is open here, the option is beside its Send (WarmUpFirst) */}
-            {!composing && <StartWarmUpOffer personId={person.id} chat={chat} />}
-            {/* the one other thing to do from here: who could introduce them, under Who they know. The rarer
-                things (edit, merge, hide, remove) are at the foot of About */}
-            <FindIntroButton
-              person={person}
-              onFindIntro={() => setParams({ tab: 'connections' }, { replace: true })}
-            />
-            {/* on a phone the tabs fill their row, so Prep sits up here beside Write */}
-            <PrepButton
-              event={nextEvent ?? pastEvent}
-              variant="round"
-              className="sm:hidden"
-              testId="prep-open-phone"
-            />
-          </div>
-        </div>
-      </div>
-
-      {prepOpen && (
-        <PrepDeck
-          person={person}
-          chat={chat}
-          chats={chats}
-          event={nextEvent ?? pastEvent}
-          facts={facts}
-          timeline={timeline}
-          items={items}
-          resumeFacets={resumeFacets}
-          step={stepFromAddress(params.get('step'))}
-          // the card is in the address; turning cards replaces the entry, so Back still closes the deck once
-          onStep={(kind) => {
-            if (prepLeft()) return;
-            const next = new URLSearchParams(params);
-            next.set('step', kind);
-            setParams(next, { replace: true, state: window.history.state?.usr ?? undefined });
-          }}
-          onClose={() => {
-            // opened by the button on this page: closing is going back to the page as it was
-            if ((window.history.state as { usr?: { prepHere?: boolean } } | null)?.usr?.prepHere)
-              return nav(-1);
-            const next = new URLSearchParams(params);
-            next.delete('prep');
-            next.delete('step');
-            if (next.get('tab') === 'prep') next.set('tab', 'facts');
-            // closing is not a new page: Back from here leaves the profile, it does not open the deck again
-            setParams(next, { replace: true });
-          }}
-        />
-      )}
-      {asking && chat && (
-        <ScheduleChatDialog
-          chat={chat}
-          firstName={person.firstName}
-          current={nextEvent?.startAt}
-          onClose={() => setAsking(false)}
-        />
-      )}
-      {early && chat && (
-        <ConfirmEarlyDone
-          firstName={person.firstName}
-          at={early}
-          onClose={() => setEarly(undefined)}
-          onConfirm={async () => {
-            setEarly(undefined);
-            await markDone(chat);
-          }}
-        />
-      )}
-      <NeedWayToReach
-        open={!!needWay}
-        person={person}
-        onClose={() => setNeedWay(undefined)}
-        onSaved={async () => {
-          const again = needWay;
-          setNeedWay(undefined);
-          if (again) await compose(again.kind, again.opts, again.key);
-        }}
-      />
-      <PersonAsks personId={person.id} />
-      {(() => {
-        const cardDrafts = new Set(waiting.map((w) => w.outboundMessageId).filter(Boolean));
-        const handedOff = drafts.filter(
-          (d) => d.status === 'handed_off' && d.id !== draft?.id && !cardDrafts.has(d.id),
-        );
-        // a reply Orbit drafted waits in the Messages tab's box, where the conversation is; only a first message or a
-        // warm-up step keeps a card up here
-        const cards = waiting.filter((w) => !composesHere(w) && (!draft || w.outboundMessageId !== draft.id));
-        // drafts the student started here (Write to, the Map, Discover) and has not sent: they wait here and on Drafts
-        const started = drafts
-          .filter((d) => d.status === 'draft' && !d.suggestionId && d.id !== draft?.id)
-          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-        if (!cards.length && !handedOff.length && !started.length) return null;
-        // a message kept for after a LinkedIn request waits on them, not on the student
-        const onThem =
-          !cards.length &&
-          !handedOff.length &&
-          started.every((d) => afterAcceptState(d, person) === 'waiting');
-        return (
-          <div className="mb-5 space-y-3" data-testid="person-waiting">
-            <div className="text-[12px] uppercase tracking-wide text-ink-3">
-              {onThem ? `Waiting on ${person.firstName}` : 'Waiting on you'}
-            </div>
-            {/* as on Drafts: one compact row, and a click anywhere on it opens the draft in the composer below
-                (its Close brings the row back, with what was typed); Discard is a quiet link on hover or focus */}
-            {started.map((d) => (
-              <DraftWaitCard
-                key={d.id}
-                draft={d}
-                person={person}
-                off={offPipeline(chats)}
-                plainLine={`${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
-                openLabel={`Open the ${MESSAGE_KIND_LABELS[d.kind].toLowerCase()} you started to ${person.firstName}`}
-                onOpen={() => {
-                  setDraftId(d.id);
-                  setComposing(d.kind);
-                }}
-                onDiscard={() => discardDraft(d.id)}
-              />
-            ))}
-            {cards.map((w) => (
-              <SuggestionCard key={w.id} s={w} compact onPersonPage />
-            ))}
-            {handedOff.map((d) => (
-              <div key={d.id}>
-                <div className="text-[13px] text-ink-2 mb-1.5">
-                  {MESSAGE_KIND_LABELS[d.kind]} you {handoffWhere(d)} {relDate(d.approvedAt ?? d.createdAt)}.
-                  Did it go out?
+                          {Object.entries(STAGE_LABELS).map(([k, v]) => (
+                            <option key={k} value={k}>
+                              {v}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                    </label>
+                  )}
+                  <WritingToCard user={user} person={person} />
+                  <PersonRelationship person={person} />
+                  <MutualsRow
+                    user={user}
+                    person={person}
+                    onOpen={() => setParams({ tab: 'connections' }, { replace: true })}
+                  />
                 </div>
-                <OutboxStatus draft={d} />
               </div>
-            ))}
-          </div>
-        );
-      })()}
-      {replyWaiting && tab !== 'conversation' && (
-        <div
-          className="mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-ink-2"
-          data-testid="person-reply-waiting"
-        >
-          <span>
-            Orbit drafted your next message to {person.firstName}
-            {SUGGESTION_KIND_LABELS[replyWaiting.kind]
-              ? `: ${SUGGESTION_KIND_LABELS[replyWaiting.kind].label}`
-              : ''}
-            .
-          </span>
-          <button
-            type="button"
-            className="underline underline-offset-2 hover:text-ink pointer-coarse:min-h-11"
-            onClick={() => setParams({ tab: 'conversation' }, { replace: true })}
-            data-testid="person-reply-open"
-          >
-            Review it in Messages
-          </button>
-        </div>
-      )}
-      {composing && draft && (
-        // one card of its own, edge to edge, so it never runs into the tabs under it
-        <section
-          className="mb-8 rounded-[var(--radius-card)] border border-line bg-canvas shadow-[var(--shadow-card)]"
-          aria-label={`${MESSAGE_KIND_LABELS[composing]} to ${person.displayName}`}
-          data-testid="person-composer"
-        >
-          <DraftEditor
-            draft={draft}
-            thread
-            card={{
-              aside: composing === 'outreach' &&
-                !hasBrief &&
-                !tps.some((t) => t.kind !== 'linkedin_connected') && (
-                  <Link
-                    to={`/people/${person.id}?tab=facts`}
-                    className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-[12px] text-ink-2 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 pointer-coarse:h-9"
-                    title={`Read up on ${person.firstName || 'them'} before you write`}
-                    aria-label="Research them first"
-                    data-testid="compose-research-first"
-                  >
-                    <Telescope size={13} aria-hidden />
-                    <span className="max-sm:hidden">Research</span>
-                  </Link>
-                ),
-              // one kind only: nothing to switch to, so no control that looks like one (it used to restart the draft)
-              under: composeKinds(chat?.stage, composing, { referral: referralFits }).length > 1 && (
-                <SegmentedControl
-                  label="Kind of message"
-                  value={composing}
-                  onChange={(k) => {
-                    // the draft being left keeps the student's words (it waits under Waiting on you); an untouched
-                    // one is dropped
-                    if (draft.status === 'draft' && !draft.bodyFinal && !draft.suggestionId)
-                      discardDraft(draft.id, true);
-                    compose(k);
-                  }}
-                  options={composeKinds(chat?.stage, composing, { referral: referralFits }).map((k) => ({
-                    value: k,
-                    label: MESSAGE_KIND_LABELS[k],
-                    disabled: busy || draft.status !== 'draft',
-                    busy: drafting.isBusy(`compose:${k}`),
-                    testId: `compose-kind-${k}`,
-                  }))}
+              <div className="border-t border-line-2 px-5 pb-5 pt-4">
+                <PersonNoteCard
+                  user={user}
+                  person={person}
+                  tz={user.timezone}
+                  focus={noteParam ? (noteParam === '1' ? true : noteParam) : undefined}
+                  focusTick={0}
                 />
-              ),
-            }}
-            onApprove={send}
-            onCancel={({ kept }) => {
-              // a first message nobody wrote anything in is dropped; one with the student's words waits for them
-              if (!kept && draft.status === 'draft' && !draft.suggestionId) discardDraft(draft.id, true);
-              setComposing(undefined);
-              setDraftId(undefined);
-            }}
-            busy={busy}
-          />
-        </section>
-      )}
-
-      <div className="grid grid-cols-1 @4xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
+              </div>
+            </div>
+          </section>
+          {chat?.warmUp && (
+            <div className="rail-flat mt-6 px-1">
+              <WarmUpCard user={user} person={person} chat={chat} />
+            </div>
+          )}
+        </div>
         <div className="min-w-0">
+          {remembering && (
+            <PersonFacts
+              person={person}
+              userId={user.id}
+              facts={facts}
+              onClose={() => setRemembering(false)}
+            />
+          )}
+          {prepOpen && (
+            <PrepDeck
+              person={person}
+              chat={chat}
+              chats={chats}
+              event={nextEvent ?? pastEvent}
+              facts={facts}
+              timeline={timeline}
+              items={items}
+              resumeFacets={resumeFacets}
+              step={stepFromAddress(params.get('step'))}
+              // the card is in the address; turning cards replaces the entry, so Back still closes the deck once
+              onStep={(kind) => {
+                if (prepLeft()) return;
+                const next = new URLSearchParams(params);
+                next.set('step', kind);
+                setParams(next, { replace: true, state: window.history.state?.usr ?? undefined });
+              }}
+              onClose={() => {
+                // opened by the button on this page: closing is going back to the page as it was
+                if ((window.history.state as { usr?: { prepHere?: boolean } } | null)?.usr?.prepHere)
+                  return nav(-1);
+                const next = new URLSearchParams(params);
+                next.delete('prep');
+                next.delete('step');
+                if (next.get('tab') === 'prep') next.set('tab', 'facts');
+                // closing is not a new page: Back from here leaves the profile, it does not open the deck again
+                setParams(next, { replace: true });
+              }}
+            />
+          )}
+          {asking && chat && (
+            <ScheduleChatDialog
+              chat={chat}
+              firstName={person.firstName}
+              current={nextEvent?.startAt}
+              onClose={() => setAsking(false)}
+            />
+          )}
+          {early && chat && (
+            <ConfirmEarlyDone
+              firstName={person.firstName}
+              at={early}
+              onClose={() => setEarly(undefined)}
+              onConfirm={async () => {
+                setEarly(undefined);
+                await markDone(chat);
+              }}
+            />
+          )}
+          <NeedWayToReach
+            open={!!needWay}
+            person={person}
+            onClose={() => setNeedWay(undefined)}
+            onSaved={async () => {
+              const again = needWay;
+              setNeedWay(undefined);
+              if (again) await compose(again.kind, again.opts, again.key);
+            }}
+          />
+          <PersonAsks personId={person.id} />
+          {(() => {
+            const cardDrafts = new Set(waiting.map((w) => w.outboundMessageId).filter(Boolean));
+            const handedOff = drafts.filter(
+              (d) => d.status === 'handed_off' && d.id !== draft?.id && !cardDrafts.has(d.id),
+            );
+            // a reply Orbit drafted waits in the Messages tab's box, where the conversation is; only a first message or a
+            // warm-up step keeps a card up here
+            const cards = waiting.filter(
+              (w) => !composesHere(w) && (!draft || w.outboundMessageId !== draft.id),
+            );
+            // drafts the student started here (Write to, the Map, Discover) and has not sent: they wait here and on Drafts
+            const started = drafts
+              .filter((d) => d.status === 'draft' && !d.suggestionId && d.id !== draft?.id)
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+            if (!cards.length && !handedOff.length && !started.length) return null;
+            // a message kept for after a LinkedIn request waits on them, not on the student
+            const onThem =
+              !cards.length &&
+              !handedOff.length &&
+              started.every((d) => afterAcceptState(d, person) === 'waiting');
+            return (
+              <div className="mb-5 space-y-3" data-testid="person-waiting">
+                <div className="text-[12px] uppercase tracking-wide text-ink-3">
+                  {onThem ? `Waiting on ${person.firstName}` : 'Waiting on you'}
+                </div>
+                {/* as on Drafts: one compact row, and a click anywhere on it opens the draft in the composer below
+                (its Close brings the row back, with what was typed); Discard is a quiet link on hover or focus */}
+                {started.map((d) => (
+                  <DraftWaitCard
+                    key={d.id}
+                    draft={d}
+                    person={person}
+                    off={offPipeline(chats)}
+                    plainLine={`${MESSAGE_KIND_LABELS[d.kind]} you started ${relDate(d.createdAt)}, not sent yet.`}
+                    openLabel={`Open the ${MESSAGE_KIND_LABELS[d.kind].toLowerCase()} you started to ${person.firstName}`}
+                    onOpen={() => {
+                      setDraftId(d.id);
+                      setComposing(d.kind);
+                    }}
+                    onDiscard={() => discardDraft(d.id)}
+                  />
+                ))}
+                {cards.map((w) => (
+                  <SuggestionCard key={w.id} s={w} compact onPersonPage />
+                ))}
+                {handedOff.map((d) => (
+                  <div key={d.id}>
+                    <div className="text-[13px] text-ink-2 mb-1.5">
+                      {MESSAGE_KIND_LABELS[d.kind]} you {handoffWhere(d)}{' '}
+                      {relDate(d.approvedAt ?? d.createdAt)}. Did it go out?
+                    </div>
+                    <OutboxStatus draft={d} />
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+          {composing && draft && (
+            // one card of its own, edge to edge, so it never runs into the tabs under it
+            <section
+              className="mb-8 rounded-[var(--radius-card)] border border-line bg-canvas shadow-[var(--shadow-card)]"
+              aria-label={`${MESSAGE_KIND_LABELS[composing]} to ${person.displayName}`}
+              ref={bringIntoView}
+              data-testid="person-composer"
+            >
+              <DraftEditor
+                draft={draft}
+                thread
+                card={{
+                  aside: composing === 'outreach' &&
+                    !hasBrief &&
+                    !tps.some((t) => t.kind !== 'linkedin_connected') && (
+                      <Link
+                        to={`/people/${person.id}?tab=facts`}
+                        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-line px-2.5 text-[12px] text-ink-2 transition-colors hover:bg-canvas-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20 pointer-coarse:h-9"
+                        title={`Read up on ${person.firstName || 'them'} before you write`}
+                        aria-label="Research them first"
+                        data-testid="compose-research-first"
+                      >
+                        <Telescope size={13} aria-hidden />
+                        <span className="max-sm:hidden">Research</span>
+                      </Link>
+                    ),
+                  // one kind only: nothing to switch to, so no control that looks like one (it used to restart the draft)
+                  under: composeKinds(chat?.stage, composing, { referral: referralFits }).length > 1 && (
+                    <SegmentedControl
+                      label="Kind of message"
+                      value={composing}
+                      onChange={(k) => {
+                        // the draft being left keeps the student's words (it waits under Waiting on you); an untouched
+                        // one is dropped
+                        if (draft.status === 'draft' && !draft.bodyFinal && !draft.suggestionId)
+                          discardDraft(draft.id, true);
+                        compose(k);
+                      }}
+                      options={composeKinds(chat?.stage, composing, { referral: referralFits }).map((k) => ({
+                        value: k,
+                        label: MESSAGE_KIND_LABELS[k],
+                        disabled: busy || draft.status !== 'draft',
+                        busy: drafting.isBusy(`compose:${k}`),
+                        testId: `compose-kind-${k}`,
+                      }))}
+                    />
+                  ),
+                }}
+                onApprove={send}
+                onCancel={({ kept }) => {
+                  // a first message nobody wrote anything in is dropped; one with the student's words waits for them
+                  if (!kept && draft.status === 'draft' && !draft.suggestionId) discardDraft(draft.id, true);
+                  setComposing(undefined);
+                  setDraftId(undefined);
+                }}
+                busy={busy}
+              />
+            </section>
+          )}
+
           <Tabs
+            variant="line"
+            roomy
             value={tab}
             onChange={(v) => setParams({ tab: v }, { replace: true })}
             items={[
-              { value: 'timeline', label: 'Timeline', count: tabsLoading ? undefined : timeline.length },
-              { value: 'conversation', label: 'Messages', count: messageCount || undefined },
-              { value: 'facts', label: 'About', count: (!tabsLoading && ownFacts.length) || undefined },
-              {
-                value: 'connections',
-                label: 'Who they know',
-                count: tabsLoading ? undefined : neighbours.filter(Boolean).length,
-              },
+              { value: 'timeline', label: 'History' },
+              { value: 'conversation', label: 'Messages' },
+              { value: 'facts', label: 'About' },
+              { value: 'connections', label: 'Who they know' },
             ]}
-            trailing={<PrepButton event={nextEvent ?? pastEvent} variant="round" className="max-sm:hidden" />}
+            trailing={<PrepButton event={nextEvent ?? pastEvent} variant="tab" />}
           />
+          {replyWaiting && tab !== 'conversation' && (
+            <div
+              className="mb-7 flex flex-wrap items-center gap-x-2 gap-y-1 text-[14px] text-ink-2"
+              data-testid="person-reply-waiting"
+            >
+              <span>
+                Orbit drafted your next message to {person.firstName}
+                {SUGGESTION_KIND_LABELS[replyWaiting.kind]
+                  ? `: ${SUGGESTION_KIND_LABELS[replyWaiting.kind].label}`
+                  : ''}
+                .
+              </span>
+              <button
+                type="button"
+                className="underline underline-offset-2 hover:text-ink pointer-coarse:min-h-11"
+                onClick={() => setParams({ tab: 'conversation' }, { replace: true })}
+                data-testid="person-reply-open"
+              >
+                Review it in Messages
+              </button>
+            </div>
+          )}
           {tab === 'timeline' && (
-            <ol className="relative border-l border-line ml-3 space-y-4">
-              {/* adding a note sits at the top of the timeline, where it will land */}
-              <li className="pl-5">
-                <Link
-                  to={`/people/${person.id}?note=1`}
-                  onClick={() => setNoteTick((n) => n + 1)}
-                  className="group/add inline-flex items-center gap-2 text-[13px] text-ink-3 hover:text-ink"
-                  title={`Add notes from a conversation with ${person.firstName}`}
-                  aria-label="Add note"
-                  data-testid="person-add-note"
-                >
-                  <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-canvas border border-dashed border-ink-3/60 inline-flex items-center justify-center group-hover/add:border-ink group-hover/add:bg-ink group-hover/add:text-canvas">
-                    <Plus size={11} aria-hidden />
-                  </span>
-                  Add a note
-                </Link>
-              </li>
-              {tabsLoading ? (
-                <li className="pl-5">
-                  <SkeletonRows rows={4} avatar={0} testId="timeline-loading" />
-                </li>
-              ) : (
-                timeline.length === 0 && (
-                  <li className="pl-5">
-                    <StateCard
-                      tone="empty"
-                      size="inline"
-                      icon={History}
-                      title="No interactions yet"
-                      body={`Emails, messages, calls and notes with ${person.firstName || 'them'} show here.`}
-                      testId="timeline-empty"
-                    />
-                  </li>
-                )
-              )}
-              {groupTimeline(timeline, person.firstName || person.displayName)
-                .slice(0, 100)
-                .map((t, i) =>
-                  t.type === 'conversation' ? (
-                    <ConversationRow key={`${t.kind}-${t.at}`} row={t} firstName={person.firstName} />
-                  ) : t.noteId && user ? (
-                    <TimelineNote
-                      key={t.noteId}
-                      user={user}
-                      noteId={t.noteId}
-                      text={t.text}
-                      when={timelineWhen(t.at)}
-                      icon={t.icon}
-                    />
-                  ) : (
-                    <li key={i} className="pl-5" data-testid="timeline-item">
-                      <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-canvas border border-line text-[10px] inline-flex items-center justify-center text-ink-3">
-                        {t.icon}
-                      </span>
-                      <div className="text-[13.5px]">{t.text}</div>
-                      <div className="text-[12px] text-ink-3">{timelineWhen(t.at)}</div>
+            <div className="space-y-8">
+              {openItems.length > 0 && (
+                <ul className="space-y-3" aria-label="You promised">
+                  {openItems.map((i) => (
+                    <li
+                      key={i.id}
+                      className="flex items-center gap-4 rounded-[18px] border border-line-2 bg-canvas px-5 py-4 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                      data-testid="person-promise"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[15px] font-medium">{promiseText(i.text, person.firstName)}</div>
+                        <div className="mt-0.5 text-[14px] text-ink-2">
+                          You promised {historyDay(i.createdAt)}
+                          {i.dueAt ? `, due ${relDate(i.dueAt)}` : ''}
+                        </div>
+                      </div>
+                      <Button
+                        variant="glass"
+                        size="sm"
+                        className="shrink-0"
+                        aria-label={`Mark done: ${i.text}`}
+                        onClick={() => markActionItemDone(i.id)}
+                      >
+                        Done
+                      </Button>
                     </li>
-                  ),
-                )}
-            </ol>
+                  ))}
+                </ul>
+              )}
+              {!tabsLoading && neverTalked && <WaysIn user={user} person={person} points={talkingPoints} />}
+              {tabsLoading ? (
+                <SkeletonRows rows={4} avatar={0} testId="timeline-loading" />
+              ) : timeline.length === 0 ? (
+                <p className="text-[14.5px] text-ink-3" data-testid="timeline-empty">
+                  Nothing between you two yet.
+                </p>
+              ) : (
+                <ol className="space-y-6">
+                  {groupTimeline(timeline, person.firstName || person.displayName)
+                    .slice(0, 100)
+                    .map((t, i) =>
+                      t.type === 'conversation' ? (
+                        <ConversationRow key={`${t.kind}-${t.at}`} row={t} firstName={person.firstName} />
+                      ) : t.noteId ? (
+                        <TimelineNote key={t.noteId} user={user} noteId={t.noteId} text={t.text} at={t.at} />
+                      ) : (
+                        <HistoryLine key={i} at={t.at} testId="timeline-item">
+                          <div className="text-[14.5px] font-medium">{t.text}</div>
+                        </HistoryLine>
+                      ),
+                    )}
+                </ol>
+              )}
+              {chats.length > 1 && (
+                <section>
+                  <h2 className="section-title mb-4">Past chats</h2>
+                  <ol className="space-y-3">
+                    {[...chats]
+                      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+                      .map((c) => (
+                        <HistoryLine key={c.id} at={c.createdAt} testId="person-past-chat">
+                          <span className="text-[14.5px]">{STAGE_LABELS[c.stage]}</span>
+                        </HistoryLine>
+                      ))}
+                  </ol>
+                </section>
+              )}
+            </div>
           )}
           {tab === 'conversation' && <Conversation person={person} />}
           {tab === 'facts' && (
-            <div>
-              {/* who they are first (the research, as a profile's About), then their history straight from LinkedIn,
-                  then what the student learned: each its own section under a title, a hairline and room between.
-                  Prep for the call is the round button at the end of the tabs. */}
-              <div className="about-sections">
-                <ResearchDebrief person={person} userId={user.id} />
-                <LinkedInHistory person={person} />
-                <section className="space-y-4">
-                  <h2 className="section-title">What you've learned yourself</h2>
-                  {tabsLoading && <SkeletonText lines={4} testId="facts-loading" />}
-                  {!tabsLoading && ownFacts.length === 0 && (
-                    <StateCard
-                      tone="empty"
-                      size="inline"
-                      icon={NotebookPen}
-                      title="Nothing learned yet"
-                      testId="facts-empty"
-                    />
-                  )}
-                  {[...grouped.entries()].map(([type, fs]) => (
-                    <div key={type}>
-                      <div className="text-[12px] uppercase tracking-wide text-ink-3 mb-1.5">
-                        {FACT_TYPE_LABELS[type as keyof typeof FACT_TYPE_LABELS] ?? 'Other'}
-                      </div>
-                      <ul className="space-y-1.5">
-                        {fs.map((f) => (
-                          <li key={f.id} className="group flex items-start gap-2 text-[13.5px]">
-                            <span className="flex-1">
-                              {/* stored as written ("She offered to intro me", "I'm going for PM roles"); shown to the
-                              student as "you", the line from a message they wrote too */}
-                              {/* where a fact came from and when is on hover: the fact is the line */}
-                              <span
-                                title={`${factSource(f.sourceTable)}${realDate(f.occurredAt) ? ` · ${realDate(f.occurredAt)}` : ''}`}
-                                data-testid="fact-text"
-                              >
-                                {toYou(f.text)}
-                              </span>
-                              {conflicts.has(f.id) && (
-                                <span
-                                  className="block text-[12px] text-warn mt-0.5"
-                                  data-testid="fact-conflict"
-                                >
-                                  Disagrees with “{conflicts.get(f.id)}”. Delete the one that is wrong.
-                                </span>
-                              )}
-                            </span>
-                            <button
-                              className="shrink-0 -my-1 p-1.5 opacity-100 @3xl:opacity-0 @3xl:group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 text-ink-3 hover:text-bad rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                              title="Delete this fact (it won't come back)"
-                              aria-label={`Delete fact: ${toYou(f.text)}`}
-                              onClick={async () => {
-                                await deleteFact(user.id, f.id);
-                                toast.push({
-                                  text: 'Fact deleted. Drafts will not use it.',
-                                  action: { label: 'Undo', onClick: () => restoreFact(f.id) },
-                                  ttl: 6000,
-                                });
-                              }}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                  <AddFact personId={person.id} userId={user.id} />
-                  {/* what a notetaker or a call app brought in; what the student typed lives in their one Notes card */}
-                  {notes.some((n) => n.source !== 'manual') && (
-                    <div>
-                      <div className="text-[12px] uppercase tracking-wide text-ink-3 mb-1.5">
-                        From your calls
-                      </div>
-                      {notes
-                        .filter((n) => n.source !== 'manual')
-                        .map((n) => (
-                          <details key={n.id} className="border border-line rounded-lg p-3 mb-2">
-                            <summary className="cursor-pointer text-[13.5px] font-medium">
-                              {n.title}{' '}
-                              <span className="text-ink-3 font-normal">
-                                · {shortDate(n.occurredAt)} · {NOTE_SOURCE_LABELS[n.source] ?? 'Note'}
-                              </span>
-                            </summary>
-                            <p className="text-[13px] text-ink-2 mt-2 whitespace-pre-line">
-                              {n.summary ?? n.rawText.slice(0, 600)}
-                            </p>
-                          </details>
-                        ))}
-                    </div>
-                  )}
+            // a summary, then every job and school, then the research: what the student knows is in their notes
+            <div className="about-sections">
+              <section>
+                <div className="mb-3 flex items-center gap-1.5">
+                  <h2 className="section-title">Summary</h2>
+                  <button
+                    type="button"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink-2 disabled:cursor-progress"
+                    disabled={!!summarizing.busy}
+                    aria-busy={!!summarizing.busy || undefined}
+                    aria-label="Refresh summary"
+                    onClick={() =>
+                      void summarizing.run('summary', `Rewriting the summary of ${person.firstName}…`, () =>
+                        refreshPersonSummary(user, person.id),
+                      )
+                    }
+                    title="Rewrite this summary from the latest emails, meetings and notes"
+                  >
+                    {summarizing.busy ? <Working /> : <RefreshCw size={14} strokeWidth={1.75} aria-hidden />}
+                  </button>
+                </div>
+                <p className="text-[14.5px] text-ink-2 leading-relaxed" data-testid="person-summary">
+                  {summary}
+                </p>
+              </section>
+              <LinkedInHistory person={person} />
+              <ResearchDebrief person={person} userId={user.id} />
+              {!neverTalked && !!talkingPoints?.length && (
+                <GoodWaysIn title="Worth bringing up" points={talkingPoints} />
+              )}
+              <section>
+                <h2 className="section-title mb-4">Details</h2>
+                <dl className="grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-3 text-[14.5px] @xl:grid-cols-[150px_minmax(0,1fr)]">
+                  {[
+                    ['Email', mailAddress(person)],
+                    ['Lives in', person.location],
+                    ['You two', lastTouchLabel(person, tps, chat)],
+                  ]
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => (
+                      <Fragment key={k}>
+                        <dt className="text-ink-3">{k}</dt>
+                        <dd>{v}</dd>
+                      </Fragment>
+                    ))}
+                </dl>
+              </section>
+              {notes.some((n) => n.source !== 'manual') && (
+                <section>
+                  <h2 className="section-title mb-4">From your calls</h2>
+                  {notes
+                    .filter((n) => n.source !== 'manual')
+                    .map((n) => (
+                      <details key={n.id} className="border border-line rounded-lg p-3 mb-2">
+                        <summary className="cursor-pointer text-[13.5px] font-medium">
+                          {n.title}{' '}
+                          <span className="text-ink-3 font-normal">
+                            · {shortDate(n.occurredAt)} · {NOTE_SOURCE_LABELS[n.source] ?? 'Note'}
+                          </span>
+                        </summary>
+                        <p className="text-[13px] text-ink-2 mt-2 whitespace-pre-line">
+                          {n.summary ?? n.rawText.slice(0, 600)}
+                        </p>
+                      </details>
+                    ))}
                 </section>
-                <PersonManage person={person} />
-              </div>
+              )}
+              <PersonMerged person={person} />
             </div>
           )}
           {tab === 'connections' && (
-            // one list with a hairline between people, like the timeline beside it: not a stack of boxes
-            <div className="divide-y divide-line-2">
-              {/* who could introduce the student, and the ask, without a trip to the Map */}
-              {user && <PersonIntros user={user} person={person} />}
-              {tabsLoading && <SkeletonRows rows={4} avatar={28} testId="connections-loading" />}
-              {!tabsLoading && neighbours.filter(Boolean).length === 0 && (
-                <StateCard
-                  tone="empty"
-                  size="inline"
-                  icon={Waypoints}
-                  title="No connections found yet"
-                  body={`People Orbit works out ${person.firstName || 'they'} know${person.firstName ? 's' : ''} show here.`}
-                  testId="connections-empty"
-                />
-              )}
-              {edges.map((e) => {
+            <WhoTheyKnow
+              user={user}
+              person={person}
+              loading={tabsLoading}
+              others={edges.flatMap((e) => {
                 const other = neighbours.find(
                   (p) => p && p.id === (e.personAId === id ? e.personBId : e.personAId),
-                ) as Person | undefined;
-                if (!other) return null;
-                return (
-                  <Link
-                    key={e.id}
-                    to={`/people/${other.id}`}
-                    className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-canvas-2/60"
-                  >
-                    <Avatar name={other.displayName} src={other.photoUrl} id={other.id} size={30} />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13.5px] font-medium">
-                        {other.displayName}{' '}
-                        <span className="text-ink-3 font-normal">
-                          {other.currentOrganizationRaw ? `· ${other.currentOrganizationRaw}` : ''}
-                        </span>
-                      </div>
-                      {/* why Orbit links them, when it has words for it; never a filler line */}
-                      {e.evidence.text && <div className="text-[12px] text-ink-3">{e.evidence.text}</div>}
-                    </div>
-                    <StrengthDots v={e.weight} label="Tie strength" />
-                  </Link>
                 );
+                return other ? [{ edge: e, person: other }] : [];
               })}
-            </div>
-          )}
-        </div>
-        <div className="rail-flat">
-          {chat?.warmUp && <WarmUpCard user={user} person={person} chat={chat} />}
-          <PersonNoteCard
-            user={user}
-            person={person}
-            tz={user.timezone}
-            focus={noteParam ? (noteParam === '1' ? true : noteParam) : noteTick ? true : undefined}
-            focusTick={noteTick}
-          />
-          <WritingToCard user={user} person={person} />
-          <TieScoreCard person={person} userId={user.id} />
-          {isServerUser(user.id) && <DossierCard person={person} userId={user.id} />}
-          <Card>
-            <div className="mb-2 flex items-center gap-1.5">
-              <span className="font-medium">Summary</span>
-              <button
-                type="button"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-ink-3/60 hover:bg-canvas-2 hover:text-ink-2 disabled:cursor-progress"
-                disabled={!!summarizing.busy}
-                aria-busy={!!summarizing.busy || undefined}
-                aria-label="Refresh summary"
-                onClick={() =>
-                  void summarizing.run('summary', `Rewriting the summary of ${person.firstName}…`, () =>
-                    refreshPersonSummary(user, person.id),
-                  )
-                }
-                title="Rewrite this summary from the latest emails, meetings and notes"
-              >
-                {summarizing.busy ? <Working /> : <RefreshCw size={13} strokeWidth={1.75} aria-hidden />}
-              </button>
-            </div>
-            <p className="text-[13.5px] text-ink-2 leading-relaxed" data-testid="person-summary">
-              {summary}
-            </p>
-            {talkingPoints && talkingPoints.length > 0 && (
-              <>
-                <div className="font-medium mt-4 mb-1.5">Talking points</div>
-                <ul className="list-disc pl-4 text-[13.5px] text-ink-2 space-y-1">
-                  {talkingPoints.map((t, i) => (
-                    <li key={i}>{t}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </Card>
-          <MutualConnections user={user} person={person} />
-          {items.filter((i) => i.status === 'open').length > 0 && (
-            <Card>
-              <div className="font-medium mb-2">You promised</div>
-              <ul className="space-y-1.5 text-[13px]">
-                {items
-                  .filter((i) => i.status === 'open')
-                  .map((i) => (
-                    <li key={i.id} className="flex items-start gap-2">
-                      <input
-                        type="checkbox"
-                        className="mt-1"
-                        aria-label={`Mark done: ${i.text}`}
-                        onChange={() => markActionItemDone(i.id)}
-                      />
-                      <span className="flex-1">
-                        {promiseText(i.text, person.firstName)}
-                        {i.dueAt ? <span className="text-ink-3"> · due {relDate(i.dueAt)}</span> : null}
-                      </span>
-                    </li>
-                  ))}
-              </ul>
-            </Card>
-          )}
-          {/* no work and school history: LinkedIn already shows it, one tap away */}
-          {chats.length > 1 && (
-            <Card>
-              <div className="font-medium mb-2">Past chats</div>
-              <ul className="text-[13px] space-y-1">
-                {chats.map((c) => (
-                  <li key={c.id}>
-                    {STAGE_LABELS[c.stage]} · started {shortDate(c.createdAt)}
-                  </li>
-                ))}
-              </ul>
-            </Card>
+            />
           )}
         </div>
       </div>
@@ -1376,62 +1272,10 @@ export function PersonPage() {
   );
 }
 
-function AddFact({ personId, userId }: { personId: string; userId: string }) {
-  const [text, setText] = useState('');
-  const [type, setType] = useState<ManualFactType>('hook');
-  const add = async () => {
-    // Take the text now and clear the box at once: clearing after the save would wipe a fact typed while it ran.
-    const value = text.trim();
-    if (!value) return;
-    setText('');
-    try {
-      await addFact(userId, personId, type, value);
-    } catch {
-      setText((current) => current || value); // the save failed: give the words back unless new ones were typed
-    }
-  };
-  // one quiet field: the kind as a small chip inside it, the words, and Add, which only lights up once there are words
-  return (
-    <div
-      className="flex items-center gap-1.5 h-11 pl-1.5 pr-1.5 rounded-full border border-line bg-canvas focus-within:border-ink-3 focus-within:ring-2 focus-within:ring-accent/20 transition-[box-shadow,border-color]"
-      data-testid="add-fact"
-    >
-      <Select
-        value={type}
-        onChange={(e) => setType(e.target.value as never)}
-        aria-label="Kind of fact"
-        className="h-8 shrink-0 rounded-full border-0 bg-canvas-2 text-[12.5px] font-medium text-ink-2 [&_button]:rounded-full [&_button]:pl-3"
-      >
-        {MANUAL_FACT_TYPES.map((t) => (
-          <option key={t} value={t}>
-            {FACT_TYPE_LABELS[t]}
-          </option>
-        ))}
-      </Select>
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="Something you know about them"
-        aria-label="New fact"
-        className="flex-1 min-w-0 h-8 bg-transparent px-2 text-[13.5px] placeholder:text-ink-3 focus:outline-none"
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') add();
-        }}
-      />
-      <Button
-        size="sm"
-        variant={text.trim() ? 'primary' : 'ghost'}
-        onClick={add}
-        disabled={!text.trim()}
-        className="rounded-full"
-      >
-        Add
-      </Button>
-    </div>
-  );
-}
+const ICON_LINK =
+  'inline-flex h-9 w-9 pointer-coarse:h-11 pointer-coarse:w-11 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-canvas-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25';
 
-/** The person's page while their record loads: the header, the tabs and the side cards in outline. */
+/** The person's page while their record loads: the photo card and the tabs in outline. */
 function PersonLoading() {
   return (
     <div
@@ -1441,35 +1285,24 @@ function PersonLoading() {
       aria-label="Loading"
       data-testid="person-loading"
     >
-      <Skeleton className="h-3 w-16 mb-5" />
-      <div className="flex items-center gap-4">
-        <Skeleton className="w-16 h-16 rounded-full shrink-0" />
-        <div className="flex-1 space-y-2.5">
-          <Skeleton className="h-5 w-48" />
-          <Skeleton className="h-3 w-64 max-w-full" />
+      <Skeleton className="h-3 w-16 mb-6" />
+      <div className="grid grid-cols-1 items-start gap-8 @4xl:grid-cols-[336px_minmax(0,1fr)] @4xl:gap-14">
+        <div className="overflow-hidden rounded-[22px] border border-line-2 bg-canvas">
+          <Skeleton className="h-[250px] w-full rounded-none @4xl:h-auto @4xl:aspect-square" />
+          <div className="space-y-5 p-5">
+            <Skeleton className="h-9 w-32 rounded-full" />
+            <Skeleton className="h-1.5 w-full" />
+            <Skeleton className="h-3 w-3/5" />
+            <Skeleton className="h-3 w-2/5" />
+          </div>
         </div>
-        <Skeleton className="h-9 w-28 rounded-full hidden sm:block" />
-      </div>
-      <div className="grid grid-cols-1 @4xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start mt-8">
         <div>
-          <div className="flex gap-5 border-b border-line pb-2.5 mb-5">
-            {[64, 70, 52, 92].map((w) => (
+          <div className="mb-6 flex gap-7 border-b border-line-2 pb-3.5">
+            {[52, 68, 42, 96].map((w) => (
               <Skeleton key={w} className="h-3" style={{ width: w }} />
             ))}
           </div>
-          <SkeletonRows rows={5} avatar={18} />
-        </div>
-        <div className="space-y-3">
-          {[0, 1].map((i) => (
-            <div
-              key={i}
-              className="rounded-[var(--radius-card)] border border-line bg-canvas p-4 space-y-2.5"
-            >
-              <Skeleton className="h-3 w-1/3" />
-              <Skeleton className="h-2.5 w-full" />
-              <Skeleton className="h-2.5 w-4/5" />
-            </div>
-          ))}
+          <SkeletonRows rows={5} avatar={0} />
         </div>
       </div>
     </div>

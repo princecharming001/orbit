@@ -206,6 +206,11 @@ import type {
   ZoomMeetingResponse,
   ZoomStatusResponse,
 } from '@orbit/core';
+import type {
+  ExtensionKeepRequest,
+  ExtensionPairResponse,
+  ExtensionRemoveResponse,
+} from '@orbit/core/extension';
 import type { MembershipPlan } from '../engine/membershipPlans';
 import { track } from '../lib/analytics';
 import { noteNetworkFailure, noteNetworkSuccess } from '../state/useOnline';
@@ -473,6 +478,8 @@ export interface ApiRoutes {
       payUrl: string;
       plans?: MembershipPlan[];
       plan?: { months: number; cents: number; manageUrl?: string };
+      /** there is a free tier: someone who is not a member may go on without paying (off until it is switched on) */
+      freeTier?: boolean;
     },
   ];
   // Stripe's page for a plan, under Orbit's own logo
@@ -500,7 +507,15 @@ export interface ApiRoutes {
   '/google/connect/start': [GoogleConnectStartRequest, GoogleConnectStartResponse];
   '/google/connect/finish': [GoogleConnectFinishRequest, GoogleConnectFinishResponse];
   '/linkedin/connect/start': [Record<string, never>, LinkedinConnectStartResponse];
-  '/linkedin/status': [Record<string, never>, LinkedinStatusResponse];
+  '/linkedin/status': [
+    Record<string, never>,
+    /** `extension`: what the Chrome extension brought, null when it brought nothing (an older server does not say) */
+    LinkedinStatusResponse & { extension?: { connections?: number; lastImportAt?: string | null } | null },
+  ];
+  // the Chrome extension: a one-time code it signs in with, and taking out what only it brought
+  '/extension/pair': [Record<string, never>, ExtensionPairResponse];
+  '/extension/keep': [ExtensionKeepRequest, { kept: number }];
+  '/extension/remove': [Record<string, never>, ExtensionRemoveResponse];
   '/linkedin/search': [
     /**
      * `cursor`: the next page (from the page before). `company`: only people who work there now (a server before it
@@ -1052,7 +1067,7 @@ export function plainServerMessage(raw: unknown): string | undefined {
   return `${t.charAt(0).toUpperCase()}${t.slice(1)}${/[.?]$/.test(t) ? '' : '.'}`;
 }
 
-async function interpret<T>(res: Response): Promise<ApiResult<T>> {
+async function interpret<T>(res: Response, route?: string): Promise<ApiResult<T>> {
   const body = (await readBody(res)) as { error?: { code?: string; message?: string; missing?: string[] } };
   if (res.ok) return { ok: true, value: body as T };
   const code = body?.error?.code;
@@ -1082,7 +1097,7 @@ async function interpret<T>(res: Response): Promise<ApiResult<T>> {
   }
   // a paid feature, and no membership: said plainly, and the app sends the student to the pay step
   if (res.status === 402 && code === 'membership_required') {
-    announceMembershipRequired();
+    announceMembershipRequired(route);
     return failure('error', plainServerMessage(body?.error?.message) ?? MEMBERSHIP_REQUIRED_TEXT, {
       status: 402,
       code,
@@ -1401,7 +1416,7 @@ async function fromOpening<R extends ClientRoute>(
   const a = answers?.[route];
   // one the server could not answer is asked by itself, once: its own answer says what is wrong
   if (!a || a.status >= 500) return undefined;
-  return interpret(new Response(JSON.stringify(a.body ?? {}), { status: a.status }));
+  return interpret(new Response(JSON.stringify(a.body ?? {}), { status: a.status }), route);
 }
 
 function startOpening(first: string, body: unknown): Opening {
@@ -1447,6 +1462,7 @@ const ALSO_DROPPED_BY: Record<string, string[]> = {
   google: ['/sync/status', '/notify/status', '/meet/status'],
   linkedin: ['/sync/status', '/notify/status'],
   account: ['/sync/status'],
+  extension: ['/sync/status', '/linkedin/status'],
   // an answer sent or a call booked leaves the list of replies waiting; the owner's switches are in "who am I"
   drafts: ['/replies/list'],
   calendar: ['/replies/list'],
@@ -1562,7 +1578,7 @@ async function callServer<R extends ClientRoute>(
   }
   if (opts.onStream && res.ok && res.headers.get('content-type')?.includes('text/event-stream'))
     return opts.onStream(res);
-  return interpret<ApiRoutes[R][1]>(res);
+  return interpret<ApiRoutes[R][1]>(res, route);
 }
 
 // ---- Google sign-in -------------------------------------------------------------------------------------------------
@@ -1597,7 +1613,7 @@ export function takeReturnPage(): string | undefined {
     const [, at, path] = /^(\d+) (.*)$/.exec(sessionStorage.getItem(RETURN_PAGE) ?? '') ?? [];
     sessionStorage.removeItem(RETURN_PAGE);
     if (!path || Date.now() - Number(at) > RETURN_PAGE_MS) return undefined;
-    return /^\/(connect(?=[/?]|$)|settings\/integrations$)/.test(path) ? path : undefined;
+    return /^\/(connect(?=[/?]|$)|extension(?=\?|$)|settings\/integrations$)/.test(path) ? path : undefined;
   } catch {
     return undefined;
   }

@@ -92,6 +92,22 @@ const deps = (f: ReturnType<typeof fakeUnipile>) => ({
 });
 
 describe('logos.sweep', () => {
+  it('counts only the people of members and the owner: a free network is never looked up', async () => {
+    const paid = await makeUser(t.db);
+    const free = await makeUser(t.db);
+    const back = await makeUser(t.db);
+    await people(paid, 'Ramp', 3);
+    await people(paid, 'Stripe', 2);
+    await people(free, 'Stripe', 1);
+    await people(free, 'Notion', 5);
+    await people(back, 'Figma', 5);
+    await t.db.sql`delete from orbit.memberships where user_id = ${free}::uuid`;
+    await t.db.sql`update orbit.memberships set revoked_at = now() where user_id = ${back}::uuid`;
+    const keys = async (owner?: string) => (await sweepCandidates(t.db, owner)).map((x) => x.key).sort();
+    expect(await keys()).toEqual(['ramp']);
+    expect(await keys(free.toUpperCase())).toEqual(['notion', 'ramp', 'stripe']);
+  });
+
   it('looks up only companies 3 or more people work at across students, and keeps them for everyone', async () => {
     const a = await connectedUser(t.db, { linkedinAccount: 'acc-a' });
     const b = await makeUser(t.db);

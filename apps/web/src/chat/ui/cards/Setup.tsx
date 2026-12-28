@@ -8,6 +8,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, TriangleAlert, Upload } from 'lucide-react';
 import { type DragEvent, type ReactNode, useCallback, useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { ExtensionImportButton } from '../../../components/ExtensionImport';
 import {
   hiddenNames,
   importProgressLine,
@@ -21,6 +22,7 @@ import { looksLikeKey, saveAndTestKey } from '../../../integrations/anthropic';
 import { googleClientId } from '../../../integrations/google';
 import { NO_KEY, subscribePrefs, writePrefs } from '../../../integrations/prefs';
 import { guessProvider, PROVIDERS } from '../../../integrations/providers';
+import { useMyExtension } from '../../../lib/extension';
 import { useSession } from '../../../state/session';
 import { Button, cx, Input, relDate, Spinner } from '../../../ui';
 import {
@@ -275,6 +277,7 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
   const [soon, setSoon] = useState(false);
   const [done, setDone] = useState<ImportDone>();
   const [over, setOver] = useState(false);
+  const ext = useMyExtension();
   const run = useCallback(
     async (file: File) => {
       setError(undefined);
@@ -448,7 +451,7 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
             Sign in to LinkedIn once and Orbit brings in everyone you are connected to, then keeps them in
             sync. Read only, and you can disconnect any time.
           </p>
-          <div className="mt-3">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             <Button
               variant="primary"
               onClick={() => void connectLive()}
@@ -463,6 +466,7 @@ function LinkedinWidget({ user, initial }: { user: User; initial?: SetupStatus }
                 'Connect LinkedIn'
               )}
             </Button>
+            {ext.mine && <ExtensionImportButton />}
           </div>
         </div>
       ) : (

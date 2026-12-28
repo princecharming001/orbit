@@ -124,7 +124,7 @@ export function StartWarmUpButton({
   personId: string;
   source?: CoffeeChat['source'];
   label?: string;
-  variant?: 'primary' | 'secondary' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'ghost' | 'glass';
   size?: 'sm' | 'md';
   className?: string;
   onStarted?: (chat: CoffeeChat) => void;
@@ -190,5 +190,12 @@ export function StartWarmUpOffer({
     };
   }, [userId, personId, on]);
   if (!fits || on || warmUpPressLabel(person) !== 'Warm up') return null;
-  return <StartWarmUpButton personId={personId} source="manual" data-testid="person-start-warmup" />;
+  return (
+    <StartWarmUpButton
+      personId={personId}
+      source="manual"
+      variant="glass"
+      data-testid="person-start-warmup"
+    />
+  );
 }

@@ -9,7 +9,7 @@
 import type { Person, Suggestion } from '@orbit/core';
 import { dateText } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { MessagesSquare, Send } from 'lucide-react';
+import { ArrowUp, MessagesSquare } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
@@ -25,7 +25,7 @@ import { canSendFromOrbit, dismissSuggestion, restoreSuggestion, switchDraftChan
 import { SUGGESTION_KIND_LABELS } from '../engine/today';
 import { isServerUser } from '../integrations/orbitApi';
 import { useSession } from '../state/session';
-import { Button, cx, Skeleton, StateCard, Textarea, useToast } from '../ui';
+import { Button, cx, GmailLogo, LinkedInGlyph, Skeleton, StateCard, Textarea, useToast } from '../ui';
 import { runApproval } from './approve';
 import { OutboxStatus } from './DraftEditor';
 import { RepliesChecked } from './RepliesChecked';
@@ -442,7 +442,7 @@ export function Conversation({ person }: { person: Person }) {
 
       {canSend.length > 0 && channel ? (
         <form
-          className="rounded-[14px] border border-line bg-canvas p-2.5"
+          className="rounded-[22px] border border-line bg-canvas p-3 shadow-[0_4px_18px_rgba(0,0,0,0.05)]"
           onSubmit={(e) => {
             e.preventDefault();
             void send();
@@ -485,42 +485,42 @@ export function Conversation({ person }: { person: Person }) {
             data-testid="conversation-input"
           />
           <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
-              <span>Send on</span>
-              {canSend.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setPicked(c)}
-                  aria-pressed={channel === c}
-                  className={cx(
-                    'h-7 rounded-full border px-2.5 pointer-coarse:min-h-11',
-                    channel === c ? 'border-ink text-ink' : 'border-line hover:bg-canvas-2',
-                  )}
-                  data-testid={`conversation-channel-${c}`}
+            <ChannelSwitch options={canSend} value={channel} onChange={setPicked} />
+            <div className="ml-auto flex items-center gap-2">
+              {schedulable && (
+                <ScheduleButton
+                  disabled={!body.trim() || busy}
+                  onPick={(at) => send(at)}
+                  testId="conversation-schedule"
+                />
+              )}
+              {channel === 'linkedin' && !linkedinDirect ? (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  className="rounded-full"
+                  disabled={!body.trim()}
+                  loading={busy}
+                  data-testid="conversation-send"
                 >
-                  {c === 'gmail' ? 'Email' : 'LinkedIn'}
-                </button>
-              ))}
+                  Copy and open LinkedIn
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  className="!h-10 !w-10 !rounded-full !px-0"
+                  disabled={!body.trim()}
+                  loading={busy}
+                  title={`Send on ${channel === 'gmail' ? 'Gmail' : 'LinkedIn'}`}
+                  data-testid="conversation-send"
+                >
+                  {!busy && <ArrowUp size={18} aria-hidden />}
+                  <span className="sr-only">Send</span>
+                </Button>
+              )}
             </div>
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={!body.trim()}
-              loading={busy}
-              data-testid="conversation-send"
-            >
-              {!busy && <Send size={13} aria-hidden />}{' '}
-              {channel === 'linkedin' && !linkedinDirect ? 'Copy and open LinkedIn' : 'Send'}
-            </Button>
-            {schedulable && (
-              <ScheduleButton
-                disabled={!body.trim() || busy}
-                onPick={(at) => send(at)}
-                testId="conversation-schedule"
-              />
-            )}
           </div>
           {error && (
             <p className="mt-1.5 text-[12.5px] text-bad" role="alert" data-testid="conversation-error">
@@ -573,6 +573,45 @@ export function Conversation({ person }: { person: Person }) {
           from here.
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * Where the message goes: LinkedIn or Gmail, a clear-glass switch whose raised pill slides to the one in use. With one
+ * way to reach them there is nothing to switch, so it is that logo and word alone.
+ */
+function ChannelSwitch({
+  options,
+  value,
+  onChange,
+}: {
+  options: ('linkedin' | 'gmail')[];
+  value: 'linkedin' | 'gmail';
+  onChange: (c: 'linkedin' | 'gmail') => void;
+}) {
+  const both = options.length > 1;
+  // LinkedIn is always on the left, whichever is used more with them
+  const shown = both ? (['linkedin', 'gmail'] as const) : options;
+  return (
+    <div className={cx(both && 'glass-switch')} role="group" aria-label="Send on" data-on={value}>
+      {shown.map((c) => (
+        <button
+          key={c}
+          type="button"
+          onClick={() => onChange(c)}
+          aria-pressed={value === c}
+          className={cx(
+            'relative inline-flex h-8 items-center justify-center gap-2 rounded-full text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 pointer-coarse:h-10',
+            both ? 'w-[104px]' : 'cursor-default px-1.5',
+            value === c ? 'text-ink' : 'text-ink-3 hover:text-ink',
+          )}
+          data-testid={`conversation-channel-${c}`}
+        >
+          {c === 'gmail' ? <GmailLogo size={16} /> : <LinkedInGlyph size={15} />}
+          {c === 'gmail' ? 'Gmail' : 'LinkedIn'}
+        </button>
+      ))}
     </div>
   );
 }

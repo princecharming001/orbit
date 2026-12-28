@@ -11,6 +11,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demoUser';
+import { broughtByExtension } from '../../engine/linkedinExtension';
 import { useSession } from '../../state/session';
 import { cx } from '../../ui';
 import { heldBack } from './automated';
@@ -47,7 +48,9 @@ export async function startedProgress(userId: string): Promise<Progress> {
   return {
     people: people > 0,
     linkedin: accounts.some(
-      (a) => (a.provider === 'linkedin_live' || a.provider === 'linkedin_csv') && a.status === 'active',
+      (a) =>
+        ((a.provider === 'linkedin_live' || a.provider === 'linkedin_csv') && a.status === 'active') ||
+        broughtByExtension(a),
     ),
     warmup: !!warmed,
     sent: sent > 0,

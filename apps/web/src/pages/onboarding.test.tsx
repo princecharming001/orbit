@@ -1427,4 +1427,22 @@ describe('the membership step', () => {
     expect(q('ob-pay')?.textContent).toContain('$30 a month, until you cancel');
     done();
   });
+
+  it('offers to continue free only where the server does, and goes on to the next step', async () => {
+    const without = await open({});
+    expect(without.q('ob-pay-free')).toBeNull();
+    without.done();
+    await leaveFakeApi();
+    await db.delete();
+    await db.open();
+    const { q, done } = await open({ freeTier: true });
+    expect(q('ob-pay-free')?.textContent).toBe('Continue free');
+    await act(async () => q('ob-pay-free')!.click());
+    for (let i = 0; i < 30 && q('ob-pay'); i++) await settle();
+    expect(q('ob-pay')).toBeNull();
+    // the live LinkedIn is a member's: the free way in is the file
+    expect(q('ob-linkedin-live')).toBeNull();
+    localStorage.clear();
+    done();
+  });
 });
