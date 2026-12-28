@@ -1,5 +1,5 @@
 import type { User } from '@orbit/core';
-import { MODEL } from '../../integrations/llmState';
+import { CHAT_MODEL } from '../../integrations/llmState';
 import type { ChatAction, ChatEngine, ChatMessage } from '../types';
 import { chatMode, chatModeNote } from './mode';
 import type { ChatStore } from './store';
@@ -28,7 +28,7 @@ export function chatThreads(
     mode: () => chatMode(),
     modeNote: () => chatModeNote(),
     startConversation: ({ temporary }) =>
-      store.createConversation({ userId: user().id, model: MODEL, temporary, now: clock() }),
+      store.createConversation({ userId: user().id, model: CHAT_MODEL, temporary, now: clock() }),
     listConversations: () => store.listConversations(user().id),
     async loadConversation(id) {
       const conversation = await store.getConversation(id);

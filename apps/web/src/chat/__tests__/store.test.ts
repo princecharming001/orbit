@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../../db/schema';
-import { ChatStore, conversationNonce, unpairedToolUses } from '../agent/store';
+import { ChatStore, conversationNonce, unpairedToolUses, withoutUnfinishedCode } from '../agent/store';
 
 let store: ChatStore;
 beforeEach(async () => {
@@ -135,6 +135,56 @@ describe('append-only messages', () => {
     expect(h.map((m) => m.role)).toEqual(['user', 'system', 'assistant', 'user']);
     expect(await store.lastSnapshotText(c.id)).toMatch(/09:41/);
     expect(await store.messages(c.id)).toHaveLength(6);
+  });
+
+  it('leaves out a code call that never got its result, with the search it made, so later messages are not refused', async () => {
+    const c = await store.createConversation({ userId: 'u1', model: 'm', temporary: false });
+    await store.append(c.id, { role: 'user', content: [{ type: 'text', text: 'help me with Northwind' }] });
+    const stored = [
+      { type: 'text', text: 'On it.' },
+      { type: 'server_tool_use', id: 'srvtoolu_code', name: 'code_execution', input: { code: 'search()' } },
+      {
+        type: 'server_tool_use',
+        id: 'srvtoolu_search',
+        name: 'web_search',
+        input: { query: 'Northwind internships' },
+        caller: { type: 'code_execution_20260120', tool_id: 'srvtoolu_code' },
+      },
+      {
+        type: 'web_search_tool_result',
+        tool_use_id: 'srvtoolu_search',
+        content: [],
+        caller: { type: 'code_execution_20260120', tool_id: 'srvtoolu_code' },
+      },
+      { type: 'tool_use', id: 'toolu_1', name: 'search_network', input: {} },
+    ];
+    await store.append(c.id, { role: 'assistant', content: stored });
+    await store.append(c.id, { role: 'user', content: [{ type: 'text', text: 'it broke, try again' }] });
+    const h = await store.history(c.id);
+    // the code call and its search are gone; Orbit's own tool call stays and gets the usual "not finished" result
+    expect(h[1]!.content).toEqual([stored[0], stored[4]]);
+    expect(JSON.stringify(h[2])).toMatch(/toolu_1/);
+    expect(JSON.stringify(h)).not.toMatch(/srvtoolu_/);
+    expect((await store.messages(c.id))[1]!.content).toEqual(stored);
+  });
+
+  it('keeps a finished code call, and a plain search still waiting to run, as they were stored', () => {
+    const finished = {
+      role: 'assistant' as const,
+      content: [
+        { type: 'server_tool_use', id: 'srvtoolu_code', name: 'code_execution', input: {} },
+        { type: 'code_execution_tool_result', tool_use_id: 'srvtoolu_code', content: {} },
+      ],
+    };
+    expect(withoutUnfinishedCode(finished)).toBe(finished);
+    const waiting = {
+      role: 'assistant' as const,
+      content: [
+        { type: 'server_tool_use', id: 'srvtoolu_search', name: 'web_search', input: { query: 'q' } },
+        { type: 'tool_use', id: 'toolu_1', name: 'get_person', input: {} },
+      ],
+    };
+    expect(withoutUnfinishedCode(waiting)).toBe(waiting);
   });
 
   it('replays a nudge stored right after an assistant row as a user message, so the API takes the history', async () => {

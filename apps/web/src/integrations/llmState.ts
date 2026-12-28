@@ -17,6 +17,17 @@ import {
 import { providerLabel } from './providers';
 
 export const MODEL = 'claude-opus-5-5';
+/**
+ * The model the chat runs on. Sonnet 5.6 costs half of what Opus 5.5 does for the same tokens; it took the chat's
+ * place after a side-by-side run of the simulated students (chat/__tests__/sim). To go back, change this one line:
+ * Orbit's shared access serves every model in CHAT_MODELS.
+ */
+export const CHAT_MODEL = 'claude-sonnet-5-6';
+/**
+ * The models a chat may carry on with. A chat keeps the model it was started on, so its thinking and its cached
+ * history stay valid, and a chat from before a change of CHAT_MODEL is never turned away.
+ */
+export const CHAT_MODELS: ReadonlySet<string> = new Set([CHAT_MODEL, 'claude-opus-5-5']);
 /** Background classification and extraction, the same model the server runs these jobs on. */
 export const LIGHT_MODEL = 'claude-haiku-5-5';
 
@@ -74,7 +85,7 @@ export function describeLlmFailure(e: LlmError): {
     case 'permission':
       return {
         title: `Your ${name} key cannot use this model`,
-        body: `The API key does not have access to ${own && own.provider !== 'anthropic' ? 'the model Orbit asked for' : MODEL}. ${fallback}`,
+        body: `The API key does not have access to ${own && own.provider !== 'anthropic' ? 'the model Orbit asked for' : `${CHAT_MODEL} or ${MODEL}`}. ${fallback}`,
       };
     case 'network':
       return {

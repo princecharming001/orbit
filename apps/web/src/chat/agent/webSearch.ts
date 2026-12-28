@@ -13,10 +13,17 @@ import type Anthropic from '@anthropic-ai/sdk';
 export const WEB_SEARCH_MAX_USES = 2;
 /** Searches a whole turn should run; past it the tool results tell the model to answer from what it found. */
 export const WEB_SEARCH_TURN_BUDGET = 3;
+/**
+ * `allowed_callers: ['direct']`: left to itself this version of the tool searches from inside code execution, and
+ * the request after that must name the container the code ran in. The proxy refuses containers, so a search
+ * followed by one of Orbit's own tools failed there and left a code call with no result in the history, which then
+ * refused every later message of that conversation. Called directly, a search needs no container.
+ */
 export const WEB_SEARCH_TOOL: Anthropic.Beta.BetaWebSearchTool20260209 = {
   type: 'web_search_20260209',
   name: 'web_search',
   max_uses: WEB_SEARCH_MAX_USES,
+  allowed_callers: ['direct'],
 };
 
 /** A web search's sources as the thread shows them: the title and the address of each result. */
