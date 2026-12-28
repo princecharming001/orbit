@@ -17,8 +17,8 @@ describe('capability manifest', () => {
     // and one more: drafts to the people who fit a description (draft_to_matching)
     // and one fewer: the warm-up length is no longer a setting (a warm-up is two days at most), so
     // limits_warmup_days is gone
-    expect(CAPABILITIES).toHaveLength(227);
-    expect(CAPABILITY_IDS.size).toBe(227);
+    expect(CAPABILITIES).toHaveLength(226);
+    expect(CAPABILITY_IDS.size).toBe(226);
     expect(CAPABILITY_IDS.has('limits_warmup_days')).toBe(false);
     for (const gone of [
       'autopilot_mode',

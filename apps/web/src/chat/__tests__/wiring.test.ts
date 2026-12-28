@@ -135,7 +135,7 @@ describe('Approve from a card', () => {
     const edited = `${(d.bodyFinal ?? d.bodyDraft).trim()}\n\nThanks again for your time.`;
     const env = await engine.approve(t.env!.confirmationId!, { body: edited });
     if (env.kind === 'error') {
-      // the engine's own guard (a cooldown, a missing line) blocks it: then nothing went out
+      // the engine's own guard (a limit, a missing line) blocks it: then nothing went out
       expect((await db.outbound.get(d.id))!.status).toBe('draft');
       return;
     }
