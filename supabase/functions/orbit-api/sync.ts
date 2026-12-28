@@ -23,6 +23,7 @@ import { linkedInSlug, normalizeEmail, parseName } from '@orbit/core/text/normal
 import { z } from 'zod/v4';
 import { base64url, fromBase64url, isUuid } from '../_shared/crypto.ts';
 import type { Db, Row } from '../_shared/db.ts';
+import { EXTENSION_PROVIDER, extensionImporting } from '../_shared/extension.ts';
 import { badRequest, json, readJson } from '../_shared/http.ts';
 import { keepChatTimesQuietly } from '../_shared/ingest/chatTimes.ts';
 import { QUEUES } from '../_shared/queue.ts';
@@ -139,7 +140,9 @@ export async function statusFor(db: Db, userId: string, src: SourcesInUse = NO_S
       // LinkedIn's first full pass is still bringing connections in (a later refresh walks known people again)
       ...(a.provider === 'linkedin'
         ? { importing: !!li && !li.syncedAt && typeof li.stage === 'string' && li.stage !== 'done' }
-        : {}),
+        : a.provider === EXTENSION_PROVIDER
+          ? { importing: extensionImporting(li) }
+          : {}),
       // the account's own id (a student may have several Google accounts) and whether it is the one they signed in with
       id: a.id,
       isPrimary: a.is_primary,

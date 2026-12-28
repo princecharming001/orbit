@@ -29,6 +29,7 @@ Deno.serve(
     // read on each use: a key saved in orbit_private.secrets later works without a redeploy
     secret: (name) => providerSecret(env, db, name),
     appUrl,
+    selfUrl: env('SUPABASE_URL') ? `${env('SUPABASE_URL')}/functions/v1/orbit-notify` : undefined,
     log: (line) => console.log(JSON.stringify({ ts: new Date().toISOString(), ...line })),
   }),
 );

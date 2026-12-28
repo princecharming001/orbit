@@ -1,0 +1,14 @@
+/* The app's own style sheet: its tokens, its fonts (bundled from the package), its focus rings and its loading blocks. */
+@import "../../../web/src/styles/index.css";
+
+/* the app's files the sidebar draws with, so the classes they use are in this sheet too */
+@source "../../../web/src/ui/basics.tsx";
+@source "../../../web/src/ui/RowMenu.tsx";
+@source "../../../web/src/ui/StateCardView.tsx";
+@source "../../../web/src/components/Logo.tsx";
+@source "../../../web/src/components/friends/AskNoteView.tsx";
+@source "../../../web/src/components/map/RouteCardView.tsx";
+@source "../../../web/src/components/map/RouteChain.tsx";
+@source "../../../web/src/components/map/StrengthRing.tsx";
+@source "../../../web/src/components/map/RouteBadge.tsx";
+@source "../../../web/src/components/map/routeHost.tsx";

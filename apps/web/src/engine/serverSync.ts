@@ -63,6 +63,7 @@ import { isOnline, subscribeOnline } from '../state/useOnline';
 import { endActivity } from './activityLog';
 import { heldAsPressed } from './approving';
 import { contactFromScore } from './contact';
+import { reconcileExtensionRow } from './linkedinExtension';
 import { emailSendError, linkedinSendError } from './linkedinSendWords';
 import { type LiveChannel, openLiveChannel } from './liveChannel';
 import {
@@ -1948,7 +1949,10 @@ export async function reconcileGoogleRow(userId: string, s: SyncStatus | undefin
 function setStatus(s: SyncStatus | undefined, from: 'server' | 'tab' = 'server'): void {
   // an answer this tab got from the server is every tab's: the others take it without asking (engine/tabLeader.ts)
   if (from === 'server' && s) tellTabs({ t: 'status', status: s });
-  if (syncUserId) void reconcileGoogleRow(syncUserId, s).catch(() => undefined);
+  if (syncUserId) {
+    void reconcileGoogleRow(syncUserId, s).catch(() => undefined);
+    if (s) void reconcileExtensionRow(syncUserId, s.integrations).catch(() => undefined);
+  }
   // the same answer as last time changes nothing on screen
   const json = JSON.stringify(s ?? null);
   if (json === lastStatusJson) return;

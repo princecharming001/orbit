@@ -21,8 +21,10 @@ import { setWarmIntros, villageAvailable, villageOffered } from '../engine/warmI
 import { usesMockConnectors } from '../integrations/mockFlag';
 import { subscribePrefs } from '../integrations/prefs';
 import { checkVillage, subscribeVillageHealth, villageHealth, villageRefused } from '../integrations/village';
+import { useMyExtension } from '../lib/extension';
 import { useStatusMark } from '../state/account';
 import { Button, Modal, relDate, Spinner, Switch, useToast } from '../ui';
+import { ExtensionImportButton } from './ExtensionImport';
 import { AppMark, IntegrationRow, RowStatus } from './IntegrationRow';
 import { LinkedInImportButton } from './LinkedInImport';
 import { hiddenNames, LINKEDIN_EXPORT_STEPS } from './onboarding/fileImportLine';
@@ -51,6 +53,7 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
   const [soon, setSoon] = useState(false);
   const [error, setError] = useState<string>();
   const [confirming, setConfirming] = useState(false);
+  const ext = useMyExtension();
   // the switch says what Unipile says: signed out by LinkedIn, or gone, is shown as such (the row updates itself)
   useEffect(() => {
     void checkLinkedInAccount(user).catch(() => undefined);
@@ -261,6 +264,7 @@ export function LinkedInLiveCard({ user, settings }: { user: User; settings?: Re
                     Connect LinkedIn
                   </Button>
                 )}
+                {!status.connected && ext.mine && <ExtensionImportButton size="sm" />}
               </>
             )
           }

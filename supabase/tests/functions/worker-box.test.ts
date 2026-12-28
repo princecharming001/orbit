@@ -31,7 +31,8 @@ afterAll(async () => {
 const SLOTS = `update orbit_private.worker_lanes set slots = 1,
   fn = case lane when 'score' then 'orbit-worker-score' else 'orbit-worker' end,
   box_thread = (lane = 'score'),
-  box_slots = case lane when 'fast' then 2 when 'sync' then 6 when 'import' then 3 when 'score' then 2 else 5 end;`;
+  box_slots = case lane when 'fast' then 2 when 'sync' then 6 when 'import' then 3 when 'score' then 2
+    when 'extension' then 1 else 5 end;`;
 beforeEach(async () => {
   for (const q of QUEUES) await t.pg.exec(`delete from pgmq.q_${q}; delete from pgmq.a_${q};`);
   await t.pg.exec(`delete from orbit.job_runs; delete from orbit.dead_letters; delete from net.http_request_queue;
@@ -105,6 +106,7 @@ describe('with no box', () => {
       ['import', 3, false],
       ['score', 2, true],
       ['enrich', 5, false],
+      ['extension', 1, false],
     ]);
     await expect(
       t.pg.exec(`update orbit_private.worker_lanes set box_slots = 17 where lane = 'sync'`),
@@ -131,6 +133,7 @@ describe('a box says it is alive', () => {
       { lane: 'import', queues: ['orbit_import'], slots: 3, thread: false },
       { lane: 'score', queues: ['orbit_score'], slots: 2, thread: true },
       { lane: 'enrich', queues: ['orbit_enrich'], slots: 5, thread: false },
+      { lane: 'extension', queues: ['orbit_extension'], slots: 1, thread: false },
     ]);
     expect(await alive()).toBe(true);
     const [row] = await t.db.sql<{ build: string; running: number }>`
@@ -216,7 +219,13 @@ describe('while a box is alive', () => {
 
   it('a lane left to the Edge worker is still called, and going back is one update', async () => {
     await t.pg.exec(`update orbit_private.worker_lanes set box_slots = 0 where lane = 'score'`);
-    expect((await beat()).lanes.map((l) => l.lane)).toEqual(['fast', 'sync', 'import', 'enrich']);
+    expect((await beat()).lanes.map((l) => l.lane)).toEqual([
+      'fast',
+      'sync',
+      'import',
+      'enrich',
+      'extension',
+    ]);
     for (const q of QUEUES) await send(q, noop(q));
     await t.db.sql`select orbit.cron_call_worker()`;
     expect(await sent()).toEqual([['orbit-worker-score', 'queue', 'score']]);
@@ -226,7 +235,14 @@ describe('while a box is alive', () => {
     );
     expect((await beat()).lanes).toEqual([]);
     await t.db.sql`select orbit.cron_call_worker()`;
-    expect((await sent()).map((c) => c[2])).toEqual(['fast', 'sync', 'import', 'score', 'enrich']);
+    expect((await sent()).map((c) => c[2])).toEqual([
+      'fast',
+      'sync',
+      'import',
+      'score',
+      'enrich',
+      'extension',
+    ]);
   });
 
   it('a call without a lane still goes out: the half-hourly heartbeat reads every queue', async () => {

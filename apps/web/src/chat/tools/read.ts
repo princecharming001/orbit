@@ -77,6 +77,7 @@ import {
   reachPerson,
   WARMER_ROUTES_WHY,
 } from '../../engine/graph';
+import { broughtByExtension } from '../../engine/linkedinExtension';
 import { linkedInLiveStatus } from '../../engine/linkedinLive';
 import { linkedinFactsForMany } from '../../engine/linkedinReach';
 import { mailAddress } from '../../engine/mailAddress';
@@ -2361,7 +2362,7 @@ export const getSettings = defineTool({
         db.resumes.where('userId').equals(userId).toArray(),
       ]);
       const google = accounts.find((a) => a.provider === 'google');
-      const li = accounts.find((a) => a.provider === 'linkedin_csv');
+      const li = accounts.find((a) => a.provider === 'linkedin_csv' || broughtByExtension(a));
       const live = await linkedInLiveStatus(ctx.user, ctx.now);
       const resume = resumes
         .filter((r) => r.isCurrent)
@@ -2585,7 +2586,7 @@ async function settingNow(userId: string, id: string): Promise<string | undefine
     granola: ['granola'],
     fireflies: ['fireflies'],
     wispr: ['wispr'],
-    linkedin: ['linkedin_live', 'linkedin_csv'],
+    linkedin: ['linkedin_live', 'linkedin_csv', 'linkedin_extension'],
     google: ['google'],
     notetaker: ['fathom', 'granola', 'fireflies', 'wispr'],
   };

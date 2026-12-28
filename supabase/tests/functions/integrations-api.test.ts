@@ -177,6 +177,7 @@ describe('/linkedin/*', () => {
       accountId: null,
       lastSyncedAt: null,
       relations: 0,
+      extension: null,
     } satisfies LinkedinStatusResponse);
     // the request body (read back through a recording fetch)
     let body: Record<string, unknown> = {};

@@ -14,6 +14,7 @@ export default defineConfig({
       { find: /^@orbit\/core\/roles$/, replacement: `${core}roles/index.ts` },
       { find: /^@orbit\/core\/vader$/, replacement: `${core}scoring/vader.ts` },
       { find: /^@orbit\/core\/search-places$/, replacement: `${core}search/places.data.ts` },
+      { find: /^@orbit\/core\/extension$/, replacement: `${core}extension/api.ts` },
       { find: /^@orbit\/core\/(.*)$/, replacement: `${core}$1.ts` },
     ],
   },

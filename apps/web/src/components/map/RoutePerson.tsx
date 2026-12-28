@@ -1,16 +1,23 @@
 /**
  * Someone on a route: their photo, with a thin dark green ring when they are the student's friend on Orbit, and their
- * name, which opens the student's record of them. A person only a friend has (no record here) opens on LinkedIn.
+ * name, which opens the student's record of them. A person only a friend has (no record here) opens on LinkedIn. This is
+ * the app's side of a route; the drawing is routeHost, RouteChain and RouteCardView.
  */
-import type { Person } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { db, type FriendRow } from '../../db/schema';
 import { friendRouteOn, isStandIn } from '../../engine/friendWays';
 import type { WarmReachPath } from '../../engine/graph';
 import { useSession } from '../../state/session';
 import { Avatar, cx } from '../../ui';
+import {
+  RouteAvatar as HostedAvatar,
+  Ring,
+  type RouteHost,
+  RouteHostContext,
+  type RouteNameProps,
+} from './routeHost';
 
 const NONE: FriendRow[] = [];
 
@@ -49,51 +56,14 @@ export function FriendRing({
   children: ReactNode;
 }) {
   const listed = useIsFriend()(id);
-  const friend = known || listed;
   return (
-    <span
-      className={cx(
-        'inline-flex shrink-0 rounded-full',
-        friend && 'ring-[1.5px] ring-accent ring-offset-[1.5px] ring-offset-canvas',
-      )}
-      title={friend ? `${name} is your friend on Orbit` : undefined}
-      data-testid={friend ? 'friend-ring' : undefined}
-    >
+    <Ring friend={known || listed} name={name}>
       {children}
-    </span>
+    </Ring>
   );
 }
 
-export function RouteAvatar({
-  person,
-  id,
-  size,
-  friend,
-}: {
-  person?: Person;
-  id: string;
-  size: number;
-  friend?: boolean;
-}) {
-  const name = person?.displayName ?? '…';
-  return (
-    <FriendRing id={person?.id ?? id} name={name} known={friend}>
-      <Avatar name={name} src={person?.photoUrl} id={person?.id ?? id} size={size} />
-    </FriendRing>
-  );
-}
-
-export function RouteName({
-  person,
-  className,
-  title,
-  children,
-}: {
-  person: Person;
-  className?: string;
-  title?: string;
-  children: ReactNode;
-}) {
+function RouteName({ person, className, title, children }: RouteNameProps) {
   const shared = {
     title,
     'data-name': person.displayName,
@@ -121,5 +91,17 @@ export function RouteName({
     <span className={className} {...shared}>
       {children}
     </span>
+  );
+}
+
+/** What the app draws a route with. */
+export const APP_ROUTE_HOST: RouteHost = { useIsFriend, opensWithFriend, Avatar, Name: RouteName };
+
+/** Someone's photo as a route shows it, on its own (a list on the Map). */
+export function RouteAvatar(props: ComponentProps<typeof HostedAvatar>) {
+  return (
+    <RouteHostContext value={APP_ROUTE_HOST}>
+      <HostedAvatar {...props} />
+    </RouteHostContext>
   );
 }

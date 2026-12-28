@@ -5,6 +5,7 @@ import { peopleNow } from '../../db/rows';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { startWithText } from '../../engine/firstStep';
+import { broughtByExtension } from '../../engine/linkedinExtension';
 import { firstsThisWeek } from '../../engine/today';
 import { readWaiting, waitingCount } from '../../engine/waiting';
 import { googleClientId } from '../../integrations/google';
@@ -77,6 +78,7 @@ export async function readHomeStatus(userId: string, now: Date = new Date()): Pr
     linkedin: integrations.some(
       (i) =>
         i.provider === 'linkedin_csv' ||
+        broughtByExtension(i) ||
         (i.provider === 'linkedin_live' && i.status !== 'revoked' && !!i.externalAccountId),
     ),
     // an Orbit account connected Google at sign-in: the server reads the mail
