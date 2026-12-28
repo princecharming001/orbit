@@ -135,7 +135,8 @@ describe('the tools loaded up front (plan 35 A1)', () => {
     // draft_to_matching is loaded too (1.9k): a request for drafts to people who fit must be one call, never a search
     // the model has to find first, and the drafting tools take the channel the student named; search_network and
     // search_people take who the student has talked to (plan 48: the other tools read it from the student's sentence)
-    expect(loadedChars).toBeLessThan(32_900);
+    // add_person and list_inbox are found by search now (about 2.4k less): the model never ran either in a month
+    expect(loadedChars).toBeLessThan(30_600);
     expect(deferred.length).toBeGreaterThanOrEqual(80);
     expect(deferred.every((t) => t.cache_control === undefined)).toBe(true);
   });

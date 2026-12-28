@@ -44,7 +44,13 @@ export interface ScriptTurn {
   compaction?: { content: string; encrypted_content?: string };
   /** a fallback block: the requested model declined and `to` continued */
   fallback?: { from: string; to: string };
-  stopReason?: 'end_turn' | 'tool_use' | 'max_tokens' | 'refusal' | 'pause_turn';
+  stopReason?:
+    | 'end_turn'
+    | 'tool_use'
+    | 'max_tokens'
+    | 'refusal'
+    | 'pause_turn'
+    | 'schema_enforcement_failed';
   stopDetails?: { category: string | null; explanation?: string };
   usage?: {
     input_tokens?: number;

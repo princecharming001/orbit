@@ -8,6 +8,7 @@
 import type { User } from '@orbit/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { loadDemo } from '../../engine/demo';
+import { CHAT_MODEL } from '../../integrations/llmState';
 import { clearPrefs, refreshPrefs, writePrefs } from '../../integrations/prefs';
 import { createChatEngine } from '../agent';
 import { makeChatClient, setChatClientFactoryForTests } from '../agent/client';
@@ -64,7 +65,7 @@ describe('"hi" from Enter to the first word', () => {
     const store = new ChatStore();
     const c = await store.createConversation({
       userId: user.id,
-      model: 'claude-opus-5-5',
+      model: CHAT_MODEL,
       temporary: false,
       now: NOW,
     });
@@ -104,7 +105,7 @@ describe('"hi" from Enter to the first word', () => {
     expect(fast.model).toBe('claude-haiku-5-5');
     expect(fast.tools).toBe(0);
     expect(fast.chars).toBeLessThan(full.chars / 4);
-    expect(full.model).toBe('claude-opus-5-5');
+    expect(full.model).toBe(CHAT_MODEL);
   }, 300_000);
 });
 
