@@ -359,6 +359,12 @@ export async function setBountyEmails(userId: string, on: boolean): Promise<bool
   return !isServerUser(userId) || (await pushProfileSettings(userId, { bountyEmails: on }));
 }
 
+/** "Email me about inviting friends": on unless turned off, here or from the email's Unsubscribe. */
+export async function setFriendsEmails(userId: string, on: boolean): Promise<boolean> {
+  await db.settings.update(userId, { friendsEmails: on });
+  return !isServerUser(userId) || (await pushProfileSettings(userId, { friendsEmails: on }));
+}
+
 /** "Only people active on LinkedIn": a search leaves out anyone with no post in a year. Off unless turned on. */
 export async function setOnlyActiveOnLinkedIn(userId: string, on: boolean): Promise<void> {
   await db.settings.update(userId, { onlyActiveOnLinkedIn: on });

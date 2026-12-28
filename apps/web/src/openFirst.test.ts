@@ -29,6 +29,7 @@ describe("asking for the app's files before the rest of the start-up runs", () =
       '/api',
       '/login',
       '/remove-me',
+      '/email/stop',
       '/auth/done',
       '/auth/app',
       '/onboarding/2',

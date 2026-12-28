@@ -264,6 +264,8 @@ export interface FakeState {
     warmUpAuto?: boolean;
     /** "Email me about bounty chats" (users.settings.bounty_emails): false is off, unset is on */
     bountyEmails?: boolean;
+    /** "Email me about inviting friends" (users.settings.friends_emails): false is off, unset is on */
+    friendsEmails?: boolean;
   };
   /** what the next /memory/extract finds (each added like /memory/add) */
   extractable: { text: string; kind: MemoryKind }[];
@@ -2450,6 +2452,8 @@ export function createFakeOrbitApi(
         }
         if (typeof body.bountyEmails === 'boolean')
           state.profile.bountyEmails = body.bountyEmails ? undefined : false;
+        if (typeof body.friendsEmails === 'boolean')
+          state.profile.friendsEmails = body.friendsEmails ? undefined : false;
         return json(200, state.profile);
       }
       case '/cadence/due':

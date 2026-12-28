@@ -81,7 +81,7 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
 
   test('Skip keeps email only, and Settings offers the text once a number is there', async ({ page }) => {
     test.setTimeout(120_000);
-    await upToPhone(page);
+    const api = await upToPhone(page);
     await page.getByTestId('ob-phone-skip').click();
     await expect(page.getByTestId('ob-ready')).toBeVisible();
     await page.getByTestId('ob-ready-open').click();
@@ -92,6 +92,25 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await expect(row.getByTestId('settings-phone-sms-on')).toBeDisabled();
     await expect(row.getByTestId('settings-phone-email-on')).toHaveAttribute('aria-checked', 'true');
     await expect(row).toContainText('add a number above first');
+    // "Bring your friends", the one email about inviting people: on, and off everywhere once turned off here
+    const friends = row.getByTestId('settings-friends-emails');
+    await expect(friends).toHaveAttribute('aria-checked', 'true');
+    await friends.click();
+    await expect(friends).toHaveAttribute('aria-checked', 'false');
+    await expect.poll(() => api.state.profile.friendsEmails).toBe(false);
+  });
+
+  test('Unsubscribe in an email works with nobody signed in', async ({ page }) => {
+    await withFakeApi(page);
+    const asked: string[] = [];
+    await page.route('**/notify/stop?**', (r) => {
+      asked.push(new URL(r.request().url()).searchParams.get('t') ?? '');
+      return r.fulfill({ json: { ok: true }, headers: { 'access-control-allow-origin': '*' } });
+    });
+    await page.goto('email/stop?t=abc.def');
+    await expect(page.getByRole('heading', { name: 'You’re unsubscribed' })).toBeVisible();
+    expect(asked).toEqual(['abc.def']);
+    await expect(page).toHaveURL(/\/email\/stop$/);
   });
 
   test('a browser-only setup has no phone step, and Settings has no phone row', async ({ page }) => {

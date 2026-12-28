@@ -1052,6 +1052,8 @@ export interface ProfileSettingsRequest {
   hideEmptyProfiles?: boolean;
   /** email about bounty chats while the app is closed: false turns it off (users.settings.bounty_emails); on otherwise */
   bountyEmails?: boolean;
+  /** the one email about inviting friends: false turns it off (users.settings.friends_emails); on otherwise */
+  friendsEmails?: boolean;
   /** Find people shows only those who posted in the last year (users.settings.only_active_linkedin); off by default */
   onlyActiveOnLinkedIn?: boolean;
   /**
