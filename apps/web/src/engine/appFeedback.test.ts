@@ -14,7 +14,7 @@ vi.mock('../integrations/orbitApi', () => ({
 }));
 
 import { feedbackSaid, ownerAsksFeedback, saidAt, sendWaiting, unsent } from './appFeedback';
-import { fitShot, handOver, sendWith, sentOn, shotsOf } from './feedbackShots';
+import { fitShot, imageBlocks, sentIn, shotsOf, srcOf } from './feedbackShots';
 
 const u = { id: 'u' };
 beforeEach(() => {
@@ -130,17 +130,13 @@ describe('/fb', () => {
       expect(bodies().at(-1)).toMatchObject({ text: 'big one' });
       expect(bodies().at(-1)).not.toHaveProperty('tries');
     });
-    it('a message keeps its own pictures when the same words are sent again', () => {
-      const sent = (url: string) => ({ urls: [url], shots: Promise.resolve(shots) });
-      sendWith('Screenshot', sent('a'));
-      expect(sentOn('live1', 'Screenshot')?.urls).toEqual(['a']);
-      expect(handOver('row1', 'Screenshot')?.urls).toEqual(['a']);
-      sendWith('Screenshot', sent('b'));
-      expect(handOver('row2', 'Screenshot')?.urls).toEqual(['b']);
-      expect(sentOn('row1', 'Screenshot')?.urls).toEqual(['a']);
-      expect(sentOn('live1', 'Screenshot')?.urls).toEqual(['a']);
-      sendWith('Screenshot', undefined);
-      expect(handOver('row3', 'Screenshot')).toBeUndefined();
+    it('a message in the chat keeps its pictures with it, to draw and to send again', async () => {
+      const content = [...imageBlocks(shots), { type: 'text', text: 'what is this' }];
+      const back = sentIn(JSON.parse(JSON.stringify(content)));
+      expect(back?.urls).toEqual(shots.map(srcOf));
+      expect((await back!.shots).map((x) => x.data)).toEqual(shots.map((x) => x.data));
+      expect(sentIn([{ type: 'text', text: 'hi' }])).toBeUndefined();
+      expect(sentIn('hi')).toBeUndefined();
     });
     it('for the owner, "list" with a picture is a note, not the list', async () => {
       api.owner = true;

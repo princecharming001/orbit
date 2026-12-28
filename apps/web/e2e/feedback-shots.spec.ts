@@ -54,7 +54,8 @@ test('Orbi takes a dropped picture as feedback: shown, opened, removed, and sent
   await give(page, 'drop', PANEL, 2);
   await expect(page.getByTestId('shot-drop')).toHaveCount(0);
   await expect(page.getByTestId('shot')).toHaveCount(2);
-  await expect(page.getByTestId('mascot-input')).toHaveValue('/fb ');
+  await expect(page.getByTestId('command-token')).toHaveText('/fb');
+  await expect(page.getByTestId('mascot-input')).toHaveValue('');
   // now the whole page takes one
   await give(page, 'drop', 'main');
   await expect(page.getByTestId('shot')).toHaveCount(3);
@@ -81,7 +82,7 @@ test('Orbi takes a dropped picture as feedback: shown, opened, removed, and sent
   await page.getByTestId('mascot-button').click();
   await expect(page.getByTestId('shot')).toHaveCount(2);
 
-  await page.getByTestId('mascot-input').fill('/fb this looks off');
+  await page.getByTestId('mascot-input').fill('this looks off');
   await page.getByTestId('mascot-input').press('Enter');
   await expect(page.getByTestId('shot-strip')).toHaveCount(0);
   await expect(page.getByTestId('shots-sent').locator('img')).toHaveCount(2);
@@ -117,31 +118,50 @@ test('Orbi: a file that is not a picture, or cannot be opened, is said and not k
   await file.setInputFiles({ name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('nope') });
   await expect(page.getByTestId('mascot-panel')).toContainText('PNG or JPG');
   await expect(page.getByTestId('shot')).toHaveCount(0);
-  await expect(page.getByTestId('mascot-input')).toHaveValue('/fb hm');
+  await expect(page.getByTestId('mascot-input')).toHaveValue('hm');
 });
 
-test('the chat takes them after "/fb" and only then, and shows them in the message', async ({ page }) => {
+test('the chat takes them with any message, and keeps them with it', async ({ page }) => {
   await open(page, './');
   const box = page.getByTestId('composer-input');
   await box.click();
   await give(page, 'paste', '[data-testid="composer-input"]');
-  await expect(page.getByTestId('shot')).toHaveCount(0);
-  await box.pressSequentially('/fb ');
-  await expect(page.getByTestId('command-token')).toHaveText('/fb');
+  await expect(page.getByTestId('shot')).toHaveCount(1);
+  await expect(box).toBeFocused();
   await give(page, 'drag', 'main');
   await expect(page.getByTestId('shot-drop')).toBeVisible();
   await give(page, 'drop', 'main', 2);
-  await expect(page.getByTestId('shot')).toHaveCount(2);
+  await expect(page.getByTestId('shot')).toHaveCount(3);
   await page.getByRole('button', { name: 'Remove screenshot 1' }).click();
+  await expect(page.getByTestId('shot')).toHaveCount(2);
+  await box.pressSequentially('what does this say');
+  await page.getByTestId('composer-send').click();
+  const mine = page.getByTestId('turn-user');
+  await expect(mine.getByTestId('shots-sent').locator('img')).toHaveCount(2);
+  await expect(mine).toContainText('what does this say');
+  await expect(page.getByTestId('shot-strip')).toHaveCount(0);
+  // the demo has no assistant to look at them, and says so
+  await expect(page.getByTestId('thread')).toContainText("can't look at screenshots while AI is off");
+  // opened again, they are still on the message
+  await page.goto('people');
+  await page.goto('./');
+  await page.getByRole('button', { name: 'What does this say', exact: true }).click();
+  await expect(mine.getByTestId('shots-sent').locator('img')).toHaveCount(2);
+});
+
+test('the chat: "/fb" takes them too, and "/email" leaves them for the next message', async ({ page }) => {
+  await open(page, './');
+  const box = page.getByTestId('composer-input');
+  await box.click();
+  await box.pressSequentially('/fb ');
+  await expect(page.getByTestId('command-token')).toHaveText('/fb');
+  await give(page, 'drop', 'main');
   await expect(page.getByTestId('shot')).toHaveCount(1);
-  // one Backspace too many, and the space again: it is still there
-  await box.press('Backspace');
-  await expect(page.getByTestId('shot')).toHaveCount(0);
-  await box.press('Space');
-  await expect(page.getByTestId('shot')).toHaveCount(1);
-  await box.pressSequentially('the map is slow');
   await page.getByTestId('composer-send').click();
   await expect(page.getByTestId('turn-user').getByTestId('shots-sent').locator('img')).toHaveCount(1);
-  await expect(page.getByTestId('turn-user')).toContainText('the map is slow');
-  await expect(page.getByTestId('shot-strip')).toHaveCount(0);
+  await expect(page.getByTestId('turn-user')).toHaveText('/fb');
+  await give(page, 'drop', 'main');
+  await box.pressSequentially('/email ');
+  await expect(page.getByTestId('shot-note')).toContainText('/email');
+  await expect(page.getByTestId('shot')).toHaveCount(1);
 });

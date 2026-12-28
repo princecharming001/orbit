@@ -1,4 +1,4 @@
-/** Screenshots with a "/fb": the strip in the message box, the ones in a sent message, and the owner's. */
+/** Screenshots with a message or a "/fb": the strip in the message box, the ones in a sent message, and the owner's. */
 import type { AppFeedbackRow } from '@orbit/core';
 import { ImagePlus, X } from 'lucide-react';
 import { type RefObject, useEffect, useRef, useState } from 'react';
@@ -67,11 +67,14 @@ function One({ tile, i, onRemove }: { tile: Tile; i: number; onRemove: (id: numb
 export function ShotStrip({ tiles, onRemove }: { tiles: Tile[]; onRemove: (id: number) => void }) {
   if (!tiles.length) return null;
   return (
-    <ul className="shot-strip" aria-label="Screenshots" data-testid="shot-strip">
-      {tiles.map((t, i) => (
-        <One key={t.id} tile={t} i={i} onRemove={onRemove} />
-      ))}
-    </ul>
+    // the box opens for the first and closes with the last, in the same movement as the picture
+    <div className="shot-tray" data-closing={tiles.every((t) => t.gone) || undefined}>
+      <ul className="shot-strip" aria-label="Screenshots" data-testid="shot-strip">
+        {tiles.map((t, i) => (
+          <One key={t.id} tile={t} i={i} onRemove={onRemove} />
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -79,7 +82,7 @@ export function ShotStrip({ tiles, onRemove }: { tiles: Tile[]; onRemove: (id: n
 export const SentShots = ({ urls }: { urls: string[] }) => (
   <div className="shot-strip" data-testid="shots-sent">
     {urls.map((u, i) => (
-      <Thumb key={u} src={u} alt={nameOf(i)} />
+      <Thumb key={`${i}:${u.slice(-40)}`} src={u} alt={nameOf(i)} />
     ))}
   </div>
 );
@@ -90,26 +93,31 @@ export function AddShots({
   className,
   size = 17,
   inputRef,
+  hidden,
 }: {
   onFiles: (files: File[]) => void;
   className: string;
   size?: number;
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** no button of its own: something else presses `inputRef` */
+  hidden?: boolean;
 }) {
   const own = useRef<HTMLInputElement>(null);
   const input = inputRef ?? own;
   return (
     <>
-      <button
-        type="button"
-        className={className}
-        aria-label="Add a screenshot"
-        title="Add a screenshot"
-        onClick={() => input.current?.click()}
-        data-testid="shot-add"
-      >
-        <ImagePlus size={size} aria-hidden />
-      </button>
+      {!hidden && (
+        <button
+          type="button"
+          className={className}
+          aria-label="Add a screenshot"
+          title="Add a screenshot"
+          onClick={() => input.current?.click()}
+          data-testid="shot-add"
+        >
+          <ImagePlus size={size} aria-hidden />
+        </button>
+      )}
       <input
         ref={input}
         type="file"

@@ -202,7 +202,7 @@ export class ChatStore {
     // the API takes a system row only after a user row (or an assistant turn that ended in a server tool result):
     // an Orbit nudge stored right after an assistant row (one build did that) replays as Orbit's own user message,
     // which the prompt reads the same way, so an old conversation never refuses every later turn
-    return answeredTools(rows).map((r, i, rows) =>
+    return withinBody(answeredTools(rows)).map((r, i, rows) =>
       r.meta === 'effort' && r.outputConfig
         ? effortMessage(r.outputConfig.effort)
         : {
@@ -297,6 +297,35 @@ export function sinceCompaction<R extends Pick<ChatMessage, 'content'>>(rows: R[
     if (Array.isArray(c) && c.some((b) => b?.type === 'compaction')) return rows.slice(i);
   }
   return rows;
+}
+
+/** How much of the pictures in a conversation goes with one request, in characters: the server takes 1.5 MB in all. */
+export const PICTURES_MAX = 760_000;
+
+/** The newest pictures as they are; one too far back to fit is named in its place. */
+function withinBody(rows: ChatMessage[]): ChatMessage[] {
+  let left = PICTURES_MAX;
+  const out = [...rows];
+  for (let i = out.length - 1; i >= 0; i--) {
+    const blocks = out[i]!.content as BetaContentBlockParam[] | string;
+    if (!Array.isArray(blocks)) continue;
+    const size = blocks.reduce(
+      (n, b) => n + (b.type === 'image' && b.source.type === 'base64' ? b.source.data.length : 0),
+      0,
+    );
+    if (!size) continue;
+    left -= size;
+    if (left >= 0) continue;
+    // one that does not fit ends it: an older one never goes in its place
+    left = -1;
+    out[i] = {
+      ...out[i]!,
+      content: blocks.map((b) =>
+        b.type === 'image' ? { type: 'text', text: '[A screenshot from earlier, no longer attached]' } : b,
+      ),
+    };
+  }
+  return out;
 }
 
 const NOT_FINISHED = JSON.stringify({ kind: 'error', summary: 'Not finished: this was cut off.' });

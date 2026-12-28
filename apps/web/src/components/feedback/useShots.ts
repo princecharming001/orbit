@@ -1,12 +1,12 @@
 /**
- * The screenshots being added to a "/fb": picked, pasted, or dropped. While `on`, the whole page takes a drop, so
- * there is nothing to aim at; otherwise only what is dropped on `zone` counts (Orbi, where a picture can only be
- * feedback).
+ * The screenshots being added to a message, or to a "/fb": picked, pasted, or dropped. While `on`, the whole page
+ * takes a drop, so there is nothing to aim at; otherwise only what is dropped on `zone` counts (Orbi, where a picture
+ * can only be feedback).
  */
 
 import type { FeedbackShot } from '@orbit/core';
 import { type ClipboardEvent, type RefObject, useCallback, useEffect, useRef, useState } from 'react';
-import { isPicture, MAX_SHOTS, prepareShot, type Sent } from '../../engine/feedbackShots';
+import { FOR_CHAT, isPicture, MAX_SHOTS, prepareShot, type Sent } from '../../engine/feedbackShots';
 
 export interface Tile {
   id: number;
@@ -15,6 +15,7 @@ export interface Tile {
   gone?: boolean;
 }
 interface Held extends Tile {
+  file: File;
   ready: Promise<FeedbackShot | undefined>;
 }
 
@@ -33,7 +34,7 @@ export interface Shots {
   remove(id: number): void;
   clear(): void;
   /** all of them, on their way out: the strip is empty after this. undefined when there are none. */
-  take(): Sent | undefined;
+  take(to: 'feedback' | 'chat'): Sent | undefined;
   onPaste(e: ClipboardEvent): void;
 }
 
@@ -44,6 +45,10 @@ export function useShots(opts: {
   of?: string;
   /** the first picture came in some other way than after "/fb" */
   onStart?: () => void;
+  /** what is being written cannot take pictures: why, said instead of adding one */
+  refuse?: string;
+  /** some were added: writing goes on */
+  onAdded?: () => void;
   /** why one was not added */
   onProblem: (why: string) => void;
 }): Shots {
@@ -78,6 +83,7 @@ export function useShots(opts: {
     (files: Iterable<File>) => {
       const all = [...files];
       if (!all.length) return;
+      if (o.current.refuse) return o.current.onProblem(o.current.refuse);
       const pictures = all.filter(isPicture);
       const room = MAX_SHOTS - held.current.length;
       if (!pictures.length) return o.current.onProblem('I can only take pictures here.');
@@ -93,22 +99,28 @@ export function useShots(opts: {
           }
           return s;
         });
-        return { id, url: URL.createObjectURL(f), ready };
+        return { id, file: f, url: URL.createObjectURL(f), ready };
       });
       put([...held.current, ...next]);
+      o.current.onAdded?.();
     },
     [put, remove],
   );
-  const take = useCallback((): Sent | undefined => {
-    const going = held.current;
-    if (!going.length) return undefined;
-    // their addresses stay good: the bubble that shows them in the talk still uses them
-    put([]);
-    return {
-      urls: going.map((t) => t.url),
-      shots: Promise.all(going.map((t) => t.ready)).then((all) => all.filter((s) => s !== undefined)),
-    };
-  }, [put]);
+  const take = useCallback(
+    (to: 'feedback' | 'chat'): Sent | undefined => {
+      const going = held.current;
+      if (!going.length) return undefined;
+      // their addresses stay good: the bubble that shows them in the talk still uses them
+      put([]);
+      return {
+        urls: going.map((t) => t.url),
+        shots: Promise.all(going.map((t) => (to === 'chat' ? prepareShot(t.file, FOR_CHAT) : t.ready))).then(
+          (all) => all.filter((s) => s !== undefined),
+        ),
+      };
+    },
+    [put],
+  );
 
   const kept = useRef(new Map<string, Held[]>());
   const of = useRef(opts.of);
@@ -136,7 +148,7 @@ export function useShots(opts: {
       if (!mine(e)) return off();
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-      setOver(true);
+      setOver(!o.current.refuse);
       // a drag that is given up says nothing when it leaves by the edge of the window: it only stops
       clearTimeout(quiet);
       quiet = setTimeout(off, 700);
