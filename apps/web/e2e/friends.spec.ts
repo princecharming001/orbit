@@ -573,9 +573,7 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await expect(page.getByTestId('friends-requests')).toHaveCount(0);
   });
 
-  test('people to invite: Invite turns to Invited and the invite goes to the address Orbit has', async ({
-    page,
-  }) => {
+  test('people to invite: Invite turns to Invited, and the toast says how it went out', async ({ page }) => {
     const api = await signedInWithAna(page);
     await page.goto('friends');
     const sam = page.getByTestId('friend-invitee').filter({ hasText: 'Sam Okafor' });
@@ -583,7 +581,9 @@ test.describe('finding friends (plan 37 follow-up, fake orbit-api)', () => {
     await sam.getByTestId('friend-invitee-invite').click();
     await expect(sam.getByTestId('friend-invitee-invite')).toHaveText('Invited');
     await expect.poll(() => api.state.friendFinder.invitedPeople).toEqual(['p_inv_sam']);
-    // someone with no address: the invite goes as a LinkedIn message, and the toast says so
+    // how it went is said, so an email is never taken for a LinkedIn message
+    await expect(page.getByTestId('toasts')).toContainText('Invite emailed to Sam.');
+    // with LinkedIn linked, the invite goes as a LinkedIn message, and the toast says so
     const lee = page.getByTestId('friend-invitee').filter({ hasText: 'Lee Park' });
     await lee.getByTestId('friend-invitee-invite').click();
     await expect(lee.getByTestId('friend-invitee-invite')).toHaveText('Invited');

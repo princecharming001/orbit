@@ -29032,7 +29032,7 @@ async function prepareCompose(s, req, frozen) {
     orbitStarted: req.orbitStarted,
     otherDraft: others,
     ask: askKindFor(req.kind, "advice"),
-    leaveOut: new Set(req.leaveOut ?? []),
+    leaveOut: new Set(req.leaveOpen ? brief.open.map((x) => x.messageId) : req.leaveOut ?? []),
     tz: clock
   });
   if (planned.do === "hold" || planned.do === "skip" || planned.do === "ask_student")
@@ -29256,7 +29256,8 @@ ${e.text}`).join("\n\n"),
       sample: !!sample,
       changes: req.changes,
       asNote
-    })
+    }),
+    ...req.rules ?? []
   ].map((l, i) => `
 ${13 + i}. ${l}`).join("")}${talk ? `
 ${CONVERSATION_RULE(fence.tag)}` : ""}`;

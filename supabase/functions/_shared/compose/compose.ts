@@ -165,6 +165,10 @@ export interface ComposeRequest {
   goesOn?: 'instagram' | 'x';
   /** LinkedIn: a full message even to someone the student cannot write to yet, not a connection note */
   asMessage?: boolean;
+  /** rules for this one message, after its niche's and over them */
+  rules?: string[];
+  /** what waits between them is neither answered nor brought up: for words that go out unread (friends/inviteWords.ts) */
+  leaveOpen?: boolean;
 }
 
 export interface ComposeResult {
@@ -590,7 +594,7 @@ export async function prepareCompose(
     orbitStarted: req.orbitStarted,
     otherDraft: others,
     ask: askKindFor(req.kind, 'advice'),
-    leaveOut: new Set(req.leaveOut ?? []),
+    leaveOut: new Set(req.leaveOpen ? brief.open.map((x) => x.messageId) : (req.leaveOut ?? [])),
     tz: clock,
   });
   if (planned.do === 'hold' || planned.do === 'skip' || planned.do === 'ask_student')
@@ -921,6 +925,7 @@ export async function prepareCompose(
       changes: req.changes,
       asNote,
     }),
+    ...(req.rules ?? []),
   ]
     .map((l, i) => `\n${13 + i}. ${l}`)
     .join('')}${talk ? `\n${CONVERSATION_RULE(fence.tag)}` : ''}`;
