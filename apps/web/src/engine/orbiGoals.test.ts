@@ -7,15 +7,12 @@ import {
   cycleChoices,
   type DailyGoal,
   daysWords,
-  fieldWords,
   likelyCycle,
   prepped,
-  readBack,
   readGoal,
   readToday,
   saveGoal,
   shouldAsk,
-  toggleHabit,
   weeklyFrom,
 } from './orbiGoals';
 
@@ -58,27 +55,6 @@ beforeEach(async () => {
 });
 
 describe('what they picked', () => {
-  it('is said back in their own terms', () => {
-    expect(readBack(goal(), 'product management')).toBe(
-      'Okay so. Product management internship, Summer 2027. One new person a day, Monday to Thursday. And nerves are the main thing. That right?',
-    );
-    const other = goal({
-      hope: 'other',
-      hopeWords: 'a mentor',
-      cycle: 'Not sure yet',
-      blocks: ['time', 'forget'],
-    });
-    expect(readBack(other, undefined)).toBe(
-      'Okay so. A mentor. One new person a day, Monday to Thursday. And forgetting and finding time are the main thing. That right?'.replace(
-        'forgetting and finding time',
-        'finding time and forgetting',
-      ),
-    );
-    expect(readBack(goal({ hope: 'internship', blocks: ['words'] }), undefined)).toContain(
-      'An internship, Summer 2027.',
-    );
-  });
-
   it('names the days the way people do', () => {
     expect(daysWords([0, 1, 2, 3, 4])).toBe('weekdays');
     expect(daysWords([6, 5])).toBe('weekends');
@@ -88,17 +64,15 @@ describe('what they picked', () => {
     expect(daysWords([1, 2])).toBe('Tuesday and Wednesday');
   });
 
-  it('says the field in small letters and keeps no more than two', () => {
-    expect(fieldWords({ targetFunctions: ['pm'] })).toBe('product management');
-    expect(fieldWords({ targetFunctions: [] })).toBeUndefined();
-  });
-
-  it('has one number of new people, not two', () => {
-    expect(toggleHabit(['one', 'answer'], 'three')).toEqual(['three', 'answer']);
-    expect(toggleHabit(['three'], 'three')).toEqual([]);
+  it('gives the rest of Orbit first messages a week, a message to an alum counted once', () => {
     expect(weeklyFrom(goal())).toBe(4);
-    expect(weeklyFrom(goal({ habits: ['three'], days: [0, 1, 2, 3, 4] }))).toBe(15);
     expect(weeklyFrom(goal({ habits: ['answer'] }))).toBeUndefined();
+    const acts = [
+      { k: 'write', n: 2 },
+      { k: 'alumni', n: 5 },
+    ];
+    expect(weeklyFrom(goal({ habits: [], reasons: ['work'], acts }))).toBe(8);
+    expect(weeklyFrom(goal({ habits: [], reasons: ['work'], acts: [{ k: 'calls', n: 2 }] }))).toBeUndefined();
   });
 });
 
@@ -129,6 +103,12 @@ describe('asking', () => {
     changeGoal('u', { putOff: 2 });
     expect(shouldAsk(readGoal('u'))).toBe(false);
   });
+  it('asks again, once, for a goal from before the numbers', () => {
+    changeGoal('u', { setAt: 'x', habits: ['one'] });
+    expect(shouldAsk(readGoal('u'))).toBe(true);
+    changeGoal('u', { acts: [{ k: 'write', n: 1 }] });
+    expect(shouldAsk(readGoal('u'))).toBe(false);
+  });
   it('drops what a broken store holds', () => {
     localStorage.setItem('orbit:goal:u', '{"habits":["one","fly"],"days":[0,9],"blocks":"x"}');
     expect(readGoal('u')).toMatchObject({ habits: ['one'], days: [0], blocks: [], putOff: 0 });
@@ -144,6 +124,66 @@ describe('asking', () => {
       cycleLabel: 'Summer 2027 internship',
       networkingHard: 'mine',
       targetFunctions: ['pm'],
+    });
+  });
+
+  it('takes back its own words when the answer changes, and leaves out what is not picked any more', async () => {
+    const g = goal({
+      habits: [],
+      reasons: ['work', 'other'],
+      hopeWords: 'a podcast',
+      acts: [{ k: 'write', n: 1 }],
+    });
+    await saveGoal(user, g, NOW);
+    expect(await db.goals.get('u')).toMatchObject({ aim: 'a podcast', networkingHard: 'Nerves' });
+    await saveGoal(user, { ...g, reasons: ['work'], blocks: ['time'] }, NOW);
+    const now = await db.goals.get('u');
+    expect(now?.aim ?? '').toBe('');
+    expect(now?.networkingHard).not.toBe('Nerves');
+    await saveGoal(user, { ...g, reasons: ['work'], blocks: [] }, NOW);
+    expect((await db.goals.get('u'))?.networkingHard ?? '').toBe('');
+  });
+  it('gives the fields they are curious about to the rest of Orbit', async () => {
+    const g = goal({
+      habits: [],
+      reasons: ['explore'],
+      who: { explore: ['pm'] },
+      acts: [{ k: 'ask', n: 1 }],
+    });
+    await saveGoal(user, g, NOW);
+    expect((await db.goals.get('u'))?.targetFunctions).toEqual(['pm']);
+    // next to their own, and only the newest answer
+    await db.goals.update('u', { targetFunctions: ['swe', 'pm'] });
+    await saveGoal(user, { ...g, who: { explore: ['design'] } }, NOW);
+    expect((await db.goals.get('u'))?.targetFunctions).toEqual(['swe', 'design']);
+    await saveGoal(user, { ...g, reasons: ['look'], who: {} }, NOW);
+    expect((await db.goals.get('u'))?.targetFunctions).toEqual(['swe']);
+  });
+  it('goes on counting from where it was when it is changed', async () => {
+    const first = '2026-12-01T10:00:00.000Z';
+    await saveGoal(
+      user,
+      goal({ setAt: undefined, reasons: ['work'], acts: [{ k: 'alumni', n: 5 }] }),
+      new Date(first),
+    );
+    const g = readGoal('u');
+    await saveGoal(
+      user,
+      {
+        ...g,
+        acts: [
+          { k: 'alumni', n: 9 },
+          { k: 'calls', n: 2 },
+        ],
+      },
+      NOW,
+    );
+    expect(readGoal('u')).toMatchObject({
+      setAt: first,
+      acts: [
+        { k: 'alumni', n: 9, since: first, asked: NOW.toISOString() },
+        { k: 'calls', n: 2, since: NOW.toISOString(), asked: NOW.toISOString() },
+      ],
     });
   });
 });

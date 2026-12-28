@@ -7,6 +7,7 @@ import type { User } from '@orbit/core';
 import { useState } from 'react';
 import { deleteNote, editNoteText, restoreDeletedNote, restoreNoteText } from '../../engine/notes';
 import { Button, cx, Textarea, useToast } from '../../ui';
+import { HistoryLine } from './HistoryLine';
 
 const TEXT_BUTTON =
   'inline-flex items-center rounded-[6px] px-1.5 -mx-1.5 text-ink-3 hover:text-ink hover:underline underline-offset-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:min-h-11 max-sm:px-2';
@@ -15,15 +16,12 @@ export function TimelineNote({
   user,
   noteId,
   text,
-  when,
-  icon,
+  at,
 }: {
   user: User;
   noteId: string;
   text: string;
-  /** the time, as the other rows say it */
-  when: string;
-  icon: string;
+  at: string;
 }) {
   const toast = useToast();
   const [editing, setEditing] = useState(false);
@@ -63,10 +61,7 @@ export function TimelineNote({
     }
   };
   return (
-    <li className="pl-5" data-testid="timeline-note" data-note-id={noteId}>
-      <span className="absolute -left-[9px] w-[18px] h-[18px] rounded-full bg-canvas border border-line text-[10px] inline-flex items-center justify-center text-ink-3">
-        {icon}
-      </span>
+    <HistoryLine at={at} testId="timeline-note" noteId={noteId}>
       {editing ? (
         <div className="space-y-2">
           <Textarea
@@ -95,12 +90,10 @@ export function TimelineNote({
         </div>
       ) : (
         <>
-          <div className="text-[13.5px] whitespace-pre-line break-words" data-testid="timeline-note-body">
-            <span className="text-ink-3">Note: </span>
+          <div className="text-[14.5px] whitespace-pre-line break-words" data-testid="timeline-note-body">
             {text}
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 text-[12px] text-ink-3">
-            <span>{when}</span>
+          <div className="flex flex-wrap items-center gap-x-3 text-[13px] text-ink-3">
             <button
               type="button"
               className={cx(TEXT_BUTTON)}
@@ -124,7 +117,7 @@ export function TimelineNote({
           </div>
         </>
       )}
-    </li>
+    </HistoryLine>
   );
 }
 

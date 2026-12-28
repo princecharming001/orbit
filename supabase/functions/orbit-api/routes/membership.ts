@@ -113,6 +113,8 @@ async function status(ctx: Ctx): Promise<Response> {
   const mine = rows.find((p) => p.mine);
   return json(200, {
     member,
+    // the app may offer to go on without paying
+    ...(ctx.env.freeTier ? { freeTier: true } : {}),
     payUrl: plans[0]?.payUrl ?? forStudent(PAY_LINK),
     ...(plans.length ? { plans } : {}),
     ...(mine

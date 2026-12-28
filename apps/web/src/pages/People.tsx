@@ -10,21 +10,22 @@ import {
   STAGE_LABELS,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, EyeOff, Info, MessagesSquare, Search, SearchX, Trash2, Users } from 'lucide-react';
+import { Check, EyeOff, Info, MessagesSquare, RefreshCw, Search, SearchX, Trash2, Users } from 'lucide-react';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AddPersonButton, AddPersonDialog } from '../components/AddPerson';
 import { StepDrawers, useWriteHere } from '../components/DraftDrawer';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { boardColumns, columnOf } from '../components/people/boardColumns';
-import { CompaniesView, companiesSummary } from '../components/people/CompaniesView';
+import { CompaniesView, type CompanySort, companiesSummary } from '../components/people/CompaniesView';
+import { ListFilters } from '../components/people/ListFilters';
 import { PeopleList, SelectionBar } from '../components/people/PeopleList';
 import { BoardSkeleton, type ChatRow, PipelineBoard } from '../components/people/PipelineBoard';
 import { QUIET_DAYS, STAGE_COLOR, useNarrow, wentQuiet } from '../components/people/shared';
 import { useChatMove } from '../components/people/useChatMove';
 import { useMarquee } from '../components/people/useMarquee';
 import { type PeopleFilter, type PeopleView, peopleFilterOf, peopleViewOf } from '../components/people/view';
-import { CheckNowButton, RepliesChecked } from '../components/RepliesChecked';
+import { CheckNowButton, RepliesChecked, useReplyCheck } from '../components/RepliesChecked';
 import { loadSchoolIndex } from '../data/schoolMatch';
 import { eventsFrom, pendingSuggestions } from '../db/reads';
 import { usePeople } from '../db/rows';
@@ -33,8 +34,19 @@ import { schoolLink } from '../engine/alumni';
 import { batchReach, createBatch, leftOutLine, linkedInBatchReady } from '../engine/batch';
 import { generateBrief } from '../engine/brief';
 import { contactsFrom, talkedSets } from '../engine/contact';
+import {
+  applyTableFilters,
+  FIRST_SORT,
+  TABLE_DIMS,
+  type TableFacts,
+  type TableFilters,
+  type TableSort,
+  tableFacts,
+  tableOrder,
+} from '../engine/peopleTable';
 import { oneCardEach } from '../engine/pipelineAdd';
-import { filterCounts, filterPeople, matchesQuery, type PeopleSort } from '../engine/search';
+import { filterCounts, filterPeople, matchesQuery } from '../engine/search';
+import { waitingOnYou } from '../engine/waitingOn';
 import { useSession } from '../state/session';
 import { useViewState } from '../state/viewState';
 import {
@@ -42,13 +54,14 @@ import {
   ButtonLink,
   cx,
   EmptyState,
-  PageHeader,
   Select,
   Skeleton,
   SkeletonRows,
   StateCard,
   useToast,
 } from '../ui';
+import { IconButton } from '../ui/IconButton';
+import { RowMenu, type RowMenuItem } from '../ui/RowMenu';
 import { useSteady } from '../ui/useSteady';
 
 const STAGE_ORDER = [...ACTIVE_STAGES, ...CLOSED_STAGES];
@@ -106,8 +119,13 @@ export function People() {
   // back shows the same search, the same order and the same length of list
   const [q, setQ] = useViewState(`people:q:${userId ?? ''}`, '');
   const [showClosed, setShowClosed] = useViewState(`people:closed:${userId ?? ''}`, false);
-  // the people the student is talking to come first; the rest by closeness (audit PP-26)
-  const [sort, setSort] = useViewState<PeopleSort>(`people:sort:${userId ?? ''}`, 'open');
+  // the list: which column it is in order of (what needs the student first), and what its five filters keep
+  const [sort, setSort] = useViewState<TableSort>(`people:order:${userId ?? ''}`, FIRST_SORT);
+  const [dims, setDims] = useViewState<TableFilters>(`people:dims:${userId ?? ''}`, {});
+  const [companySort, setCompanySort] = useViewState<CompanySort>(
+    `people:companies:${userId ?? ''}`,
+    'people',
+  );
   const [limit, setLimit] = useViewState(`people:limit:${userId ?? ''}`, PAGE);
   // "Add a person" is in the header or in the empty page, and the page changes from one to the other the moment it knows
   // there is no one yet: the dialog is the page's own, so one opened just before that stays open
@@ -136,17 +154,25 @@ export function People() {
     : chatRows && people.length > 0 && !chats.some((c) => !c.archivedAt)
       ? 'list'
       : 'board';
-  const suggestions = useLiveQuery(() => (userId ? pendingSuggestions(userId) : []), [userId]) ?? NO_CARDS;
+  const cards = useLiveQuery(() => (userId ? pendingSuggestions(userId) : []), [userId]);
+  const suggestions = cards ?? NO_CARDS;
+  // who wrote last and has no answer yet: the one rule the chat and the greeting go by too (engine/waitingOn)
+  const waitingRows = useLiveQuery(
+    async () =>
+      userId ? (await waitingOnYou(userId, new Date(), { limit: 1000 })).map((w) => w.personId) : [],
+    [userId],
+  );
+  const waiting = useMemo(() => new Set(waitingRows), [waitingRows]);
   // booked chats still ahead, so a Scheduled card says when, not how long it has sat there
-  const meetings =
-    useLiveQuery(async () => {
-      if (!userId) return [];
-      const now = Date.now();
-      // one under way may have begun a while ago: nothing that started two months back is still ahead
-      return (await eventsFrom(userId, new Date(now - 60 * 86_400_000))).filter(
-        (e) => e.status !== 'cancelled' && new Date(e.endAt).getTime() > now,
-      );
-    }, [userId]) ?? NO_MEETINGS;
+  const meetingRows = useLiveQuery(async () => {
+    if (!userId) return [];
+    const now = Date.now();
+    // one under way may have begun a while ago: nothing that started two months back is still ahead
+    return (await eventsFrom(userId, new Date(now - 60 * 86_400_000))).filter(
+      (e) => e.status !== 'cancelled' && new Date(e.endAt).getTime() > now,
+    );
+  }, [userId]);
+  const meetings = meetingRows ?? NO_MEETINGS;
   const tcs =
     useLiveQuery(
       () => (userId ? db.targetCompanies.where('userId').equals(userId).toArray() : []),
@@ -247,43 +273,63 @@ export function People() {
   // nobody yet (and nobody hidden): the page is the empty state alone, with no views, filters or sort to pick from
   const nobody = !loading && total === 0 && hiddenCount === 0;
   // the list: everyone, with or without a chat; "With a chat" leaves out closed chats unless they are shown. Only the
-  // list view reads it: the board and the companies do not put everyone in order to show none of them
+  // list view reads it: the board and the companies do not put everyone in order to show none of them. It waits for
+  // the cards, the meetings and the messages too: its order is by what needs the student, and must not jump
   const listed = view === 'list';
-  const list = useMemo(() => {
-    if (!listed) return NOBODY;
-    const withChat = new Set(
-      chats.filter((c) => (showClosed ? true : !CLOSED_STAGES.includes(c.stage))).map((c) => c.personId),
+  const listReading = listed && (!cards || !meetingRows || !waitingRows);
+  const pool = !listed || listReading ? NOBODY : filter === 'hidden' ? people : known;
+  const facts = useMemo(() => {
+    const now = new Date();
+    // the first meeting ahead with each person
+    const meets = new Map<string, string>();
+    const chatPerson = new Map(chats.map((c) => [c.id, c.personId]));
+    for (const e of meetings)
+      for (const id of new Set([...e.attendeePersonIds, chatPerson.get(e.chatId ?? '')]))
+        if (id && !(meets.get(id)! <= e.startAt)) meets.set(id, e.startAt);
+    return new Map<string, TableFacts>(
+      pool.map((p) => {
+        const chat = chatByPerson.get(p.id);
+        return [
+          p.id,
+          tableFacts(p, {
+            chat,
+            next: nextSteps(chat?.id ?? '', p.id),
+            meetingAt: meets.get(p.id),
+            waiting: waiting.has(p.id),
+            now,
+          }),
+        ];
+      }),
     );
-    const quiet = new Set(chats.filter((c) => wentQuiet(c)).map((c) => c.personId));
-    // where each person's chat stands in the pipeline, for the "open chats first" order: a closed chat is not open
-    const stageRank = new Map<string, number>();
-    for (const [id, c] of chatByPerson)
-      if (ACTIVE_STAGES.includes(c.stage)) stageRank.set(id, STAGE_ORDER.indexOf(c.stage));
-    return filterPeople(filter === 'hidden' ? people : known, {
+  }, [pool, chats, chatByPerson, meetings, nextSteps, waiting]);
+  const matched = useMemo(() => {
+    if (!pool.length) return NOBODY;
+    return filterPeople(pool, {
       query: searched,
       filter,
-      sort,
-      activeChat: withChat,
+      activeChat: new Set(
+        chats.filter((c) => (showClosed ? true : !CLOSED_STAGES.includes(c.stage))).map((c) => c.personId),
+      ),
       targetNames,
-      quiet,
+      quiet: new Set(chats.filter((c) => wentQuiet(c)).map((c) => c.personId)),
       talked,
       notTalked,
-      stageRank,
+      by: tableOrder(facts, sort),
+      // a column the student chose is the order, whatever they typed
+      bestFirst: sort.key === FIRST_SORT.key && !sort.flip,
     });
-  }, [
-    listed,
-    people,
-    known,
-    chats,
-    chatByPerson,
-    searched,
-    filter,
-    sort,
-    showClosed,
-    targetNames,
-    talked,
-    notTalked,
-  ]);
+  }, [pool, facts, chats, searched, filter, sort, showClosed, targetNames, talked, notTalked]);
+  const { rows: list, options } = useMemo(
+    () => applyTableFilters(matched, facts, dims),
+    [matched, facts, dims],
+  );
+  const narrowed = TABLE_DIMS.some((d) => dims[d]?.length);
+  const clearAll = () => {
+    setDims({});
+    setQ('');
+    setLimit(PAGE);
+    if (filter !== 'all') setFilter('all');
+  };
   // every choice of the filter says how many people it holds (audit PL-37)
   const counted = useMemo(
     () =>
@@ -401,23 +447,26 @@ export function People() {
       .catch(() => undefined);
   };
   const filtering = !!s || filter !== 'all';
+  const listFiltering = filtering || narrowed;
   const boardRows = rows.filter((r) => stages.includes(r.chat.stage));
   // the board folds a few stages into the column beside them (Warming up into To contact, and so on)
-  const legendStages = view === 'board' ? boardColumns(STAGE_ORDER) : STAGE_ORDER;
+  const legendStages = boardColumns(STAGE_ORDER);
   // Companies follows Show closed like the board: a chat that ended is out of it until the switch is on
   const companyRows = showClosed ? rows : rows.filter((r) => !CLOSED_STAGES.includes(r.chat.stage));
+  const count = (n: number, one: string, many: string) =>
+    `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
   const subtitle =
     view === 'list' ? (
       filter === 'hidden' ? (
-        list.length === 0 ? (
-          'Nobody is hidden'
+        list.length ? (
+          `${list.length.toLocaleString('en-US')} hidden`
         ) : (
-          `${list.length} hidden ${list.length === 1 ? 'person' : 'people'}`
+          'Nobody is hidden'
         )
-      ) : filtering ? (
-        `${list.length} of ${total} people`
+      ) : listFiltering ? (
+        count(list.length, 'person', 'people')
       ) : (
-        `${total} ${total === 1 ? 'person' : 'people'} in your orbit`
+        total.toLocaleString('en-US')
       )
     ) : view === 'companies' ? (
       companiesSummary(companyRows)
@@ -432,44 +481,78 @@ export function People() {
         fallback="Orbit cannot see your inbox: move a card when someone replies."
       />
     );
+  const reading = loading || listReading;
+  const canSelect = view === 'list' && (reading ? !!everyone?.list.length : total > 0);
   return (
     <div ref={rootRef}>
-      <PageHeader
-        title="People"
-        // one line's height in every view and while loading, so the controls under it do not move between views
-        subtitle={
-          nobody ? undefined : (
-            <span className="flex min-h-6 items-center">
-              {loading ? <Skeleton className="h-3 w-40 mt-1" /> : subtitle}
-            </span>
-          )
-        }
-        actions={
-          !nobody && (
-            <>
-              {/* while the chats are still read nobody is counted yet: the button is there if anyone is */}
-              {view === 'list' && (loading ? !!everyone?.list.length : total > 0) && (
-                <Button
-                  variant={selecting ? 'subtle' : 'secondary'}
-                  onClick={() => {
-                    setSelecting((v) => !v);
-                    setSelected(new Set());
-                  }}
-                  data-testid="people-select"
-                >
-                  {selecting ? 'Done' : 'Select'}
-                </Button>
-              )}
-              {/* reads Gmail, the calendar and LinkedIn again, then builds today's cards again (Drafts shows them) */}
+      <header className="mb-5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <h1 className="text-[26px] sm:text-[30px] font-medium tracking-[-0.025em] leading-[1.2]">People</h1>
+        {!nobody && (
+          // beside the title; on a phone under it and the buttons, one line high in every view
+          <span
+            className="flex min-h-6 items-center text-[14px] text-ink-3 max-sm:order-last max-sm:w-full sm:mt-1.5 sm:text-[17px]"
+            data-testid="people-count"
+          >
+            {reading ? <Skeleton className="h-3 w-16" /> : subtitle}
+          </span>
+        )}
+        {!nobody && (
+          <span className="ml-auto flex items-center gap-2">
+            {/* while the chats are still read nobody is counted yet: the button is there if anyone is */}
+            {canSelect && selecting && (
+              <Button
+                variant="glass"
+                className="h-10! text-[15px]!"
+                onClick={() => {
+                  setSelecting(false);
+                  setSelected(new Set());
+                }}
+                data-testid="people-select"
+              >
+                Done
+              </Button>
+            )}
+            <AddPersonButton variant="glass" className="h-10! px-[18px]! text-[15px]!" onPress={openAdd} />
+            {/* reads Gmail, the calendar and LinkedIn again, then builds today's cards again (Drafts shows them) */}
+            {view === 'board' ? (
               <CheckNowButton onChecked={rebuildToday} />
-              <AddPersonButton onPress={openAdd} />
-            </>
-          )
-        }
-      />
-      <div className={cx('flex flex-wrap items-center gap-x-4 gap-y-2 mb-5', nobody && 'hidden')}>
+            ) : (
+              <PeopleMore
+                onChecked={rebuildToday}
+                items={[
+                  ...(canSelect && !selecting
+                    ? [
+                        {
+                          label: 'Select people',
+                          testId: 'people-select',
+                          onSelect: () => {
+                            setSelecting(true);
+                            setSelected(new Set());
+                          },
+                        },
+                      ]
+                    : []),
+                  // only where it changes something: the companies' chats, and the list of people with a chat
+                  // (Everyone lists a closed chat's person either way)
+                  ...(view === 'companies' || filter === 'chats'
+                    ? [
+                        {
+                          label: 'Show closed chats',
+                          testId: 'show-closed',
+                          checked: showClosed,
+                          onSelect: () => setShowClosed(!showClosed),
+                        },
+                      ]
+                    : []),
+                ]}
+              />
+            )}
+          </span>
+        )}
+      </header>
+      <div className={cx('mb-[18px] flex flex-wrap items-center gap-x-4 gap-y-2', nobody && 'hidden')}>
         <div
-          className="inline-flex items-center rounded-full border border-line bg-canvas p-0.5 shadow-[var(--shadow-pill)]"
+          className="inline-flex items-center rounded-full bg-[#f1f0ee] p-[3px]"
           role="tablist"
           aria-label="How to show your people"
         >
@@ -481,8 +564,10 @@ export function People() {
               aria-selected={view === v.value}
               onClick={() => setView(v.value)}
               className={cx(
-                'h-8 px-3.5 rounded-full text-[13px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-                view === v.value ? 'bg-ink text-white font-medium' : 'text-ink-2 hover:text-ink',
+                'h-9 px-[17px] rounded-full text-[15px] transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                view === v.value
+                  ? 'bg-canvas font-medium text-ink shadow-[0_0_0_1px_rgba(0,0,0,0.05),0_1px_3px_rgba(0,0,0,0.08)]'
+                  : 'text-ink-2 hover:text-ink',
               )}
               data-testid={`people-view-${v.value}`}
             >
@@ -490,7 +575,7 @@ export function People() {
             </button>
           ))}
         </div>
-        {view !== 'companies' && (
+        {view === 'board' && (
           // beside the view switch; what it opens is a block under the whole row, so opening it never moves the
           // search and the filters onto another row (audit PP-26)
           <button
@@ -510,16 +595,21 @@ export function People() {
           </button>
         )}
         {/* views, then search and filters on the same line: one row of controls above the people */}
-        <div className="flex flex-wrap items-center gap-2 @[56rem]:ml-auto" data-testid="people-filters">
-          <SearchToggle
-            value={q}
-            onChange={(v) => {
-              setQ(v);
-              setLimit(PAGE);
-            }}
-          />
+        <div
+          className="flex min-h-[42px] flex-wrap items-center gap-2 max-sm:w-full @[44rem]:ml-auto"
+          data-testid="people-filters"
+        >
+          {view !== 'list' && (
+            <SearchToggle
+              value={q}
+              onChange={(v) => {
+                setQ(v);
+                setLimit(PAGE);
+              }}
+            />
+          )}
           <Select
-            className="h-9 rounded-full"
+            className={PLAIN_SELECT}
             value={filter}
             onChange={(e) => {
               setFilter(e.target.value as PeopleFilter);
@@ -547,44 +637,80 @@ export function People() {
             </option>
             <option value="hidden">Hidden{howMany('hidden')}</option>
           </Select>
-          {view === 'list' && (
+          {view === 'companies' && (
             <Select
-              className="h-9 rounded-full"
-              value={sort}
-              onChange={(e) => setSort(e.target.value as PeopleSort)}
-              aria-label="Sort people"
-              data-testid="people-sort"
+              className={PLAIN_SELECT}
+              value={companySort}
+              onChange={(e) => setCompanySort(e.target.value as CompanySort)}
+              aria-label="Sort companies"
+              data-testid="companies-sort"
             >
-              <option value="open">Open chats first</option>
-              <option value="strength">Closest first</option>
+              <option value="people">Most people first</option>
               <option value="recent">Most recent</option>
-              <option value="name">By name</option>
+              <option value="name">A to Z</option>
             </Select>
           )}
-          {/* a toggle pill, the same height as the fields beside it. Only where it changes something: the board's
-            columns, the companies' chats, and the list of people with a chat (Everyone lists a closed chat's person
-            either way) */}
-          {(view !== 'list' || filter === 'chats') && (
+          {view === 'list' && (
+            <label
+              className="flex h-10 min-w-0 flex-1 items-center gap-[9px] rounded-full bg-canvas px-3.5 text-ink-3 shadow-[0_0_0_1px_var(--color-line)] focus-within:shadow-[0_0_0_2px_var(--color-accent)] sm:w-[250px] sm:flex-none"
+              data-testid="people-search"
+            >
+              <Search size={17} className="shrink-0" aria-hidden />
+              <input
+                type="search"
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setLimit(PAGE);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && q) {
+                    e.stopPropagation();
+                    setQ('');
+                  }
+                }}
+                placeholder="Search"
+                aria-label="Search people"
+                className="h-full w-full min-w-0 bg-transparent text-[15px] text-ink outline-none placeholder:text-ink-3"
+              />
+            </label>
+          )}
+          {/* the board's own switch, the same height as the fields beside it */}
+          {view === 'board' && (
             <button
               type="button"
               role="switch"
               aria-checked={showClosed}
               onClick={() => setShowClosed(!showClosed)}
               className={cx(
-                'h-9 px-3.5 rounded-full text-[13px] inline-flex items-center gap-1.5 border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
-                showClosed
-                  ? 'bg-ink text-white border-ink'
-                  : 'bg-canvas border-line text-ink-2 hover:text-ink hover:border-[#d4d2ce]',
+                'inline-flex h-9 items-center gap-1.5 rounded-full px-2.5 text-[15px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/20',
+                showClosed ? 'font-medium text-ink' : 'text-ink-2 hover:text-ink',
               )}
               data-testid="show-closed"
             >
-              {showClosed && <Check size={13} aria-hidden />}
+              {showClosed && <Check size={15} aria-hidden />}
               Show closed
             </button>
           )}
         </div>
       </div>
-      {stagesOpen && view !== 'companies' && !nobody && (
+      {listed && !reading && !nobody && total > 0 && (
+        <ListFilters
+          filters={dims}
+          options={options}
+          onFilters={(next) => {
+            setDims(next);
+            setLimit(PAGE);
+          }}
+          sort={sort}
+          onSort={(next) => {
+            setSort(next);
+            setLimit(PAGE);
+          }}
+          onClear={listFiltering ? clearAll : undefined}
+        />
+      )}
+      {stagesOpen && view === 'board' && !nobody && (
         // the stages in the order a chat moves through them, down the first column then the second: one aligned
         // row each (dot, name, what it means), on the page itself, no grey box. The dot sits on the name's line; the
         // names share one width, so every description starts at the same place. On a phone the description goes
@@ -615,7 +741,7 @@ export function People() {
         </div>
       )}
       {/* the few "same person?" questions Orbit could not decide: one quiet line, never a card in Today */}
-      {loading ? (
+      {reading ? (
         // the shape of the view that is coming: rows for the list and the companies, columns for the board
         view !== 'board' ? (
           <SkeletonRows rows={8} divided testId="people-loading" />
@@ -642,6 +768,12 @@ export function People() {
           <>
             <PeopleList
               people={shownList}
+              facts={facts}
+              sort={sort}
+              onSort={(next) => {
+                setSort(next);
+                setLimit(PAGE);
+              }}
               chatFor={chatFor}
               nextFor={nextFor}
               move={moveRow}
@@ -671,7 +803,7 @@ export function People() {
                 <Button onClick={() => setLimit((n) => n + PAGE)} data-testid="people-show-more">
                   Show more
                 </Button>
-                <span className="text-[12px] text-ink-3">
+                <span className="text-[14px] text-ink-3">
                   Showing {limit} of {list.length}
                 </span>
               </div>
@@ -702,21 +834,23 @@ export function People() {
                     : 'No one fits this filter yet.'
             }
             action={
-              s
-                ? {
-                    label: 'Clear search',
-                    onClick: () => setQ(''),
-                    look: 'secondary',
-                    testId: 'people-clear-search',
-                  }
-                : filter !== 'all'
+              narrowed
+                ? { label: 'Clear all', onClick: clearAll, look: 'secondary', testId: 'people-clear-all' }
+                : s
                   ? {
-                      label: 'Show everyone',
-                      onClick: () => setFilter('all'),
+                      label: 'Clear search',
+                      onClick: () => setQ(''),
                       look: 'secondary',
-                      testId: 'people-clear-filter',
+                      testId: 'people-clear-search',
                     }
-                  : undefined
+                  : filter !== 'all'
+                    ? {
+                        label: 'Show everyone',
+                        onClick: () => setFilter('all'),
+                        look: 'secondary',
+                        testId: 'people-clear-filter',
+                      }
+                    : undefined
             }
             testId="people-list-empty"
           />
@@ -737,7 +871,9 @@ export function People() {
         <CompaniesView
           rows={companyRows}
           targetNames={targetNames}
+          sort={companySort}
           closedHidden={rows.length - companyRows.length}
+          onShowClosed={() => setShowClosed(true)}
         />
       ) : boardRows.length ? (
         <>
@@ -748,6 +884,8 @@ export function People() {
             narrow={narrow}
             nextFor={nextFor}
             meetingFor={meetingFor}
+            waiting={waiting}
+            onWrite={startChat}
             move={move}
             moveMany={(chats, to) => void moveMany(chats, to)}
             remove={remove}
@@ -837,6 +975,36 @@ export function People() {
   );
 }
 
+/** A choice in the row of controls: its words and a chevron, with no box round them. */
+const PLAIN_SELECT =
+  'h-9 rounded-full! border-transparent! bg-transparent! text-[15px] text-ink-2 hover:text-ink [&>button>span:first-child]:flex-none [&>select]:pr-8! [&>select]:[field-sizing:content]';
+
+/** The three dots beside Add a person: what is done now and then. While a check runs, it turns in their place. */
+function PeopleMore({ items, onChecked }: { items: RowMenuItem[]; onChecked: () => Promise<void> }) {
+  const { user, sources, checking, after, check, update } = useReplyCheck(onChecked);
+  const none = !sources || (!sources.gmail && !sources.linkedin && !sources.demo);
+  const busy = none ? after : checking;
+  if (busy) return <IconButton icon={RefreshCw} label="Checking" spinning disabled className="h-9 w-9" />;
+  return (
+    <RowMenu
+      label="More"
+      testId="people-more"
+      items={[
+        ...items,
+        ...(user && sources
+          ? [
+              {
+                label: none ? 'Update' : 'Check for replies',
+                testId: 'replies-check-now',
+                onSelect: () => void (none ? update() : check()),
+              },
+            ]
+          : []),
+      ]}
+    />
+  );
+}
+
 /**
  * Search as one round button that opens into the field when pressed: the width eases out, the field fades in and takes
  * focus. It closes again when it loses focus with nothing typed, or on Escape (which also clears it); with a search
@@ -849,8 +1017,10 @@ function SearchToggle({ value, onChange }: { value: string; onChange: (v: string
   return (
     <div
       className={cx(
-        'relative h-9 shrink-0 overflow-hidden rounded-full border border-line bg-canvas shadow-[var(--shadow-pill)] transition-[width,background-color] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-within:ring-2 focus-within:ring-ink/10 motion-reduce:transition-none',
-        shown ? 'w-full @[40rem]:w-60' : 'w-9 hover:bg-canvas-2',
+        'relative h-9 shrink-0 overflow-hidden rounded-full transition-[width,background-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] focus-within:ring-2 focus-within:ring-ink/10 motion-reduce:transition-none',
+        shown
+          ? 'w-full bg-canvas shadow-[0_0_0_1px_var(--color-line)] @[40rem]:w-60'
+          : 'w-9 hover:bg-canvas-2',
       )}
       data-open={shown ? 'true' : 'false'}
       data-testid="people-search"
@@ -870,7 +1040,7 @@ function SearchToggle({ value, onChange }: { value: string; onChange: (v: string
         )}
         data-testid="people-search-open"
       >
-        <Search size={15} aria-hidden />
+        <Search size={17} aria-hidden />
       </button>
       <input
         ref={field}
@@ -892,7 +1062,7 @@ function SearchToggle({ value, onChange }: { value: string; onChange: (v: string
         placeholder="Search name, company, title"
         aria-label="Search people"
         className={cx(
-          'h-full w-full min-w-0 bg-transparent pl-[34px] pr-3 text-[13.5px] text-ink placeholder:text-ink-3 outline-none transition-opacity duration-200 [&::-webkit-search-cancel-button]:appearance-none',
+          'h-full w-full min-w-0 bg-transparent pl-[34px] pr-3 text-[15px] text-ink placeholder:text-ink-3 outline-none transition-opacity duration-200 [&::-webkit-search-cancel-button]:appearance-none',
           shown ? 'opacity-100 delay-75' : 'pointer-events-none opacity-0',
         )}
       />

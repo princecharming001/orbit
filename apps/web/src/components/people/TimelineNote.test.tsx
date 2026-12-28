@@ -49,14 +49,7 @@ function Rows({ personId }: { personId: string }) {
   return (
     <ol>
       {ownNoteEntries(notes, person.notes, '✎').map((n) => (
-        <TimelineNote
-          key={n.noteId}
-          user={user}
-          noteId={n.noteId}
-          text={n.text}
-          when="Dec 3, 2026"
-          icon={n.icon}
-        />
+        <TimelineNote key={n.noteId} user={user} noteId={n.noteId} text={n.text} at={n.at} />
       ))}
     </ol>
   );
@@ -123,7 +116,7 @@ describe('a note that only mentions someone', () => {
   it('shows on the timeline with its words, Edit and Delete', () => {
     expect(note.noteKind).toBe('mention');
     expect(q('timeline-note-body')!.textContent).toBe(
-      'Note: Met Aisha at the career fair, said to email in the fall.',
+      'Met Aisha at the career fair, said to email in the fall.',
     );
     expect(q('timeline-note-edit')!.textContent).toBe('Edit');
     expect(q('timeline-note-delete')!.textContent).toBe('Delete');

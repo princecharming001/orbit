@@ -82,7 +82,6 @@ test.describe('Back returns to where you were', () => {
     await loadDemo(page);
     await page.goto('people?view=list&f=alumni');
     await expect(page.getByTestId('people-row').first()).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('people-search-open').click();
     await page.getByLabel('Search people').fill('a');
     await scrollMainTo(page, 600);
     await openVisiblePerson(page, '[data-testid="people-row"] a[href*="/people/"]');
@@ -177,6 +176,7 @@ test.describe('Back returns to where you were', () => {
   test('picks on the list survive a slip onto a name and a trip to another page', async ({ page }) => {
     await loadDemo(page);
     await page.goto('people?view=list');
+    await page.getByTestId('people-more').click();
     await page.getByTestId('people-select').click();
     for (const i of [1, 2, 3]) await page.getByTestId('people-row-select').nth(i).click();
     const picked = page.locator('[data-testid="people-row"][data-selected]');

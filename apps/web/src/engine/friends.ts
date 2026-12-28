@@ -31,9 +31,12 @@ import { allPeople } from '../db/rows';
 import { db, type FriendAskRow, type FriendRow } from '../db/schema';
 import { callApi, isAccountMode, isServerUser } from '../integrations/orbitApi';
 import { track } from '../lib/analytics';
+import { askNotSentWhy } from './askWords';
 import { finishSchoolCheck } from './googleConnect';
 import { forgetFriendPaths, forgetGroupPaths, keepPaths, type ServerPath } from './paths';
 import { queueChange, serverIdOf } from './serverSync';
+
+export { askNotSentWhy } from './askWords';
 
 /** The empty state of the tab, in plain words: what a friend sees, what you see, and what never crosses. */
 export const FRIENDS_EMPTY =
@@ -442,22 +445,6 @@ export async function listAsks(
 
 /** An ask as it stands, and why it did not go on LinkedIn when it was meant to. */
 export type AskResult = FriendsResult<FriendIntroAsk> & { notSent?: FriendAskNotSent };
-
-/** Why an ask stayed in Orbit, as the end of a sentence: "in Orbit only: you and Ana are not connected on LinkedIn". */
-export function askNotSentWhy(why: FriendAskNotSent, friendFirst: string): string {
-  switch (why) {
-    case 'linkedin_not_connected':
-      return 'your LinkedIn is not connected to Orbit';
-    case 'not_a_connection':
-      return `you and ${friendFirst} are not connected on LinkedIn`;
-    case 'do_not_contact':
-      return `${friendFirst} is marked do not contact`;
-    case 'linkedin_failed':
-      return 'LinkedIn did not take it';
-    case 'linkedin_unconfirmed':
-      return `LinkedIn did not confirm it, so check your chat with ${friendFirst} before you send it again`;
-  }
-}
 
 /**
  * What became of an ask, in one line, for the toast and the chat: where it went (the friend's LinkedIn, or Orbit

@@ -26,6 +26,7 @@
  * exposes Sales Navigator access somewhere under a `sales_navigator`-named field (read tolerantly).
  */
 import { normTarget, type TargetTake } from '../linkedinTargets';
+import { largestLinkedInImage } from './linkedinCompanies';
 import {
   type ProviderError,
   type ProviderOptions,
@@ -733,11 +734,7 @@ export interface LinkedInPerson {
 /** The photo a search row carries, under whichever name Unipile gave it; only a LinkedIn media link is kept. */
 function pictureOf(i: UnipileSearchItem): string | undefined {
   const o = i as Record<string, unknown>;
-  for (const k of ['profile_picture_url', 'profile_picture_url_large', 'picture_url']) {
-    const v = o[k];
-    if (typeof v === 'string' && /^https:\/\/[a-z0-9.-]*licdn\.com\//i.test(v)) return v;
-  }
-  return undefined;
+  return largestLinkedInImage(o.profile_picture_url_large, o.profile_picture_url, o.picture_url);
 }
 
 export function linkedInPerson(i: UnipileSearchItem): LinkedInPerson {

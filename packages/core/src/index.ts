@@ -47,6 +47,7 @@ export { isSmallCompany, knownSizeBucket } from './graph/orgSize';
 export * from './graph/paths';
 export * from './graph/ppr';
 export * from './graph/route';
+export * from './graph/routeScale';
 export * from './graph/socialLookup';
 export * from './graph/ties';
 export * from './graph/titles';

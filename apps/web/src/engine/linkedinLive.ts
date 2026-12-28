@@ -44,6 +44,7 @@ import { accountLinkedInReader, forgetAccountLinkedInReader, liveAccountFor } fr
 import { importLiveConnections } from './linkedin';
 // (a cycle: linkedinActivity reads the account row from here; neither uses the other while loading)
 import { syncLinkedInActivity } from './linkedinActivity';
+import { mirrorExtension } from './linkedinExtension';
 import {
   ALREADY_INVITED_TEXT,
   blockForStatus,
@@ -148,6 +149,7 @@ export async function refreshLinkedInFromServer(
   const st = await callApi('/linkedin/status', {}, { signal });
   if (!st.ok) return false;
   const v = st.value;
+  await mirrorExtension(user.id, v.extension);
   const row = await liveLinkedInAccount(user.id);
   if (v.status === 'not_connected') {
     if (isConnected(row) || isParked(row))

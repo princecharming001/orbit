@@ -5,7 +5,9 @@
  * /auth/refresh and /client-error needs an Orbit access token, and every one of those outside FREE_ROUTES a
  * membership (402 `membership_required` without one). Missing secrets → 503 with
  * `x-orbit-connector: unconfigured`. POST /client-error (clientError.ts) takes a browser's crash report without a
- * session, tightly limited per IP, always answers 204, and becomes one `kind: 'client_error'` log line.
+ * session, tightly limited per IP, always answers 204, and becomes one `kind: 'client_error'` log line. The Chrome
+ * extension's routes (/extension/*, routes/extension.ts) take its own token instead of a session, and a call from its
+ * origin is let in there and nowhere else.
  * Kept free of Deno APIs: main.ts wires the environment.
  */
 import type { OptionalSource } from '@orbit/core/sources';
@@ -13,6 +15,7 @@ import type { JWTVerifyGetKey } from 'jose';
 import { behindOf } from '../_shared/behind.ts';
 import { sha256Hex } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
+import { checkExtensionToken, extensionBearer, extensionOrigin } from '../_shared/extension.ts';
 import type { GoogleConfig } from '../_shared/google.ts';
 import {
   badRequest,
@@ -28,6 +31,7 @@ import {
   readJson,
   requestId,
   silentLogger,
+  unauthorized,
   unconfigured,
 } from '../_shared/http.ts';
 import { MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
@@ -61,6 +65,7 @@ import { composioSignInRoutes } from './routes/composioSignIn.ts';
 import { connectRoutes } from './routes/connect.ts';
 import { discoverRoutes } from './routes/discover.ts';
 import { draftRoutes } from './routes/drafts.ts';
+import { extensionRoutes } from './routes/extension.ts';
 import { feedbackRoutes } from './routes/feedback.ts';
 import { friendPatternRoute, friendRoutes } from './routes/friends.ts';
 import { friendDiscoverRoutes } from './routes/friendsDiscover.ts';
@@ -137,6 +142,11 @@ export interface ApiEnv {
   waiverCodeHash?: string;
   /** Stripe's key, used only to make the membership's checkout page (routes/membership.ts); unset, the app uses the plan's link */
   stripeKey?: string;
+  /** ORBIT_FREE_TIER=1: a student without a membership also gets the routes that cost nothing (FREE_TIER_ROUTES) */
+  freeTier?: boolean;
+  /** ORBIT_EXTENSION_READER: how the Chrome extension's reader paces itself, as JSON (_shared/extension.ts); unset, the
+   *  value stored in orbit_private.secrets is read */
+  extensionReader?: string;
 }
 
 export interface ApiLimits {
@@ -205,6 +215,15 @@ export interface Ctx {
   sessionId?: string;
   /** the signed-in user's hashed id, as the rate limit counters key it (set with userId) */
   who?: string;
+  /** the caller's network, hashed, as the rate limit counters key it */
+  visitor?: string;
+  /** the Chrome extension's token this request came with (set with userId on an /extension/* route) */
+  extensionTokenId?: string;
+  /**
+   * The student has no membership and is here on a route that is free to them: nothing it does may cost money (no
+   * Unipile, no model, no mail through a provider). Not set where a membership was not asked about (FREE_ROUTES).
+   */
+  unpaid?: boolean;
   /** the rate limit counters, for a route that counts more than the request itself (POST /messages/fill) */
   take: Take;
   /** the agent services (Claude, providers, Google tokens, embeddings, queue), built on first use */
@@ -223,7 +242,11 @@ type Handler = (ctx: Ctx) => Promise<Response>;
 
 export interface Route {
   method: 'GET' | 'POST' | 'GET|POST' | 'DELETE' | 'PUT';
-  auth: boolean;
+  /**
+   * true: the student's session. 'extension': the Chrome extension's own token and nothing else. 'either': one or the
+   * other. false: nobody signed in.
+   */
+  auth: boolean | 'extension' | 'either';
   google?: boolean;
   run: Handler;
 }
@@ -292,6 +315,8 @@ export const ROUTES: Record<string, Route> = {
   ...warmupRoutes,
   // Orbit inside other assistants: the connect page, the connected apps, the page that approves a send
   ...connectRoutes,
+  // the Chrome extension: its own sign-in, the import it sends, and the ways in to the profile on screen
+  ...extensionRoutes,
 };
 
 /**
@@ -345,6 +370,10 @@ export const FREE_ROUTES: ReadonlySet<string> = new Set([
   '/connect/sends/get',
   '/connect/sends/edit',
   '/connect/sends/cancel',
+  // the Chrome extension: connecting it, taking out what it brought, and what a remove leaves
+  '/extension/pair',
+  '/extension/remove',
+  '/extension/keep',
 ]);
 
 /**
@@ -404,6 +433,44 @@ async function notifyStatus(ctx: Ctx): Promise<Response> {
 /** Whether a signed-in route is free (FREE_ROUTES, and PUT /sources/:source, which switches a source off). */
 export function freeRoute(path: string): boolean {
   return FREE_ROUTES.has(path) || path.startsWith('/sources/');
+}
+
+/**
+ * What the free tier adds (ORBIT_FREE_TIER; off, these stay paid): friends, and searching the people Orbit already has.
+ * Each of these reads and writes Orbit's own database only. The three that could do more for a member know the student
+ * has not paid (ctx.unpaid): an invite is a link to pass on rather than a message or an email Orbit sends, and an ask
+ * stays in Orbit rather than going out on LinkedIn too. Anything that calls LinkedIn, a model or a paid source is left
+ * out: /friends/asks/send, /search/lookup, /search/read, /linkedin/search, /source/search, /paths/find.
+ */
+export const FREE_TIER_ROUTES: ReadonlySet<string> = new Set([
+  '/friends',
+  '/friends/invite',
+  '/friends/accept',
+  '/friends/decline',
+  '/friends/settings',
+  '/friends/preview',
+  '/friends/shares',
+  '/friends/network',
+  '/friends/routes',
+  '/friends/asks',
+  '/friends/asks/respond',
+  '/friends/suggest',
+  '/friends/search',
+  '/friends/request',
+  '/friends/link',
+  '/companies/facts',
+  '/search/facets',
+  '/search/labels',
+  '/search/profiles',
+]);
+
+/** Whether the free tier opens this route (the two friends routes with an id in them included). */
+export function freeTierRoute(path: string): boolean {
+  return (
+    FREE_TIER_ROUTES.has(path) ||
+    /^\/friends\/shares\/[0-9a-f-]{36}$/i.test(path) ||
+    /^\/friends\/asks\/[0-9a-f-]{36}\/respond$/i.test(path)
+  );
 }
 
 /** What a paid route says to someone without a membership; the app sends them to the pay step. */
@@ -480,7 +547,9 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
     const url = new URL(req.url);
     const path = url.pathname.replace(/^.*\/orbit-api(?=\/|$)/, '') || '/';
     const origin = req.headers.get('origin');
-    const allowedOrigin = !!origin && origins(origin);
+    // Orbit's Chrome extension calls its own routes and no others
+    const allowedOrigin =
+      !!origin && (origins(origin) || (path.startsWith('/extension/') && extensionOrigin(origin)));
     const h: Headers_ = { ...corsHeaders(origin, allowedOrigin), 'x-request-id': rid };
     let userId: string | undefined;
     // a browser's crash report this request carried (POST /client-error), for the request's one log line
@@ -569,12 +638,38 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
         pullLagMs: deps.pullLagMs ?? 5000,
         services: () => (services ??= makeServices(agent, { db, now, behind: behindOf(deps.waitUntil) })),
         take,
+        visitor,
         offered,
         secret: deps.secret ?? (async () => undefined),
         ...(deps.roleSources ? { roleSources: deps.roleSources } : {}),
         ...(deps.waitUntil ? { waitUntil: deps.waitUntil } : {}),
       };
-      if (r.auth) {
+      const extensionToken =
+        r.auth === 'extension' || r.auth === 'either'
+          ? extensionBearer(req.headers.get('authorization'))
+          : undefined;
+      if (r.auth === 'extension' || extensionToken) {
+        // the extension's own token, which no other route reads; a session is not one. A bad one counts against the IP
+        const holder = extensionToken ? await checkExtensionToken(db, extensionToken, now()) : undefined;
+        if (!holder) {
+          await limit(ipLimit);
+          throw unauthorized('connect the extension again');
+        }
+        ctx.userId = userId = holder.userId;
+        ctx.extensionTokenId = holder.tokenId;
+        ctx.who = (await sha256Hex(`${salt}:${holder.userId}`)).slice(0, 32);
+        // free for everyone signed in, but someone without a membership is never spent on
+        const [, member] = await Promise.all([
+          limit(
+            userBuckets('api', ctx.who, now(), {
+              perMinute: limits.userPerMinute,
+              perDay: limits.userPerDay,
+            }),
+          ),
+          isMember(ctx, holder.userId),
+        ]);
+        ctx.unpaid = !member;
+      } else if (r.auth) {
         // the token's signature is checked here, without the database; a bad one still counts against the IP
         const claims = await verifyBearer(ctx.session, req.headers.get('authorization')).catch(async (e) => {
           await limit(ipLimit);
@@ -613,7 +708,11 @@ export function makeApiHandler(deps: ApiDeps): (req: Request) => Promise<Respons
           // signing out and deleting the account end the session here at once
           if (path === '/auth/logout' || path === '/account/delete') goodSessions.delete(claims.sessionId);
         }
-        if (!member) throw new HttpError(402, 'membership_required', MEMBERSHIP_REQUIRED);
+        if (!member) {
+          if (!deps.env.freeTier || !freeTierRoute(path))
+            throw new HttpError(402, 'membership_required', MEMBERSHIP_REQUIRED);
+          ctx.unpaid = true;
+        }
       } else await limit(ipLimit);
       const out = await r.run(ctx);
       // route handlers return bare responses; add CORS and the request id to each

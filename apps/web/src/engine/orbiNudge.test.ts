@@ -99,3 +99,18 @@ describe('what it leans out for', () => {
     ).toMatchObject({ kind: 'prep' });
   });
 });
+
+describe('a goal with numbers', () => {
+  const left = (habit: Today['parts'][number]['habit'], over: Partial<Today> = {}) =>
+    today({ parts: [{ habit, done: 0 }], ...over });
+  const g = goal({ habits: [], acts: [{ k: 'write', n: 1 }] });
+  it('brings up a message to someone they know for catching up, never for writing to someone new', () => {
+    const w = waiting({ drafts: [], catchUps: [{ who: who('sam'), draftId: 's' }] });
+    expect(nudgeFor(w, g, left('catch'), at(16))).toMatchObject({ kind: 'write', draftId: 's' });
+    expect(nudgeFor(w, g, left('write'), at(16))).toEqual({ kind: 'find' });
+    expect(nudgeFor(waiting(), g, left('catch'), at(16))).toEqual({ kind: 'catch' });
+  });
+  it('leaves them alone when the week is on track', () => {
+    expect(nudgeFor(waiting(), g, left('write', { ahead: true }), at(16))).toBeUndefined();
+  });
+});

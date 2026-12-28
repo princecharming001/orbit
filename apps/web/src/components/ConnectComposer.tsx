@@ -506,7 +506,7 @@ export function ConnectButton({
   personId: string;
   first: string;
   size?: 'sm' | 'md';
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'glass';
   className?: string;
   /** the composer opens in the flow under the button (a card) instead of beside it */
   inline?: boolean;

@@ -6,6 +6,7 @@ import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { googleAccount } from '../engine/integrations';
+import { broughtByExtension } from '../engine/linkedinExtension';
 import { linkedInLiveStatus } from '../engine/linkedinLive';
 import { googleStatus } from '../engine/serverSync';
 import { villageAvailable } from '../engine/warmIntros';
@@ -36,7 +37,7 @@ export interface LinkedinSetup {
   what: 'linkedin';
   /** people in Orbit (not hidden) */
   people: number;
-  /** rows in the last export upload */
+  /** connections in the last import: the export's file, or the Chrome extension's */
   lastRows?: number;
   lastImportedAt?: string;
   /** live LinkedIn through Unipile (the sample student's is the mock connector) */
@@ -105,7 +106,7 @@ export async function readSetupStatus(userId: string, what: SetupWhat): Promise<
       const li = await db.integrations
         .where('userId')
         .equals(userId)
-        .filter((i) => i.provider === 'linkedin_csv')
+        .filter((i) => i.provider === 'linkedin_csv' || broughtByExtension(i))
         .first();
       const people = await allPeople(userId).then(
         (all) => all.filter((p) => p.isHuman && !p.hiddenAt).length,

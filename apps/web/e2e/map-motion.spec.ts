@@ -339,7 +339,7 @@ test.describe('Map motion', () => {
     await openMap(page);
     const before = await mapSnapshot(page);
     await search(page, 'Stripe');
-    await expect(page.getByText(/people you know there/i)).toBeVisible();
+    await expect(page.getByTestId('company-plan')).toBeVisible();
     await mapSettled(page);
     const snap = await mapSnapshot(page);
     expect(snap.focus).toBe('company:n:stripe');
@@ -364,13 +364,8 @@ test.describe('Map motion', () => {
     expect(degreesApart(meanAngle(dots, snap.centre), -90)).toBeLessThan(25);
     // everyone else is faded back
     expect(snap.dimmed).toBe(snap.nodes - stripe.length);
-    // the panel can list everyone the map lights up, not only the first few
-    const there = page.getByTestId('company-list').filter({ hasText: /people you know there/i });
-    const n = Number(await there.getAttribute('data-count'));
-    if (n > 4) {
-      await page.getByTestId('company-show-all').first().click();
-      await expect(there.locator('li')).toHaveCount(n);
-    }
+    // the people there are the cards in the panel, not a second list of the same names
+    await expect(page.getByText(/people you know there/i)).toHaveCount(0);
 
     await escapeTo(page, '');
     await mapSettled(page);
@@ -416,7 +411,7 @@ test.describe('Map motion', () => {
     const ids = Object.keys(await mapDots(page)).slice(0, 70);
     const moves: number[] = [];
     await search(page, 'Stripe');
-    await expect(page.getByText(/people you know there/i)).toBeVisible();
+    await expect(page.getByTestId('company-plan')).toBeVisible();
     await stepAndMeasure(page, ids, 14, moves);
     // mid-turn, a second company: everything heads for the new target from where it is
     await search(page, 'Datadog');
@@ -1547,7 +1542,7 @@ test.describe('Map motion with reduced motion', () => {
     expect(snap.spin).toBe(0);
     await expect(mapCanvas(page)).toHaveAttribute('data-moving', 'false');
     await search(page, 'Stripe');
-    await expect(page.getByText(/people you know there/i)).toBeVisible();
+    await expect(page.getByTestId('company-plan')).toBeVisible();
     // settled within a short fade, already turned
     await mapSettled(page, 1500);
     const after = await mapSnapshot(page);

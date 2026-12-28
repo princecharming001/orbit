@@ -114,7 +114,7 @@ test.describe('The next step opens in place', () => {
     await loadDemo(page);
     await page.goto('people?view=board');
     const card = boardCard(page, 'Daniel Okafor');
-    await expect(card.getByTestId('chat-next')).toHaveText('Follow-up');
+    await expect(card.getByTestId('chat-next')).toHaveText('Follow up');
     const seen = pathsSeen(page);
     await card.getByTestId('chat-next').click();
     const panel = page.getByTestId('next-panel');
@@ -127,7 +127,7 @@ test.describe('The next step opens in place', () => {
     await expect(panel).toHaveCount(0);
     await expect(page).toHaveURL(/\/people\?view=board$/);
     await expect(
-      boardCard(page, 'Daniel Okafor').getByTestId('chat-next').filter({ hasText: 'Follow-up' }),
+      boardCard(page, 'Daniel Okafor').getByTestId('chat-next').filter({ hasText: 'Follow up' }),
     ).toHaveCount(0);
     expect(seen.filter((p) => !/\/people$/.test(p))).toEqual([]);
   });
@@ -137,8 +137,10 @@ test.describe('The next step opens in place', () => {
   }) => {
     await loadDemo(page);
     await page.goto('people?view=list');
-    // the pill in the list's Next column (found by its words, not by the table's own markup)
-    await page.getByTestId('chat-next').filter({ hasText: 'Find a time' }).first().click();
+    // she wrote last, so the list's Next column says it is the student's turn; a press opens what to do about it
+    const pill = page.getByTestId('people-row').filter({ hasText: 'Hannah Brooks' }).getByTestId('chat-next');
+    await expect(pill).toHaveText('Your turn');
+    await pill.click();
     const panel = page.getByTestId('next-panel');
     await expect(panel).toBeVisible();
     // the row itself opens the person: the pill's click did not

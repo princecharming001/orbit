@@ -273,17 +273,18 @@ test.describe('account mode (mocked orbit-api)', () => {
       api.state.researchQueue.set(P1, fakeDossier(api.state.user.id, P1));
       await page.goto(`people/${P1}`);
       await expect(page.getByTestId('person-score')).toHaveText('Strong');
+      await page.getByTestId('person-score-open').click();
       await expect(page.getByTestId('person-score-why')).toContainText('3 meetings in the last 2 years');
       await page.getByTestId('person-score-not-right').click();
       await page.getByTestId('person-score-card').getByTestId('closeness-5').click();
       await expect(page.getByTestId('person-score')).toHaveText('Close');
       await expect.poll(() => api.state.labels.get(P1)).toBe(5);
-      // research: queued, then ready, with numbered sources
+      // research, on About: queued, then ready, with numbered sources
+      await page.getByRole('tab', { name: 'About' }).click();
       await page.getByTestId('dossier-research').click();
-      await expect(page.getByTestId('dossier-content')).toBeVisible({ timeout: 20_000 });
-      // the card says who they are; the whole brief, openers and links included, is on About
-      await page.getByTestId('dossier-open-about').click();
+      // the whole brief, openers and links included
       const debrief = page.getByTestId('research-debrief');
+      await expect(debrief).toBeVisible({ timeout: 20_000 });
       await expect(debrief.getByTestId('debrief-openers')).toContainText(
         'Your talk on fraud models stuck with me.',
       );
@@ -298,6 +299,7 @@ test.describe('account mode (mocked orbit-api)', () => {
         Object.assign(changes.people![0]!, {
           linkedinSlug: 'priya-shah',
           linkedinUrl: 'https://www.linkedin.com/in/priya-shah',
+          school: 'Rice University',
         });
         // the server's own names (orgRaw, orgId), as /sync/pull sent them before it renamed them
         changes.affiliations = [
@@ -320,6 +322,8 @@ test.describe('account mode (mocked orbit-api)', () => {
       // no LinkedIn to read from in this build: it says so, instead of "Reading…" for ever
       await expect(history.getByTestId('linkedin-history-why')).toBeVisible({ timeout: 15_000 });
       await expect(history.getByTestId('linkedin-history-status')).not.toContainText('Reading');
+      // the full profile is not read yet: the school on file still shows under Education
+      await expect(history.getByTestId('linkedin-education')).toContainText('Rice University');
     });
 
     test("a person's page loads the whole story: old recruiting mail, LinkedIn and a meeting, in Messages and the timeline", async ({

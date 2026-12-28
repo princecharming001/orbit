@@ -64,6 +64,7 @@ import type { Services } from '../services.ts';
 import { hiddenPeople, NO_SOURCES, offeredOf, type SourcesInUse, sourcesFor } from '../sources/states.ts';
 import { poolBuilt, queueFullBuild } from './connectorJob.ts';
 import {
+  type ExternalDeps,
   type ExternalResult,
   type ExternalTarget,
   gatherExternalCandidates,
@@ -316,7 +317,7 @@ function tieOf(t: GraphTieRow, userId: string): Tie {
 }
 
 /** A loaded graph that can grow (`extendNeighbourhood`) and take full evidence later (`withFullEvidence`). */
-interface LoadedGraph extends UserGraph {
+export interface LoadedGraph extends UserGraph {
   userId: string;
   now: Date;
   ctx: GraphContext;
@@ -473,6 +474,33 @@ export async function loadNeighbourhood(
 }
 
 /**
+ * A graph with nobody in it yet, for routes to someone the student does not have (paths/lookup.ts): the student's own
+ * records of asks, replies owed and blocks are read, so the people put in afterwards (`addRoutePeople`) are asked at
+ * the same chance as on any other graph.
+ */
+export async function emptyNeighbourhood(
+  db: Db,
+  userId: string,
+  now: Date,
+  src: SourcesInUse = NO_SOURCES,
+): Promise<LoadedGraph> {
+  const g = graphOf(userId, now, await graphContext(db, userId, now, src), []);
+  g.depth = new Map();
+  return g;
+}
+
+/** More of the student's people put into a loaded graph, by id, without their ties: each may be a first hop. */
+export async function addRoutePeople(db: Db, g: LoadedGraph, ids: readonly string[]): Promise<void> {
+  const missing = ids.filter((id) => !g.people.has(id));
+  if (!missing.length) return;
+  const rows = await db.query<GraphPersonRow>(
+    `select ${personColumns('$3')} and not p.is_self and p.id = any($2::uuid[])`,
+    [g.userId, missing, g.ctx.src.hidden],
+  );
+  for (const r of rows) putPerson(g, graphPerson(r, g.ctx, g.now));
+}
+
+/**
  * The ties touching `ids`: every kind between two people of the neighbourhood (`within`), and only the routable
  * kinds out of it, which is all common contacts count (core withCommonContacts). A same-company clique around the
  * target stays in the database.
@@ -528,20 +556,42 @@ async function extendNeighbourhood(
           const via = at(y) + 1;
           if (via <= NEIGHBOURHOOD_HOPS && via < at(x)) nearer.set(x, via);
         }
-    const seeds = [...nearer].map(([id, dd]) => ({ id, depth: dd }));
-    const reach = await nearby(db, g.userId, seeds, g.ctx);
-    const fresh = [...reach.keys()].filter((id) => !depth.has(id));
-    for (const [id, dd] of reach) if (dd < d(id)) depth.set(id, dd);
-    if (fresh.length) {
-      const rows = await db.query<GraphPersonRow>(
-        `select ${personColumns('$3')} and p.id = any($2::uuid[])`,
-        [g.userId, fresh, g.ctx.src.hidden],
-      );
-      for (const r of rows) if (!r.is_self) putPerson(g, graphPerson(r, g.ctx, g.now));
-      // a tie between a fresh person and one already here may be of any kind now that both are inside
-      addTies(g, await tiesTouching(db, g.userId, fresh, [...depth.keys()]));
-    }
+    await bringNear(db, g, depth, nearer);
   }
+  rebuildPairs(g);
+}
+
+/** People who came nearer the target bring everyone within the hops left to them, with their ties. */
+async function bringNear(
+  db: Db,
+  g: LoadedGraph,
+  depth: Map<string, number>,
+  nearer: ReadonlyMap<string, number>,
+): Promise<void> {
+  const seeds = [...nearer].map(([id, dd]) => ({ id, depth: dd }));
+  const reach = await nearby(db, g.userId, seeds, g.ctx);
+  const fresh = [...reach.keys()].filter((id) => !depth.has(id));
+  for (const [id, dd] of reach) if (dd < (depth.get(id) ?? Number.POSITIVE_INFINITY)) depth.set(id, dd);
+  if (!fresh.length) return;
+  const rows = await db.query<GraphPersonRow>(`select ${personColumns('$3')} and p.id = any($2::uuid[])`, [
+    g.userId,
+    fresh,
+    g.ctx.src.hidden,
+  ]);
+  for (const r of rows) if (!r.is_self) putPerson(g, graphPerson(r, g.ctx, g.now));
+  // a tie between a fresh person and one already here may be of any kind now that both are inside
+  addTies(g, await tiesTouching(db, g.userId, fresh, [...depth.keys()]));
+}
+
+/**
+ * People who know a target the student does not have (paths/lookup.ts): they stand next to the target and bring their
+ * own neighbourhood, as they would if the tie between them and the target could be stored.
+ */
+export async function addIntroducers(db: Db, g: LoadedGraph, ids: readonly string[]): Promise<void> {
+  const depth = (g.depth ??= new Map());
+  const nearer = new Map(ids.filter((id) => (depth.get(id) ?? 9) > 1).map((id) => [id, 1]));
+  if (!nearer.size) return;
+  await bringNear(db, g, depth, nearer);
   rebuildPairs(g);
 }
 
@@ -549,7 +599,11 @@ async function extendNeighbourhood(
  * Full evidence for the pairs the routes walk (plan 35 B7): ranking read only RANKING_EVIDENCE_KEYS, the phrases and
  * reasons read the rest. Returns true when anything changed (the caller ranks again, to the same routes).
  */
-async function withFullEvidence(db: Db, g: LoadedGraph, paths: Pick<WarmPath, 'nodes'>[]): Promise<boolean> {
+export async function withFullEvidence(
+  db: Db,
+  g: LoadedGraph,
+  paths: Pick<WarmPath, 'nodes'>[],
+): Promise<boolean> {
   const want = new Set<string>();
   for (const p of paths)
     for (let i = 1; i < p.nodes.length - 1; i++) {
@@ -655,6 +709,32 @@ export async function friendLayerForPerson(
   const rows = await sharesByKeys(db, friends, await personKeys(db, userId, personId));
   const shares = (await joinedLayer(db, userId, rows, hidden)).filter((x) => x.matchesPersonId === personId);
   return { friends, shares };
+}
+
+/**
+ * The friend layer for a LinkedIn profile, whether or not the student has the person: the rows that carry the
+ * profile's member id or slug (never its name), all standing on `node`. A row that is one of the student's own people
+ * under another identity says so in `ownIds`, so someone they hid is not brought back through a friend. A row with the
+ * same slug and another member id is somebody else: LinkedIn hands old names on.
+ */
+export async function friendLayerForProfile(
+  db: Db,
+  userId: string,
+  keys: { members: string[]; slugs: string[] },
+  node: string,
+  hidden: readonly string[] = NO_SOURCES.hidden,
+): Promise<{ layer: FriendLayer; ownIds: string[] }> {
+  const friends = await sharingFriends(db, userId);
+  if (!friends.length) return { layer: { friends, shares: [] }, ownIds: [] };
+  const found = await sharesByKeys(db, friends, { ...keys, emailHashes: [], names: [] });
+  const rows = found.filter(({ share: { linkedin_member_id: m } }) =>
+    m && keys.members.length ? keys.members.includes(m) : true,
+  );
+  const joined = await joinedLayer(db, userId, rows, hidden);
+  return {
+    layer: { friends, shares: joined.map((x) => ({ ...x, matchesPersonId: node })) },
+    ownIds: [...new Set(joined.map((x) => x.matchesPersonId).filter((x): x is string => !!x))],
+  };
 }
 
 /** The friend layer for a company: the rows of the sharing friends' projections at that company, by domain or name. */
@@ -848,7 +928,7 @@ export function decorateFriendPath<P extends WarmPath>(p: P, layer: FriendLayer,
  * student's person ids for these friends, by the friend's address or their own LinkedIn profile, each mapped to the
  * friend's node. Three probes of the identities' own index; read only when a result holds a friend route.
  */
-async function friendsAsPeople(
+export async function friendsAsPeople(
   db: Db,
   userId: string,
   friends: SharingFriend[],
@@ -1022,7 +1102,13 @@ export async function upsertTies(db: Db, ties: TieRow[]): Promise<void> {
                             greatest(orbit.ties.last_seen_at, excluded.last_seen_at))`;
 }
 
-async function externalFor(s: Services, userId: string, target: ExternalTarget): Promise<ExternalResult> {
+/** The outside sources asked about one target, as the Map asks them (cache, holds and budget included). */
+export async function externalFor(
+  s: Services,
+  userId: string,
+  target: ExternalTarget,
+  how: Pick<ExternalDeps, 'cachedOnly' | 'capMs' | 'behind'> = {},
+): Promise<ExternalResult> {
   const accountId = await linkedinAccountOf(s.db, userId);
   const [u] = await s.db.sql<{ email: string }>`select email from orbit.users where id = ${userId}::uuid`;
   return gatherExternalCandidates(
@@ -1033,6 +1119,7 @@ async function externalFor(s: Services, userId: string, target: ExternalTarget):
       budget: sqlBudget(s.db, s.now),
       clock: () => s.now().getTime(),
       resolvePerson: (p) => resolvePersonRef(s.db, userId, p),
+      ...how,
     },
     {
       userId,
@@ -1223,11 +1310,7 @@ export async function findPaths(
     name: target.displayName,
     company: target.org,
   });
-  const learned = await learnMemberIds(db, userId, ext);
-  if (ext.ties.length || learned.length) {
-    await upsertTies(db, ext.ties);
-    await extendNeighbourhood(db, g, ext.ties, learned);
-  }
+  await keepExternal(db, g, ext);
   // plan 29 §A4: a friend who shares this person is one more way in, ranked with the rest
   const layer = await friendLayerForPerson(db, userId, targetId, src.hidden);
   applyFriendLayer(g, layer.shares);
@@ -1265,6 +1348,14 @@ export async function findPaths(
     ...(hopEvidence ? { hopEvidence } : {}),
     ...(ext.mutualsPending ? { mutualsPending: ext.mutualsPending } : {}),
   };
+}
+
+/** What the outside sources said about one of the student's people: kept as ties, and the loaded graph patched. */
+export async function keepExternal(db: Db, g: LoadedGraph, ext: ExternalResult): Promise<void> {
+  const learned = await learnMemberIds(db, g.userId, ext);
+  if (!ext.ties.length && !learned.length) return;
+  await upsertTies(db, ext.ties);
+  await extendNeighbourhood(db, g, ext.ties, learned);
 }
 
 /**

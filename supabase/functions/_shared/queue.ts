@@ -16,10 +16,18 @@ export const QUEUES = [
   'orbit_cadence',
   // the first import of a mailbox: 30 to 200 jobs of about a minute each, on their own so nothing waits behind them
   'orbit_import',
+  // what the Chrome extension sent: up to a hundred jobs a student, taken by student in turn (FAIR_QUEUES)
+  'orbit_extension',
   'orbit_score',
   'orbit_enrich',
 ] as const;
 export type QueueName = (typeof QUEUES)[number];
+
+/**
+ * Queues read one job at a time by student in turn: of the students with a job due, the one served longest ago, and
+ * that student's oldest. A first come, first served read would keep everyone behind the student with the most jobs.
+ */
+export const FAIR_QUEUES: ReadonlySet<QueueName> = new Set<QueueName>(['orbit_extension']);
 
 /** Which queue each job kind runs on. */
 export const KIND_QUEUE: Record<string, QueueName> = {
@@ -33,6 +41,8 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'sync.calendar': 'orbit_sync',
   'sync.contacts': 'orbit_sync',
   'sync.linkedin': 'orbit_sync',
+  // connections the Chrome extension sent (at most 100 a job)
+  'sync.linkedin.extension': 'orbit_extension',
   // plan 43: Instagram's first days and refreshes, the words of a chat that entered the pipeline
   'sync.instagram': 'orbit_sync',
   // plan 43 §5: the student's own X following list, read to the end once on connect
@@ -135,13 +145,30 @@ export function sqlQueue(db: Db): Queue {
       return row?.id == null ? null : Number(row.id);
     },
     async read(queue, vtSec, qty) {
-      const rows = await db.sql<{
-        msg_id: number | string;
-        read_ct: number;
-        enqueued_at: Date;
-        message: unknown;
-      }>`
-        select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
+      type Read = { msg_id: number | string; read_ct: number; enqueued_at: Date; message: unknown };
+      const rows = FAIR_QUEUES.has(queue)
+        ? await db.query<Read>(
+            // the name is one of QUEUES, never a caller's words
+            `with first as (
+               select distinct on (m.message->>'userId') m.msg_id, m.message->>'userId' as who
+                 from pgmq.q_${queue} m where m.vt <= clock_timestamp()
+                order by m.message->>'userId', m.msg_id),
+             next as (
+               select f.msg_id from first f
+                order by (select max(r.started_at) from orbit.job_runs r
+                           where r.user_id = case when f.who ~ '^[0-9a-fA-F-]{36}$' then f.who::uuid end and r.queue = $1) nulls first, f.msg_id
+                limit $3::int),
+             held as (
+               select q.msg_id from pgmq.q_${queue} q join next using (msg_id)
+                where q.vt <= clock_timestamp() for update of q skip locked)
+             update pgmq.q_${queue} q
+                set vt = clock_timestamp() + make_interval(secs => $2::int), read_ct = q.read_ct + 1
+               from held where q.msg_id = held.msg_id
+             returning q.msg_id, q.read_ct, q.enqueued_at, q.message`,
+            [queue, vtSec, qty],
+          )
+        : await db.sql<Read>`
+            select msg_id, read_ct, enqueued_at, message from pgmq.read(${queue}, ${vtSec}::int, ${qty}::int)`;
       return rows.map((r) => ({
         msgId: Number(r.msg_id),
         readCt: Number(r.read_ct),

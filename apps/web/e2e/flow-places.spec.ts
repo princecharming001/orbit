@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { withFriend } from '../src/test/fakeOrbitApi';
 import { withFakeApi } from './fakeApi';
-import { loadDemo } from './helpers';
+import { loadDemo, onlyNoChat } from './helpers';
 
 /**
  * The student stays where they are: a friend is asked from the Map in a panel over it, a plan on the Map keeps the
@@ -182,7 +182,9 @@ test.describe('Stay where you are', () => {
     await expect(page).toHaveURL(/\/inbox$/);
 
     await page.goto('people?view=list');
+    await page.getByTestId('people-more').click();
     await page.getByTestId('people-select').click();
+    await onlyNoChat(page);
     await page.getByTestId('people-row-select').nth(1).click();
     await page.getByTestId('people-row-select').nth(2).click();
     await page.getByRole('button', { name: /^Write to/ }).click();

@@ -24,8 +24,8 @@ export function PrepButton({
   className,
 }: {
   event?: Pick<CalendarEvent, 'startAt'>;
-  /** `round`: a circular icon button, for the end of a tab row; the label is its tooltip and its name */
-  variant?: 'primary' | 'ghost' | 'round';
+  /** `tab`: a word at the end of a person's tabs, green once the call is near; `round`: a circular icon button, for the end of a tab row; the label is its tooltip and its name */
+  variant?: 'primary' | 'ghost' | 'round' | 'tab';
   testId?: string;
   className?: string;
 }) {
@@ -37,6 +37,22 @@ export function PrepButton({
     // marked as opened here, so closing the deck goes back instead of leaving a second copy of the page in history
     setParams(next, { state: { prepHere: true } });
   };
+  if (variant === 'tab')
+    return (
+      <button
+        type="button"
+        onClick={open}
+        title={due && event ? `Prep for the call, ${chatTimeLabel(event.startAt)}` : 'Prep for the call'}
+        className={cx(
+          '-mb-px h-11 border-b-[1.5px] border-transparent text-[14px] @xl:text-[15px] whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:underline',
+          due ? 'font-medium text-accent' : 'text-ink-3 hover:text-ink',
+          className,
+        )}
+        data-testid={testId}
+      >
+        Prep
+      </button>
+    );
   if (variant === 'round') {
     const label = due && event ? `Prep for the call, ${chatTimeLabel(event.startAt)}` : 'Prep for the call';
     return (

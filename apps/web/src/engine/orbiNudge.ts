@@ -79,12 +79,17 @@ export type Nudge =
   | { kind: 'followUp'; who: Person; days?: number; draftId?: string; accepted?: boolean }
   | { kind: 'write'; who: Person; draftId?: string }
   | { kind: 'find' }
+  /** someone they know and have not talked to in a while */
+  | { kind: 'catch' }
   | { kind: 'prep'; who: Person };
 
 export interface Waiting {
   replies: { who: Person; at: string }[];
   followUps: { who: Person; draftId?: string; days?: number; accepted?: boolean }[];
+  /** first messages to people they have not written to */
   drafts: { who: Person; draftId?: string }[];
+  /** messages to people they know and have not talked to in a while */
+  catchUps?: { who: Person; draftId?: string }[];
   calls: { who: Person }[];
 }
 
@@ -106,16 +111,24 @@ export function nudgeFor(
   const useful = g.blocks.includes('forget') ? (due ?? reply) : (reply ?? due);
   if (useful) return useful;
   if (!t.on || t.done || t.stopped || (!asked && now.getHours() < LATER_IN_THE_DAY)) return undefined;
+  // the week is where it should be: nothing is asked of today
+  if (t.ahead && !asked) return undefined;
   const left = t.parts.filter((p) => p.done < 1).map((p) => p.habit);
   const write = w.drafts[0];
-  if ((left.includes('one') || left.includes('three')) && write) return { kind: 'write', ...write };
+  const writes = left.some((h) => h === 'one' || h === 'three' || h === 'write');
+  if (writes && write) return { kind: 'write', ...write };
   if (left.includes('prep') && w.calls[0]) return { kind: 'prep', who: w.calls[0].who };
+  if (left.includes('catch')) {
+    const known = w.catchUps?.find((x) => x.draftId);
+    return known ? { kind: 'write', ...known } : { kind: 'catch' };
+  }
+  // answers and follow ups come up by themselves when there are any
+  if (g.acts?.length) return writes || left.includes('find') ? { kind: 'find' } : undefined;
   // nobody to write to yet is a reason to find someone
   if (left.length && (left.includes('find') || !write)) return { kind: 'find' };
   return undefined;
 }
 
-const FIRSTS = new Set<Suggestion['kind']>(['new_outreach', 'reconnect']);
 const OPEN = new Set<OutboundMessage['status']>(['draft']);
 
 /** What there is to bring up right now, newest replies and best people first. */
@@ -177,16 +190,40 @@ export async function readWaitingFor(user: Pick<User, 'id'>, now = new Date()): 
         ...(at && !x.accepted ? { days: Math.floor((now.getTime() - Date.parse(at)) / DAY) } : {}),
       };
     }),
-    drafts: from(FIRSTS),
+    drafts: from(new Set<Suggestion['kind']>(['new_outreach'])),
+    catchUps: from(new Set<Suggestion['kind']>(['reconnect'])),
     calls: events
       .filter((e) => people.has(e.attendeePersonIds[0]!))
       .map((e) => ({ who: people.get(e.attendeePersonIds[0]!)! })),
   };
 }
 
+/** The first thing to do once a goal is set. */
+export type FirstStep =
+  | { kind: 'write' | 'followUp'; who: Person; draftId: string }
+  | { kind: 'catch' }
+  | { kind: 'find' };
+/** Goals a message already written gets them closer to; who it is for only matters to the ones about a kind of person. */
+const BY_WRITING = new Set(['write', 'ask', 'reach', 'calls', 'chats']);
+const BY_KNOWING = new Set(['catch']);
+/** One thing they can do right now for a goal they just set: something already written if there is any, else a start. */
+export function firstStep(g: Pick<DailyGoal, 'acts'>, w: Waiting): FirstStep {
+  const acts = (g.acts ?? []).map((a) => a.k);
+  const ready = <T extends { draftId?: string }>(all: T[]) =>
+    all.find((x): x is T & { draftId: string } => !!x.draftId);
+  for (const k of acts) {
+    const kind = BY_WRITING.has(k) || BY_KNOWING.has(k) ? 'write' : k === 'followUp' ? 'followUp' : undefined;
+    const from = BY_KNOWING.has(k) ? (w.catchUps ?? []) : kind === 'write' ? w.drafts : w.followUps;
+    const x = kind && ready(from);
+    if (kind && x) return { kind, who: x.who, draftId: x.draftId };
+  }
+  return { kind: acts[0] && BY_KNOWING.has(acts[0]) ? 'catch' : 'find' };
+}
+
 export interface Look {
   goal: DailyGoal;
   today: Today;
+  waiting?: Waiting;
   nudge?: Nudge;
 }
 /** Everything it needs to know to draw its ring and to decide whether to lean out. */
@@ -201,5 +238,5 @@ export async function lookAtToday(
   const waiting = await readWaitingFor(user, now);
   const today = await readToday(user, goal, now, waiting.replies.length);
   const nudge = nudgeFor(waiting, goal, today, now, asked);
-  return { goal, today, ...(nudge ? { nudge } : {}) };
+  return { goal, today, waiting, ...(nudge ? { nudge } : {}) };
 }

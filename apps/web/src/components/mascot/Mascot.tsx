@@ -61,7 +61,15 @@ import {
   restingFace,
   setManner,
 } from '../../engine/orbiFeelings';
-import { changeGoal, type DailyGoal, prepped, readGoal, saveGoal, shouldAsk } from '../../engine/orbiGoals';
+import {
+  changeGoal,
+  type DailyGoal,
+  notStarted,
+  prepped,
+  readGoal,
+  saveGoal,
+  shouldAsk,
+} from '../../engine/orbiGoals';
 import {
   askAgain,
   changeMind,
@@ -81,6 +89,7 @@ import {
 } from '../../engine/orbiMind';
 import {
   changeNudges,
+  firstStep,
   ignored,
   leaveAlone,
   lookAtToday,
@@ -283,7 +292,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   /** today's goal, and what there is to bring up */
   const [today, setToday] = useState<TodayLook>();
   /** the five questions, while they are up */
-  const [asking, setAsking] = useState<{ from: Step; again: boolean; n: number }>();
+  const [asking, setAsking] = useState<{ from: Step; again: boolean; whole: boolean; n: number }>();
   const [goal, setGoal] = useState<DailyGoal>();
   const awake = open || !!line || !!check || working || (mood !== 'sleep' && mood !== 'peek');
 
@@ -999,8 +1008,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const setOut = (from: Step, again = false) => {
     if (!userId) return;
     setOpener(undefined);
-    setGoal(readGoal(userId));
-    setAsking({ from, again, n: ++lineId.current });
+    const g = readGoal(userId);
+    setGoal(g);
+    // one that is set, from before the numbers too, stands until the new one is saved
+    setAsking({ from, again, whole: again || !!g.setAt, n: ++lineId.current });
   };
   const manner = (m: Manner) => {
     if (!userId) return;
@@ -1028,7 +1039,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
         return void say(says('down'));
       case 'goal':
         setLog([]);
-        return setOut('hope', true);
+        return setOut('why', true);
       case 'week':
         leaveAlone(userId!, 7);
         return void say(says('nudgeWeek'));
@@ -1072,16 +1083,20 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
               acts: [{ label: 'Pick one', run: () => (setLog([]), setOut(stepOf(readGoal(userId!)))) }],
             });
           if (!t.on) return void say(says('todayOff'));
-          if (t.done || t.stopped || !t.parts.length) return void say(says('todayDone'));
+          const guess = guessOf(t);
+          if (t.done || t.stopped || !t.parts.length)
+            return void say([says('todayDone'), guess].filter(Boolean).join(' '));
           const next = l.nudge ? nudgeWords(l.nudge, l.goal).acts.slice(0, 1) : [];
-          say(
-            t.share
-              ? says('todayLeft', { n: doneOf, all: t.parts.length })
-              : says(next.length ? 'todayStart' : 'todayNone'),
-            {
-              acts: next,
-            },
-          );
+          // each number and how far it is, in the words of its card
+          const far = t.parts.flatMap((p) => (p.name ? [`${p.name}: ${p.did} of ${p.of}.`] : [])).join(' ');
+          const first = t.ahead
+            ? says('todayAhead')
+            : far && t.share
+              ? ''
+              : t.share
+                ? says('todayLeft', { n: doneOf, all: t.parts.length })
+                : says(next.length ? 'todayStart' : 'todayNone');
+          say([t.ahead ? '' : far, first, guess].filter(Boolean).join(' '), { acts: next });
         });
     }
   };
@@ -1191,6 +1206,14 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
             later,
           ],
         };
+      case 'catch':
+        return {
+          text: says('catchUp'),
+          acts: [
+            { label: 'Show me who', run: helped(() => void travel('/people', says('arrived'), [], begin())) },
+            later,
+          ],
+        };
       case 'find':
         return {
           text: says('findSomeone'),
@@ -1200,6 +1223,35 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
           ],
         };
     }
+  };
+
+  /** A goal was just set: one thing to start with, and then they are left to it. */
+  const sayFirst = (l: TodayLook) => {
+    const f = firstStep(l.goal, l.waiting ?? { replies: [], followUps: [], drafts: [], calls: [] });
+    const who = 'who' in f ? f.who.firstName || f.who.displayName : '';
+    const go =
+      (href: string, looks: Look[] = [], person?: Person) =>
+      () => {
+        stir('helped');
+        void travel(href, says('allYours'), looks, begin(), person ? { person } : {});
+      };
+    const [text, label, run] =
+      f.kind === 'write' || f.kind === 'followUp'
+        ? ([
+            says(f.kind === 'write' ? 'startWrite' : 'startFollowUp', { who }),
+            'Take a look',
+            go(`/inbox?draft=${f.draftId}`, [{ words: f.who.displayName }], f.who),
+          ] as const)
+        : f.kind === 'catch'
+          ? ([says('startCatch'), 'Show me who', go('/people')] as const)
+          : ([says('startFind'), 'Find someone', go('/discover')] as const);
+    say(`${says('goalSet')} ${text}`, {
+      acts: [
+        { label, run },
+        { label: "I'll look around", quiet: true, run: () => close() },
+      ],
+      ...('who' in f ? { person: f.who } : {}),
+    });
   };
 
   const decide = async (yes: boolean, edited?: { body: string; subject?: string }) => {
@@ -1376,7 +1428,10 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
     if (shouldAsk(g) && !goalsHeldBack() && Date.now() - skipAsk.current > ASK_AGAIN_MS)
       return setOut(stepOf(g));
     if (fresh?.today.done && fresh.today.on && !saidToday(userId, 'goalDone', now))
-      return setOpener({ text: says('goalDone'), kind: 'goalDone' });
+      return setOpener({
+        text: [says('goalDone'), guessOf(fresh.today)].filter(Boolean).join(' '),
+        kind: 'goalDone',
+      });
     const st = status.current.find((x) => !saidToday(userId, x.id, now, x.once));
     if (st) {
       const act = st.act;
@@ -1553,12 +1608,24 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
   const awakeRef = useRef(awake);
   awakeRef.current = awake;
   // the ring follows what happened within a moment of it, not at the next look
-  const went = useLiveQuery(
-    () => (userId ? db.outbound.where('[userId+status]').equals([userId, 'sent']).count() : 0),
-    [userId],
-  );
+  const went = useLiveQuery(async () => {
+    if (!userId) return '';
+    const mine = { userId };
+    return (
+      await Promise.all([
+        db.outbound.where('[userId+status]').equals([userId, 'sent']).count(),
+        db.chats.where(mine).count(),
+        db.chats
+          .where(mine)
+          .filter((c) => !!c.connectionRequestedAt)
+          .count(),
+        db.stageEvents.where(mine).count(),
+        db.people.where(mine).count(),
+      ])
+    ).join();
+  }, [userId]);
   const prep = new URLSearchParams(loc.search).get('prep');
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each time a message went, or a prep was opened
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time something a number counts happened, or a prep was opened
   useEffect(() => {
     if (!user) return;
     if (prep) prepped(user.id, prep);
@@ -1571,14 +1638,31 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
       on = false;
     };
   }, [went, user?.id, prep]);
-  const ringShare =
-    today?.goal.setAt &&
-    today.today.on &&
-    today.today.parts.length &&
-    !today.today.done &&
-    !today.today.stopped
-      ? today.today.share
-      : undefined;
+  const ringNow =
+    today?.goal.setAt && today.today.on && !today.today.stopped
+      ? today.today.parts.length
+        ? today.today.done
+          ? undefined
+          : today.today.share
+        : today.goal.acts?.length
+          ? 0
+          : undefined
+      : // a full ring before the first day would look like a day already done
+        today && notStarted(today.goal, new Date())
+        ? 0
+        : undefined;
+  // right after a goal is set the ring empties and fills once, piece by piece, so that what it says can be seen
+  const [ringShown, setRingShown] = useState<number>();
+  const showing = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => () => showing.current.forEach(clearTimeout), []);
+  const showRing = () => {
+    showing.current.forEach(clearTimeout);
+    if (reduced()) return;
+    const at = (ms: number, share: number | undefined) => setTimeout(() => setRingShown(share), ms);
+    setRingShown(0);
+    showing.current = [at(1300, 0.34), at(2500, 0.67), at(3700, 1), at(5600, undefined)];
+  };
+  const ringShare = ringShown ?? ringNow;
   // the walkthrough is over: the questions come next, while they have a minute for it
   const startGoals = useRef(() => {});
   startGoals.current = () => {
@@ -1930,7 +2014,7 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                   from={asking.from}
                   // a goal that is set is changed as a whole, once they say it is right: left half way, the old one stands
                   onGoal={(patch) =>
-                    setGoal((g) => (asking.again && g ? { ...g, ...patch } : changeGoal(user.id, patch)))
+                    setGoal((g) => (asking.whole && g ? { ...g, ...patch } : changeGoal(user.id, patch)))
                   }
                   onFunctions={(next) => void saveGoals(user.id, { targetFunctions: next })}
                   onDone={async () => {
@@ -1942,7 +2026,8 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                     if (turn.current !== id || !isOpen.current) return true;
                     setAsking(undefined);
                     stir('helped');
-                    say(says('goalSet'));
+                    sayFirst(l);
+                    showRing();
                     return true;
                   }}
                   onLater={
@@ -2013,7 +2098,13 @@ export default function Mascot({ account, onAddPerson }: { account: boolean; onA
                 ))}
               </div>
             </div>
-            <form className="mascot-bar" data-shots={shots.tiles.length > 0 || undefined} onSubmit={submit}>
+            <form
+              className="mascot-bar"
+              data-shots={shots.tiles.length > 0 || undefined}
+              // a question card is only for answering it: nothing to type under it
+              hidden={!!(asking && goal && user)}
+              onSubmit={submit}
+            >
               {commands.length > 0 && (
                 <CommandMenu
                   id="mascot-commands"
@@ -2192,6 +2283,22 @@ function callWhen(at: string, now: Date): string {
 }
 
 /** What to circle on a page it was sent to: the setting the address names, else who it is about. */
+/** One of the people a number is about, for saying it is not sure they are one. */
+const AS_ONE: Record<string, string> = {
+  customers: 'a customer',
+  cofounders: 'a cofounder',
+  investors: 'an investor',
+  sponsors: 'a sponsor',
+  advisors: 'an advisor',
+  professors: 'a professor',
+  lab: 'in a lab',
+  grads: 'a grad student',
+  program: 'in the program',
+};
+/** Who was counted today without being sure, said out loud. */
+const guessOf = (t: { unsure?: { name: string; k: string } }): string =>
+  t.unsure ? says('notSure', { who: t.unsure.name, what: AS_ONE[t.unsure.k] ?? 'who you mean' }) : '';
+
 function looksFor(href: string, names: string[]): Look[] {
   const spot = settingById(href.split('#')[1]);
   return [...(spot ? settingLooks(spot).filter((l) => !l.title) : []), ...names.map((words) => ({ words }))];

@@ -101,9 +101,15 @@ export const LINES = {
   ],
   // the goal, and leaning out for it (engine/orbiGoals.ts, orbiNudge.ts)
   goalSet: [
-    "Cool. I'll keep an eye on it. My ring fills up as you go.",
-    'Bet. Watch my ring, it fills up as you go.',
+    'Bet. My ring fills up as you hit your daily goals.',
+    'Cool. My ring fills up as you hit your daily goals.',
   ],
+  startWrite: ["Wanna knock out the first one? {who}'s message is already written."],
+  startFollowUp: ["Wanna knock out the first one? {who}'s follow up is already written."],
+  startFind: ["Wanna knock out the first one? Let's find you somebody."],
+  startCatch: ["Wanna knock out the first one? Pick somebody you haven't talked to in a while."],
+  // it has shown them where, and leaves them to it
+  allYours: ["All yours. I'll be in my corner.", "You got it from here. I'll be napping."],
   goalLater: ["No stress. I'll ask another time.", 'All good, later works.'],
   goalNever: ['Cool, I\'ll drop it. Say "change my goal" if you ever want one.'],
   goalNotSaved: ["Shoot, that didn't save. Wanna try again?"],
@@ -116,9 +122,9 @@ export const LINES = {
   followUpDue: ["{who}'s follow up is due. Wanna send it?", 'Time to check in with {who}. Wanna do it now?'],
   write: [
     "Got 2 mins? I already wrote {who}'s, you just gotta look it over.",
-    'Slow day huh. Wanna just do {who} and call it?',
+    'Slow day huh. Wanna just do {who} for now?',
     "{who}'s is ready to go. Wanna take a look?",
-    "One message and you're good for today. {who}'s is written.",
+    "One message gets you going. {who}'s is written.",
     "Before the day gets away from you, {who}'s is written. Quick look?",
   ],
   writeWords: [
@@ -131,10 +137,14 @@ export const LINES = {
     'Just open the one for {who}. No sending, just look.',
     "Dude, don't even send {who}'s. Just read it, then we'll see.",
   ],
-  writeTime: ["Just {who} today. That's it.", 'One person, {who}, one minute. Then go live your life.'],
+  writeTime: ['Just {who} for now. One minute.', 'One person, {who}, one minute. Then back to your day.'],
   writeNew: [
     'Wanna write to {who}? I can get it started.',
     "{who}'d be a good one for today. Want me to write it?",
+  ],
+  catchUp: [
+    "Wanna catch up with somebody? Pick one you haven't talked to in a while.",
+    'Who have you been meaning to text back? Wanna do one now?',
   ],
   findSomeone: [
     'Wanna find one new person today? I got a few in mind.',
@@ -162,6 +172,9 @@ export const LINES = {
     'Nothing done yet today, and that is fine. Wanna start with one?',
     'Fresh day. Wanna start with one?',
   ],
+  todayAhead: ['Nothing due today, your week is on track.', "You're on track this week. Nothing due today."],
+  // what a number counted without being sure
+  notSure: ["I counted {who}, but I'm not totally sure they're {what}."],
   todayNone: ['Nothing done yet today. No rush.', 'Nothing yet. You got time.'],
   // what is going on (status.ts)
   limitHit: [
@@ -228,9 +241,14 @@ const STIFF: Partial<Record<Says, readonly string[]>> = {
   write: ["{who}'s message is written. Please take a look."],
   writeWords: ["{who}'s message is written. Please take a look."],
   writeNerves: ["{who}'s message is written. You can just read it."],
-  writeTime: ["{who}'s message is written. It is the only one for today."],
+  writeTime: ["{who}'s message is written. It takes a minute."],
   goalDone: ["Today's goal is done."],
-  goalSet: ['Saved. The ring fills as you go.'],
+  goalSet: ['Saved. My ring fills up as you hit your daily goals.'],
+  startWrite: ["You can start now. {who}'s message is written."],
+  startFollowUp: ["You can start now. {who}'s follow up is written."],
+  startFind: ['You can start now by finding someone.'],
+  startCatch: ['You can start now with someone you know.'],
+  allYours: ['This is the place to start.'],
   nudgeLater: ['Okay. Not today.'],
 };
 /** Only for someone it has known a while: friends get teased. */

@@ -137,8 +137,11 @@ test.describe('Layout', () => {
       await page.setViewportSize({ width, height: 780 });
       await page.goto(`people/${id}`);
       await expect(page.getByRole('heading', { name: 'Christopher Ramaswamy Venkataraman' })).toBeVisible();
-      await expect(page.getByText('Mutual connections').first()).toBeVisible();
+      await expect(page.getByTestId('person-mutuals-row')).toBeVisible();
       expect(await pastTheEdge(page), `Person page, ${width}px`).toEqual([]);
+      await page.goto(`people/${id}?tab=connections`);
+      await expect(page.getByText('Mutual connections').first()).toBeVisible();
+      expect(await pastTheEdge(page), `Who they know, ${width}px`).toEqual([]);
     }
   });
 

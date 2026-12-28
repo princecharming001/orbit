@@ -8,14 +8,19 @@ export const MEMBERSHIP_REQUIRED_EVENT = 'orbit:membership-required';
 /** What a refused paid feature says, when the server's own words are missing. */
 export const MEMBERSHIP_REQUIRED_TEXT = 'Orbit needs a membership to do this.';
 
-export function announceMembershipRequired(): void {
+/** `route`: the orbit-api route that was refused; Orbit's other functions name none. */
+export function announceMembershipRequired(route?: string): void {
   if (typeof window === 'undefined') return;
-  window.dispatchEvent(new Event(MEMBERSHIP_REQUIRED_EVENT));
+  window.dispatchEvent(new CustomEvent(MEMBERSHIP_REQUIRED_EVENT, { detail: route }));
 }
 
 /** Call `fn` each time a paid feature is refused; returns the way to stop. */
-export function onMembershipRequired(fn: () => void): () => void {
+export function onMembershipRequired(fn: (route?: string) => void): () => void {
   if (typeof window === 'undefined') return () => {};
-  window.addEventListener(MEMBERSHIP_REQUIRED_EVENT, fn);
-  return () => window.removeEventListener(MEMBERSHIP_REQUIRED_EVENT, fn);
+  const heard = (e: Event) => {
+    const route = (e as CustomEvent<unknown>).detail;
+    fn(typeof route === 'string' ? route : undefined);
+  };
+  window.addEventListener(MEMBERSHIP_REQUIRED_EVENT, heard);
+  return () => window.removeEventListener(MEMBERSHIP_REQUIRED_EVENT, heard);
 }

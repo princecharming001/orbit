@@ -5,12 +5,14 @@
  * from what really happened, never from what was pressed.
  */
 
-import { functionLabel, type RecruitingGoals, type User } from '@orbit/core';
+import type { User } from '@orbit/core';
 import { outboundIn, pendingSuggestions } from '../db/reads';
 import { db } from '../db/schema';
 import { dailyLinkedInCap, linkedInToday, studentZone } from './linkedinPace';
 import { keepHere, readHere } from './onDevice';
+import { countDay, type Helps } from './orbiCount';
 import { dayOf } from './orbiMind';
+import { firstsAWeek, type Picked, type Reason } from './orbiPaths';
 import { saveOwnWords } from './ownWords';
 import { saveGoals, updateLimits } from './settings';
 import { isFirstMessage, stillTrue } from './today';
@@ -34,10 +36,16 @@ export const HABITS = [
   ['prep', 'Prep for a call'],
 ] as const;
 export const BLOCKS = [
-  ['words', 'What to say'],
-  ['forget', 'Forgetting'],
-  ['nerves', 'Nerves'],
-  ['time', 'No time'],
+  ['words', 'I never know what to say'],
+  ['who', "I don't know who to reach"],
+  ['nerves', 'Reaching out feels awkward'],
+  ['ghost', "People don't write back"],
+  ['forget', 'I forget to follow up'],
+  ['track', 'I lose track of who I talked to'],
+  ['start', 'Getting started is the hard part'],
+  ['time', 'Classes eat my time'],
+  ['calls', 'Calls stress me out'],
+  ['worth', 'Not sure it even works'],
 ] as const;
 export type Hope = (typeof HOPES)[number][0];
 export type Habit = (typeof HABITS)[number][0];
@@ -45,6 +53,18 @@ export type Block = (typeof BLOCKS)[number][0];
 export const NOT_SURE = 'Not sure yet';
 
 export interface DailyGoal {
+  /** why they are on Orbit; several at once give a day with a piece for each (orbiPaths.ts) */
+  reasons?: Reason[];
+  /** who they are after, by reason */
+  who?: Partial<Record<Reason, string[]>>;
+  /** by when, by reason */
+  when?: Partial<Record<Reason, string>>;
+  /** what a day holds, and how many of each */
+  acts?: Picked[];
+  /** fields of work it added to their own, for what they are curious about */
+  gave?: string[];
+  /** how far the questions got */
+  at?: string;
   hope?: Hope;
   /** what "Something else" is, in their words */
   hopeWords?: string;
@@ -94,21 +114,38 @@ export function changeGoal(userId: string, patch: Partial<DailyGoal>): DailyGoal
   return next;
 }
 
-/** Whether to ask: not once it is set, and not after it was put off twice. */
-export const shouldAsk = (g: DailyGoal): boolean => !g.setAt && g.putOff < 2;
-
-/** One and three new people a day are the same promise, so picking one drops the other. */
-export function toggleHabit(habits: Habit[], h: Habit): Habit[] {
-  if (habits.includes(h)) return habits.filter((x) => x !== h);
-  const other = h === 'one' ? 'three' : h === 'three' ? 'one' : undefined;
-  return HABITS.map(([k]) => k).filter((k) => k === h || (habits.includes(k) && k !== other));
+/**
+ * The parts Orbit already reads (the hope, the cycle, the habits it counts), kept in step with the reasons and the
+ * day that were picked.
+ */
+export function inStep(g: DailyGoal): Partial<DailyGoal> {
+  if (!g.reasons?.length) return {};
+  const r = g.reasons;
+  const when = g.when?.work;
+  return {
+    hope: r.includes('work')
+      ? when?.startsWith('Full-time')
+        ? 'job'
+        : 'internship'
+      : r.includes('explore')
+        ? 'exploring'
+        : r.includes('people')
+          ? 'people'
+          : 'other',
+    cycle: r.includes('work') ? (when && when !== 'Ongoing' ? when : NOT_SURE) : NOT_SURE,
+  };
 }
 
-export const newPeopleADay = (g: Pick<DailyGoal, 'habits'>): number =>
+/** Whether to ask: not once it is set, and not after it was put off twice. */
+export const shouldAsk = (g: DailyGoal): boolean => !isSet(g) && g.putOff < 2;
+/** Set with numbers to hit. One from before the numbers is asked again, once. */
+const isSet = (g: DailyGoal): boolean => !!g.setAt && !!g.acts?.length;
+
+const newPeopleADay = (g: Pick<DailyGoal, 'habits'>): number =>
   g.habits.includes('three') ? 3 : g.habits.includes('one') ? 1 : 0;
 /** First messages a week, the number the rest of Orbit plans by; nothing when writing is not part of the goal. */
-export const weeklyFrom = (g: Pick<DailyGoal, 'habits' | 'days'>): number | undefined =>
-  newPeopleADay(g) * g.days.length || undefined;
+export const weeklyFrom = (g: DailyGoal): number | undefined =>
+  (g.acts?.length ? firstsAWeek(g) : newPeopleADay(g) * g.days.length) || undefined;
 
 /**
  * The four cycles to pick from, the likely one first: next summer and the fall after it, and the full-time year that
@@ -139,17 +176,6 @@ export function likelyCycle(
   return (wantsJob || had || choices[0]!).label;
 }
 
-/** "product management", "design and research": what they are going for, said back. */
-export function fieldWords(goals: Pick<RecruitingGoals, 'targetFunctions'> | undefined): string | undefined {
-  const all = (goals?.targetFunctions ?? []).map((f) => {
-    const l = functionLabel(f);
-    // an acronym or a name keeps its capitals
-    return l === f ? l : l.replace(/\b[A-Z][a-z]/g, (m) => m.toLowerCase());
-  });
-  if (!all.length) return undefined;
-  return all.length > 1 ? `${all[0]} and ${all[1]}` : all[0];
-}
-
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const DAY_NAMES: readonly string[] = DAYS;
 const and = (xs: string[]) =>
@@ -165,71 +191,69 @@ export function daysWords(days: number[]): string {
   return and(d.map((x) => DAYS[x]!));
 }
 
-const SAID: Record<Habit, string> = {
-  one: 'one new person a day',
-  three: 'three new people a day',
-  answer: 'answering whoever wrote back',
-  followUp: 'follow ups when they are due',
-  find: 'finding new people',
-  prep: 'prepping for your calls',
-};
 const HARD: Record<Block, string> = {
   words: 'knowing what to say',
-  forget: 'forgetting',
+  who: 'knowing who to reach',
   nerves: 'nerves',
+  ghost: 'not hearing back',
+  forget: 'forgetting to follow up',
+  track: 'keeping track of people',
+  start: 'getting started',
   time: 'finding time',
+  calls: 'nerves about calls',
+  worth: 'doubting that it works',
 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-/** Everything they picked, said back in a few short sentences. */
-export function readBack(g: DailyGoal, field: string | undefined): string {
-  const what =
-    g.hope === 'internship'
-      ? `${field ? `${field} ` : 'an '}internship`
-      : g.hope === 'job'
-        ? `${field ? `a first job in ${field}` : 'your first job'}`
-        : g.hope === 'people'
-          ? `meeting people in ${field ?? 'your field'}`
-          : g.hope === 'exploring'
-            ? 'figuring out what you want'
-            : g.hopeWords?.trim() || field || '';
-  const when = g.cycle && g.cycle !== NOT_SURE ? g.cycle : '';
-  const daily = and(g.habits.map((h) => SAID[h]));
-  const hard = and(g.blocks.map((b) => HARD[b]));
-  return [
-    'Okay so.',
-    what && `${cap(what)}${when ? `, ${when}` : ''}.`,
-    !what && when && `${when}.`,
-    daily && `${cap(daily)}, ${daysWords(g.days)}.`,
-    hard &&
-      `And ${hard} ${g.blocks.length > 1 ? 'are' : g.blocks[0] === 'nerves' ? 'are' : 'is'} the main thing.`,
-    'That right?',
-  ]
-    .filter(Boolean)
-    .join(' ');
-}
+const hardOf = (g: DailyGoal): string => cap(and(g.blocks.map((b) => HARD[b])));
+/** What "Something else" is, while it is still picked. */
+const aimOf = (g: DailyGoal): string =>
+  !g.reasons?.length || g.reasons.includes('other') ? (g.hopeWords?.trim() ?? '') : '';
 
 /** Keeps the goal, and tells the rest of Orbit the parts it plans by. */
 export async function saveGoal(user: Pick<User, 'id'>, g: DailyGoal, now = new Date()): Promise<DailyGoal> {
-  const next = changeGoal(user.id, { ...g, setAt: now.toISOString() });
+  const before = readGoal(user.id);
+  const was = before.setAt ? before : undefined;
+  const at = now.toISOString();
+  const sameDays = was?.days.join() === g.days.join();
   const cur = await db.goals.get(user.id);
+  // the fields they are curious about are looked in too, next to their own; ones an earlier answer added make way
+  const curious = (g.reasons?.includes('explore') && g.who?.explore) || [];
+  const own = (cur?.targetFunctions ?? []).filter((f) => !was?.gave?.includes(f));
+  // a goal that is changed goes on counting from where it was; only a number that is new starts today
+  const next = changeGoal(user.id, {
+    ...g,
+    setAt: was?.acts?.length ? was.setAt : at,
+    acts: g.acts?.map(({ k, n }) => {
+      const had = was?.acts?.find((a) => a.k === k);
+      if (!had) return { k, n, since: at, asked: at };
+      const since = had.since ?? was?.setAt;
+      return { k, n, since, asked: had.n === n && sameDays ? (had.asked ?? since) : at };
+    }),
+    gave: curious.filter((f) => !own.includes(f)),
+  });
   const weekly = weeklyFrom(next);
   const cycle = cycleChoices(now, (await db.users.get(user.id))?.graduationYear).find(
     (c) => c.label === next.cycle,
   );
-  if (cycle || weekly)
+  const fields = [...new Set([...own, ...curious])];
+  const moved = fields.join() !== (cur?.targetFunctions ?? []).join();
+  if (cycle || weekly || moved)
     await saveGoals(user.id, {
       // the season they picked: a finer one they typed themselves for the same season stays ("Summer 2027 research")
       ...(cycle && !cur?.cycleLabel?.startsWith(cycle.label) ? { cycleLabel: cycle.value } : {}),
+      ...(moved ? { targetFunctions: fields } : {}),
       ...(weekly ? { ambition: weekly <= 3 ? 1 : weekly <= 7 ? 2 : 3 } : {}),
     });
   if (weekly) await updateLimits(user.id, { weeklyOutreachTarget: weekly });
-  // in their own words only where they wrote nothing themselves
+  // only where they wrote nothing themselves: what an earlier answer put there makes way for the new one
+  const mine = (had: string | undefined, then: string, words: string) =>
+    words !== (had?.trim() ?? '') && (!had?.trim() || had.trim() === then);
+  const aim = aimOf(next);
+  const hard = hardOf(next);
   const words = {
-    ...(next.hopeWords?.trim() && !cur?.aim?.trim() ? { aim: next.hopeWords.trim() } : {}),
-    ...(next.blocks.length && !cur?.networkingHard?.trim()
-      ? { networkingHard: cap(and(next.blocks.map((b) => HARD[b]))) }
-      : {}),
+    ...(mine(cur?.aim, was ? aimOf(was) : '', aim) ? { aim } : {}),
+    ...(mine(cur?.networkingHard, was ? hardOf(was) : '', hard) ? { networkingHard: hard } : {}),
   };
   if (Object.keys(words).length) await saveOwnWords(user, words);
   return next;
@@ -241,19 +265,45 @@ export async function saveGoal(user: Pick<User, 'id'>, g: DailyGoal, now = new D
 export const weekday = (d: Date) => (d.getDay() + 6) % 7;
 export const isGoalDay = (g: DailyGoal, now: Date): boolean => !!g.setAt && g.days.includes(weekday(now));
 
+/** Set, but none of the days they picked has come around yet. */
+export function notStarted(g: DailyGoal, now: Date): boolean {
+  if (!g.setAt || !g.days.length) return false;
+  const d = new Date(g.setAt);
+  d.setHours(12, 0, 0, 0);
+  for (let i = 0; i < 7 && d.toDateString() !== now.toDateString() && d < now; i++) {
+    if (g.days.includes(weekday(d))) return false;
+    d.setDate(d.getDate() + 1);
+  }
+  return !g.days.includes(weekday(now)) && d.toDateString() === now.toDateString();
+}
+
+export interface TodayPart {
+  /** what helps with it (orbiNudge.ts) */
+  habit: Habit | Helps;
+  /** 0 to 1 */
+  done: number;
+  /** a number to hit: what it is called, and how far it is */
+  name?: string;
+  did?: number;
+  of?: number;
+}
 export interface Today {
   /** which day this is about */
   day: string;
   /** one of the days they picked */
   on: boolean;
   /** each part of the goal that has something to it today, from 0 to 1 */
-  parts: { habit: Habit; done: number }[];
+  parts: TodayPart[];
   /** all of them together, 0 to 1 */
   share: number;
   done: boolean;
   /** the day's LinkedIn messages are used up: that is a good place to stop, so the goal counts as done */
   stopped: boolean;
   linkedInLeft: number;
+  /** nothing is due today; the parts are the week's */
+  ahead?: boolean;
+  /** counted today without being sure it is the kind of person the number is about */
+  unsure?: { name: string; k: string };
 }
 
 const FOLLOW_UPS = new Set(['bump']);
@@ -299,6 +349,25 @@ export async function readToday(
     stopped: linkedInLeft === 0,
     linkedInLeft,
   };
+  if (g.setAt && g.acts?.length) {
+    const c = await countDay(user.id, g, now);
+    const parts = c.parts.map(({ helps, did, of, name }) => ({
+      habit: helps,
+      done: of ? did / of : 1,
+      name,
+      did,
+      of,
+    }));
+    const share = parts.length ? parts.reduce((n, p) => n + p.done, 0) / parts.length : 0;
+    return {
+      ...none,
+      parts,
+      share,
+      done: parts.length > 0 && share >= 1,
+      ahead: c.ahead,
+      ...(c.unsure ? { unsure: c.unsure } : {}),
+    };
+  }
   if (!g.setAt || !g.habits.length) return none;
   const midnight = new Date(now);
   midnight.setHours(0, 0, 0, 0);

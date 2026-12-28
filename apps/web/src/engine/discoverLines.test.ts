@@ -1,7 +1,7 @@
 import { isSmallCompany, type Person, type WhyReason } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { type FoundCard, type NetworkCard, networkAround } from './discoverFeed';
-import { discoverLines, headlineFacts } from './discoverLines';
+import { discoverFact, discoverLines, headlineFacts } from './discoverLines';
 import { realHow } from './realHow';
 
 const SCHOOL = 'University of California, Berkeley';
@@ -419,5 +419,50 @@ describe('who the student has there', () => {
     });
     expect(f.study).toBeUndefined();
     expect(f.also).toEqual(['University Lecturer', 'Professor at Stanford University', 'Board member']);
+  });
+});
+
+describe('discoverFact', () => {
+  const job = (company: string, title: string, description?: string) => ({ company, title, description });
+  const withJobs = (...experience: object[]) =>
+    found({ why: [mutuals(38)], profile: { experience } as unknown as FoundCard['profile'] });
+
+  it('says what they did first and where after it, with counts in capitals', () => {
+    expect(discoverFact(withJobs(job('Ditto', 'Growth', '46m views generated')), 60, NOW)).toBe(
+      '46M views generated at Ditto',
+    );
+  });
+
+  it('drops the place, never a word, when the room is short', () => {
+    const card = withJobs(job('AGI House', 'Growth', 'Scaled platform signups 10x'));
+    expect(discoverFact(card, 60, NOW)).toBe('Scaled platform signups 10x at AGI House');
+    expect(discoverFact(card, 36, NOW)).toBe('Scaled platform signups 10x');
+  });
+
+  it('puts a reply that is waiting before everything else', () => {
+    const waiting: WhyReason = {
+      kind: 'history',
+      text: 'You have written to each other ten times by email since October; the last was their reply.',
+      strength: 90,
+    };
+    const card = network({}, [waiting], {
+      profile: {
+        experience: [job('Ditto', 'Growth', '46m views generated')],
+      } as unknown as NetworkCard['profile'],
+    });
+    expect(discoverFact(card, 60, NOW)).toBe('10 messages since October, your turn');
+  });
+
+  it('prefers what is theirs to a school or a count, and falls back to those', () => {
+    expect(discoverFact(found({ headline: 'APM @ Google | Ex-Stripe' }), 60, NOW)).toBe('Ex-Stripe');
+    expect(discoverFact(found({ headline: 'APM @ Google' }), 60, NOW)).toBe('Berkeley alum');
+    expect(discoverFact(found({ why: [mutuals(1)] }), 60, NOW)).toBe('1 mutual');
+    const target: WhyReason = { kind: 'goal', text: 'Works at Stripe, on your target list.', strength: 60 };
+    const quiet = network({ linkedinConnectedOn: '2025-03-04' }, [
+      { kind: 'history', text: 'You already know each other a little.', strength: 50 },
+      target,
+    ]);
+    expect(discoverFact(quiet, 60, NOW)).toBe('Target company');
+    expect(discoverFact(found({ why: [] }), 60, NOW)).toBeUndefined();
   });
 });

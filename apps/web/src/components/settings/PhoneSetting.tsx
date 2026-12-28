@@ -9,7 +9,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import { type Contact, loadContact, saveContact } from '../../engine/notify';
-import { setBountyEmails } from '../../engine/settings';
+import { setBountyEmails, setFriendsEmails } from '../../engine/settings';
 import { useAccount } from '../../state/account';
 import { Label, Switch } from '../../ui';
 import { PhoneField, type PhoneValue } from '../PhoneField';
@@ -47,6 +47,14 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
     setError(undefined);
     if (await setBountyEmails(user.id, on)) return setState('saved');
     await db.settings.update(user.id, { bountyEmails: !on });
+    setError('That did not save. Try again.');
+    setState('error');
+  };
+
+  const saveFriendsEmails = async (on: boolean) => {
+    setError(undefined);
+    if (await setFriendsEmails(user.id, on)) return setState('saved');
+    await db.settings.update(user.id, { friendsEmails: !on });
     setError('That did not save. Try again.');
     setState('error');
   };
@@ -98,6 +106,15 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
                 data-testid="settings-bounty-emails"
               />
               <span className="text-ink-2">Email me about bounty chats</span>
+            </label>
+            <label className="flex items-center gap-2.5">
+              <Switch
+                checked={settings?.friendsEmails !== false}
+                label="Email me about inviting friends"
+                onChange={(on) => void saveFriendsEmails(on)}
+                data-testid="settings-friends-emails"
+              />
+              <span className="text-ink-2">Email me about inviting friends</span>
             </label>
             <label className="flex items-center gap-2.5">
               <Switch
