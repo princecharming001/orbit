@@ -2178,7 +2178,9 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await expect(page.getByTestId('person-chat-time')).toContainText(/^Chat /);
     if (invites) await expect(page.getByTestId('person-invite-sent')).toContainText(/Invite sent/);
     await page.goto('people');
-    await expect(chatCard(page, 'Caleb Weber').getByTestId('chat-card-time')).toContainText(/^Chat /);
+    await expect(chatCard(page, 'Caleb Weber').getByTestId('chat-card-time')).toHaveText(
+      /, \d+(:\d\d)? [AP]M$/,
+    );
     // a chat still ahead is not marked done by a slip of the menu
     await chatCard(page, 'Ethan Park').getByTestId('chat-card-move').selectOption('completed');
     await expect(page.getByTestId('confirm-early-done')).toContainText(/has not come yet/i);
