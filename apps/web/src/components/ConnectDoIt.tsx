@@ -89,12 +89,15 @@ export function ConnectDoIt({
   user,
   item,
   hold,
+  onWrite,
 }: {
   user: User;
   /** the tile as the strip would draw it (its person, words and Not now); this draws it with the answer in place */
   item: StripItem;
   /** keep the tile up while this is true (the list may already have dropped the action it stands for) */
   hold: (on: boolean) => void;
+  /** a request cannot go but a message can: write it */
+  onWrite: () => void;
 }) {
   const { person, onDismiss } = item;
   const [phase, setPhase] = useState<Phase>({ kind: 'rest' });
@@ -238,7 +241,7 @@ export function ConnectDoIt({
   const fixButton = (fix: ConnectFix) => {
     const act = () => {
       if (fix.kind === 'connect_linkedin') nav(fix.to);
-      else if (fix.kind === 'write_message') nav(`/people/${person.id}?draft=outreach&channel=linkedin`);
+      else if (fix.kind === 'write_message') onWrite();
       else {
         if (busy.current) return;
         busy.current = true;

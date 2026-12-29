@@ -1,13 +1,13 @@
 /**
  * The people that lead the Next steps strip: worth meeting for the student's goals and knowing many of the same people,
  * from what Discover reads, six at a time as the end of the strip comes into view (engine/careerFeed.ts). Pressing one
- * opens the message to them (or the ask to a friend who can introduce them) to read first: nothing is sent from here.
+ * writes the message to them (or the ask to a friend who can introduce them) and opens it to read first (`go`): nothing
+ * is sent from here.
  * When the people in hand are all shown, more are looked for (within Discover's daily search budget), and when there
  * are none the strip says so plainly.
  */
 import type { User } from '@orbit/core';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { endNote, FEED_STEP, feedPool } from '../engine/careerFeed';
 import {
   actOnFound,
@@ -21,6 +21,7 @@ import {
   restoreFound,
 } from '../engine/discoverFeed';
 import { requestIntro } from '../engine/drafts';
+import { type StepTarget, writeTarget } from '../engine/nextActions';
 import {
   dismissRecommendation,
   outreachChannelFor,
@@ -28,7 +29,7 @@ import {
   restoreRecommendation,
 } from '../engine/recommend';
 import { useViewState } from '../state/viewState';
-import { useToast } from '../ui';
+import { useToast, useWorking } from '../ui';
 import type { StripItem, StripMore } from './SuggestionStrip';
 
 const NOT_NOW: RecommendationDismissReason = 'not_now';
@@ -42,8 +43,11 @@ function lineOf(c: DiscoverCard): string | undefined {
   return tagline(c.person.currentTitle, c.person.currentOrganizationRaw);
 }
 
-export function useCareerFeed(user: User | undefined): { items: StripItem[]; more?: StripMore } {
-  const nav = useNavigate();
+export function useCareerFeed(
+  user: User | undefined,
+  /** open what a press made */
+  go: (t: StepTarget) => void,
+): { items: StripItem[]; more?: StripMore } {
   const toast = useToast();
   // kept while the page is away: coming back shows the same people at once, so the strip is as tall as it was and the
   // page opens where it was left
@@ -53,7 +57,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
   const [gone, setGone] = useViewState<ReadonlySet<string>>(`${kept}:gone`, () => new Set());
   const [note, setNote] = useViewState<string | undefined>(`${kept}:note`, undefined);
   const [loading, setLoading] = useState(false);
-  const [busy, setBusy] = useState<string>();
+  const { isBusy, run } = useWorking();
   // what the async steps read after an await: the latest of each, never the render they began in
   const now = useRef({ view, shown, gone, loading, note });
   now.current = { view, shown, gone, loading, note };
@@ -123,7 +127,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
       const r = viaId
         ? await requestIntro(user, viaId, targetId, score !== undefined ? { path: { score } } : {})
         : undefined;
-      return nav(r ? `/inbox?card=${r.suggestion.id}` : `/map?reach=${targetId}`);
+      go(r ? { row: r.suggestion.id } : { page: `/map?reach=${targetId}` });
     };
     const doNetwork = async (c: NetworkCard) => {
       const p = c.person;
@@ -131,7 +135,8 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
         leave(c.id);
         return askFor(c.introducer?.id, p.id, c.metrics.reach);
       }
-      return nav(`/people/${p.id}?draft=outreach&channel=${outreachChannelFor(p)}`);
+      go(await writeTarget(user, p.id, 'outreach', outreachChannelFor(p)));
+      leave(c.id);
     };
     const doFound = async (c: FoundCard) => {
       const r = await actOnFound(user, c.entry.memberId, c.action === 'intro' ? 'intro' : 'write');
@@ -139,10 +144,13 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
         toast.push({ text: r.message, tone: 'bad', ttl: 6000 });
         return;
       }
-      leave(c.id);
-      if (c.action === 'intro') return askFor(c.colleague?.personId, r.personId);
+      if (c.action === 'intro') {
+        leave(c.id);
+        return askFor(c.colleague?.personId, r.personId);
+      }
       // a first message is written at once, as for someone already in People
-      return nav(`/people/${r.personId}?draft=outreach`);
+      go(await writeTarget(user, r.personId));
+      leave(c.id);
     };
     return feedPool(view, gone)
       .slice(0, shown)
@@ -164,15 +172,13 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
               : c.person,
           line: lineOf(c),
           action: full,
-          busy: busy === key,
-          onDo: async () => {
-            setBusy(key);
-            try {
-              await (c.kind === 'found' ? doFound(c) : doNetwork(c));
-            } finally {
-              setBusy(undefined);
-            }
-          },
+          busy: isBusy(key),
+          onDo: () =>
+            void run(
+              key,
+              `${c.action === 'intro' && via ? `Asking ${via}` : `Writing to ${c.name.split(/\s+/)[0]}`}…`,
+              () => (c.kind === 'found' ? doFound(c) : doNetwork(c)),
+            ),
           dismissLabel: `Not now: ${c.name}`,
           onDismiss: async () => {
             leave(c.id);
@@ -193,7 +199,7 @@ export function useCareerFeed(user: User | undefined): { items: StripItem[]; mor
           },
         };
       });
-  }, [user, view, gone, shown, busy, nav, toast, setGone]);
+  }, [user, view, gone, shown, isBusy, run, go, toast, setGone]);
 
   // one function for as long as the user is the same: the strip asks again only when something it shows changes
   const more = useCallback(() => {

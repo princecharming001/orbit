@@ -13,7 +13,7 @@ import { NextActionStrip } from './NextActionStrip';
 
 /**
  * The suggestion strip on Drafts: each tile says the exact action, the X puts that one away in one click (kept as a
- * dismissal row, which syncs) with Undo, and the press opens exactly that message on the right channel (a LinkedIn
+ * dismissal row, which syncs) with Undo, and the press writes exactly that message on the right channel and opens it on the same page (a LinkedIn
  * connection request is done on the tile itself instead).
  */
 
@@ -32,7 +32,7 @@ const until = async (fn: () => boolean, what: string, tries = 400) => {
 };
 const all = (id: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${id}"]`)];
 
-const where = { path: '' };
+const where = { path: '', row: '' };
 function Probe() {
   const l = useLocation();
   where.path = l.pathname + l.search;
@@ -87,7 +87,7 @@ async function student() {
 function Strip({ userId }: { userId: string }) {
   const actions = useNextActions(userId) ?? [];
   const byId = new Map((peopleCache.get(userId) ?? []).map((p) => [p.id, p]));
-  return <NextActionStrip actions={actions} byId={byId} />;
+  return <NextActionStrip actions={actions} byId={byId} onOpen={(id) => (where.row = id)} />;
 }
 const peopleCache = new Map<string, Person[]>();
 
@@ -158,14 +158,18 @@ describe('the next actions strip', () => {
     expect((await db.actionDismissals.get(rows[0]!.id))?.deletedAt).toBeDefined();
   });
 
-  it('the press opens exactly that message, on its channel', async () => {
+  it('the press writes exactly that message, on its channel, and opens it here: the page never changes', async () => {
     const userId = await student();
+    where.row = '';
     await mount(userId);
     await act(async () => all('strip-do')[0]!.click());
-    await until(() => where.path.startsWith('/people/'), 'the person page');
-    expect(where.path).toBe(`/people/${userId}-isa?draft=outreach&channel=gmail`);
-    // nothing was sent or drafted by the click itself
-    expect(await db.outbound.where('userId').equals(userId).count()).toBe(0);
+    await until(() => !!where.row, 'the draft to open');
+    expect(where.path).toBe('/inbox');
+    const rows = await db.outbound.where('userId').equals(userId).toArray();
+    // one draft, not sent, and it is the row that opens
+    expect(rows).toMatchObject([
+      { id: where.row, personId: `${userId}-isa`, kind: 'outreach', channel: 'gmail', status: 'draft' },
+    ]);
   });
 
   it('a press on a LinkedIn connection request opens nothing: the card answers in place (components/ConnectDoIt.test.tsx)', async () => {

@@ -49,7 +49,13 @@ function Probe() {
 function Strip() {
   const actions = useNextActions(user.id) ?? [];
   const people = useLiveQuery(() => db.people.where('userId').equals(user.id).toArray(), []) ?? [];
-  return <NextActionStrip actions={actions} byId={new Map(people.map((p) => [p.id, p]))} />;
+  return (
+    <NextActionStrip
+      actions={actions}
+      byId={new Map(people.map((p) => [p.id, p]))}
+      onOpen={() => undefined}
+    />
+  );
 }
 
 const settle = async (n = 12) => {

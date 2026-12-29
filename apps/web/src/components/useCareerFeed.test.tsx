@@ -12,8 +12,10 @@ const h = vi.hoisted(() => ({
   more: vi.fn(),
   dismiss: vi.fn(async () => true),
   intro: vi.fn(),
+  compose: vi.fn(),
+  go: vi.fn(),
 }));
-vi.mock('../engine/drafts', () => ({ requestIntro: h.intro }));
+vi.mock('../engine/drafts', () => ({ requestIntro: h.intro, composeDraft: h.compose }));
 vi.mock('react-intersection-observer', () => ({
   useInView: () => ({ ref: () => undefined, inView: true }),
 }));
@@ -69,7 +71,7 @@ const card = (i: number, over: Partial<DiscoverCard> = {}): DiscoverCard => {
 };
 
 function Harness() {
-  const career = useCareerFeed(user);
+  const career = useCareerFeed(user, h.go);
   const at = useLocation();
   return (
     <>
@@ -109,6 +111,9 @@ describe('the career feed after the next actions', () => {
     h.view.mockReset();
     h.more.mockReset();
     h.dismiss.mockClear();
+    h.go.mockClear();
+    h.compose.mockReset();
+    h.compose.mockResolvedValue({ kind: 'draft', draft: { id: 'o1' }, reopened: false });
   });
   afterEach(() => unmount?.());
 
@@ -161,7 +166,11 @@ describe('the career feed after the next actions', () => {
     expect(go.getAttribute('aria-label')).toBe('Write to Grace Hopper');
     await act(async () => go.click());
     await settle(5);
-    expect(q('at')?.textContent).toMatch(/^\/people\/p1\?draft=outreach/);
+    expect(h.compose).toHaveBeenCalledWith(user, 'p1', 'outreach', { channel: 'linkedin' });
+    expect(h.go).toHaveBeenCalledWith({ row: 'o1' });
+    // no page opens, and they leave the strip: their draft is in the list now
+    expect(q('at')?.textContent).toBe('/');
+    expect(document.body.querySelector('[data-testid="strip-card"]')).toBeNull();
   });
 
   it('puts a person away from their tile and teaches Orbit why', async () => {
@@ -188,17 +197,32 @@ describe('the career feed after the next actions', () => {
     await act(async () => go.click());
     await settle(5);
     expect(h.intro).toHaveBeenCalledWith(user, 'f1', 'p0', { path: { score: 0.5 } });
-    expect(q('at')?.textContent).toBe('/inbox?card=s9');
+    expect(h.go).toHaveBeenCalledWith({ row: 's9' });
+    expect(q('at')?.textContent).toBe('/');
   });
 
-  it('a first message to someone in the network opens drafted on their page', async () => {
+  it('a first message to someone in the network is written and opens on this page', async () => {
     h.view.mockResolvedValue({ suggestions: [], feed: [card(1)] });
     h.more.mockResolvedValue({ status: 'exhausted' });
     await mount();
     const go = document.body.querySelector<HTMLElement>('[data-testid="strip-do"]')!;
     await act(async () => go.click());
     await settle(5);
-    expect(q('at')?.textContent).toMatch(/^\/people\/p1\?draft=outreach/);
+    expect(h.compose).toHaveBeenCalledWith(user, 'p1', 'outreach', { channel: 'linkedin' });
+    expect(h.go).toHaveBeenCalledWith({ row: 'o1' });
+    // no page opens, and they leave the strip: their draft is in the list now
+    expect(q('at')?.textContent).toBe('/');
+    expect(document.body.querySelector('[data-testid="strip-card"]')).toBeNull();
+  });
+
+  it('someone with no way to reach them has no draft: their page asks for one', async () => {
+    h.view.mockResolvedValue({ suggestions: [], feed: [card(1)] });
+    h.more.mockResolvedValue({ status: 'exhausted' });
+    h.compose.mockResolvedValue({ kind: 'no_way_to_reach' });
+    await mount();
+    await act(async () => document.body.querySelector<HTMLElement>('[data-testid="strip-do"]')!.click());
+    await settle(5);
+    expect(h.go).toHaveBeenCalledWith({ page: '/people/p1?draft=outreach' });
   });
 
   it('shows nothing at all when there is no one and nothing more to find', async () => {

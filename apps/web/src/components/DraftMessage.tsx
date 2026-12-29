@@ -139,6 +139,8 @@ export function MessageRow({
   return (
     <li
       onKeyDown={onKeyDown}
+      data-row={o.id}
+      className="scroll-mt-5"
       data-testid={draft ? 'started-draft' : 'outbox-item'}
       data-open={open || undefined}
       data-picked={pick?.picked || undefined}

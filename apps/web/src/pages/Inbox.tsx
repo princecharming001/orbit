@@ -9,7 +9,7 @@ import {
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlarmClock, CalendarDays, PenLine, Send } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { runApproval } from '../components/approve';
 import { ComingUp } from '../components/ComingUp';
@@ -147,6 +147,17 @@ export function InboxPage() {
   // a link that points at one card (a warm-up just started, a board's next step): show it and outline it
   const focusCard = params.get('card') ?? undefined;
   const focusPerson = params.get('person') ?? undefined;
+  // a next step pressed here: its draft opens in the list under the strip, and the page brings it into view
+  const [stepRow, setStepRow] = useState<string>();
+  const bringing = useRef(false);
+  const openStep = useCallback(
+    (id: string) => {
+      setPicked(id);
+      setStepRow(id);
+      bringing.current = true;
+    },
+    [setPicked],
+  );
   const toast = useToast();
   const nav = useNavigate();
   const now = new Date();
@@ -282,7 +293,7 @@ export function InboxPage() {
   }, [user, undrafted]);
   // a card id wins; for a person, the newest of their cards (the warm-up step just started, the reply just drafted)
   const focused =
-    live.find((s) => s.id === focusCard) ??
+    live.find((s) => s.id === (stepRow ?? focusCard)) ??
     (focusPerson
       ? live
           .filter((s) => s.personId === focusPerson)
@@ -332,6 +343,18 @@ export function InboxPage() {
   // Each is in exactly one of the two (a draft is not handed off), and neither has a card listed with it.
   const messages = [...handedOff, ...started];
   const { isOpen: isRowOpen, setOpen: setRowOpen } = useOpenRows(messages);
+  // the row of a next step just pressed, once the list has it (the draft lands a moment after the press)
+  useEffect(() => {
+    const row = stepRow && bringing.current && rootRef.current?.querySelector(`[data-row="${stepRow}"]`);
+    if (!row) return;
+    bringing.current = false;
+    const o = messages.find((m) => m.id === stepRow);
+    if (o) setRowOpen(o, true);
+    // beside the list the open draft shows at the top of the two, so that is what comes into view
+    const at = (split && row.closest('[data-testid="drafts-split"]')) || row;
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    at.scrollIntoView?.({ block: 'start', behavior: still ? 'auto' : 'smooth' });
+  });
   // picking drafts to star, delete or send together: the messages to send, never the cards that ask for something else
   const starred = new Set(outbound.filter((o) => o.starredAt).map((o) => o.id));
   const isStarred = (r: DraftPick) => starred.has(draftIdOf(r) ?? '');
@@ -540,7 +563,7 @@ export function InboxPage() {
             </p>
           )}
           {shown === 'pending' && waiting.batches.length > 0 && <BatchesWaiting batches={waiting.batches} />}
-          {shown === 'pending' && <NextActionStrip actions={actions} byId={byId} />}
+          {shown === 'pending' && <NextActionStrip actions={actions} byId={byId} onOpen={openStep} />}
           {shown === 'pending' &&
             split &&
             (pending.length > 0 || messages.length > 0 || otherCards.length + otherMore.length > 0) && (

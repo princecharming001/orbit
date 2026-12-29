@@ -34,4 +34,33 @@ test.describe('Next steps on Drafts', () => {
     await page.waitForTimeout(1500);
     expect(await left()).toBeGreaterThanOrEqual(there - 2);
   });
+
+  for (const [name, viewport] of [
+    ['beside the list', { width: 1680, height: 950 }],
+    ['in the list', { width: 1200, height: 900 }],
+    ['on a phone', { width: 390, height: 844 }],
+  ] as const)
+    test(`a press opens the draft ${name}, on this same page`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await loadDemo(page);
+      await page.goto('inbox');
+      const strip = page.getByTestId('drafts-to-write');
+      // the first two in turn: the second takes the place of a draft that is already open
+      for (let i = 0; i < 2; i++) {
+        const card = strip.getByTestId('strip-card').filter({ has: page.getByTestId('strip-do') });
+        const press = card.getByRole('button', { name: /^(Write to|Email) / }).first();
+        await expect(press).toBeVisible({ timeout: 30_000 });
+        const first = (await press.getAttribute('aria-label'))!
+          .replace(/^(Write to|Email) /, '')
+          .split(' ')[0]!;
+        await press.click();
+        const beside = page.getByTestId('drafts-reading');
+        const open = (await beside.count())
+          ? beside
+          : page.locator('[data-testid="started-draft"][data-open]');
+        await expect(open).toContainText(first, { timeout: 20_000 });
+        await expect(open.getByLabel('Message body')).toBeInViewport({ timeout: 20_000 });
+        await expect(page).toHaveURL(/\/inbox$/);
+      }
+    });
 });

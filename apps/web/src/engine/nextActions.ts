@@ -1,14 +1,14 @@
 /**
  * The suggestion strip's actions in the browser: core's nextActions (suggestions/nextAction.ts) over what this browser
  * holds, the student's dismissals (actionDismissals, synced to the account through /sync/push and /sync/pull), and
- * what the check does for each kind. Nothing here sends: the check opens the message to review, or the intro ask's
- * card in Drafts.
+ * what a press writes for each kind. Nothing here sends: the press opens the message, or the intro ask's card, to
+ * review.
  */
-import { type NextAction, newId, nextActions, type Person, type User } from '@orbit/core';
+import { type MessageKind, type NextAction, newId, nextActions, type Person, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { allPeople, usePeople } from '../db/rows';
 import { type ActionDismissalRow, db } from '../db/schema';
-import { requestIntro } from './drafts';
+import { composeDraft, requestIntro } from './drafts';
 import { messageableAmong } from './linkedinReach';
 
 /** Where the people put away from the old "write to the people you added" card were kept: still honoured. */
@@ -120,25 +120,37 @@ export async function undoDismissAction(id: string, now = new Date()): Promise<v
   await db.actionDismissals.update(id, { deletedAt: now.toISOString(), updatedAt: now.toISOString() });
 }
 
+/** What a press on a next step opens: a row of the Drafts list (a card or a started draft), or a page. */
+export type StepTarget = { row: string } | { page: string };
+
 /**
- * Where the check goes for an action: the person's page with that message opening in the composer (on the action's
- * channel), or, for an intro ask, the ask drafted as a card and opened in Drafts.
+ * Write to someone from the Drafts page: the draft is made (or the one already started is found) and named by its row
+ * there. Someone Orbit has no way to reach has no draft: their page asks for an email or a LinkedIn link.
  */
-export async function actionTarget(user: User, a: NextAction): Promise<string> {
+export async function writeTarget(
+  user: User,
+  personId: string,
+  kind: MessageKind = 'outreach',
+  channel?: 'gmail' | 'linkedin',
+): Promise<StepTarget> {
+  const r = await composeDraft(user, personId, kind, { channel });
+  if (r.kind === 'draft') return { row: r.draft.suggestionId ?? r.draft.id };
+  return { page: `/people/${personId}${r.kind === 'no_way_to_reach' ? `?draft=${kind}` : ''}` };
+}
+
+/** What the press on an action opens: that message on the action's channel, or, for an intro, the ask to the friend. */
+export async function actionTarget(user: User, a: NextAction): Promise<StepTarget> {
   const channel = a.channel === 'email' ? 'gmail' : 'linkedin';
   switch (a.kind) {
     case 'intro_ask': {
-      if (a.viaPersonId) {
-        const r = await requestIntro(user, a.viaPersonId, a.personId);
-        if (r) return `/inbox?card=${r.suggestion.id}`;
-      }
-      return `/people/${a.personId}`;
+      const r = a.viaPersonId ? await requestIntro(user, a.viaPersonId, a.personId) : undefined;
+      return r ? { row: r.suggestion.id } : { page: `/people/${a.personId}` };
     }
     case 'follow_up':
-      return `/people/${a.personId}?draft=bump&channel=${channel}`;
+      return writeTarget(user, a.personId, 'bump', channel);
     case 'thank_you':
-      return `/people/${a.personId}?draft=thank_you&channel=${channel}`;
+      return writeTarget(user, a.personId, 'thank_you', channel);
     default:
-      return `/people/${a.personId}?draft=outreach&channel=${channel}`;
+      return writeTarget(user, a.personId, 'outreach', channel);
   }
 }

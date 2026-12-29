@@ -1,16 +1,22 @@
 /**
  * Next steps on Drafts: the people most worth writing to (useCareerFeed), with the exact next actions for people the
  * student already has (engine/nextActions.ts: a follow-up that is due, someone just added) after the first six. Each is
- * a photo, a name and what they do. Pressing one opens exactly that message to review (or drafts the intro ask), the X
- * puts it away, with Undo. Nothing is sent by the press.
+ * a photo, a name and what they do. Pressing one writes exactly that message (or the intro ask) and opens it in the list
+ * under the strip, on this same page; the X puts it away, with Undo. Nothing is sent by the press.
  */
 import type { NextAction, NextActionKind, Person } from '@orbit/core';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FEED_STEP } from '../engine/careerFeed';
-import { actionTarget, dismissAction, undoDismissAction } from '../engine/nextActions';
+import {
+  actionTarget,
+  dismissAction,
+  type StepTarget,
+  undoDismissAction,
+  writeTarget,
+} from '../engine/nextActions';
 import { useSession } from '../state/session';
-import { useToast } from '../ui';
+import { useToast, useWorking } from '../ui';
 import { ConnectDoIt } from './ConnectDoIt';
 import { type StripItem, SuggestionStrip } from './SuggestionStrip';
 import { tagline, useCareerFeed } from './useCareerFeed';
@@ -27,18 +33,23 @@ const ON_STRIP: ReadonlySet<NextActionKind> = new Set([
 export function NextActionStrip({
   actions,
   byId,
+  onOpen,
 }: {
   actions: NextAction[];
   byId: ReadonlyMap<string, Person>;
+  /** open a row of the list under the strip: a card's id, or a started draft's */
+  onOpen: (rowId: string) => void;
 }) {
   const { user } = useSession();
   const toast = useToast();
   const nav = useNavigate();
-  const [busy, setBusy] = useState<string>();
+  // a slow one says it is writing, and one that fails says why
+  const writing = useWorking();
+  const go = useCallback((t: StepTarget) => ('row' in t ? onOpen(t.row) : nav(t.page)), [onOpen, nav]);
   // a connection request done on its tile stays up a few seconds after the list drops it, to say what happened
   const [held, setHeld] = useState<Map<string, { action: NextAction; at: number }>>(new Map());
   // people worth meeting for the student's goals, as far as the strip is scrolled
-  const career = useCareerFeed(user ?? undefined);
+  const career = useCareerFeed(user ?? undefined, go);
   if (!user) return null;
   const hold = (a: NextAction, at: number) => (on: boolean) =>
     setHeld((cur) => {
@@ -69,21 +80,26 @@ export function NextActionStrip({
       person: p,
       line: tagline(p.currentTitle, p.currentOrganizationRaw),
       action: a.label,
-      busy: busy === a.key,
-      onDo: async () => {
-        setBusy(a.key);
-        try {
-          nav(await actionTarget(user, a));
-        } finally {
-          setBusy(undefined);
-        }
-      },
+      busy: writing.isBusy(a.key),
+      onDo: () =>
+        void writing.run(a.key, `Writing to ${p.firstName}…`, async () => go(await actionTarget(user, a))),
       dismissLabel,
       onDismiss,
     };
     // a LinkedIn connection request is done right on the tile: no page opens (components/ConnectDoIt.tsx)
     if (a.kind === 'linkedin_connect')
-      item.custom = <ConnectDoIt user={user} item={item} hold={hold(a, at)} />;
+      item.custom = (
+        <ConnectDoIt
+          user={user}
+          item={item}
+          hold={hold(a, at)}
+          onWrite={() =>
+            void writing.run(a.key, `Writing to ${p.firstName}…`, async () =>
+              go(await writeTarget(user, p.id, 'outreach', 'linkedin')),
+            )
+          }
+        />
+      );
     return [item];
   });
   // one view of the best people first, then what is due with people the student already has, then the rest

@@ -1811,7 +1811,7 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
     await expect(page.getByTestId('drafts-to-write')).toHaveCount(0);
   });
 
-  test('a next step with an email address says what the email is about, and its check opens that email to review', async ({
+  test('a next step with an email address says what the email is about, and its press opens that email on Drafts to review', async ({
     page,
   }) => {
     await newStudent(page);
@@ -1823,9 +1823,9 @@ test.describe("Never losing the student's work, and honest hand-offs", () => {
       .filter({ hasText: 'Maya Chen' });
     await expect(tile.getByTestId('strip-do')).toHaveAccessibleName(/^Email Maya/);
     await tile.getByTestId('strip-do').click();
-    // her page, with the email open in the composer: nothing went out
-    await expect(page).toHaveURL(/\/people\//, { timeout: 20_000 });
+    // still on Drafts, with the email open in the list to edit: nothing went out
     await expect(page.getByLabel('Message body')).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/\/inbox$/);
     await expect(page.getByLabel('Subject')).toBeVisible();
     await expect(page.getByTestId('toasts')).not.toContainText(/sent/i);
   });

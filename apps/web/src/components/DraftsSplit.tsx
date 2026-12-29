@@ -107,7 +107,7 @@ export function DraftsSplit({
     <div
       ref={splitRef}
       // the list's width is the student's: they drag its edge, and it stays that way next time
-      className="grid grid-cols-[var(--list-w)_auto_minmax(0,1fr)] gap-x-2.5 items-start"
+      className="scroll-mt-5 grid grid-cols-[var(--list-w)_auto_minmax(0,1fr)] gap-x-2.5 items-start"
       style={{ '--list-w': `${list.width}px` } as CSSProperties}
       data-testid="drafts-split"
     >
