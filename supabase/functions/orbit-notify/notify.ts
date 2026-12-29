@@ -23,7 +23,7 @@ import { timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import type { RenderedEmail } from '../_shared/email/layout.ts';
 import { renderPictureEmail } from '../_shared/email/picture.ts';
-import { BASE_URL, drawnPicture, type Picture, type Shown } from '../_shared/email/pictures.ts';
+import { drawnPicture, type Picture, type Shown } from '../_shared/email/pictures.ts';
 import { corsHeaders, errorResponse, HttpError, json, preflight, readJson } from '../_shared/http.ts';
 import { isMember, MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
 import { type ContactRow, contactOf, notifyStatusOf, readinessInput } from '../_shared/notifyStatus.ts';
@@ -170,7 +170,7 @@ async function readyPicture(deps: NotifyDeps, db: Db, userId: string, you: Shown
       you,
       p: people.slice(0, shown),
     },
-  ).catch((): Picture => ({ src: `${BASE_URL}/ready-0.gif`, height: 600 }));
+  );
   return { picture, shown };
 }
 

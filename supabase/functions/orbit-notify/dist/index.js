@@ -451,7 +451,6 @@ function readiness(i) {
 
 // supabase/functions/_shared/email/layout.ts
 var SITE_URL = "https://tryorbit.today";
-var MARK_URL = `${SITE_URL}/icon-192.png`;
 function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
@@ -1022,14 +1021,23 @@ async function fillFor(deps, s) {
   const initials = initialsFor(s.name);
   return initials ? { initials } : void 0;
 }
+var DRAWINGS = {
+  "ready-16": 600,
+  "ready-8": 600,
+  "ready-3": 600,
+  "ready-0": 600,
+  reply: 340,
+  invite: 340,
+  claim: 505,
+  thanks: 404
+};
 async function drawnPicture(deps, name, shown) {
-  const plans = JSON.parse(new TextDecoder().decode(await shared(deps, "pictures.json")));
-  const plan = plans[name];
-  if (!plan) throw new Error(`no drawing called ${name}`);
-  const plain = { src: `${BASE_URL}/${name}.gif`, height: plan.h };
+  const plain = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
   const { url, serviceKey } = deps.storage ?? {};
   if (!url || !serviceKey) return plain;
   try {
+    const plans = JSON.parse(new TextDecoder().decode(await shared(deps, "pictures.json")));
+    const plan = plans[name];
     let n = 0;
     const who = plan.spots.map((s) => s.k === "p" ? shown.p?.[n++] : shown[s.k]);
     const [base, sheet, fills] = await Promise.all([
@@ -3579,6 +3587,10 @@ async function checkSession(db2, cfg, claims) {
   if (!rows.length) throw unauthorized("the session has ended");
 }
 
+// supabase/functions/_shared/email/messages.ts
+var SETTINGS_URL = `${SITE_URL}/settings`;
+var INBOX_URL = `${SITE_URL}/inbox`;
+
 // supabase/functions/_shared/replies/cards.ts
 var CLOSED_AFTER_MS = 4 * 36e5;
 async function lastSeenAt(db2, userId) {
@@ -3857,7 +3869,7 @@ async function readyPicture(deps, db2, userId, you) {
       you,
       p: people.slice(0, shown)
     }
-  ).catch(() => ({ src: `${BASE_URL}/ready-0.gif`, height: 600 }));
+  );
   return { picture, shown };
 }
 function readySms(o, from = {}) {

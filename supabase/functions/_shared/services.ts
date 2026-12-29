@@ -77,6 +77,8 @@ export interface AgentEnv {
   resendFrom?: string;
   /** RESEND_REPLY_TO: the inbox a reply reaches (the sending domain receives no mail, so without it a reply bounces) */
   resendReplyTo?: string;
+  /** where the pictures drawn for emails are kept (email/pictures.ts); unset, an email shows the shared drawing */
+  pictureStore?: { url: string; serviceKey: string };
   /** SERPER_API_KEY, PARALLEL_API_KEY: cheaper web searches for sourcing than Claude's web search (plan 34 B5) */
   serperKey?: string;
   parallelKey?: string;
@@ -393,6 +395,7 @@ export async function agentEnvWithSecrets(
 /** The agent env from a function's environment (`Deno.env.get`). */
 export function agentEnvFrom(get: (name: string) => string | undefined): AgentEnv {
   const supabaseUrl = get('SUPABASE_URL');
+  const serviceKey = get('SUPABASE_SERVICE_ROLE_KEY');
   return {
     anthropicKey: get('ORBIT_ANTHROPIC_API_KEY') ?? get('ANTHROPIC_API_KEY'),
     exaKey: get('EXA_API_KEY'),
@@ -415,6 +418,7 @@ export function agentEnvFrom(get: (name: string) => string | undefined): AgentEn
     resendKey: get('RESEND_API_KEY'),
     resendFrom: get('RESEND_FROM'),
     resendReplyTo: get('RESEND_REPLY_TO'),
+    pictureStore: supabaseUrl && serviceKey ? { url: supabaseUrl, serviceKey } : undefined,
     serperKey: get('SERPER_API_KEY'),
     parallelKey: get('PARALLEL_API_KEY'),
     composioKey: get('COMPOSIO_API_KEY'),

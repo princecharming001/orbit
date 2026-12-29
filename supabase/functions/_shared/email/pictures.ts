@@ -99,19 +99,31 @@ async function fillFor(deps: PictureDeps, s: Shown | undefined): Promise<Fill | 
   return initials ? { initials } : undefined;
 }
 
-/** `shown` is keyed by the places' names (you, them, logo); `p` places are filled in order from a list. */
+/** The drawings and their heights at 600 wide (apps/web/public/email/base/pictures.json has the same ones). */
+export const DRAWINGS = {
+  'ready-16': 600,
+  'ready-8': 600,
+  'ready-3': 600,
+  'ready-0': 600,
+  reply: 340,
+  invite: 340,
+  claim: 505,
+  thanks: 404,
+} as const;
+export type Drawing = keyof typeof DRAWINGS;
+
+/** `shown` is keyed by the places' names (you, them, logo); `p` places are filled in order from a list. Never throws. */
 export async function drawnPicture(
   deps: PictureDeps,
-  name: string,
+  name: Drawing,
   shown: { you?: Shown; them?: Shown; logo?: Shown; p?: Shown[] },
 ): Promise<Picture> {
-  const plans = JSON.parse(new TextDecoder().decode(await shared(deps, 'pictures.json'))) as Plans;
-  const plan = plans[name];
-  if (!plan) throw new Error(`no drawing called ${name}`);
-  const plain: Picture = { src: `${BASE_URL}/${name}.gif`, height: plan.h };
+  const plain: Picture = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
   const { url, serviceKey } = deps.storage ?? {};
   if (!url || !serviceKey) return plain;
   try {
+    const plans = JSON.parse(new TextDecoder().decode(await shared(deps, 'pictures.json'))) as Plans;
+    const plan = plans[name]!;
     let n = 0;
     const who = plan.spots.map((s) => (s.k === 'p' ? shown.p?.[n++] : shown[s.k as 'you' | 'them' | 'logo']));
     const [base, sheet, fills] = await Promise.all([

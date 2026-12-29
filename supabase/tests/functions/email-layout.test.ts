@@ -3,7 +3,6 @@ import {
   type EmailSpec,
   escapeHtml,
   initialsOf,
-  MARK_URL,
   renderEmail,
   SITE_URL,
 } from '../../functions/_shared/email/layout.ts';
@@ -13,6 +12,7 @@ import {
   INBOX_URL,
   needsYouEmail,
 } from '../../functions/_shared/email/messages.ts';
+import { BASE_URL } from '../../functions/_shared/email/pictures.ts';
 import { buildMime, rawMessage } from '../../functions/_shared/sending/mime.ts';
 import { makeMailer, RESEND_URL } from '../../functions/_shared/services.ts';
 import {
@@ -31,6 +31,8 @@ import { decodeHeader, parseMime } from '../helpers/mime.ts';
  */
 
 const LINK = 'https://tryorbit.today/friends/join/k3Jx9QmT2bVwL7pRa8Zc4N';
+
+const picture = { src: `${BASE_URL}/reply.gif`, height: 340 };
 
 const digest: CostDigest = {
   day: '2026-11-29',
@@ -60,9 +62,9 @@ const digest: CostDigest = {
 
 /** every product email, with ordinary data */
 const all = () => ({
-  invite: friendInviteEmail({ name: 'Anish Polakala', firstName: 'Anish', link: LINK, days: 14 }),
-  needsYou: needsYouEmail({ personFirstName: 'Omar' }),
-  bounty: bountyEmail({ what: 'message', firstName: 'Maya', link: `${SITE_URL}/friends?chat=1` }),
+  invite: friendInviteEmail({ name: 'Anish Polakala', firstName: 'Anish', link: LINK, days: 14, picture }),
+  needsYou: needsYouEmail({ personFirstName: 'Omar', picture }),
+  bounty: bountyEmail({ what: 'message', firstName: 'Maya', link: `${SITE_URL}/friends?chat=1`, picture }),
   digest: costDigestEmail(digest),
 });
 
@@ -129,8 +131,8 @@ describe('the layout: one column, inline styles, the link in both parts', () => 
     const escaped = '&lt;img src=x onerror=alert(1)&gt; &amp; &quot;Bobby&quot; O&#39;Neil';
     // the title, the preheader, and each of the thirteen places body text can land
     expect(m.html.split(escaped).length - 1).toBeGreaterThanOrEqual(15);
-    // the one image is the layout's own
-    expect(m.html.match(/<img\b/g)).toHaveLength(1);
+    // the layout has no picture of its own
+    expect(m.html).not.toMatch(/<img\b/);
     // a quote in a link cannot close the attribute: the address is refused outright, button and all
     expect(m.html).not.toContain('b="2"');
     expect(m.html).not.toContain('<a href="https://tryorbit.today/friends');
@@ -209,7 +211,7 @@ describe('the layout: one column, inline styles, the link in both parts', () => 
     expect(css).toContain('prefers-color-scheme:dark');
     // every piece of text and every cell is styled inline
     const stripped = m.html.replace(styles[0]!, '');
-    for (const tag of ['p', 'h1', 'a', 'img', 'span']) {
+    for (const tag of ['p', 'h1', 'a', 'span']) {
       const tags = stripped.match(new RegExp(`<${tag}\\b[^>]*>`, 'g')) ?? [];
       expect(tags.length, tag).toBeGreaterThan(0);
       for (const el of tags) expect(el, el).toMatch(/ style="[^"]+"/);
@@ -224,31 +226,26 @@ describe('the layout: one column, inline styles, the link in both parts', () => 
     expect(m.html).not.toMatch(/@import|@font-face|url\(/);
   });
 
-  it('declares both colour schemes and loads one image: the hosted icon, as a PNG, decorative beside the wordmark', () => {
+  it('declares both colour schemes and loads no image', () => {
     const m = renderEmail(spec());
     expect(m.html).toContain('<meta name="color-scheme" content="light dark">');
     expect(m.html).toContain('<meta name="supported-color-schemes" content="light dark">');
     expect(m.html).toContain('<meta charset="utf-8">');
     expect(m.html).toMatch(/^<!doctype html>\n<html lang="en"/);
-    const imgs = m.html.match(/<img\b[^>]*>/g) ?? [];
-    expect(imgs).toHaveLength(1);
-    expect(imgs[0]).toContain(`src="${MARK_URL}"`);
-    expect(MARK_URL).toBe('https://tryorbit.today/icon-192.png');
-    expect(imgs[0]).toContain('alt=""');
-    expect(imgs[0]).toMatch(/width="\d+" height="\d+"/);
+    expect(m.html).not.toMatch(/<img\b/);
     expect(m.html).not.toMatch(/data:image|\.svg/);
-    // every address in it is the icon, the site, or the button's own link
+    // every address in it is the site or the button's own link
     const urls = new Set(
       [...m.html.matchAll(/(?:href|src)="([^"]+)"/g)].map((x) => x[1]!.replace(/&amp;/g, '&')),
     );
-    expect([...urls].sort()).toEqual([SITE_URL, LINK, MARK_URL].sort());
+    expect([...urls].sort()).toEqual([SITE_URL, LINK].sort());
   });
 
   it('keeps the button bulletproof: a coloured table cell, white text, and spacers for Outlook', () => {
     const m = renderEmail(spec());
     const cell = /<td class="o-btn"[^>]*>/.exec(m.html)![0];
-    expect(cell).toContain('bgcolor="#0f3d2e"');
-    expect(cell).toContain('background-color:#0f3d2e');
+    expect(cell).toContain('bgcolor="#0a0a0a"');
+    expect(cell).toContain('background-color:#0a0a0a');
     const a = /<a href="[^"]+" target="_blank" style="([^"]+)">(?=<!--\[if mso\])/.exec(m.html)![1]!;
     expect(a).toContain('color:#ffffff');
     expect(a).toContain('display:inline-block');
@@ -282,68 +279,66 @@ describe('every product email is built on the layout', () => {
       expect(new TextEncoder().encode(m.html).length, name).toBeLessThan(102 * 1024);
       expect(new TextEncoder().encode(m.html).length, name).toBeLessThan(16 * 1024);
       expect(m.html.split('\n').length, name).toBeLessThanOrEqual(110);
-      expect(m.html, name).toContain('<meta name="color-scheme" content="light dark">');
       expect(m.html.match(/<style>/g), name).toHaveLength(1);
       expect(m.html.match(/<h1\b/g), name).toHaveLength(1);
       expect(m.html.match(/class="o-btn"/g)?.length ?? 0, name).toBeLessThanOrEqual(1);
-      expect(m.html.match(/<img\b/g), name).toHaveLength(1);
+      expect(m.html.match(/<img\b/g)?.length ?? 0, name).toBe(name === 'digest' ? 0 : 1);
       expect(m.text.trim().length, name).toBeGreaterThan(0);
     }
   });
 
-  it('the friend invite: who asked, what crosses and what never does, the same link and words as before', () => {
-    const m = friendInviteEmail({ name: 'Anish Polakala', firstName: 'Anish', link: LINK, days: 14 });
-    expect(m.subject).toBe('Anish wants to pool networks with you on Orbit');
-    expect(m.text).toBe(
-      [
-        'Anish Polakala invited you to be friends on Orbit.',
-        'Friends pool their networks: you see who they know and how well, they see yours, and intros happen in one tap. Nothing else crosses: not your messages, notes or contact details.',
-        `Open this link to sign in and accept: ${LINK}`,
-        'It stops working in 14 days.',
-      ].join('\n\n'),
-    );
+  it('the friend invite: who asked, what stays private, one link, and who to blame', () => {
+    const m = friendInviteEmail({
+      name: 'Anish Polakala',
+      firstName: 'Anish',
+      link: LINK,
+      days: 14,
+      picture,
+    });
+    expect(m.subject).toBe('Anish wants to share networks with you');
     const seen = visible(m.html);
-    expect(seen).toContain('Anish wants to pool networks with you');
-    expect(seen).toContain('Anish Polakala invited you to be friends on Orbit.');
-    expect(seen).toMatch(/AP\s+\+\s+You/);
-    for (const word of ['Who you know', 'How well', 'One-tap intros']) expect(seen).toContain(word);
-    for (const word of ['Your messages', 'Your notes', 'Contact details']) expect(seen).toContain(word);
-    expect(seen).toContain('The link stops working in 14 days.');
-    expect(seen).toContain('Anish Polakala invited you from Orbit.');
-    expect(m.html.split(`href="${LINK}"`).length - 1).toBe(2);
-    expect(seen.startsWith('See who they know and how well.')).toBe(true);
-    // a name with markup in it is text, in the headline, the paragraph, the footer and the title
+    for (const part of [seen, m.text]) {
+      expect(part).toContain('Messages and notes stay private.');
+      expect(part).toContain('Anish Polakala invited you to Orbit. The link works for 14 days.');
+    }
+    expect(m.text).toContain(`Accept: ${LINK}`);
+    expect(m.html.split(`href="${LINK}"`).length - 1).toBe(1);
+    // not on Orbit yet: no settings of theirs to open
+    expect(m.html).not.toContain('Email settings');
+    // a name with markup in it is text everywhere
     const odd = friendInviteEmail({
-      name: '<script>alert(1)</script> & Co',
+      name: '<script>x</script> & Co',
       firstName: '<script>',
       link: LINK,
       days: 14,
+      picture,
     });
     expect(odd.html).not.toContain('<script>');
-    expect(odd.html.split('&lt;script&gt;alert(1)&lt;/script&gt; &amp; Co').length - 1).toBe(2);
-    expect(odd.html).toContain('<title>&lt;script&gt; wants to pool networks with you on Orbit</title>');
-    expect(odd.text).toContain('<script>alert(1)</script> & Co invited you to be friends on Orbit.');
+    expect(odd.html).toContain('&lt;script&gt;x&lt;/script&gt; &amp; Co');
   });
 
   it('the Needs you nudge: the name, the inbox, nothing else', () => {
-    const m = needsYouEmail({ personFirstName: 'Omar' });
-    expect(m.subject).toBe('Omar asked one thing');
-    expect(m.text).toBe(`Omar asked one thing. Reply in Orbit.\n\n${INBOX_URL}`);
-    expect(INBOX_URL).toBe('https://tryorbit.today/inbox');
-    expect(m.html.split(`href="${INBOX_URL}"`).length - 1).toBe(2);
-    expect(visible(m.html)).toContain('Omar asked one thing');
-    expect(needsYouEmail({ personFirstName: '<Omar>' }).html).toContain('&lt;Omar&gt; asked one thing');
+    const m = needsYouEmail({ personFirstName: 'Omar', picture });
+    expect(m.subject).toBe('Omar wrote back');
+    expect(m.text).toBe(
+      `Omar wrote back\n\nOmar asked one thing. Answer it in a line and Orbit writes the reply.\n\nAnswer: ${INBOX_URL}`,
+    );
+    expect(m.html).toContain(`href="${INBOX_URL}"`);
+    expect(m.html).toContain(`src="${picture.src}"`);
+    expect(needsYouEmail({ personFirstName: '<Omar>', picture }).html).toContain('&lt;Omar&gt; wrote back');
   });
 
   it('a bounty chat: who wrote and the way to the chat, in every case', () => {
     const link = `${SITE_URL}/friends?chat=c1`;
-    const of = (what: 'claim' | 'message' | 'thanked') => bountyEmail({ what, firstName: 'Maya', link });
-    expect(of('claim').subject).toBe('Maya can help with your bounty');
-    expect(of('claim').text).toBe(`Maya offered to help with your bounty. Read it in Orbit.\n\n${link}`);
-    expect(of('message').subject).toBe('Maya wrote to you on Orbit');
-    expect(of('thanked').subject).toBe('Maya thanked you for the intro');
+    const of = (what: 'claim' | 'message' | 'thanked', company?: string) =>
+      bountyEmail({ what, firstName: 'Maya', company, link, picture });
+    expect(of('claim').subject).toBe('Maya can help you with your bounty');
+    expect(of('claim', 'Stripe').subject).toBe('Maya can help you with Stripe');
+    expect(of('message').subject).toBe('Maya wrote to you');
+    expect(of('thanked').subject).toBe('Maya says thanks');
     for (const m of [of('claim'), of('message'), of('thanked')]) {
       expect(m.html).toContain(link);
+      expect(m.text).toContain(link);
       expect(`${m.subject} ${m.text}`).not.toMatch(/[\u2014!]/);
     }
   });
@@ -387,7 +382,7 @@ describe('every product email is built on the layout', () => {
 });
 
 describe('the message the invite rides in through Gmail: multipart/alternative', () => {
-  const invite = friendInviteEmail({ name: 'Zoë Müller', firstName: 'Zoë', link: LINK, days: 14 });
+  const invite = friendInviteEmail({ name: 'Zoë Müller', firstName: 'Zoë', link: LINK, days: 14, picture });
   const input = {
     from: 'zoe@example.com',
     fromName: 'Zoë Müller',
@@ -416,8 +411,8 @@ describe('the message the invite rides in through Gmail: multipart/alternative',
     // each part decodes to exactly what was handed in (CRLF line ends), umlauts and all
     expect(mime.parts[0]!.text).toBe(invite.text.replace(/\n/g, '\r\n'));
     expect(mime.parts[1]!.text).toBe(invite.html.replace(/\n/g, '\r\n'));
-    expect(mime.parts[0]!.text).toContain('Zoë Müller invited you to be friends on Orbit.');
-    expect(mime.parts[1]!.text).toContain('Zoë wants to pool networks with you');
+    expect(mime.parts[0]!.text).toContain('Zoë Müller invited you to Orbit.');
+    expect(mime.parts[1]!.text).toContain('Zoë wants to share networks with you');
     for (const p of mime.parts) expect(p.text).toContain(LINK);
     // a mail-safe body: CRLF only, no line over 76 characters, nothing but ASCII on the wire
     expect(message.replace(/\r\n/g, '')).not.toMatch(/[\r\n]/);
@@ -430,7 +425,7 @@ describe('the message the invite rides in through Gmail: multipart/alternative',
   it('encodes a subject and a name that are not ASCII, and they read back whole', () => {
     const mime = parseMime(buildMime(input));
     expect(mime.headers.subject).toMatch(/^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/);
-    expect(decodeHeader(mime.headers.subject!)).toBe('Zoë wants to pool networks with you on Orbit');
+    expect(decodeHeader(mime.headers.subject!)).toBe('Zoë wants to share networks with you');
     expect(decodeHeader(mime.headers.from!)).toBe('Zoë Müller <zoe@example.com>');
     expect(mime.headers.to).toBe('friend@example.org');
     expect(mime.headers['x-orbit-draft-id']).toBe(input.draftId);
@@ -514,13 +509,13 @@ describe('Orbit’s own mailer hands Resend both parts', () => {
 
   it('sends html beside text when there is one, and text alone when there is not', async () => {
     const mailer = makeMailer({ resendKey: 'test-key-placeholder' } as never, doFetch);
-    const m = needsYouEmail({ personFirstName: 'Omar' });
+    const m = needsYouEmail({ personFirstName: 'Omar', picture });
     expect(await mailer.send({ to: 'me@example.com', ...m })).toEqual({ ok: true, id: 'em_1' });
     expect(calls[0]!.url).toBe(RESEND_URL);
     expect(calls[0]!.body).toEqual({
       from: 'Orbit <orbit@tryorbit.today>',
       to: ['me@example.com'],
-      subject: 'Omar asked one thing',
+      subject: 'Omar wrote back',
       text: m.text,
       html: m.html,
     });

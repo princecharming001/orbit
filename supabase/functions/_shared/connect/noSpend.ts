@@ -25,6 +25,7 @@ const PAID_KEYS = [
   'resendKey',
   'resendFrom',
   'resendReplyTo',
+  'pictureStore',
 ] as const satisfies readonly (keyof AgentEnv)[];
 
 /** The services' environment without any key that costs money per call. */

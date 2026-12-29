@@ -935,7 +935,7 @@ describe('the email someone away gets', () => {
     await s.send(maya, c, 'and another');
     expect(sent()).toHaveLength(1);
     const m = sent()[0]!;
-    expect(m.subject).toBe('Maya wrote to you on Orbit');
+    expect(m.subject).toBe('Maya wrote to you');
     expect(m.text).toContain(`/friends?chat=${c}`);
     expect(m.text + m.html).not.toContain('secret');
     expect(m.subject + m.text).not.toMatch(/[\u2014!]/);
@@ -945,7 +945,7 @@ describe('the email someone away gets', () => {
     // thanked, while away
     await away(maya);
     await s.on('resolve', s.asker, { helped: [maya.userId] });
-    expect(sent()[2]!.subject).toBe('Dana thanked you for the intro');
+    expect(sent()[2]!.subject).toBe('Dana says thanks');
   });
 
   it('is off by the setting and by a pause, and is at most three a day', async () => {
@@ -969,9 +969,9 @@ describe('the email someone away gets', () => {
     await s.send(m1, c, 'hi again');
     for (const m of rest) await s.claim(m);
     expect(sent().map((x) => x.subject)).toEqual([
-      'M1 wrote to you on Orbit',
-      'M2 can help with your bounty',
-      'M3 can help with your bounty',
+      'M1 wrote to you',
+      'M2 can help you with your bounty',
+      'M3 can help you with your bounty',
     ]);
   });
 

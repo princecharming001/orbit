@@ -557,11 +557,11 @@ describe('Needs you and /replies/answer (plan 29 §B2.3)', () => {
     const mails = net.calls.filter(resend);
     expect(mails).toHaveLength(1);
     const body = mails[0]!.body as { to: string[]; subject: string; text: string; html: string };
-    expect(body.subject).toBe('Omar asked one thing');
-    expect(body.text).toContain('Omar asked one thing. Reply in Orbit.');
+    expect(body.subject).toBe('Omar wrote back');
+    expect(body.text).toContain('Omar asked one thing. Answer it in a line');
     expect(body.text).not.toContain('team');
     // the HTML part is the same nudge in Orbit's layout: the name, the inbox link, and nothing of the reply either
-    expect(body.html).toContain('Omar asked one thing');
+    expect(body.html).toContain('Omar wrote back');
     expect(body.html).toContain('href="https://tryorbit.today/inbox"');
     expect(body.html).not.toContain('team');
     expect(mails[0]!.headers.authorization).toBe('Bearer re_test');

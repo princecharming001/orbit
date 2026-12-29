@@ -157,12 +157,12 @@ async function checkBudget(db, userId, spend, now = /* @__PURE__ */ new Date()) 
   const caps = CAPS.filter(
     (c) => c.provider === spend.provider && (!c.operation || c.operation === spend.operation)
   );
-  const shared2 = caps.some((c) => c.scope === "global") ? spend.provider : null;
+  const shared3 = caps.some((c) => c.scope === "global") ? spend.provider : null;
   const iso5 = now.toISOString();
   const beforeKey = `${userId}:${iso5.slice(0, 7)}`;
   const known = beforeMonth.get(beforeKey);
   const chat = `user:${userId}`;
-  const [read] = await db.sql`
+  const [read2] = await db.sql`
     with mine as (
       select provider, operation,
              coalesce(sum(units) filter (where created_at >= ${day2}::timestamptz), 0)::text as day_units,
@@ -179,7 +179,7 @@ async function checkBudget(db, userId, spend, now = /* @__PURE__ */ new Date()) 
              coalesce(sum(units), 0)::text as month_units,
              coalesce(sum(cost_usd), 0)::text as month_usd
         from orbit.usage_ledger
-       where provider = ${shared2}::text and created_at >= ${month}::timestamptz
+       where provider = ${shared3}::text and created_at >= ${month}::timestamptz
        group by provider, operation),
     chat as (
       select subject, usd from public.orbit_proxy_spend
@@ -193,7 +193,7 @@ async function checkBudget(db, userId, spend, now = /* @__PURE__ */ new Date()) 
            coalesce((select usd from chat where subject = ${chat}), 0)::text as chat_total,
            coalesce((select usd from chat where subject = ${`${chat}:${iso5.slice(0, 10)}`}), 0)::text as chat_day,
            coalesce((select usd from chat where subject = ${`${chat}:m:${iso5.slice(0, 7)}`}), 0)::text as chat_month`;
-  const r = read;
+  const r = read2;
   const before = known ?? Number(r.before ?? 0);
   if (known === void 0) {
     if (beforeMonth.size > 2e3) beforeMonth.clear();
@@ -833,7 +833,7 @@ var PG_ARRAYS = {
 };
 function parseArray(text6, item) {
   let i = 0;
-  const read = () => {
+  const read2 = () => {
     const out = [];
     i++;
     while (i < text6.length) {
@@ -843,7 +843,7 @@ function parseArray(text6, item) {
         return out;
       }
       if (c === ",") i++;
-      else if (c === "{") out.push(read());
+      else if (c === "{") out.push(read2());
       else if (c === '"') {
         let s = "";
         for (i++; text6[i] !== '"'; i++) {
@@ -862,7 +862,7 @@ function parseArray(text6, item) {
     return out;
   };
   i = Math.max(0, text6.indexOf("{"));
-  return text6.includes("{") ? read() : [];
+  return text6.includes("{") ? read2() : [];
 }
 var arrayTypes = Object.fromEntries(
   Object.entries(PG_ARRAYS).map(([oid, item]) => [
@@ -1588,7 +1588,7 @@ function readSecret(db, kind, name) {
 }
 async function readNames(db, kind, names) {
   const fn = kind === "vault" ? "orbit.secret" : "public.orbit_secret";
-  const read = async (some) => {
+  const read2 = async (some) => {
     const rows = await db.query(
       `select n, ${fn}(n) as v from unnest($1::text[]) as n`,
       [some]
@@ -1596,10 +1596,10 @@ async function readNames(db, kind, names) {
     return rows.flatMap((r) => r.v ? [[r.n, r.v]] : []);
   };
   try {
-    return new Map(await read(names));
+    return new Map(await read2(names));
   } catch {
     if (names.length === 1) return /* @__PURE__ */ new Map();
-    const each = await Promise.all(names.map((n) => read([n]).catch(() => [])));
+    const each = await Promise.all(names.map((n) => read2([n]).catch(() => [])));
     return new Map(each.flat());
   }
 }
@@ -2253,14 +2253,14 @@ async function companyPage(u2, accountId, identifier, doFetch) {
   };
 }
 async function keepCompany(cache4, key2, c, doFetch, now) {
-  let kept;
+  let kept2;
   if (c.logo && cache4) {
     try {
       const res = await doFetch(c.logo);
       const type = res.headers.get("content-type") ?? "image/jpeg";
       const bytes = await res.arrayBuffer();
       if (res.ok && type.startsWith("image/") && bytes.byteLength && bytes.byteLength <= LOGO_MAX_BYTES)
-        kept = await cache4.storeLogo(c.id, bytes, type);
+        kept2 = await cache4.storeLogo(c.id, bytes, type);
     } catch {
     }
   }
@@ -2270,12 +2270,12 @@ async function keepCompany(cache4, key2, c, doFetch, now) {
     companyId: c.id,
     publicIdentifier: c.publicIdentifier,
     name: c.name,
-    logoUrl: kept,
+    logoUrl: kept2,
     checkedAt: now.toISOString(),
     rules: LOOKUP_RULES
   };
-  if (kept || !c.logo) await cache4?.put(row).catch(() => void 0);
-  return { ...answerOf(row), logoUrl: kept ?? c.logo };
+  if (kept2 || !c.logo) await cache4?.put(row).catch(() => void 0);
+  return { ...answerOf(row), logoUrl: kept2 ?? c.logo };
 }
 async function copyLogo(cache4, id, url, doFetch) {
   try {
@@ -2299,7 +2299,7 @@ async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
   const keys = [...new Set(linked.map(keyOf4).filter(Boolean))];
   const rows = keys.length ? await cache4.getMany(keys).catch(() => ({})) : {};
   const copies = /* @__PURE__ */ new Map();
-  let kept = 0;
+  let kept2 = 0;
   await Promise.all(
     linked.map(async (o) => {
       const id = o.companyId ?? o.schoolId;
@@ -2315,7 +2315,7 @@ async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
         }
         url = await copy2;
         if (!url) return;
-        kept++;
+        kept2++;
         if (row?.status === "found" && row.companyId === id && !row.logoUrl)
           await cache4.put({ ...row, logoUrl: url, checkedAt: now.toISOString() }).catch(() => void 0);
       }
@@ -2331,7 +2331,7 @@ async function keepProfileLogos(cache4, orgs, doFetch, now, opts = {}) {
         }).catch(() => void 0);
     })
   );
-  return kept;
+  return kept2;
 }
 async function keptLogoFor(id, doFetch, publicBase) {
   if (!publicBase) return void 0;
@@ -2728,15 +2728,15 @@ function createUnipileResearch(opts) {
       if (refused) return refused;
       const prof = await readProfile(accountId, memberId, { sections: [] });
       if (!prof.ok) return prof;
-      const shared2 = prof.value.shared_connections_count;
-      if (typeof shared2 !== "number")
+      const shared3 = prof.value.shared_connections_count;
+      if (typeof shared3 !== "number")
         return {
           ok: false,
           kind: "invalid",
           provider: "unipile",
           message: "unipile: LinkedIn did not say how many connections are shared"
         };
-      if (shared2 === 0) return { ok: true, value: [] };
+      if (shared3 === 0) return { ok: true, value: [] };
       const items = [];
       let cursor;
       for (let page2 = 0; page2 < (o.maxPages ?? 1); page2++) {
@@ -2747,9 +2747,9 @@ function createUnipileResearch(opts) {
         );
         if (!r.ok) return page2 === 0 ? r : { ok: true, value: items };
         const applied = r.value.config?.params?.connections_of;
-        const kept = Array.isArray(applied) ? applied.map(String) : applied == null ? [] : [String(applied)];
+        const kept2 = Array.isArray(applied) ? applied.map(String) : applied == null ? [] : [String(applied)];
         const total = r.value.paging?.total_count;
-        if (!kept.includes(memberId) || typeof total === "number" && total > shared2 * 1.5 + 5) {
+        if (!kept2.includes(memberId) || typeof total === "number" && total > shared3 * 1.5 + 5) {
           return {
             ok: false,
             kind: "invalid",
@@ -2764,7 +2764,7 @@ function createUnipileResearch(opts) {
           items.push(it);
         }
         cursor = r.value.cursor ?? void 0;
-        if (!cursor || items.length >= shared2) break;
+        if (!cursor || items.length >= shared3) break;
       }
       return { ok: true, value: items };
     }
@@ -3416,6 +3416,7 @@ async function agentEnvWithSecrets(get, db) {
 }
 function agentEnvFrom(get) {
   const supabaseUrl = get("SUPABASE_URL");
+  const serviceKey = get("SUPABASE_SERVICE_ROLE_KEY");
   return {
     anthropicKey: get("ORBIT_ANTHROPIC_API_KEY") ?? get("ANTHROPIC_API_KEY"),
     exaKey: get("EXA_API_KEY"),
@@ -3436,6 +3437,7 @@ function agentEnvFrom(get) {
     resendKey: get("RESEND_API_KEY"),
     resendFrom: get("RESEND_FROM"),
     resendReplyTo: get("RESEND_REPLY_TO"),
+    pictureStore: supabaseUrl && serviceKey ? { url: supabaseUrl, serviceKey } : void 0,
     serperKey: get("SERPER_API_KEY"),
     parallelKey: get("PARALLEL_API_KEY"),
     composioKey: get("COMPOSIO_API_KEY"),
@@ -7342,16 +7344,15 @@ async function sourceIsOn(db, userId, source, envList = []) {
 
 // supabase/functions/_shared/email/layout.ts
 var SITE_URL = "https://tryorbit.today";
-var MARK_URL = `${SITE_URL}/icon-192.png`;
 var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 var C = {
-  page: "#fdfcfc",
-  ink: "#1c1a17",
+  page: "#f6f5f3",
+  ink: "#0a0a0a",
   ink2: "#4f4b45",
   ink3: "#777169",
   line: "#e8e6e2",
-  accent: "#0f3d2e",
-  soft: "#e9f2ee",
+  accent: "#0a0a0a",
+  soft: "#e8e6e2",
   dash: "#cfccc6"
 };
 function escapeHtml(s) {
@@ -7412,8 +7413,8 @@ function smallPrint(lines) {
 function button(cta) {
   const href = escapeHtml(cta.url);
   return `<table ${TABLE}>
-<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:8px">
-<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:8px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
+<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:22px">
+<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:22px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
 </td></tr>
 </table>`;
 }
@@ -7425,15 +7426,14 @@ var STYLE = `<style>
 .o-ink2{color:#c2bdb5!important}
 .o-ink3{color:#928c82!important}
 .o-line{border-color:#302e2a!important}
-.o-accent{color:#8fcdb2!important}
-.o-soft{background-color:#1b352b!important;color:#bfe3d2!important}
-.o-btn{background-color:#1f5a45!important}
-.o-mark{border-color:#ffffff!important}
+.o-accent{color:#f4f2ef!important}
+.o-soft{background-color:#302e2a!important;color:#f4f2ef!important}
+.o-btn{background-color:#302e2a!important}
 .o-dash{border-color:#57534c!important}
 }
 @media (max-width:480px){
 .o-pad{padding:28px 20px 36px!important}
-.o-h1{font-size:23px!important;line-height:30px!important}
+.o-h1{font-size:30px!important;line-height:34px!important}
 }
 </style>`;
 function renderEmail(spec) {
@@ -7443,12 +7443,9 @@ function renderEmail(spec) {
   const closing = (spec.closing ?? []).filter((s) => s.trim());
   const footer = [spec.footer].flat().filter((s) => s.trim());
   const blocks2 = [];
-  blocks2.push(`<table ${TABLE}>
-<tr>
-<td valign="middle" style="padding:0 9px 0 0"><img class="o-mark" src="${MARK_URL}" width="26" height="26" alt="" style="display:block;width:26px;height:26px;border:1px solid ${C.line};border-radius:7px;outline:none"></td>
-<td class="o-ink" valign="middle" style="font:600 16px/28px ${FONT};letter-spacing:-0.01em;color:${C.ink}">Orbit</td>
-</tr>
-</table>`);
+  blocks2.push(
+    `<p class="o-ink" style="margin:0;font:700 18px/22px ${FONT};letter-spacing:-0.02em;color:${C.ink}">ORBIT</p>`
+  );
   blocks2.push(gap(36));
   const initials = spec.initials?.trim();
   if (initials) {
@@ -7464,7 +7461,7 @@ function renderEmail(spec) {
     blocks2.push(gap(20));
   }
   blocks2.push(
-    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:600 26px/33px ${FONT};letter-spacing:-0.02em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`
+    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:700 36px/40px ${FONT};letter-spacing:-0.04em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`
   );
   if (paragraphs2.length) {
     blocks2.push(gap(12));
@@ -7812,7 +7809,7 @@ function buildPlaceIndex(data) {
     list3.push({ region, cc, metro });
   }
   const countryOf = (t) => countryByName.get(t);
-  function read(location) {
+  function read2(location) {
     if (!location?.trim()) return void 0;
     const raw = location.trim();
     const t = foldPlace(raw);
@@ -7902,7 +7899,7 @@ function buildPlaceIndex(data) {
     }
     return "unknown";
   }
-  return { read, target, matches, metroLabel: (id) => metroLabel.get(id) };
+  return { read: read2, target, matches, metroLabel: (id) => metroLabel.get(id) };
 }
 function titleCase(s) {
   return s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
@@ -15707,8 +15704,8 @@ var alike = remembered((pair) => {
   const fa = functionsOf(a);
   const fb = functionsOf(b);
   if (fa.size && fb.size) {
-    const shared2 = [...fa].some((f) => fb.has(f));
-    s = shared2 ? 0.5 + 0.5 * s : s * 0.6;
+    const shared3 = [...fa].some((f) => fb.has(f));
+    s = shared3 ? 0.5 + 0.5 * s : s * 0.6;
   }
   return Math.round(Math.max(0, Math.min(1, s)) * 1e3) / 1e3;
 }, 4e4);
@@ -16033,7 +16030,7 @@ function readTitle(title, org) {
     families.delete("product");
   if (families.has("product") && families.has("marketing") && /\bproduct marketing/.test(t))
     families.delete("product");
-  const read = {
+  const read2 = {
     families: [...families],
     seniority: yearOnly ? "student" : raw ? seniorityOfTitle(raw, founder, families.size > 0) : void 0,
     founder,
@@ -16043,8 +16040,8 @@ function readTitle(title, org) {
     maybe
   };
   if (cache2.size > 5e4) cache2.clear();
-  cache2.set(key2, read);
-  return read;
+  cache2.set(key2, read2);
+  return read2;
 }
 function foldAccents(s) {
   return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
@@ -16150,11 +16147,11 @@ var LOOKUP_GIVE_UP_AFTER = 3;
 var LOOKUP_KEEP_MS = 5 * 6e4;
 var LOOKUP_KEEP_MAX = 500;
 function guardedResolver(lookup, clock = Date.now) {
-  const kept = /* @__PURE__ */ new Map();
+  const kept2 = /* @__PURE__ */ new Map();
   let failures = 0;
   return async (hostname) => {
     if (failures >= LOOKUP_GIVE_UP_AFTER) return [];
-    const hit = kept.get(hostname);
+    const hit = kept2.get(hostname);
     if (hit && clock() - hit.at < LOOKUP_KEEP_MS) return hit.answers;
     let timer;
     try {
@@ -16165,8 +16162,8 @@ function guardedResolver(lookup, clock = Date.now) {
         })
       ]);
       failures = 0;
-      if (kept.size >= LOOKUP_KEEP_MAX) kept.clear();
-      kept.set(hostname, { at: clock(), answers });
+      if (kept2.size >= LOOKUP_KEEP_MAX) kept2.clear();
+      kept2.set(hostname, { at: clock(), answers });
       return answers;
     } catch {
       failures++;
@@ -16394,8 +16391,8 @@ function familyOf(title, team, category) {
   if (fromTitle) return fromTitle;
   for (const side of [team, category]) {
     if (!side) continue;
-    const read = firstFamily(readTitle(side).families);
-    if (read) return read;
+    const read2 = firstFamily(readTitle(side).families);
+    if (read2) return read2;
     const dept = DEPARTMENT.find(([re]) => re.test(side));
     if (dept) return dept[1];
   }
@@ -17924,25 +17921,25 @@ async function readBoard(db, net, b, now, o = {}) {
     bytes: 0,
     requests: 0
   };
-  const read = o.read ?? await readBoardListings(net, b, o);
-  out.requests = read.requests ?? 0;
-  if (!read.ok) {
-    out.error = read.reason;
-    out.bytes = read.bytes ?? 0;
-    if (read.reason === "too_large") {
+  const read2 = o.read ?? await readBoardListings(net, b, o);
+  out.requests = read2.requests ?? 0;
+  if (!read2.ok) {
+    out.error = read2.reason;
+    out.bytes = read2.bytes ?? 0;
+    if (read2.reason === "too_large") {
       await db.sql`
         update orbit_private.job_boards
-           set last_size_bytes = ${read.bytes ?? null}::int, last_error = ${`too_large: ${read.bytes ?? "?"} bytes`},
+           set last_size_bytes = ${read2.bytes ?? null}::int, last_error = ${`too_large: ${read2.bytes ?? "?"} bytes`},
                next_read_at = ${nextReadAt(b.id, now, 7)}::timestamptz
          where id = ${b.id}::uuid`;
       await count(db, now, "boards_too_large");
       return out;
     }
-    if (read.reason === "rate_limited") {
+    if (read2.reason === "rate_limited") {
       const today = startOfDay(now);
       const firstToday = !b.rate_limited_at || new Date(b.rate_limited_at).getTime() < today.getTime();
       const retryAt = new Date(now.getTime() + RATE_LIMIT_RETRY_MS);
-      const error = `${read.reason}: ${read.message}`.slice(0, 300);
+      const error = `${read2.reason}: ${read2.message}`.slice(0, 300);
       if (b.service === "workday")
         await setMark(db, now, "workday_pause_until", minuteOfDay(now) + WORKDAY_PAUSE_MIN);
       await count(db, now, "boards_rate_limited");
@@ -17965,41 +17962,41 @@ async function readBoard(db, net, b, now, o = {}) {
       return out;
     }
     const failures = b.failures + 1;
-    const status = failures >= FAILURES_TO_STOP && read.reason === "not_found" ? "gone" : failures >= FAILURES_TO_STOP && read.reason === "refused" ? "refused" : b.status;
+    const status = failures >= FAILURES_TO_STOP && read2.reason === "not_found" ? "gone" : failures >= FAILURES_TO_STOP && read2.reason === "refused" ? "refused" : b.status;
     await db.sql`
       update orbit_private.job_boards
-         set failures = ${failures}::int, last_error = ${`${read.reason}: ${read.message}`.slice(0, 300)},
+         set failures = ${failures}::int, last_error = ${`${read2.reason}: ${read2.message}`.slice(0, 300)},
              status = ${status}, next_read_at = ${nextReadAt(b.id, now, status === "refused" ? 30 : 1)}::timestamptz
        where id = ${b.id}::uuid`;
     await count(db, now, "boards_failed");
     return out;
   }
-  const kept = await keepListings(db, read.listings, { boardId: b.id, now });
-  const closed = await closeUnseen(db, b.id, now, read.complete);
+  const kept2 = await keepListings(db, read2.listings, { boardId: b.id, now });
+  const closed = await closeUnseen(db, b.id, now, read2.complete);
   const [open] = await db.sql`
     select count(*)::int as n from orbit_private.jobs
      where board_id = ${b.id}::uuid and closed_at is null and dupe_of is null`;
   const roles = Number(open?.n ?? 0);
   await db.sql`
     update orbit_private.job_boards
-       set status = ${roles ? "active" : "empty"}, roles_open = ${roles}::int, last_size_bytes = ${read.bytes}::int,
+       set status = ${roles ? "active" : "empty"}, roles_open = ${roles}::int, last_size_bytes = ${read2.bytes}::int,
            failures = 0, last_error = null, next_read_at = ${nextReadAt(b.id, now)}::timestamptz,
            rate_limited_at = null, rate_limited_days = 0,
-           company_name = coalesce(company_name, ${read.companyName ?? null})
+           company_name = coalesce(company_name, ${read2.companyName ?? null})
      where id = ${b.id}::uuid`;
   await count(db, now, "boards_read");
-  await count(db, now, "roles_added", kept.added);
-  await count(db, now, "roles_updated", kept.updated);
+  await count(db, now, "roles_added", kept2.added);
+  await count(db, now, "roles_updated", kept2.updated);
   await count(db, now, "roles_closed", closed);
   return {
     ...out,
     ok: true,
     roles,
-    added: kept.added,
-    updated: kept.updated,
+    added: kept2.added,
+    updated: kept2.updated,
     closed,
-    bytes: read.bytes,
-    complete: read.complete
+    bytes: read2.bytes,
+    complete: read2.complete
   };
 }
 async function readDueBoards(db, net, now, run) {
@@ -18909,10 +18906,10 @@ function unipileHandlers(deps) {
       };
       for (const c of candidates) {
         const id = c.external_account_id;
-        const [shared2] = await ctx.db.sql`
+        const [shared3] = await ctx.db.sql`
           select 1 from orbit.integration_accounts where provider = 'linkedin' and external_account_id = ${id}
              and user_id <> ${c.user_id}::uuid and status <> 'parked'`;
-        const one = shared2 ? { ok: true, value: null } : await getUnipileAccount(opts, id);
+        const one = shared3 ? { ok: true, value: null } : await getUnipileAccount(opts, id);
         if (!one.ok) {
           out.skipped.push({ userId: c.user_id, reason: `get ${one.status ?? one.kind}` });
           continue;
@@ -22660,10 +22657,10 @@ function stripQuotedReply(body2) {
   text6 = text6.slice(0, cut);
   const lines = text6.split("\n");
   while (lines.length && /^\s*>/.test(lines[lines.length - 1])) lines.pop();
-  const kept = lines.filter((l) => !/^\s*>/.test(l));
-  while (kept.length && (!kept[kept.length - 1].trim() || MOBILE_FOOTER.test(kept[kept.length - 1].trim())))
-    kept.pop();
-  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const kept2 = lines.filter((l) => !/^\s*>/.test(l));
+  while (kept2.length && (!kept2[kept2.length - 1].trim() || MOBILE_FOOTER.test(kept2[kept2.length - 1].trim())))
+    kept2.pop();
+  return kept2.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 var CLOSER = /^(?:(?:best|kind|warm|warmest|many|with)(?:\s+(?:regards|wishes|thanks|gratitude))?|regards|thanks?(?:\s+(?:so\s+much|again|a\s+lot|a\s+ton|in\s+advance|for\s+your\s+time))?|thank\s+you(?:\s+(?:so\s+much|again|for\s+your\s+time))?|cheers|sincerely(?:\s+yours)?|yours(?:\s+truly)?|warmly|talk\s+soon|speak\s+soon|take\s+care|all\s+the\s+best|looking\s+forward(?:\s+to\s+it)?|gratefully|respectfully|best\s+of\s+luck)\s*[,.!]*\s*(?:-\s*[A-Z][a-z]+)?$/i;
 var PHONE = /\+?\d[\d\s().-]{7,}\d/;
@@ -22965,11 +22962,11 @@ ${name}`;
 }
 function mergeStyleCard(learned, current) {
   if (!current) return learned;
-  const kept = { avoid: current.avoid, notes: current.custom ? current.notes : learned.notes };
-  if (!current.custom) return { ...learned, ...kept };
+  const kept2 = { avoid: current.avoid, notes: current.custom ? current.notes : learned.notes };
+  if (!current.custom) return { ...learned, ...kept2 };
   return {
     ...current,
-    ...kept,
+    ...kept2,
     characteristicPhrases: [
       .../* @__PURE__ */ new Set([...current.characteristicPhrases, ...learned.characteristicPhrases])
     ].slice(0, 8),
@@ -23908,7 +23905,7 @@ function withoutBlanks(body2) {
   if (!placeholderIn(body2)) return body2;
   const MARK = "";
   const marked = body2.replace(/\[[^\]]{3,}\]/g, MARK).replace(new RegExp(OTHER_BLANK.source, "gi"), MARK);
-  const kept = marked.split("\n").map((line) => {
+  const kept2 = marked.split("\n").map((line) => {
     if (!line.trim()) return line;
     const greeting = line.match(
       new RegExp(`^\\s*(hi|hey|hello|dear|yo)\\b[^,.!?${MARK}]*${MARK}\\s*([,.!]?)`, "i")
@@ -23918,13 +23915,13 @@ function withoutBlanks(body2) {
     const hello = greeting ? `${greeting[1]}${greeting[2] || ","}` : "";
     return [hello, said].filter(Boolean).join(" ") || void 0;
   }).filter((l) => l !== void 0).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-  if (placeholderIn(kept)) return void 0;
-  const says = kept.split("\n").filter(
+  if (placeholderIn(kept2)) return void 0;
+  const says = kept2.split("\n").filter(
     (l) => l.trim() && !/^\s*(?:(?:hi|hey|hello|dear|yo)\b[^.!?]{0,40}|(?:best|thanks|thank you|cheers|regards|warmly|sincerely)[,.!]?|\S+)\s*$/i.test(
       l
     )
   );
-  return says.length ? kept : void 0;
+  return says.length ? kept2 : void 0;
 }
 function placeholderIn(body2) {
   const bracketed = body2.match(/\[[^\]]{3,}\]/) ?? body2.match(OTHER_BLANK);
@@ -24887,9 +24884,9 @@ async function claimAndRun(s, userId, id, work) {
 }
 async function settleAction(s, userId, id, kinds) {
   const db = s.db;
-  const read = async () => (await db.sql`
+  const read2 = async () => (await db.sql`
         select response from orbit.research_cache where user_id = ${userId}::uuid and key = ${keyOf2(id)}`)[0]?.response;
-  let a = await read();
+  let a = await read2();
   const kind = a && kinds[a.kind];
   if (!a || !kind) return void 0;
   if (a.status === "running") {
@@ -24900,7 +24897,7 @@ async function settleAction(s, userId, id, kinds) {
     const { input } = a;
     const fresh = a.status === "pending";
     await claimAndRun(s, userId, id, () => kind.run(s, userId, input, { id, fresh }));
-    a = await read();
+    a = await read2();
   }
   if (!a || a.seen || a.status !== "done" && a.status !== "failed") return void 0;
   const said = await kind.notice?.(db, userId, a.input, a);
@@ -27420,8 +27417,8 @@ function mergeVoiceNotes(current, learned, opts) {
   const keep2 = new Set(
     [...live].sort((a, b) => rank2(a) - rank2(b) || b.createdAt.localeCompare(a.createdAt)).slice(0, VOICE_NOTES_MAX).map((n) => n.id)
   );
-  const kept = forgotten.sort((a, b) => String(b.forgottenAt).localeCompare(String(a.forgottenAt))).slice(0, FORGOTTEN_KEEP);
-  const notes = [...live.filter((n) => keep2.has(n.id)), ...set, ...kept];
+  const kept2 = forgotten.sort((a, b) => String(b.forgottenAt).localeCompare(String(a.forgottenAt))).slice(0, FORGOTTEN_KEEP);
+  const notes = [...live.filter((n) => keep2.has(n.id)), ...set, ...kept2];
   return { notes, added: added.filter((n) => keep2.has(n.id)) };
 }
 var MAX_TOKENS = 400;
@@ -27466,8 +27463,8 @@ function hunksOf(before, after) {
   const similar = (x, y) => {
     const xw = tokens(x).map(bare2);
     const yw = tokens(y).map(bare2);
-    const shared2 = xw.filter((w2) => yw.includes(w2)).length;
-    return shared2 / Math.max(xw.length, yw.length, 1);
+    const shared3 = xw.filter((w2) => yw.includes(w2)).length;
+    return shared3 / Math.max(xw.length, yw.length, 1);
   };
   for (const h of align(a, b, unitKey)) {
     const dels = h.del.map((u2) => ({ u: u2, used: false }));
@@ -27552,10 +27549,10 @@ function editObservations(edits, max = VOICE_NOTES_MAX) {
       }
     }))
   ].filter((f) => f.n >= floor);
-  const kept = found.filter(
+  const kept2 = found.filter(
     (f) => !found.some((g) => g !== f && g.n >= f.n && g.key.length > f.key.length && g.key.includes(f.key))
   );
-  return kept.sort((a, b) => b.n - a.n || b.key.length - a.key.length).slice(0, max).map((f) => f.note);
+  return kept2.sort((a, b) => b.n - a.n || b.key.length - a.key.length).slice(0, max).map((f) => f.note);
 }
 var VOICE_DISTILL_SYSTEM = [
   "You read how a college student edited the networking emails Orbit drafted for them, and write down what the edits show about how they write.",
@@ -27629,12 +27626,12 @@ function learnable(sent) {
   const shape = (t) => t.toLowerCase().replace(/^(hi|hey|hello|dear)\s+\S+/, "$1").replace(/\s+/g, " ").trim();
   const own2 = sent.filter((m) => !orbitsOwn(m)).map((m) => ({ ...m, raw: stripQuotedReply(m.text), text: writtenWords(m.text) || m.text.trim() })).filter((m) => m.text);
   for (const m of own2) if (words6(m.text) >= 12) times2.set(shape(m.text), (times2.get(shape(m.text)) ?? 0) + 1);
-  const kept = /* @__PURE__ */ new Set();
+  const kept2 = /* @__PURE__ */ new Set();
   return own2.filter((m) => {
     const k = shape(m.text);
     if ((times2.get(k) ?? 0) < 5) return true;
-    if (kept.has(k)) return false;
-    kept.add(k);
+    if (kept2.has(k)) return false;
+    kept2.add(k);
     return true;
   });
 }
@@ -29502,10 +29499,10 @@ async function prepareCompose(s, req, frozen) {
   const freeSoon = req.kind === "reply" && wantsTimes && !frozen ? started(slotsFor(s, req.userId, { personId: person.id, count: 3 })) : void 0;
   const sent = await soon.sent;
   const standing = standingOf(person);
-  const read = buildRegister(sent, { move: plan2.move, firstName: meFirst, standing });
+  const read2 = buildRegister(sent, { move: plan2.move, firstName: meFirst, standing });
   const notes = notesOf(user.settings);
-  const way = third ? {} : wayFor(notes, { personId: person.id, stage: brief.stage }, read.basis === "person");
-  const register = withWay(read, way);
+  const way = third ? {} : wayFor(notes, { personId: person.id, stage: brief.stage }, read2.basis === "person");
+  const register = withWay(read2, way);
   const lessons = third ? [] : scopedNotes(notes, { personId: person.id, stage: brief.stage, channel: req.channel }).filter(
     (n) => !n.tone && !n.length
   );
@@ -29830,7 +29827,7 @@ ${footer}` : composed.body;
       ...output?.assumed?.length ? { assumed: output.assumed.length } : {},
       hash: messageHash({ channel: req.channel, subject: composed.subject, body: body2 })
     };
-    const kept = {
+    const kept2 = {
       do: plan2.do,
       move: plan2.move,
       stage: brief.stage,
@@ -29849,7 +29846,7 @@ ${footer}` : composed.body;
                 ${via}::jsonb, ${thread.externalId}, ${replyTo?.rfc_message_id ?? replyTo?.external_id ?? null},
                 'draft', ${level}::smallint, ${validator}::jsonb, ${generatedBy}, ${promptVersion}, null,
                 ${offeredSlots ? JSON.stringify(offeredSlots) : null}::jsonb, ${[]}::text[],
-                ${askedKind !== req.kind ? askedKind : null}, ${brief.version}, ${kept}::jsonb)
+                ${askedKind !== req.kind ? askedKind : null}, ${brief.version}, ${kept2}::jsonb)
         returning *),
       logged as (
         insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
@@ -32346,10 +32343,10 @@ function addressSignals(email, name, shape) {
   if (isBulkLocalPart(local)) out.push("bulk_address");
   if (isAtsSender(e)) out.push("ats");
   if (isNotificationDomain(domain)) out.push("notification_domain");
-  const shared2 = isRoleLocalPart(local) || isRoleAddress(e) || isGenericLocalPart(local) && isAutomatedSender(e, {}, [], name ?? void 0);
+  const shared3 = isRoleLocalPart(local) || isRoleAddress(e) || isGenericLocalPart(local) && isAutomatedSender(e, {}, [], name ?? void 0);
   const label3 = domainLabel(domain) ?? "";
   const brand = !!label3 && label3.length >= 3 && bare4.replace(/[._-]/g, "") === label3 && !isPersonalEmailDomain(domain) && shape !== "person" && shape !== "plausible";
-  if ((shared2 && !named2 || brand) && !out.includes("bulk_address")) out.push("role_address");
+  if ((shared3 && !named2 || brand) && !out.includes("bulk_address")) out.push("role_address");
   const registrable2 = getDomain3(domain) ?? domain;
   const sub = domain.length > registrable2.length ? domain.slice(0, domain.length - registrable2.length - 1) : "";
   const subLabels = sub ? sub.split(".") : [];
@@ -34203,12 +34200,12 @@ async function absorb(ctx, survivor, loser) {
   if (!merged) return;
   ctx.result.merged.set(loser, survivor);
   const gone = ctx.people.find((p2) => p2.id === loser);
-  const kept = ctx.people.find((p2) => p2.id === survivor);
-  if (gone && kept) {
-    kept.linkedinMemberId ??= gone.linkedinMemberId;
-    kept.linkedinSlug ??= gone.linkedinSlug;
-    kept.linkedinUrl ??= gone.linkedinUrl;
-    kept.currentOrganizationRaw ??= gone.currentOrganizationRaw;
+  const kept2 = ctx.people.find((p2) => p2.id === survivor);
+  if (gone && kept2) {
+    kept2.linkedinMemberId ??= gone.linkedinMemberId;
+    kept2.linkedinSlug ??= gone.linkedinSlug;
+    kept2.linkedinUrl ??= gone.linkedinUrl;
+    kept2.currentOrganizationRaw ??= gone.currentOrganizationRaw;
   }
   ctx.people = ctx.people.filter((p2) => p2.id !== loser);
   for (const [k, v] of ctx.result.byKey) if (v === loser) ctx.result.byKey.set(k, survivor);
@@ -36722,20 +36719,20 @@ async function isXSuppressed(db, accountId) {
   return (r?.n ?? 0) > 0;
 }
 async function heldXList(db, accountId, list3, userId, now = /* @__PURE__ */ new Date()) {
-  const [read] = await db.sql`
+  const [read2] = await db.sql`
     select owner_user_id from orbit.social_list_reads
      where platform = 'x' and account_id = ${accountId} and list = ${list3} and ended
        and expires_at > ${now}::timestamptz
        and (owner_user_id is null or owner_user_id = ${userId}::uuid)
      order by owner_user_id nulls last limit 1`;
-  if (!read) return void 0;
+  if (!read2) return void 0;
   const rows = list3 === "followers" ? await db.sql`
           select follower_id as id from orbit.social_follows
            where platform = 'x' and followed_id = ${accountId} and expires_at > ${now}::timestamptz
-             and owner_user_id is not distinct from ${read.owner_user_id}::uuid` : await db.sql`
+             and owner_user_id is not distinct from ${read2.owner_user_id}::uuid` : await db.sql`
           select followed_id as id from orbit.social_follows
            where platform = 'x' and follower_id = ${accountId} and expires_at > ${now}::timestamptz
-             and owner_user_id is not distinct from ${read.owner_user_id}::uuid`;
+             and owner_user_id is not distinct from ${read2.owner_user_id}::uuid`;
   return rows.map((r) => r.id);
 }
 async function upsertXAccount(db, a, now = /* @__PURE__ */ new Date()) {
@@ -36848,15 +36845,15 @@ async function readXListToEnd(db, adapter, o) {
     }
     throw e;
   }
-  const read = { accountId: o.accountId, list: o.list, ids, accounts, relations };
-  await storeXListRead(db, read, {
+  const read2 = { accountId: o.accountId, list: o.list, ids, accounts, relations };
+  await storeXListRead(db, read2, {
     ownerUserId: o.ownerUserId ?? null,
     readBy: o.readBy,
     total: size,
     meId: o.meId ?? null,
     now: now()
   });
-  return { ok: true, held: false, ...read };
+  return { ok: true, held: false, ...read2 };
 }
 async function storeXListRead(db, r, o) {
   const suppressed = new Set(
@@ -37181,12 +37178,12 @@ async function candidateLists(db, userId, platform, accounts, target, now) {
       ) : rows.some(
         (x) => x.follower_id === a && x.followed_id === target && new Date(x.seen_at).getTime() >= since
       );
-      const read = {
+      const read2 = {
         ids: new CountedSet(has ? [target] : [], usable3 ? r.rows_read : 0),
         ended: usable3,
         ...r.total != null ? { total: r.total } : {}
       };
-      lists[r.list] = read;
+      lists[r.list] = read2;
     }
     const recent = (x) => now.getTime() - new Date(x.seen_at).getTime() <= LIST_FRESH_MS;
     if (!lists.followers && rows.some((x) => x.followed_id === a && x.follower_id === target && recent(x)))
@@ -37274,11 +37271,11 @@ async function runLookup(db, adapter, lookupId, o) {
       calls++;
       saved.calls = (saved.calls ?? 0) + 1;
       if (step.do === "profile") {
-        const read = await adapter.profile(step.accountId);
-        await upsertAccounts(db, [read.account], { full: true, now: o.now });
+        const read2 = await adapter.profile(step.accountId);
+        await upsertAccounts(db, [read2.account], { full: true, now: o.now });
         saved.profileRead = true;
-        if (read.mutualCount !== void 0) saved.count = read.mutualCount;
-        if (read.account.isPrivate) await dropSharedLists(db, platform, step.accountId);
+        if (read2.mutualCount !== void 0) saved.count = read2.mutualCount;
+        if (read2.account.isPrivate) await dropSharedLists(db, platform, step.accountId);
         continue;
       }
       const key2 = `${step.accountId}.${step.list}`;
@@ -37330,9 +37327,9 @@ async function finish(db, adapter, userId, targetPerson, target, platform, s, st
       let account2 = acct ? { platform, id: c.accountId, username: acct.username, name: acct.name ?? void 0 } : { platform, id: c.accountId, username: c.accountId };
       if (!acct?.name)
         try {
-          const read = await adapter.profile(c.accountId);
-          await upsertAccounts(db, [read.account], { full: true, now: o.now });
-          account2 = read.account;
+          const read2 = await adapter.profile(c.accountId);
+          await upsertAccounts(db, [read2.account], { full: true, now: o.now });
+          account2 = read2.account;
           acct = (await loadAccounts(db, platform, [c.accountId])).get(c.accountId);
         } catch (e) {
           if (!(e instanceof SocialBudgetSpent)) throw e;
@@ -37411,12 +37408,12 @@ async function sendXMessage(db, userId, personAccountId, text6, deps) {
   if (body2.length > X_DM_MAX_CHARS) return no("too_long");
   const client = await xAdapterFor(db, userId, deps, { caller: "send" });
   if (!client) return no("not_connected");
-  const read = await readXProfile(db, client.adapter, personAccountId, userId);
-  if (!read.ok) return no(read.reason === "protected" ? "not_accepting" : read.reason);
-  if (read.profile.receivesYourDm === false) return no("not_accepting");
+  const read2 = await readXProfile(db, client.adapter, personAccountId, userId);
+  if (!read2.ok) return no(read2.reason === "protected" ? "not_accepting" : read2.reason);
+  if (read2.profile.receivesYourDm === false) return no("not_accepting");
   const before = client.spend.chargedUsd();
   try {
-    const sent = await client.adapter.send({ accountId: read.profile.account.id }, body2);
+    const sent = await client.adapter.send({ accountId: read2.profile.account.id }, body2);
     await db.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'user', 'x.dm_sent', 'messages', ${sent.messageId},
@@ -38085,11 +38082,11 @@ function fetchPrompt(urls) {
 }
 function claudeGatherEstimateUsd(plan2, model = GATHER_MODEL) {
   const search = plan2.queries.length * CLAUDE_SEARCH_USD + costUsd(model, { input_tokens: 4e3 + plan2.queries.length * 11e3, output_tokens: 600 });
-  const read = costUsd(model, {
+  const read2 = costUsd(model, {
     input_tokens: 3e3 + plan2.maxPages * (FETCH_MAX_TOKENS + 500),
     output_tokens: 600
   });
-  return search + read;
+  return search + read2;
 }
 function readGatherBlocks(content) {
   const hits2 = [];
@@ -38199,24 +38196,24 @@ function claudeWeb(client, cache4, opts = {}) {
             cont
           );
           out.costUsd += r.use.costUsd;
-          const read = readGatherBlocks(r.blocks);
+          const read2 = readGatherBlocks(r.blocks);
           out.steps.push({
             step: "search",
             provider: "claude",
             costUsd: r.use.costUsd,
             ms: Date.now() - t0,
-            n: read.hits.length,
+            n: read2.hits.length,
             tokensIn: r.use.tokensIn,
             tokensOut: r.use.tokensOut,
             searches: r.use.searches,
             ...r.error ? { error: r.error } : {}
           });
-          if (r.error && read.hits.length === 0)
+          if (r.error && read2.hits.length === 0)
             throw new WebUnavailable(`Claude web search failed (${r.error})`);
           if (r.error) out.notes.push(`web search cut short (${r.error})`);
-          out.hits.push(...read.hits);
+          out.hits.push(...read2.hits);
           for (const q of missing2) {
-            const mine = read.hits.filter((h) => h.query.trim() === q.query.trim());
+            const mine = read2.hits.filter((h) => h.query.trim() === q.query.trim());
             if (mine.length || !r.error)
               await cache4.put(
                 await cacheKey("claude:search", { q: q.query }),
@@ -38250,20 +38247,20 @@ function claudeWeb(client, cache4, opts = {}) {
             cont
           );
           out.costUsd += r.use.costUsd;
-          const read = readGatherBlocks(r.blocks);
+          const read2 = readGatherBlocks(r.blocks);
           out.steps.push({
             step: "read",
             provider: "claude",
             costUsd: r.use.costUsd,
             ms: Date.now() - t0,
-            n: read.pages.length,
+            n: read2.pages.length,
             tokensIn: r.use.tokensIn,
             tokensOut: r.use.tokensOut,
             ...r.error ? { error: r.error } : {}
           });
           if (r.error) out.notes.push(`page reading cut short (${r.error})`);
-          out.pages.push(...read.pages);
-          await keepPages(cache4, read.pages);
+          out.pages.push(...read2.pages);
+          await keepPages(cache4, read2.pages);
         }
       }
       for (const p2 of out.pages)
@@ -41432,7 +41429,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
   const latency = med === void 0 ? 0 : 1 - Math.min(1, Math.log(1 + med) / Math.log(169));
   const cityCounts = h.shared.sameCity && (h.shared.sameSchool || h.shared.overlappingEmployer || messages.length > 0 || meetings.length > 0 || h.intros > 0 || !!h.linkedinConnected);
   const sh = cityCounts || !h.shared.sameCity ? h.shared : { ...h.shared, sameCity: false };
-  const shared2 = Math.min(
+  const shared3 = Math.min(
     2,
     (sh.sameSchool ? 1 : 0) + (sh.overlappingEmployer ? 1 : 0) + (sh.sameCity ? CITY_SHARE : 0)
   );
@@ -41482,7 +41479,7 @@ function computeTieFeatures(h, now = /* @__PURE__ */ new Date()) {
     log_threads: Math.log(1 + smallTwoWay.size),
     latency,
     intros: Math.min(2, Math.max(0, h.intros)),
-    shared: shared2,
+    shared: shared3,
     structural,
     linkedin: h.linkedinConnected ? 1 : 0,
     warmth,
@@ -41958,10 +41955,10 @@ function kShortestPaths(g, source, target, k = 3, maxHops = 3) {
   g = makeGraph();
   for (const [u2, nbrs] of full.adj) {
     if (!toTarget.has(u2)) continue;
-    const kept = /* @__PURE__ */ new Map();
-    for (const [v, e] of nbrs) if (toTarget.has(v)) kept.set(v, e);
+    const kept2 = /* @__PURE__ */ new Map();
+    for (const [v, e] of nbrs) if (toTarget.has(v)) kept2.set(v, e);
     g.nodes.add(u2);
-    g.adj.set(u2, kept);
+    g.adj.set(u2, kept2);
   }
   g.nodes.add(target);
   const first = shortestPath(g, source, target, maxHops, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), toTarget);
@@ -42425,9 +42422,9 @@ function universityPart(raw) {
   if (!text6) return "";
   const parts = text6.split(/\s+[-–—|]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
   if (parts.length < 2) return text6;
-  const kept = parts.filter((p2) => !SUB_SCHOOL.test(fold5(p2)) || /universit|college$|institute/i.test(p2));
+  const kept2 = parts.filter((p2) => !SUB_SCHOOL.test(fold5(p2)) || /universit|college$|institute/i.test(p2));
   if (/^(the )?university of california$/i.test(parts[0])) return text6;
-  return kept.length && kept.length < parts.length ? kept.join(", ") : text6;
+  return kept2.length && kept2.length < parts.length ? kept2.join(", ") : text6;
 }
 function sameSchool(a, b, alias) {
   if (!a?.trim() || !b?.trim()) return false;
@@ -44585,8 +44582,8 @@ async function gatherHopEvidence(deps, input) {
       }
     };
   });
-  const pages = (op, memberId, network, read) => page2(op, memberId, network, async () => {
-    const r = await read();
+  const pages = (op, memberId, network, read2) => page2(op, memberId, network, async () => {
+    const r = await read2();
     return r.ok ? { ok: true, value: { items: r.value.items } } : r;
   });
   const tPosts = await pages(
@@ -44820,7 +44817,7 @@ function sharedLedgerBucket(kind, accountId, now, limit) {
 }
 function sqlHopBudget(db, now, opts = {}) {
   const limit = opts.limit ?? HOP_READS_PER_DAY;
-  const shared2 = opts.shared ?? SHARED_LEDGER_PER_DAY;
+  const shared3 = opts.shared ?? SHARED_LEDGER_PER_DAY;
   const take3 = sqlTake(db);
   return {
     async take(accountId, userId, ledger) {
@@ -44830,7 +44827,7 @@ function sqlHopBudget(db, now, opts = {}) {
          where account_id = ${accountId} and provider = 'unipile' and operation = ${HOP_READ_OPERATION}
            and created_at >= ${dayStart(t)}::timestamptz`;
       if ((r?.n ?? 0) >= limit) return false;
-      const b = sharedLedgerBucket(ledger, accountId, t, shared2[ledger]);
+      const b = sharedLedgerBucket(ledger, accountId, t, shared3[ledger]);
       const [used] = await db.sql`
         select count from public.orbit_proxy_counters where bucket = ${b.key} and expires_at >= ${t}::timestamptz`;
       if ((used?.count ?? 0) >= b.limit) return false;
@@ -45404,14 +45401,14 @@ async function fetchPage(url, opts = {}) {
     const finalUrl = r.url;
     if (/text\/plain/i.test(type))
       return { url: finalUrl, text: raw.slice(0, PAGE_TEXT_CHARS), profiles: [], published: null };
-    const read = htmlToText2(raw);
-    if (!read.text.trim()) return void 0;
+    const read2 = htmlToText2(raw);
+    if (!read2.text.trim()) return void 0;
     return {
       url: finalUrl,
-      title: read.title,
-      text: read.text.slice(0, PAGE_TEXT_CHARS),
+      title: read2.title,
+      text: read2.text.slice(0, PAGE_TEXT_CHARS),
       profiles: profileLinks(raw, finalUrl),
-      published: read.published ?? null
+      published: read2.published ?? null
     };
   } catch {
     return void 0;
@@ -45500,8 +45497,8 @@ function engineWeb(engine, cache4, doFetch) {
       const pages = await Promise.all(
         want.map(async (url) => {
           const key2 = await cacheKey("page", { url: normalizeUrl(url) });
-          const kept = await cache4.get(key2).catch(() => void 0);
-          if (kept?.text) return kept;
+          const kept2 = await cache4.get(key2).catch(() => void 0);
+          if (kept2?.text) return kept2;
           const p2 = await fetchPage(url, { fetch: doFetch, timeoutMs: PAGE_FETCH_MS });
           if (!p2?.text) return void 0;
           const page2 = {
@@ -46322,7 +46319,7 @@ async function sourceFromWeb(o) {
       profilesRead: 0,
       notes: [...notes, "no reader configured"]
     };
-  const read = await Promise.all(
+  const read2 = await Promise.all(
     pages.map(async (page2) => {
       const r = await o.claude.parse("extract", webPeopleSchema, {
         system: webReadSystem(),
@@ -46336,7 +46333,7 @@ async function sourceFromWeb(o) {
   const found = /* @__PURE__ */ new Map();
   const keyOf4 = (name, email, dept) => email ? `em:${email}` : `nm:${name.toLowerCase()}|${(dept ?? o.ask.place).toLowerCase()}`;
   const cleanName2 = (n) => n.replace(/\s+/g, " ").replace(/^(?:dr|prof|professor)\.?\s+/i, "").replace(/,.*$/, "").trim();
-  for (const { page: page2, people } of read)
+  for (const { page: page2, people } of read2)
     for (const p2 of people) {
       const name = cleanName2(p2.name);
       if (!name || name.split(" ").length < 2) continue;
@@ -47320,16 +47317,16 @@ async function rank(ctx, cands, batchId) {
   ]);
   const fitOf2 = (c) => fits.get(c.key) ?? keywordFit(input.goal, c);
   const asked = askedChecks(input.goal);
-  const kept = asked.length ? cands.filter((c) => {
+  const kept2 = asked.length ? cands.filter((c) => {
     const answers = fitOf2(c).checks ?? [];
     c.checks = asked.map((k, i) => {
-      const read = answers[i] ?? "unknown";
-      const answer2 = read === "unknown" && k.filter && c.met?.includes(k.filter) ? "yes" : read;
+      const read2 = answers[i] ?? "unknown";
+      const answer2 = read2 === "unknown" && k.filter && c.met?.includes(k.filter) ? "yes" : read2;
       return { text: k.text, need: k.need, answer: answer2, ...k.filter ? { filter: k.filter } : {} };
     });
     return !c.checks.some((k) => k.need === "must" && k.answer === "no");
   }) : cands;
-  const byFit = [...kept].sort((a, b) => checkScore(b) - checkScore(a) || fitOf2(b).fit - fitOf2(a).fit);
+  const byFit = [...kept2].sort((a, b) => checkScore(b) - checkScore(a) || fitOf2(b).fit - fitOf2(a).fit);
   const reachTop = new Set(byFit.slice(0, REACH_TOP).map((c) => c.key));
   if (deps.fillEmails) await deps.fillEmails(byFit.slice(0, 60)).catch(() => void 0);
   const looked = await mapLimit(byFit, LOOKUP_CONCURRENCY, async (c) => {
@@ -48259,8 +48256,8 @@ async function connectSourced(s, userId, who, behind) {
   });
   const notSent = async (code, reason2) => {
     const mark = code === "already_requested" || code === "unconfirmed" ? DRAFT_AFTER_ACCEPT : code === "already_connected" ? DRAFT_ACCEPTED : void 0;
-    const kept = mark ? await keepAs(mark) : false;
-    return { ...saved(code, reason2), ...kept ? { kept } : {} };
+    const kept2 = mark ? await keepAs(mark) : false;
+    return { ...saved(code, reason2), ...kept2 ? { kept: kept2 } : {} };
   };
   if (!p2) throw new HttpError(404, "person_not_found", "Orbit does not have this person on your account yet");
   if (p2.do_not_contact) return saved("do_not_contact");
@@ -48378,12 +48375,12 @@ async function askLinkedIn(o) {
     ...keepId ? { draftId: keepId } : {},
     ...o.who.pastSafe ? { past_safe: true } : {}
   });
-  const [kept] = await Promise.all([
+  const [kept2] = await Promise.all([
     keepAs(DRAFT_AFTER_ACCEPT, false),
     afterRequest(s, userId, person.chatId, now),
     keepMember
   ]);
-  return { person, sent: true, ...kept ? { kept } : {} };
+  return { person, sent: true, ...kept2 ? { kept: kept2 } : {} };
 }
 var releaseMarker = (db, userId, target) => db.sql`
     delete from orbit.linkedin_connects
@@ -49247,7 +49244,7 @@ async function previewWarmup(s, userId, personId, opts = {}) {
   const { u: u2, person, accountId, activityMark, needsRequest, identifier } = c;
   const slug = person.linkedin_slug ?? void 0;
   const tz = validZone(u2.timezone) ?? DEFAULT_ZONE;
-  const [[kept], [reads]] = await Promise.all([
+  const [[kept2], [reads]] = await Promise.all([
     db.sql`
       select * from orbit.warmups
        where user_id = ${userId}::uuid and person_id = ${personId}::uuid and status = 'preview'
@@ -49261,12 +49258,12 @@ async function previewWarmup(s, userId, personId, opts = {}) {
        where day = (now() at time zone 'utc')::date and linkedin_account = ${accountId}
          and caller = 'warmup' and kind = 'posts'`
   ]);
-  if (kept) {
-    if (needsRequest !== (kept.needs_request !== false)) {
-      await db.sql`update orbit.warmups set needs_request = ${needsRequest} where id = ${kept.id}::uuid`;
-      kept.needs_request = needsRequest;
+  if (kept2) {
+    if (needsRequest !== (kept2.needs_request !== false)) {
+      await db.sql`update orbit.warmups set needs_request = ${needsRequest} where id = ${kept2.id}::uuid`;
+      kept2.needs_request = needsRequest;
     }
-    return { ok: true, preview: previewOf(kept, now, tz, s.random) };
+    return { ok: true, preview: previewOf(kept2, now, tz, s.random) };
   }
   const engage = warmupClient(s);
   if (!engage.configured) return { ok: false, reason: "unconfigured" };
@@ -49839,7 +49836,7 @@ async function finishIfOver(s, userId, warmupId, now) {
   const [last] = await db.sql`
     select kind, status, note from orbit.warmup_steps
      where warmup_id = ${warmupId}::uuid and kind in ('connect', 'message') order by seq desc limit 1`;
-  const [kept] = await db.sql`
+  const [kept2] = await db.sql`
     select id from orbit.drafts
      where user_id = ${userId}::uuid and person_id = ${personId}::uuid and via ->> 'warmupId' = ${warmupId} limit 1`;
   const name = p2 ? firstNameOf(p2) : "them";
@@ -49852,7 +49849,7 @@ async function finishIfOver(s, userId, warmupId, now) {
     body: "LinkedIn did not confirm it. Orbit did not send it twice."
   } : {
     title: `Orbit sent ${name} your connection request`,
-    body: kept ? "Your follow-up goes a few minutes after they accept." : "It went from your LinkedIn."
+    body: kept2 ? "Your follow-up goes a few minutes after they accept." : "It went from your LinkedIn."
   } : last?.kind === "connect" ? {
     title: `Orbit finished the warm-up for ${name}`,
     body: "LinkedIn did not take the request. You can send it yourself."
@@ -51269,7 +51266,7 @@ async function runLook(s, userId, o = {}) {
     ...existing.map((e) => ({ text: e.body, authorName: e.author_name }))
   ]);
   const ownName = (user.full_name ?? "").trim();
-  const kept = fresh.filter((c) => !spam.has(textKey(c.text))).map((c) => ({
+  const kept2 = fresh.filter((c) => !spam.has(textKey(c.text))).map((c) => ({
     c,
     v: judgePost(c, {
       now,
@@ -51287,7 +51284,7 @@ async function runLook(s, userId, o = {}) {
     weekAuthors.flatMap((a) => [a.author_id, a.author_name].filter((x) => !!x))
   );
   const authors = /* @__PURE__ */ new Set();
-  const take3 = kept.filter(({ c }) => {
+  const take3 = kept2.filter(({ c }) => {
     const keys = [c.author.id, c.author.name].filter((x) => !!x);
     if (keys.some((k) => blocked.has(k) || authors.has(k))) return false;
     for (const k of keys) authors.add(k);
@@ -51340,11 +51337,11 @@ async function companyIds(s, accountId, names, look) {
   if (!names.length) return [];
   const { db } = s;
   const keys = names.map((n) => n.toLowerCase());
-  const kept = await db.sql`
+  const kept2 = await db.sql`
     select query, li_id from orbit.linkedin_ids
      where kind = 'COMPANY' and query = any(${keys}::text[])
        and fetched_at > ${new Date(s.now().getTime() - 60 * DAY23)}::timestamptz`;
-  const known = new Map(kept.map((k) => [k.query, k.li_id]));
+  const known = new Map(kept2.map((k) => [k.query, k.li_id]));
   const start = Math.abs(look) * 2 % names.length;
   const order = names.map((_, i) => names[(start + i) % names.length]);
   let asked = 0;
@@ -51428,11 +51425,11 @@ async function keepWords(s, userId, id, w2, auto) {
          where user_id = ${userId}::uuid and status in ('ready','posted') and coalesce(due_at, posted_at_ts) is not null`;
       due = nextAutoSlot(s.now(), last?.at ? new Date(last.at) : null, s.random);
     }
-    const kept = await db.sql`
+    const kept2 = await db.sql`
       update orbit.comment_posts set status = 'ready', draft = ${w2.comment}, draft_note = null, due_at = ${due}::timestamptz,
              dm_draft = ${w2.dm ?? null}
        where id = ${id}::uuid and status = 'new' returning 1`;
-    return kept.length > 0;
+    return kept2.length > 0;
   }
   if (w2.note === "no_fit")
     await db.sql`
@@ -51626,20 +51623,629 @@ async function isColdPitchPerson(db, userId, personId, now) {
   return !!after?.pitch;
 }
 
-// supabase/functions/_shared/email/messages.ts
-var INBOX_URL = "https://tryorbit.today/inbox";
-function needsYouEmail(o) {
-  return renderEmail({
-    subject: `${o.personFirstName} asked one thing`,
-    preheader: "Answer it in one line and Orbit drafts the reply.",
-    headline: `${o.personFirstName} asked one thing`,
-    paragraphs: ["Answer it in one line and Orbit drafts the reply."],
-    cta: { label: "Reply in Orbit", url: INBOX_URL },
-    footer: "You get this when a reply needs you and Orbit has been closed for a few hours.",
-    text: `${o.personFirstName} asked one thing. Reply in Orbit.
+// supabase/functions/_shared/email/picture.ts
+var FONT2 = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+var PAGE = "#f6f5f3";
+var INK = "#0a0a0a";
+var QUIET = "#6b655e";
+var TABLE2 = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
+function renderPictureEmail(m) {
+  const src = m.picture.src ?? `${SITE_URL}/email/${m.picture.file}`;
+  const lines = [m.headline].flat();
+  const foot = `font:400 14px/22px ${FONT2};color:${QUIET}`;
+  const link = (label3, url) => `<a href="${escapeHtml(url)}" target="_blank" style="${foot};text-decoration:none">${label3}</a>`;
+  const links = [
+    m.settingsUrl ? link("Email settings", m.settingsUrl) : "",
+    m.stopUrl ? link("Unsubscribe", m.stopUrl) : ""
+  ].filter(Boolean).join('<span style="padding:0 9px">&nbsp;</span>');
+  const under = [m.why && escapeHtml(m.why), links, m.postal && escapeHtml(m.postal)].filter(Boolean).join("<br>");
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title>${escapeHtml(m.subject)}</title>
+<style>
+@media (max-width:480px){
+.o-h1{font-size:36px!important;line-height:38px!important}
+.o-side{padding-left:24px!important;padding-right:24px!important}
+}
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:${PAGE};-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${PAGE}">${escapeHtml(m.preheader)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>
+<table ${TABLE2} width="100%" bgcolor="${PAGE}" style="background-color:${PAGE}">
+<tr><td align="center">
+<!--[if mso]><table ${TABLE2} width="600" align="center"><tr><td><![endif]-->
+<table ${TABLE2} width="100%" style="max-width:600px;margin:0 auto">
+<tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT2};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
+<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT2};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
+<tr><td align="center"><img src="${escapeHtml(src)}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT2};color:${QUIET}"></td></tr>
+<tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT2};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
+<tr><td align="center" style="padding:0 24px 48px"><table ${TABLE2}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT2};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
+${under ? `<tr><td align="center" style="padding:0 24px 36px;${foot}">${under}</td></tr>` : ""}
+</table>
+<!--[if mso]></td></tr></table><![endif]-->
+</td></tr>
+</table>
+</body>
+</html>
+`;
+  const text6 = [
+    lines.join(" "),
+    m.said,
+    `${m.cta.label}: ${m.cta.url}`,
+    [m.why, m.stopUrl && `Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
+  ].filter(Boolean).join("\n\n");
+  return { subject: m.subject, html, text: text6 };
+}
 
-${INBOX_URL}`
+// supabase/functions/_shared/email/messages.ts
+var SETTINGS_URL = `${SITE_URL}/settings`;
+var INBOX_URL = `${SITE_URL}/inbox`;
+function needsYouEmail(o) {
+  const said = `${o.personFirstName} asked one thing. Answer it in a line and Orbit writes the reply.`;
+  return renderPictureEmail({
+    subject: `${o.personFirstName} wrote back`,
+    preheader: said,
+    headline: `${o.personFirstName} wrote back`,
+    picture: { ...o.picture, alt: `A line from you to ${o.personFirstName} and back` },
+    said,
+    cta: { label: "Answer", url: INBOX_URL },
+    settingsUrl: SETTINGS_URL
   });
+}
+
+// supabase/functions/_shared/email/draw.ts
+import jpeg from "npm:jpeg-js@0.4.4";
+var u16 = (b, i) => b[i] | b[i + 1] << 8;
+function openGif(b) {
+  if (String.fromCharCode(...b.subarray(0, 3)) !== "GIF") throw new Error("not a gif");
+  const width = u16(b, 6);
+  const height = u16(b, 8);
+  const table = b[10] & 128 ? 3 * 2 ** ((b[10] & 7) + 1) : 0;
+  let palette = b.subarray(13, 13 + table);
+  let i = 13 + table;
+  const skipBlocks = () => {
+    while (b[i]) i += b[i] + 1;
+    i++;
+  };
+  while (b[i] === 33) {
+    i += 2;
+    skipBlocks();
+  }
+  if (b[i] !== 44) throw new Error("gif has no picture");
+  const at2 = i;
+  if (u16(b, i + 1) || u16(b, i + 3) || u16(b, i + 5) !== width || u16(b, i + 7) !== height || b[i + 9] & 64)
+    throw new Error("the first frame is not the whole picture");
+  const own2 = b[i + 9] & 128 ? 3 * 2 ** ((b[i + 9] & 7) + 1) : 0;
+  if (own2) palette = b.subarray(i + 10, i + 10 + own2);
+  i += 10 + own2;
+  const min = b[i++];
+  const from = i;
+  skipBlocks();
+  const first = unpack(b, from, min, width * height);
+  return { width, height, palette, first, head: b.subarray(0, at2), tail: b.subarray(i) };
+}
+function unpack(b, from, min, size) {
+  const out = new Uint8Array(size);
+  const prefix = new Int16Array(4096);
+  const suffix = new Uint8Array(4096);
+  const length = new Uint16Array(4096);
+  const clear = 1 << min;
+  for (let c = 0; c < clear; c++) {
+    suffix[c] = c;
+    length[c] = 1;
+    prefix[c] = -1;
+  }
+  let next = clear + 2;
+  let bits = min + 1;
+  let prev = -1;
+  let hold2 = 0;
+  let held = 0;
+  let o = 0;
+  let i = from;
+  let left = b[i++];
+  while (o < size) {
+    while (held < bits) {
+      if (!left) {
+        left = b[i++] ?? 0;
+        if (!left) return out;
+      }
+      hold2 |= b[i++] << held;
+      held += 8;
+      left--;
+    }
+    const code = hold2 & (1 << bits) - 1;
+    hold2 >>>= bits;
+    held -= bits;
+    if (code === clear) {
+      next = clear + 2;
+      bits = min + 1;
+      prev = -1;
+      continue;
+    }
+    if (code === clear + 1) break;
+    const known = code < next;
+    let c = known ? code : prev;
+    if (c < 0) throw new Error("bad gif");
+    const n = length[c] + (known ? 0 : 1);
+    let p2 = o + n - 1;
+    if (!known) p2--;
+    for (; c >= 0; c = prefix[c]) out[p2--] = suffix[c];
+    if (!known) out[o + n - 1] = out[o];
+    if (prev >= 0 && next < 4096) {
+      prefix[next] = prev;
+      suffix[next] = out[o];
+      length[next] = length[prev] + 1;
+      next++;
+      if (next === 1 << bits && bits < 12) bits++;
+    }
+    prev = code;
+    o += n;
+  }
+  return out;
+}
+function pack(pixels) {
+  const out = new Uint8Array(pixels.length + (pixels.length >> 2) + 1024);
+  let o = 0;
+  let blockAt = 0;
+  out[o++] = 8;
+  blockAt = o++;
+  let hold2 = 0;
+  let held = 0;
+  const byte = (v) => {
+    out[o++] = v;
+    if (o - blockAt === 256) {
+      out[blockAt] = 255;
+      blockAt = o++;
+    }
+  };
+  let bits = 9;
+  const put = (code) => {
+    hold2 |= code << held;
+    held += bits;
+    while (held >= 8) {
+      byte(hold2 & 255);
+      hold2 >>>= 8;
+      held -= 8;
+    }
+  };
+  const SLOTS = 1 << 14;
+  const keys = new Int32Array(SLOTS).fill(-1);
+  const codes = new Uint16Array(SLOTS);
+  let next = 258;
+  put(256);
+  let cur = pixels[0];
+  for (let i = 1; i < pixels.length; i++) {
+    const p2 = pixels[i];
+    const key2 = cur << 8 | p2;
+    let s = key2 * 2654435 & SLOTS - 1;
+    while (keys[s] !== -1 && keys[s] !== key2) s = s + 1 & SLOTS - 1;
+    if (keys[s] === key2) {
+      cur = codes[s];
+      continue;
+    }
+    put(cur);
+    cur = p2;
+    if (next === 4096) {
+      put(256);
+      keys.fill(-1);
+      next = 258;
+      bits = 9;
+    } else {
+      if (next === 1 << bits) bits++;
+      keys[s] = key2;
+      codes[s] = next++;
+    }
+  }
+  put(cur);
+  if (next === 1 << bits && bits < 12) bits++;
+  put(257);
+  if (held) byte(hold2 & 255);
+  out[blockAt] = o - blockAt - 1;
+  if (o - blockAt > 1) out[o++] = 0;
+  return out.slice(0, o);
+}
+async function readImage(bytes) {
+  try {
+    if (bytes[0] === 255 && bytes[1] === 216) {
+      const j = jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: 3, maxMemoryUsageInMB: 64 });
+      return { width: j.width, height: j.height, data: j.data };
+    }
+    if (bytes[0] === 137 && bytes[1] === 80) return await readPng(bytes);
+  } catch {
+  }
+  return void 0;
+}
+async function readPng(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const width = v.getUint32(16);
+  const height = v.getUint32(20);
+  const kind = b[25];
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[kind];
+  if (b[24] !== 8 || b[28] || !channels || width * height > 3e6) return void 0;
+  const parts = [];
+  let colours;
+  let clear;
+  for (let i = 8; i < b.length; ) {
+    const n = v.getUint32(i);
+    const type = String.fromCharCode(...b.subarray(i + 4, i + 8));
+    const body2 = b.subarray(i + 8, i + 8 + n);
+    if (type === "IDAT") parts.push(body2);
+    if (type === "PLTE") colours = body2;
+    if (type === "tRNS") clear = body2;
+    if (type === "IEND") break;
+    i += n + 12;
+  }
+  const stream = new Blob(parts).stream().pipeThrough(new DecompressionStream("deflate"));
+  const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+  const row = width * channels;
+  const flat = new Uint8Array(row * height);
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (row + 1)];
+    for (let x = 0; x < row; x++) {
+      const at2 = y * row + x;
+      const l = x >= channels ? flat[at2 - channels] : 0;
+      const u2 = y ? flat[at2 - row] : 0;
+      const c = x >= channels && y ? flat[at2 - row - channels] : 0;
+      let add2 = 0;
+      if (f === 1) add2 = l;
+      else if (f === 2) add2 = u2;
+      else if (f === 3) add2 = l + u2 >> 1;
+      else if (f === 4) {
+        const p2 = l + u2 - c;
+        const [pl, pu, pc] = [Math.abs(p2 - l), Math.abs(p2 - u2), Math.abs(p2 - c)];
+        add2 = pl <= pu && pl <= pc ? l : pu <= pc ? u2 : c;
+      }
+      flat[at2] = raw[y * (row + 1) + 1 + x] + add2;
+    }
+  }
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const s = i * channels;
+    const d = i * 4;
+    if (kind === 3) {
+      const c = flat[s];
+      data.set([colours[c * 3], colours[c * 3 + 1], colours[c * 3 + 2], clear?.[c] ?? 255], d);
+    } else if (channels < 3) data.set([flat[s], flat[s], flat[s], channels === 2 ? flat[s + 1] : 255], d);
+    else data.set([flat[s], flat[s + 1], flat[s + 2], channels === 4 ? flat[s + 3] : 255], d);
+  }
+  return { width, height, data };
+}
+function squareOf(m, size) {
+  const side = Math.min(m.width, m.height);
+  const [x0, y0] = [(m.width - side) / 2, (m.height - side) / 2];
+  const step = side / size;
+  const out = new Float32Array(size * size * 4);
+  const reach = Math.max(1, step);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const cx = x0 + (x + 0.5) * step - 0.5;
+      const cy = y0 + (y + 0.5) * step - 0.5;
+      let [r, g, b, a, w2] = [0, 0, 0, 0, 0];
+      for (let sy = Math.ceil(cy - reach); sy <= cy + reach; sy++)
+        for (let sx = Math.ceil(cx - reach); sx <= cx + reach; sx++) {
+          const k = (1 - Math.abs(sx - cx) / reach) * (1 - Math.abs(sy - cy) / reach);
+          if (k <= 0) continue;
+          const at2 = (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
+          const alpha = m.data[at2 + 3] / 255 * k;
+          r += m.data[at2] * alpha;
+          g += m.data[at2 + 1] * alpha;
+          b += m.data[at2 + 2] * alpha;
+          a += alpha;
+          w2 += k;
+        }
+      out.set(
+        [r + 255 * (w2 - a), g + 255 * (w2 - a), b + 255 * (w2 - a), w2].map((n) => n / w2),
+        (y * size + x) * 4
+      );
+    }
+  return out;
+}
+var GROUNDS = [
+  [47, 104, 173],
+  [122, 47, 158],
+  [38, 126, 55],
+  [178, 44, 103],
+  [150, 105, 20]
+];
+function drawPeople(base2, spots, fills, letters) {
+  const gif = openGif(base2);
+  const scale = gif.width / 600;
+  const { width, height, palette, first } = gif;
+  const over = new Uint8Array(width * height * 3);
+  const touched = new Uint8Array(width * height);
+  spots.forEach((s, n) => {
+    const f = fills[n];
+    if (!f?.image && !(f?.initials && letters)) return;
+    const side = (s.d ?? s.w) * scale;
+    const left = (s.d ? s.x - s.d / 2 : s.x) * scale;
+    const top = (s.d ? s.y - s.d / 2 : s.y) * scale;
+    const px = Math.max(1, Math.round(side));
+    const photo = f.image ? squareOf(f.image, px) : drawInitials(f.initials, px, letters, n);
+    const radius = s.d ? side / 2 : s.r * scale;
+    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + side); y++)
+      for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + side); x++) {
+        const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + side - radius), 0);
+        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + side - radius), 0);
+        const cover = Math.min(1, Math.max(0, radius - Math.hypot(dx, dy) + 0.5));
+        if (!cover) continue;
+        const at2 = y * width + x;
+        const from = (Math.min(px - 1, Math.max(0, Math.round(y - top))) * px + Math.min(px - 1, Math.max(0, Math.round(x - left)))) * 4;
+        const under = touched[at2] ? over.subarray(at2 * 3, at2 * 3 + 3) : PAGE2;
+        for (let c = 0; c < 3; c++)
+          over[at2 * 3 + c] = Math.round(photo[from + c] * cover + under[c] * (1 - cover));
+        touched[at2] = 1;
+      }
+  });
+  const { colours, pixels } = recolour(first, palette, over, touched, width, height);
+  const packed = pack(pixels);
+  const out = new Uint8Array(gif.head.length + 10 + 768 + packed.length + gif.tail.length);
+  out.set(gif.head, 0);
+  let o = gif.head.length;
+  out.set([44, 0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8, 135], o);
+  o += 10;
+  out.set(colours, o);
+  o += 768;
+  out.set(packed, o);
+  out.set(gif.tail, o + packed.length);
+  const control = gif.head.length - 8;
+  if (out[control] === 33 && out[control + 1] === 249) out[control + 3] &= 254;
+  return out;
+}
+var PAGE2 = [246, 245, 243];
+function drawInitials(text6, size, l, n) {
+  const [r, g, b] = GROUNDS[n % GROUNDS.length];
+  const out = new Float32Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) out.set([r, g, b, 1], i * 4);
+  const chars = [
+    ...text6.normalize("NFD").replace(/[^A-Za-z]/g, "").toUpperCase()
+  ].slice(0, 2);
+  const k = size * 0.4 / l.size;
+  const wide = chars.reduce((a, c) => a + (l.glyphs[c]?.[1] ?? 0), 0) * k;
+  let x0 = (size - wide) / 2;
+  const h = l.sheet.height * k;
+  const y0 = (size - h) / 2;
+  const reach = Math.max(1, 1 / k);
+  for (const c of chars) {
+    const g0 = l.glyphs[c];
+    if (!g0) continue;
+    const w2 = g0[1] * k;
+    for (let y = Math.max(0, Math.floor(y0)); y < Math.min(size, y0 + h); y++)
+      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(size, x0 + w2); x++) {
+        const sx = g0[0] + (x + 0.5 - x0) / k - 0.5;
+        const sy = (y + 0.5 - y0) / k - 0.5;
+        let [a, t] = [0, 0];
+        for (let v = Math.ceil(sy - reach); v <= sy + reach; v++)
+          for (let u2 = Math.ceil(sx - reach); u2 <= sx + reach; u2++) {
+            const q = (1 - Math.abs(u2 - sx) / reach) * (1 - Math.abs(v - sy) / reach);
+            if (q <= 0) continue;
+            t += q;
+            if (u2 >= g0[0] && u2 < g0[0] + g0[1] && v >= 0 && v < l.sheet.height)
+              a += q * l.sheet.data[(v * l.sheet.width + u2) * 4 + 3];
+          }
+        const on = t ? a / t / 255 : 0;
+        const at2 = (y * size + x) * 4;
+        for (let i = 0; i < 3; i++) out[at2 + i] = out[at2 + i] + (255 - out[at2 + i]) * on;
+      }
+    x0 += w2;
+  }
+  return out;
+}
+function recolour(first, palette, over, touched, width, height) {
+  const colours = new Uint8Array(768);
+  const moved = new Int16Array(256).fill(-1);
+  const pixels = new Uint8Array(first.length);
+  let n = 0;
+  for (let i = 0; i < first.length; i++) {
+    if (touched[i]) continue;
+    const c = first[i];
+    if (moved[c] < 0) {
+      colours.set(palette.subarray(c * 3, c * 3 + 3), n * 3);
+      moved[c] = n++;
+    }
+    pixels[i] = moved[c];
+  }
+  const count5 = new Uint32Array(32768);
+  for (let i = 0; i < touched.length; i++)
+    if (touched[i])
+      count5[over[i * 3] >> 3 << 10 | over[i * 3 + 1] >> 3 << 5 | over[i * 3 + 2] >> 3]++;
+  const seen = [];
+  for (let k = 0; k < 32768; k++) if (count5[k]) seen.push(k);
+  if (!seen.length) return { colours, pixels };
+  const part2 = (k, c) => k >> 10 - c * 5 & 31;
+  const boxOf = (keys) => {
+    let [score, axis] = [-1, 0];
+    let total = 0;
+    for (const k of keys) total += count5[k];
+    for (let c = 0; c < 3; c++) {
+      let [sum, sq] = [0, 0];
+      for (const k of keys) {
+        const v = part2(k, c);
+        sum += v * count5[k];
+        sq += v * v * count5[k];
+      }
+      const spread = (sq - sum * sum / total) * [0.9, 1.2, 0.7][c];
+      if (spread > score) [score, axis] = [spread, c];
+    }
+    return { keys, score: keys.length > 1 ? score : -1, axis };
+  };
+  const boxes = [boxOf(seen)];
+  while (boxes.length < 256 - n) {
+    let best = 0;
+    boxes.forEach((b2, i) => {
+      if (b2.score > boxes[best].score) best = i;
+    });
+    const b = boxes[best];
+    if (b.score <= 0) break;
+    b.keys.sort((p2, q) => part2(p2, b.axis) - part2(q, b.axis));
+    let [sum, total] = [0, 0];
+    for (const k of b.keys) {
+      sum += part2(k, b.axis) * count5[k];
+      total += count5[k];
+    }
+    const mean = sum / total;
+    const cut = Math.min(
+      b.keys.length - 1,
+      Math.max(
+        1,
+        b.keys.findIndex((k) => part2(k, b.axis) > mean)
+      )
+    );
+    boxes[best] = boxOf(b.keys.slice(0, cut));
+    boxes.push(boxOf(b.keys.slice(cut)));
+  }
+  const start = n;
+  for (const b of boxes) {
+    let [r, g, bl, t] = [0, 0, 0, 0];
+    for (const k of b.keys) {
+      r += part2(k, 0) * count5[k];
+      g += part2(k, 1) * count5[k];
+      bl += part2(k, 2) * count5[k];
+      t += count5[k];
+    }
+    colours.set(
+      [r, g, bl].map((v) => Math.min(255, Math.round(v / t * 8 + 4))),
+      n++ * 3
+    );
+  }
+  const near = new Int16Array(32768).fill(-1);
+  const nearest2 = (r, g, b) => {
+    const k = r >> 3 << 10 | g >> 3 << 5 | b >> 3;
+    if (near[k] >= 0) return near[k];
+    let [best, at2] = [1e9, start];
+    for (let i = 0; i < n; i++) {
+      const [dr, dg, db] = [colours[i * 3] - r, colours[i * 3 + 1] - g, colours[i * 3 + 2] - b];
+      const d = dr * dr * 2 + dg * dg * 4 + db * db * 3;
+      if (d < best) [best, at2] = [d, i];
+    }
+    near[k] = at2;
+    return at2;
+  };
+  let now = new Float32Array((width + 2) * 3);
+  let after = new Float32Array((width + 2) * 3);
+  const clamp4 = (v) => v < 0 ? 0 : v > 255 ? 255 : v | 0;
+  for (let y = 0; y < height; y++) {
+    after.fill(0);
+    for (let x = 0; x < width; x++) {
+      const at2 = y * width + x;
+      if (!touched[at2]) continue;
+      const e = (x + 1) * 3;
+      const want = [0, 1, 2].map((c) => clamp4(over[at2 * 3 + c] + now[e + c] * 0.8));
+      const i = nearest2(want[0], want[1], want[2]);
+      pixels[at2] = i;
+      for (let c = 0; c < 3; c++) {
+        const off = want[c] - colours[i * 3 + c];
+        now[e + 3 + c] += off * 7 / 16;
+        after[e - 3 + c] += off * 3 / 16;
+        after[e + c] += off * 5 / 16;
+        after[e + 3 + c] += off / 16;
+      }
+    }
+    [now, after] = [after, now];
+  }
+  return { colours, pixels };
+}
+
+// supabase/functions/_shared/email/pictures.ts
+var PICTURE_BUCKET = "email-pictures";
+var BASE_URL = `${SITE_URL}/email/base`;
+var PHOTO_MS = 6e3;
+var PHOTO_BYTES = 7e5;
+var kept = /* @__PURE__ */ new Map();
+async function read(deps, url, max = 4e6) {
+  const r = await deps.fetch(url, { signal: AbortSignal.timeout(PHOTO_MS), redirect: "error" });
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => void 0);
+    throw new Error(`${r.status}`);
+  }
+  if (Number(r.headers.get("content-length") ?? 0) > max) {
+    await r.body?.cancel().catch(() => void 0);
+    throw new Error("too big");
+  }
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length > max) throw new Error("too big");
+  return b;
+}
+function shared(deps, file) {
+  const had = kept.get(file);
+  if (had) return had;
+  const got = read(deps, `${BASE_URL}/${file}`);
+  kept.set(file, got);
+  got.catch(() => kept.delete(file));
+  return got;
+}
+function photoAllowed(url, storeUrl) {
+  if (!url) return false;
+  try {
+    const u2 = new URL(url);
+    if (u2.protocol !== "https:") return false;
+    if (u2.hostname.endsWith(".licdn.com") || u2.hostname.endsWith(".googleusercontent.com")) return true;
+    return !!storeUrl && u2.hostname === new URL(storeUrl).hostname && u2.pathname.startsWith("/storage/v1/object/public/");
+  } catch {
+    return false;
+  }
+}
+var larger = (url) => /\.googleusercontent\.com\//.test(url) ? url.replace(/=s\d+(-c)?$/, "=s256-c") : url;
+function initialsFor(name) {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  return `${parts[0]?.[0] ?? ""}${parts.length > 1 ? parts[parts.length - 1][0] : ""}`.toUpperCase();
+}
+async function fillFor(deps, s) {
+  if (!s) return void 0;
+  if (photoAllowed(s.photoUrl, deps.storage?.url)) {
+    const image = await read(deps, larger(s.photoUrl), PHOTO_BYTES).then(readImage).catch(() => void 0);
+    if (image) return { image };
+  }
+  const initials = initialsFor(s.name);
+  return initials ? { initials } : void 0;
+}
+var DRAWINGS = {
+  "ready-16": 600,
+  "ready-8": 600,
+  "ready-3": 600,
+  "ready-0": 600,
+  reply: 340,
+  invite: 340,
+  claim: 505,
+  thanks: 404
+};
+async function drawnPicture(deps, name, shown) {
+  const plain6 = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
+  const { url, serviceKey } = deps.storage ?? {};
+  if (!url || !serviceKey) return plain6;
+  try {
+    const plans = JSON.parse(new TextDecoder().decode(await shared(deps, "pictures.json")));
+    const plan2 = plans[name];
+    let n = 0;
+    const who = plan2.spots.map((s) => s.k === "p" ? shown.p?.[n++] : shown[s.k]);
+    const [base2, sheet, fills] = await Promise.all([
+      shared(deps, `${name}.gif`),
+      shared(deps, "letters.png").then(readImage),
+      Promise.all(who.map((w2) => fillFor(deps, w2)))
+    ]);
+    const gif = drawPeople(base2, plan2.spots, fills, sheet && { sheet, ...plans.letters });
+    const file = `${crypto.randomUUID()}.gif`;
+    const r = await deps.fetch(`${url}/storage/v1/object/${PICTURE_BUCKET}/${file}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "content-type": "image/gif",
+        "cache-control": "max-age=31536000"
+      },
+      body: gif
+    });
+    await r.body?.cancel().catch(() => void 0);
+    return r.ok ? { ...plain6, src: `${url}/storage/v1/object/public/${PICTURE_BUCKET}/${file}` } : plain6;
+  } catch {
+    return plain6;
+  }
 }
 
 // supabase/functions/_shared/replies/cards.ts
@@ -51678,9 +52284,17 @@ async function mailIfAway(s, userId, p2) {
   if (!s.mailer.configured) return { sent: false, reason: "unconfigured" };
   const seen = await lastSeenAt(s.db, userId);
   if (seen && p2.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
-  const [u2] = await s.db.sql`select email from orbit.users where id = ${userId}::uuid`;
+  const [u2] = await s.db.sql`
+    select email, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
   if (!u2?.email) return { sent: false, reason: "no_email" };
-  const r = await s.mailer.send({ to: u2.email, ...needsYouEmail({ personFirstName: p2.personFirstName }) });
+  const picture = await drawnPicture({ fetch: s.fetch, storage: s.env.pictureStore }, "reply", {
+    you: { name: u2.full_name, photoUrl: u2.avatar_url },
+    them: p2.person ?? { name: p2.personFirstName }
+  });
+  const r = await s.mailer.send({
+    to: u2.email,
+    ...needsYouEmail({ personFirstName: p2.personFirstName, picture })
+  });
   if (!r.ok) return { sent: false, reason: r.error };
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
@@ -51840,10 +52454,10 @@ async function keepForStudent(s, userId, draft, cls) {
     const links = words11.match(/https?:\/\/\S+/g) ?? [];
     const answers = draft.generated_by === "llm" && links.every((l) => draft.body.includes(l.replace(/[.,)]+$/, ""))) && await asksMore(db, userId, draft.ask?.replyToMessageId);
     if (!answers) {
-      const [kept] = await db.sql`
+      const [kept2] = await db.sql`
         update orbit.drafts set body = ${words11}, ask = coalesce(ask, '{}'::jsonb) - 'slots', plan = null
          where id = ${draft.id}::uuid and status = 'draft' returning *`;
-      if (kept) draft = kept;
+      if (kept2) draft = kept2;
     }
   }
   const verdict = autonomyAllows({
@@ -51900,7 +52514,7 @@ async function closeOnReply(s, userId, messageId, personId, cls, now, history = 
 }
 async function raiseNeedsYou(s, userId, p2) {
   const [person] = await s.db.sql`
-    select display_name, first_name, org_raw from orbit.people where id = ${p2.personId}::uuid`;
+    select display_name, first_name, org_raw, photo_url from orbit.people where id = ${p2.personId}::uuid`;
   const name = person?.display_name ?? "They";
   const first = person ? firstNameOf({ first_name: person.first_name, display_name: person.display_name }) : "They";
   const [chat] = await s.db.sql`
@@ -51925,7 +52539,11 @@ async function raiseNeedsYou(s, userId, p2) {
       link: "/inbox?tab=needs_you"
     }
   });
-  await mailIfAway(s, userId, { personFirstName: first, now: p2.now }).catch(() => void 0);
+  await mailIfAway(s, userId, {
+    personFirstName: first,
+    person: person && { name, photoUrl: person.photo_url },
+    now: p2.now
+  }).catch(() => void 0);
   return id;
 }
 
@@ -52772,7 +53390,7 @@ async function investigate(deps, input, opts) {
     for (const q of ops) calls.push(searchCall(operator, [q]));
     return (await Promise.all(calls)).flat();
   };
-  const read = async (hit) => {
+  const read2 = async (hit) => {
     const key2 = await cacheKey("page", { url: normalizeUrl(hit.url) });
     const cached2 = await deps.cache.get(key2);
     if (cached2?.text) return { ...cached2, profiles: cached2.profiles ?? [] };
@@ -52828,7 +53446,7 @@ async function investigate(deps, input, opts) {
     const t0 = deps.clock();
     const pages = (await Promise.all(
       ranked.map(async (h) => {
-        const p2 = await read(h);
+        const p2 = await read2(h);
         if (p2 && h.snippet && !p2.fromExcerpt && scorePage(p2, card).strength === "none")
           return { ...p2, text: `${h.snippet}
 
@@ -53107,10 +53725,10 @@ async function buildDossier(deps, input) {
   }
   const found = identity.kind === "anchored" ? await investigateStep(run, identity.card, linkedin.profile) : [];
   const foundUrls = new Set(found.map((p2) => normalizeUrl(p2.url)));
-  const kept = dedupeByUrl([...keptPeople, ...keptOther]).filter((r) => !foundUrls.has(normalizeUrl(r.url))).slice(0, 8);
+  const kept2 = dedupeByUrl([...keptPeople, ...keptOther]).filter((r) => !foundUrls.has(normalizeUrl(r.url))).slice(0, 8);
   const texts = await contentsStep(
     run,
-    kept.map((r) => r.url)
+    kept2.map((r) => r.url)
   );
   const sources = [];
   let n = 0;
@@ -53139,7 +53757,7 @@ ${text6}`);
     linkedinLines.push(`[${id}] post ${p2.parsed_datetime ?? p2.date ?? ""}
 ${text6}`);
   }
-  for (const r of kept) {
+  for (const r of kept2) {
     const text6 = (texts.get(r.url) ?? r.text ?? (r.highlights ?? []).join(" … ")).slice(0, 6e3);
     sources.push({
       id: nextId(),
@@ -55321,11 +55939,11 @@ function linkedinHandlers(deps) {
       if (acct.status !== "active") throw new JobSkipped(acct.status);
       let accountId = acct.externalAccountId;
       if (job.payload.mode === "backfill") {
-        const shared2 = await shareSameLinkedin(ctx, unipile, deps, userId, accountId, acct).catch((e) => {
+        const shared3 = await shareSameLinkedin(ctx, unipile, deps, userId, accountId, acct).catch((e) => {
           console.error("[linkedin] share check", e instanceof Error ? e.message : "failed");
           return void 0;
         });
-        if (shared2) accountId = shared2;
+        if (shared3) accountId = shared3;
       }
       const now = ctx.now();
       const touched = /* @__PURE__ */ new Set();
@@ -55507,17 +56125,17 @@ function linkedinHandlers(deps) {
             throw new Error(`unipile messages ${msgs.status ?? msgs.kind}`);
           }
           const floor = state.floor;
-          const kept = floor ? msgs.value.filter((m) => {
+          const kept2 = floor ? msgs.value.filter((m) => {
             const at2 = unipileTime(m.timestamp);
             return !at2 || at2 > floor;
           }) : msgs.value;
-          if (!kept.length) continue;
+          if (!kept2.length) continue;
           const stored = await storeChat(
             ctx.db,
             userId,
             self,
             { id: chat.id, attendees, contentType: chat.content_type },
-            kept.map((m) => ({
+            kept2.map((m) => ({
               id: m.id,
               text: m.text,
               senderId: m.sender_id,
@@ -55785,10 +56403,10 @@ var photoOf2 = (v) => {
   };
 };
 async function getPhoto(store2, accountId, id) {
-  const shared2 = photoOf2(await quiet(photoKey(id).then((k) => store2.get(k))));
-  if (shared2?.url) return shared2;
+  const shared3 = photoOf2(await quiet(photoKey(id).then((k) => store2.get(k))));
+  if (shared3?.url) return shared3;
   const own2 = photoOf2(await quiet(ownPhotoKey(accountId, id).then((k) => store2.get(k))));
-  return own2?.url ? own2 : shared2;
+  return own2?.url ? own2 : shared3;
 }
 async function copy(write2, name, url, doFetch) {
   try {
@@ -55814,15 +56432,15 @@ async function keepReadPhoto(store2, write2, who, urls, doFetch, now) {
   }
   if (!write2) return void 0;
   const name = (await sha2562(norm3(who.providerId ?? ids[0]))).slice(0, 40);
-  let kept;
+  let kept2;
   for (const u2 of links) {
-    kept = await copy(write2, name, u2, doFetch);
-    if (kept) break;
+    kept2 = await copy(write2, name, u2, doFetch);
+    if (kept2) break;
   }
-  if (!kept) return void 0;
+  if (!kept2) return void 0;
   for (const id of ids)
-    await quiet(photoKey(id).then((k) => store2.put(k, clean4({ ...base2, url: kept }), PHOTO_DAYS)));
-  return kept;
+    await quiet(photoKey(id).then((k) => store2.put(k, clean4({ ...base2, url: kept2 }), PHOTO_DAYS)));
+  return kept2;
 }
 var clean4 = (v) => JSON.parse(JSON.stringify(v));
 function storagePhotoWriter(url, serviceKey, doFetch = fetch) {
@@ -55977,7 +56595,7 @@ function photoHandlers(deps) {
       const publicIdentifier = str7(raw.public_identifier);
       const pictures = [licdn2(raw.profile_picture_url_large), licdn2(raw.profile_picture_url)];
       const { url, serviceKey } = deps.storage ?? {};
-      const kept = await keepReadPhoto(
+      const kept2 = await keepReadPhoto(
         store2,
         url && serviceKey ? storagePhotoWriter(url, serviceKey, doFetch) : void 0,
         {
@@ -55989,7 +56607,7 @@ function photoHandlers(deps) {
         doFetch,
         now
       ).catch(() => void 0);
-      const photo = kept ?? pictures.find((u2) => !!u2);
+      const photo = kept2 ?? pictures.find((u2) => !!u2);
       await writePhoto(db, userId, p2.id, photo, p2.linkedin_member_id ? void 0 : providerId);
     },
     [PHOTO_BACKFILL_JOB]: async (job, ctx) => {
@@ -56285,14 +56903,14 @@ async function harvestBoards(db, listings, now) {
 }
 
 // packages/core/src/roles/place.ts
-var shared;
+var shared2;
 function setRolePlaces(index3) {
-  shared = index3;
+  shared2 = index3;
   keyCache2.clear();
   wantCache.clear();
 }
 function rolePlaces() {
-  return shared;
+  return shared2;
 }
 var keyCache2 = /* @__PURE__ */ new Map();
 var wantCache = /* @__PURE__ */ new Map();
@@ -56304,9 +56922,9 @@ var hold = (cache4, key2, value) => {
 function bare3(place) {
   return place.replace(/\((?:[^)]*)\)/g, " ").replace(/\b(?:remote|hybrid|on-?site|onsite|hq|headquarters|office)\b/gi, " ").replace(/^[\s,;:/-]+|[\s,;:/-]+$/g, "").replace(/\s+/g, " ").trim();
 }
-function placeKeysOf(place, index3 = shared) {
+function placeKeysOf(place, index3 = shared2) {
   if (!index3 || !place?.trim()) return [];
-  const own2 = index3 === shared;
+  const own2 = index3 === shared2;
   const hit = own2 ? keyCache2.get(place) : void 0;
   if (hit) return hit;
   const clean5 = bare3(place) || place;
@@ -56320,14 +56938,14 @@ function placeKeysOf(place, index3 = shared) {
   if (r?.country) out.push(`c:${r.country}`);
   return own2 ? hold(keyCache2, place, out) : out;
 }
-function placeKeysOfAll(places2, index3 = shared) {
+function placeKeysOfAll(places2, index3 = shared2) {
   const out = /* @__PURE__ */ new Set();
   for (const p2 of places2 ?? []) for (const k of placeKeysOf(p2, index3)) out.add(k);
   return [...out];
 }
-function wantedPlaceKeys(wanted, index3 = shared) {
+function wantedPlaceKeys(wanted, index3 = shared2) {
   if (!index3 || !wanted?.trim()) return [];
-  const own2 = index3 === shared;
+  const own2 = index3 === shared2;
   const hit = own2 ? wantCache.get(wanted) : void 0;
   if (hit) return hit;
   let out = [];
@@ -56351,22 +56969,22 @@ var within = (place, wanted) => {
   const w2 = wanted.trim().toLowerCase();
   return !!w2 && place.toLowerCase().includes(w2);
 };
-function placeIs(place, wanted, index3 = shared) {
+function placeIs(place, wanted, index3 = shared2) {
   if (within(place, wanted)) return true;
   const want = wantedPlaceKeys(wanted, index3);
   if (!want.length) return false;
   const have = placeKeysOf(place, index3);
   return want.some((k) => have.includes(k));
 }
-function placeIn(places2, wanted, index3 = shared) {
+function placeIn(places2, wanted, index3 = shared2) {
   return (places2 ?? []).some((p2) => (wanted ?? []).some((w2) => placeIs(p2, w2, index3)));
 }
-function placesAllIn(places2, named2, index3 = shared) {
+function placesAllIn(places2, named2, index3 = shared2) {
   return (places2?.length ?? 0) > 0 && (named2?.length ?? 0) > 0 && places2.every((p2) => named2.some((w2) => placeIs(p2, w2, index3)));
 }
 
 // packages/core/src/roles/skills.ts
-var TABLE2 = {
+var TABLE3 = {
   javascript: ["JavaScript", "JS", "ECMAScript", "ES6"],
   typescript: ["TypeScript", "TS"],
   python: ["Python", "Python3", "Python 3"],
@@ -56469,32 +57087,32 @@ var TABLE2 = {
 };
 var fold7 = (s) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
 var ALIAS = /* @__PURE__ */ new Map();
-for (const [key2, names] of Object.entries(TABLE2)) {
+for (const [key2, names] of Object.entries(TABLE3)) {
   ALIAS.set(fold7(key2), key2);
   for (const n of names) ALIAS.set(fold7(n), key2);
 }
 function knownSkillSpellings() {
-  return Object.entries(TABLE2);
+  return Object.entries(TABLE3);
 }
 function canonicalSkill(name) {
   const f = fold7(name).replace(/[.,;:]+$/, "");
   return ALIAS.get(f) ?? ALIAS.get(f.replace(/\.js$/, "")) ?? f;
 }
 function knownSkill(name) {
-  return Object.hasOwn(TABLE2, canonicalSkill(name));
+  return Object.hasOwn(TABLE3, canonicalSkill(name));
 }
 function splitSkillList(text6) {
-  const kept = [];
+  const kept2 = [];
   const held = text6.replace(WHOLE_TERMS, (m) => {
-    kept.push(m);
-    return `orbitwholeterm${kept.length - 1}x`;
+    kept2.push(m);
+    return `orbitwholeterm${kept2.length - 1}x`;
   });
-  return held.split(/[,;|•·/]|\s+and\s+|\s+or\s+/i).map((p2) => p2.replace(/orbitwholeterm(\d+)x/g, (_m, i) => kept[Number(i)]).trim()).filter(Boolean);
+  return held.split(/[,;|•·/]|\s+and\s+|\s+or\s+/i).map((p2) => p2.replace(/orbitwholeterm(\d+)x/g, (_m, i) => kept2[Number(i)]).trim()).filter(Boolean);
 }
 var WHOLE_TERMS = /\b(?:A\/B|CI\/CD|UI\/UX|UX\/UI|TCP\/IP|I\/O|R&D|P&L|PL\/SQL|AR\/VR|AI\/ML|ML\/AI)\b/gi;
 function spellingsOf(name) {
   const key2 = canonicalSkill(name);
-  const known = TABLE2[key2];
+  const known = TABLE3[key2];
   const out = [name.trim(), ...known ?? []];
   return [...new Set(out.filter(Boolean))];
 }
@@ -56569,7 +57187,7 @@ function impliedSkillKeys(key2) {
 function skillShownIn(text6, skill) {
   if (skillIn(text6, skill)) return true;
   const want = canonicalSkill(skill);
-  for (const [k, set] of IMPLIED) if (set.has(want) && skillIn(text6, TABLE2[k]?.[0] ?? k)) return true;
+  for (const [k, set] of IMPLIED) if (set.has(want) && skillIn(text6, TABLE3[k]?.[0] ?? k)) return true;
   return false;
 }
 
@@ -57449,10 +58067,10 @@ function cosineOf(a, b, table) {
     const tb = b.get(w2);
     if (tb) dot += wa * (1 + Math.log(tb)) * idfOf(w2, table);
   }
-  let kept = norms.get(b);
-  if (!kept) norms.set(b, kept = /* @__PURE__ */ new Map());
-  let nb = kept.get(table);
-  if (nb === void 0) kept.set(table, nb = normOf(b, table));
+  let kept2 = norms.get(b);
+  if (!kept2) norms.set(b, kept2 = /* @__PURE__ */ new Map());
+  let nb = kept2.get(table);
+  if (nb === void 0) kept2.set(table, nb = normOf(b, table));
   if (!na || !nb) return 0;
   return Math.min(1, dot / Math.sqrt(na * nb));
 }
@@ -58559,12 +59177,12 @@ async function readSimplifyPart(db, net, now, run) {
   const listings = got.value.listings;
   let at2 = await counted(db, now, `simplify_${list3}_at`);
   const harvested = at2 === 0 ? await harvestBoards(db, listings, now) : 0;
-  let kept = 0;
+  let kept2 = 0;
   const stop = at2 + SIMPLIFY_PER_TICK;
   while (at2 < listings.length && at2 < stop && run.clock() < run.deadline) {
     const part2 = listings.slice(at2, at2 + SIMPLIFY_PART);
     const r = await keepListings(db, part2, { now });
-    kept += r.added + r.updated;
+    kept2 += r.added + r.updated;
     at2 += part2.length;
     await setMark(db, now, `simplify_${list3}_at`, at2);
   }
@@ -58573,7 +59191,7 @@ async function readSimplifyPart(db, net, now, run) {
     await setMark(db, now, `simplify_${list3}_done`, 1);
     await count(db, now, "simplify_listings", listings.length);
   }
-  return { list: list3, kept, done: done2, harvested };
+  return { list: list3, kept: kept2, done: done2, harvested };
 }
 async function fillTexts(db, net, run) {
   if (run.deadline - run.clock() < 3e3) return 0;
@@ -59552,7 +60170,7 @@ async function hashOf2(stored, text6) {
   return stored ?? (await sha256Hex(text6)).slice(0, 32);
 }
 async function requirementsFor(s, items, timeouts) {
-  const kept = new Map(
+  const kept2 = new Map(
     (await s.db.sql`
         select id::text as id, requirements, requirements_hash, text_hash, sections, sections_hash
           from orbit_private.jobs where id = any(${items.map((i) => i.job.id)}::uuid[])`).map((r) => [r.id, r])
@@ -59564,7 +60182,7 @@ async function requirementsFor(s, items, timeouts) {
       it.reqs = [];
       continue;
     }
-    const r = kept.get(it.job.id);
+    const r = kept2.get(it.job.id);
     const hash = await hashOf2(r?.text_hash, it.body);
     it.sections = r?.sections && r.sections_hash === hash ? r.sections : postingSections(it.body);
     if (hasSections(it.sections)) {
@@ -61365,7 +61983,7 @@ async function runUserLogos(db, userId, deps, now) {
     if (pos) named2.set(key2, { pos, shared: r.shared });
   }
   const logos = await logosForIds(db, [...new Set([...named2.values()].map((n) => n.pos.companyId))]);
-  for (const [key2, { pos, shared: shared2 }] of named2) {
+  for (const [key2, { pos, shared: shared3 }] of named2) {
     if (deps.clock() >= deadline) {
       result.stopped = "time";
       break;
@@ -61379,7 +61997,7 @@ async function runUserLogos(db, userId, deps, now) {
     };
     await settle(cache4, acct.id, pick2);
     picks[key2] = pick2;
-    if (shared2) result.fromShared++;
+    if (shared3) result.fromShared++;
     else result.fromReads++;
   }
   const u2 = { base: deps.baseUrl.replace(/\/+$/, ""), key: deps.apiKey };
@@ -61560,11 +62178,11 @@ function bestSchool(query2, items) {
 }
 async function schoolId(db, deps, accountId, query2, now) {
   const key2 = query2.toLowerCase();
-  const [kept] = await db.sql`
+  const [kept2] = await db.sql`
     select li_id, name, fetched_at > ${now.toISOString()}::timestamptz - make_interval(days => ${ID_RETRY_DAYS}) as fresh
       from orbit.linkedin_ids where kind = 'SCHOOL' and query = ${key2}`;
-  if (kept?.li_id) return { id: kept.li_id, name: kept.name ?? query2 };
-  if (kept && kept.fresh) return null;
+  if (kept2?.li_id) return { id: kept2.li_id, name: kept2.name ?? query2 };
+  if (kept2 && kept2.fresh) return null;
   if (!await spendCensus(db, accountId, now)) return "ledger";
   const base2 = deps.baseUrl.replace(/\/+$/, "");
   const q = new URLSearchParams({
@@ -61984,11 +62602,11 @@ async function runSocialSync(db, queue, adapters, userId, o) {
       const stage = state.stage ?? "profile";
       if (stage === "profile") {
         calls++;
-        const read = await a.me();
-        const id = read.account.id;
+        const read2 = await a.me();
+        const id = read2.account.id;
         if (me && me !== id) {
           if (!state.replace) {
-            await save2({ pending: { socialAccountId: id, username: read.account.username } });
+            await save2({ pending: { socialAccountId: id, username: read2.account.username } });
             await db.sql`
               update orbit.integration_accounts set status = 'error', last_error = 'different_account'
                where user_id = ${userId}::uuid and provider = ${platform}`;
@@ -61996,7 +62614,7 @@ async function runSocialSync(db, queue, adapters, userId, o) {
           }
           await removeSocialRows(db, userId, platform, { ownAccountId: me });
         }
-        await upsertAccounts(db, [read.account], { full: true, now: o.now });
+        await upsertAccounts(db, [read2.account], { full: true, now: o.now });
         await db.sql`
           update orbit.integration_accounts
              set social_account_id = ${id}, status = 'active', last_error = null
@@ -62212,7 +62830,7 @@ async function runXLookup(db, lookupId, deps) {
   if (!circle.length) return end("done", none("no_circle", false), 0);
   const list3 = l.state?.list ?? "following";
   const other = list3 === "following" ? "followers" : "following";
-  const read = (accountId, which, size) => readXListToEnd(db, client.adapter, {
+  const read2 = (accountId, which, size) => readXListToEnd(db, client.adapter, {
     accountId,
     list: which,
     limit,
@@ -62234,7 +62852,7 @@ async function runXLookup(db, lookupId, deps) {
     const reason2 = r.reason === "budget" ? "over_quote" : r.reason === "protected" ? "private" : r.reason === "suppressed" ? "suppressed" : r.reason;
     return end("done", none(reason2), cost());
   };
-  const first = await read(target, list3, l.state?.size);
+  const first = await read2(target, list3, l.state?.size);
   if (!first.ok) return stopped(first);
   const onFirst = new Set(first.ids);
   const candidates = circle.filter((id) => onFirst.has(id));
@@ -62253,7 +62871,7 @@ async function runXLookup(db, lookupId, deps) {
       viaCandidates = roundUsd(viaCandidates + xPrice("list", xListUnits(typeof n === "number" ? n : limit)));
     }
     if (viaTarget <= viaCandidates) {
-      const r = await read(target, other, targetOther ? void 0 : otherSize ?? void 0);
+      const r = await read2(target, other, targetOther ? void 0 : otherSize ?? void 0);
       if (!r.ok) return stopped(r);
       const ids = new Set(r.ids);
       for (const c of candidates) confirmed.set(c, ids.has(c) ? "yes" : "no");
@@ -62261,7 +62879,7 @@ async function runXLookup(db, lookupId, deps) {
       for (const c of candidates) {
         const k = sizes.get(c);
         const n = list3 === "following" ? k?.following : k?.followers;
-        const r = await read(c, list3, typeof n === "number" ? n : void 0);
+        const r = await read2(c, list3, typeof n === "number" ? n : void 0);
         if (!r.ok) {
           if (r.reason === "budget" || r.reason === "rate_limited") return stopped(r);
           confirmed.set(c, "unknown");
@@ -62400,10 +63018,10 @@ function socialHandlers(deps) {
         const worth = !acct || socialBlock(acct, pool2).length > 0;
         if (worth && adapter && !row?.bio) {
           try {
-            const read = await adapter.profile(id);
-            if (platform === "x") await upsertXAccount(ctx.db, read.account, ctx.now());
-            else await upsertAccounts(ctx.db, [read.account], { full: true, now: ctx.now() });
-            acct = read.account;
+            const read2 = await adapter.profile(id);
+            if (platform === "x") await upsertXAccount(ctx.db, read2.account, ctx.now());
+            else await upsertAccounts(ctx.db, [read2.account], { full: true, now: ctx.now() });
+            acct = read2.account;
             row = (await loadAccounts(ctx.db, platform, [id])).get(id);
           } catch (e) {
             if (!(e instanceof SocialBudgetSpent)) throw e;

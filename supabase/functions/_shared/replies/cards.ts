@@ -3,11 +3,12 @@
  * question a reply asked, a `breaker` card when the breaker fires. Each is one row in orbit.suggestions (the shape the
  * browser's own cards have, pulled into the same table), one in orbit.notifications, and, when the app has been
  * closed for four hours and a mailer is configured, one email to the student's own address that names nothing of
- * the reply ("Dan asked one thing. Reply in Orbit.").
+ * the reply ("Dan wrote back").
  */
 import type { SuggestionKind } from '@orbit/core/types';
 import type { Db } from '../db.ts';
 import { needsYouEmail } from '../email/messages.ts';
+import { drawnPicture } from '../email/pictures.ts';
 import type { Services } from '../services.ts';
 
 /** A card lives this long unless answered. */
@@ -89,14 +90,22 @@ export async function lastSeenAt(db: Db, userId: string): Promise<Date | undefin
 export async function mailIfAway(
   s: Services,
   userId: string,
-  p: { personFirstName: string; now: Date },
+  p: { personFirstName: string; person?: { name: string; photoUrl: string | null }; now: Date },
 ): Promise<{ sent: boolean; reason?: string }> {
   if (!s.mailer.configured) return { sent: false, reason: 'unconfigured' };
   const seen = await lastSeenAt(s.db, userId);
   if (seen && p.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: 'app_open' };
-  const [u] = await s.db.sql<{ email: string }>`select email from orbit.users where id = ${userId}::uuid`;
+  const [u] = await s.db.sql<{ email: string; full_name: string | null; avatar_url: string | null }>`
+    select email, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
   if (!u?.email) return { sent: false, reason: 'no_email' };
-  const r = await s.mailer.send({ to: u.email, ...needsYouEmail({ personFirstName: p.personFirstName }) });
+  const picture = await drawnPicture({ fetch: s.fetch, storage: s.env.pictureStore }, 'reply', {
+    you: { name: u.full_name, photoUrl: u.avatar_url },
+    them: p.person ?? { name: p.personFirstName },
+  });
+  const r = await s.mailer.send({
+    to: u.email,
+    ...needsYouEmail({ personFirstName: p.personFirstName, picture }),
+  });
   if (!r.ok) return { sent: false, reason: r.error };
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)

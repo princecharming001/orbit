@@ -1023,17 +1023,16 @@ describe('one invite an address, and the email really goes (or the student is to
     const text = Buffer.from(raw.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8');
     expect(text).toMatch(/^To: new\.friend@example\.org$/m);
     expect(text).toMatch(new RegExp(`^From: .*<${me.email.replace(/[.+]/g, '\\$&')}>$`, 'm'));
-    expect(text).toMatch(/^Subject: Gia wants to pool networks with you on Orbit$/m);
-    // two alternatives, the plain note first and Orbit's layout second, each base64 inside the message: the link is
-    // in both, and the plain one says what it always said
+    expect(text).toMatch(/^Subject: Gia wants to share networks with you$/m);
+    // two alternatives, the plain words first and the designed email second, the link in both
     const mime = parseMime(raw, true);
     expect(mime.type).toBe('multipart/alternative');
     expect(mime.parts.map((p) => p.type)).toEqual(['text/plain', 'text/html']);
     const [plain, html] = mime.parts;
-    expect(plain!.text).toContain(`Open this link to sign in and accept: ${r.body.link}`);
-    expect(plain!.text).toContain('Nothing else crosses: not your messages, notes or contact details.');
+    expect(plain!.text).toContain(`Accept: ${r.body.link}`);
+    expect(plain!.text).toContain('Messages and notes stay private.');
     expect(html!.text).toContain(`href="${r.body.link}"`);
-    expect(html!.text).toContain('Gia wants to pool networks with you');
+    expect(html!.text).toContain('Gia wants to share networks with you');
     expect(html!.text).toMatch(/^<!doctype html>/);
     const [row] = await t.db.sql<{ emailed_via: string | null; emailed_at: Date | null }>`
       select emailed_via, emailed_at from orbit.friend_invites where id = ${r.body.invite.id}::uuid`;
@@ -1104,8 +1103,8 @@ describe('one invite an address, and the email really goes (or the student is to
     const mail = sends(net, RESEND)[0]!.body as { to: string[]; subject: string; text: string; html: string };
     expect(mail.to).toEqual(['fallback@example.org']);
     // both parts go to Resend too: the plain note and the layout, the same link in each
-    expect(mail.subject).toBe('Kit wants to pool networks with you on Orbit');
-    expect(mail.text).toContain(`Open this link to sign in and accept: ${r.body.link}`);
+    expect(mail.subject).toBe('Kit wants to share networks with you');
+    expect(mail.text).toContain(`Accept: ${r.body.link}`);
     expect(mail.html).toContain(`href="${r.body.link}"`);
   });
 
