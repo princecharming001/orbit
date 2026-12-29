@@ -108,7 +108,7 @@ describe('the picture of one email', () => {
     await drawnPicture({ fetch: f, storage }, 'reply', { them: { name: 'Priya Nair', photoUrl: lin(1) } });
     const kept = openGif(calls.find((c) => c.method === 'POST')!.body as Uint8Array);
     // a coloured ground at the edge of the disc, not the empty place
-    expect(near(at(kept, 440, 170), [122, 47, 158])).toBe(true);
+    expect(near(at(kept, 440, 170), [47, 104, 173])).toBe(true);
   });
 
   it('nowhere to keep it, or the store refusing: the shared drawing', async () => {
@@ -130,6 +130,36 @@ describe('the picture of one email', () => {
       null,
     ])
       expect(photoAllowed(bad, STORE)).toBe(false);
+  });
+
+  it('someone shown twice has one colour, and a tall place is filled to its foot', async () => {
+    const letters = {
+      sheet: (await readImage(file('letters.png')))!,
+      ...(plans.letters as unknown as { size: number; glyphs: Record<string, [number, number]> }),
+    };
+    const cold = openGif(
+      drawPeople(
+        file('cold.gif'),
+        plans.cold!.spots,
+        plans.cold!.spots.map((s) => ({ initials: s.k === 'you' ? 'SR' : 'KM', who: s.k })),
+        letters,
+      ),
+    );
+    // just inside the left edge, clear of the letters
+    const grounds = (k: string) =>
+      plans.cold!.spots.filter((s) => s.k === k).map((s) => at(cold, s.x, s.y - s.d! / 2 + 5));
+    for (const k of ['you', 'them']) for (const c of grounds(k)) expect(near(c, grounds(k)[0]!)).toBe(true);
+    expect(near(grounds('you')[0]!, grounds('them')[0]!)).toBe(false);
+
+    const tall = plans.quiet!.spots.find((s) => s.w && s.k === 'p')!;
+    const quiet = openGif(
+      drawPeople(
+        file('quiet.gif'),
+        [tall],
+        [{ image: { width: 1, height: 1, data: new Uint8Array([10, 120, 30, 255]) } }],
+      ),
+    );
+    expect(near(at(quiet, tall.x + tall.w! / 2, tall.y + tall.h! - 12), [10, 120, 30])).toBe(true);
   });
 
   it('initials: the first letter of the first and last names', () => {

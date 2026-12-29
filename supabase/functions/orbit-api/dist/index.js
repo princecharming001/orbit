@@ -27663,23 +27663,28 @@ function drawPeople(base2, spots, fills, letters) {
   const { width, height, palette, first } = gif;
   const over = new Uint8Array(width * height * 3);
   const touched = new Uint8Array(width * height);
+  const grounds = /* @__PURE__ */ new Map();
   spots.forEach((s, n) => {
     const f3 = fills[n];
     if (!f3?.image && !(f3?.initials && letters)) return;
-    const side = (s.d ?? s.w) * scale;
+    const wide = (s.d ?? s.w) * scale;
+    const tall = (s.d ?? s.h ?? s.w) * scale;
     const left = (s.d ? s.x - s.d / 2 : s.x) * scale;
     const top = (s.d ? s.y - s.d / 2 : s.y) * scale;
-    const px = Math.max(1, Math.round(side));
-    const photo = f3.image ? squareOf(f3.image, px) : drawInitials(f3.initials, px, letters, n);
-    const radius = s.d ? side / 2 : s.r * scale;
-    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + side); y++)
-      for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + side); x++) {
-        const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + side - radius), 0);
-        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + side - radius), 0);
+    const px = Math.max(1, Math.round(Math.max(wide, tall)));
+    const [inX, inY] = [(px - wide) / 2, (px - tall) / 2];
+    const whose2 = f3.who ?? f3.initials ?? String(n);
+    if (f3.initials && !grounds.has(whose2)) grounds.set(whose2, grounds.size);
+    const photo = f3.image ? squareOf(f3.image, px) : drawInitials(f3.initials, px, letters, grounds.get(whose2));
+    const radius = s.d ? wide / 2 : s.r * scale;
+    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + tall); y++)
+      for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + wide); x++) {
+        const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + wide - radius), 0);
+        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + tall - radius), 0);
         const cover = Math.min(1, Math.max(0, radius - Math.hypot(dx, dy) + 0.5));
         if (!cover) continue;
         const at3 = y * width + x;
-        const from = (Math.min(px - 1, Math.max(0, Math.round(y - top))) * px + Math.min(px - 1, Math.max(0, Math.round(x - left)))) * 4;
+        const from = (Math.min(px - 1, Math.max(0, Math.round(y - top + inY))) * px + Math.min(px - 1, Math.max(0, Math.round(x - left + inX)))) * 4;
         const under = touched[at3] ? over.subarray(at3 * 3, at3 * 3 + 3) : PAGE2;
         for (let c = 0; c < 3; c++)
           over[at3 * 3 + c] = Math.round(photo[from + c] * cover + under[c] * (1 - cover));
@@ -27906,7 +27911,7 @@ async function fillFor(deps2, s) {
     if (image) return { image };
   }
   const initials = initialsFor(s.name);
-  return initials ? { initials } : void 0;
+  return initials ? { initials, who: s.name ?? void 0 } : void 0;
 }
 var DRAWINGS = {
   "ready-16": 600,

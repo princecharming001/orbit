@@ -35,6 +35,8 @@ export interface Spot {
 export interface Fill {
   image?: Bitmap;
   initials?: string;
+  /** whose it is: someone shown twice keeps one ground behind their initials */
+  who?: string;
 }
 
 /** The letters initials are drawn with: one row of white glyphs, and where each starts and how wide it is. */
@@ -347,26 +349,34 @@ export function drawPeople(
   // the photos over the drawing: a colour per touched pixel, and which were touched
   const over = new Uint8Array(width * height * 3);
   const touched = new Uint8Array(width * height);
+  const grounds = new Map<string, number>();
   spots.forEach((s, n) => {
     const f = fills[n];
     if (!f?.image && !(f?.initials && letters)) return;
-    const side = (s.d ?? s.w!) * scale;
+    const wide = (s.d ?? s.w!) * scale;
+    const tall = (s.d ?? s.h ?? s.w!) * scale;
     const left = (s.d ? s.x - s.d / 2 : s.x) * scale;
     const top = (s.d ? s.y - s.d / 2 : s.y) * scale;
-    const px = Math.max(1, Math.round(side));
-    const photo = f.image ? squareOf(f.image, px) : drawInitials(f.initials!, px, letters!, n);
-    const radius = s.d ? side / 2 : s.r! * scale;
-    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + side); y++)
-      for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + side); x++) {
+    // the picture covers the whole place: its middle shows when the place is not square
+    const px = Math.max(1, Math.round(Math.max(wide, tall)));
+    const [inX, inY] = [(px - wide) / 2, (px - tall) / 2];
+    const whose = f.who ?? f.initials ?? String(n);
+    if (f.initials && !grounds.has(whose)) grounds.set(whose, grounds.size);
+    const photo = f.image
+      ? squareOf(f.image, px)
+      : drawInitials(f.initials!, px, letters!, grounds.get(whose)!);
+    const radius = s.d ? wide / 2 : s.r! * scale;
+    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + tall); y++)
+      for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + wide); x++) {
         // how much of this pixel is inside the rounded shape
-        const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + side - radius), 0);
-        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + side - radius), 0);
+        const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + wide - radius), 0);
+        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + tall - radius), 0);
         const cover = Math.min(1, Math.max(0, radius - Math.hypot(dx, dy) + 0.5));
         if (!cover) continue;
         const at = y * width + x;
         const from =
-          (Math.min(px - 1, Math.max(0, Math.round(y - top))) * px +
-            Math.min(px - 1, Math.max(0, Math.round(x - left)))) *
+          (Math.min(px - 1, Math.max(0, Math.round(y - top + inY))) * px +
+            Math.min(px - 1, Math.max(0, Math.round(x - left + inX)))) *
           4;
         // the edge melts into the page, not into the disc it replaces
         const under = touched[at] ? over.subarray(at * 3, at * 3 + 3) : PAGE;

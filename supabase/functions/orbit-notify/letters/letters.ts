@@ -125,7 +125,7 @@ export const LETTERS = {
       shown: { you, p: some.map((t) => t.who) },
       alt: `${listed(some.map((t) => t.who.first))}, each with a line to you`,
       headline: `${upper(inWords(them.length))} people are waiting for you`,
-      said: `${listed(some.map((t) => t.note))}.`,
+      said: some.map((t) => `${t.note}.`).join(' '),
       cta: { label: 'Open Orbit', path: '/inbox' },
     };
   },

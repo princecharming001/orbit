@@ -96,7 +96,7 @@ async function fillFor(deps: PictureDeps, s: Shown | undefined): Promise<Fill | 
     if (image) return { image };
   }
   const initials = initialsFor(s.name);
-  return initials ? { initials } : undefined;
+  return initials ? { initials, who: s.name ?? undefined } : undefined;
 }
 
 /** The drawings and their heights at 600 wide (apps/web/public/email/base/pictures.json has the same ones). */

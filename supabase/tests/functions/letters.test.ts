@@ -216,7 +216,7 @@ describe('each email', () => {
       values (${fid}::uuid, ${f.userId}::uuid, ${u.userId}::uuid, ${sam}::uuid, 'a private note', 'asked', ${ago(10)}::timestamptz)`;
     const w = world();
     expect(await w.subject()).toBe('Two people are waiting for you');
-    expect(w.mails()[0]!.text).toContain('Priya wrote back and Noor wants to meet Olu.');
+    expect(w.mails()[0]!.text).toContain('Priya wrote back. Noor wants to meet Olu.');
     expect(JSON.stringify(w.mails())).not.toContain('private');
   });
 
