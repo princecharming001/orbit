@@ -66,6 +66,7 @@ import { toServerDraft } from '../../_shared/compose/drafts.ts';
 import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
+import { drawnPicture } from '../../_shared/email/pictures.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
 import { GROUP_MAX, groupNetwork } from '../../_shared/friends/groupNetwork.ts';
 import { type InviteWords, inviteWords } from '../../_shared/friends/inviteWords.ts';
@@ -468,14 +469,17 @@ async function mailInvite(
 ): Promise<{ via: 'gmail' | 'orbit' } | { via: null; why: 'none' | 'failed'; error?: string }> {
   // someone without a membership passes the link on themselves: Orbit sends no mail for them
   if (ctx.unpaid) return { via: null, why: 'none' };
-  // the same words as ever in the plain part, and the designed twin beside it (email/layout.ts)
+  const s = ctx.services();
   const { subject, text, html } = friendInviteEmail({
     name: nameOf(u),
     firstName: firstOf(u),
     link,
     days: INVITE_DAYS,
+    // the inviter is the only one shown: who they know is not for someone who has not accepted
+    picture: await drawnPicture({ fetch: s.fetch, storage: s.env.pictureStore }, 'invite', {
+      them: { name: nameOf(u), photoUrl: u.avatar_url },
+    }),
   });
-  const s = ctx.services();
   let tried = false;
   let error: string | undefined;
   if (s.tokens) {

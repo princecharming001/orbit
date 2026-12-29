@@ -1,7 +1,10 @@
 import { orbitApiBase } from './orbitApi';
 
-/** POST /notify/stop: turns "Bring your friends" off with the signed code from its Unsubscribe link, no sign-in. */
-export async function stopFriendsEmails(token: string): Promise<boolean> {
+/**
+ * POST /notify/stop: turns off what the signed code in an email's Unsubscribe link is for, no sign-in: the one about
+ * inviting friends, or every email.
+ */
+export async function stopEmails(token: string): Promise<'friends' | 'emails' | false> {
   const base = orbitApiBase()?.replace(/\/orbit-api$/, '/orbit-notify');
   if (!base || !token) return false;
   try {
@@ -9,7 +12,9 @@ export async function stopFriendsEmails(token: string): Promise<boolean> {
       method: 'POST',
       signal: AbortSignal.timeout(15_000),
     });
-    return r.ok;
+    if (!r.ok) return false;
+    const { what } = (await r.json().catch(() => ({}))) as { what?: string };
+    return what === 'emails' ? 'emails' : 'friends';
   } catch {
     return false;
   }

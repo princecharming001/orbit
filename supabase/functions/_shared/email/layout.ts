@@ -1,12 +1,11 @@
 /**
- * The one layout every email Orbit sends as the product goes out in: the friend invite, "your Orbit is ready", the
- * Needs you nudge and the owner's spend digest. Never the student's own outreach, which stays a plain personal email.
+ * The plain layout, for an email that is mostly numbers: the owner's spend digest. What students get is picture.ts.
+ * Never the student's own outreach, which stays a plain personal email.
  *
  * One 560px column on the app's warm white, built from tables with inline styles only (Gmail, Apple Mail, Outlook):
- * the wordmark, an optional initials circle, one headline, a paragraph or two, at most one green button with the raw
+ * the wordmark, an optional initials circle, one headline, a paragraph or two, at most one black button with the raw
  * link under it, and a small footer saying who sent it and why. The <style> block holds media queries only (dark
- * colours, tighter gutters on a phone); with it stripped the email reads the same. No script, no web font, and the
- * one image is the app's own hosted icon.
+ * colours, tighter gutters on a phone); with it stripped the email reads the same. No script, no web font, no image.
  *
  * Every string a caller hands in is escaped here. `text` is the plain part, written by hand for each email (a note
  * reads better typed than derived); the button's link is added to it when the caller left it out.
@@ -52,18 +51,16 @@ export interface RenderedEmail {
 }
 
 export const SITE_URL = 'https://tryorbit.today';
-/** the app's own icon (apps/web/public/icon-192.png), the only image an email loads */
-export const MARK_URL = `${SITE_URL}/icon-192.png`;
 
 const FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const C = {
-  page: '#fdfcfc',
-  ink: '#1c1a17',
+  page: '#f6f5f3',
+  ink: '#0a0a0a',
   ink2: '#4f4b45',
   ink3: '#777169',
   line: '#e8e6e2',
-  accent: '#0f3d2e',
-  soft: '#e9f2ee',
+  accent: '#0a0a0a',
+  soft: '#e8e6e2',
   dash: '#cfccc6',
 };
 
@@ -172,8 +169,8 @@ function smallPrint(lines: string[]): string {
 function button(cta: { label: string; url: string }): string {
   const href = escapeHtml(cta.url);
   return `<table ${TABLE}>
-<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:8px">
-<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:8px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
+<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:22px">
+<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:22px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
 </td></tr>
 </table>`;
 }
@@ -188,15 +185,14 @@ const STYLE = `<style>
 .o-ink2{color:#c2bdb5!important}
 .o-ink3{color:#928c82!important}
 .o-line{border-color:#302e2a!important}
-.o-accent{color:#8fcdb2!important}
-.o-soft{background-color:#1b352b!important;color:#bfe3d2!important}
-.o-btn{background-color:#1f5a45!important}
-.o-mark{border-color:#ffffff!important}
+.o-accent{color:#f4f2ef!important}
+.o-soft{background-color:#302e2a!important;color:#f4f2ef!important}
+.o-btn{background-color:#302e2a!important}
 .o-dash{border-color:#57534c!important}
 }
 @media (max-width:480px){
 .o-pad{padding:28px 20px 36px!important}
-.o-h1{font-size:23px!important;line-height:30px!important}
+.o-h1{font-size:30px!important;line-height:34px!important}
 }
 </style>`;
 
@@ -209,12 +205,9 @@ export function renderEmail(spec: EmailSpec): RenderedEmail {
   const footer = [spec.footer].flat().filter((s) => s.trim());
   const blocks: string[] = [];
 
-  blocks.push(`<table ${TABLE}>
-<tr>
-<td valign="middle" style="padding:0 9px 0 0"><img class="o-mark" src="${MARK_URL}" width="26" height="26" alt="" style="display:block;width:26px;height:26px;border:1px solid ${C.line};border-radius:7px;outline:none"></td>
-<td class="o-ink" valign="middle" style="font:600 16px/28px ${FONT};letter-spacing:-0.01em;color:${C.ink}">Orbit</td>
-</tr>
-</table>`);
+  blocks.push(
+    `<p class="o-ink" style="margin:0;font:700 18px/22px ${FONT};letter-spacing:-0.02em;color:${C.ink}">ORBIT</p>`,
+  );
   blocks.push(gap(36));
 
   const initials = spec.initials?.trim();
@@ -234,7 +227,7 @@ export function renderEmail(spec: EmailSpec): RenderedEmail {
   }
 
   blocks.push(
-    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:600 26px/33px ${FONT};letter-spacing:-0.02em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`,
+    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:700 36px/40px ${FONT};letter-spacing:-0.04em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`,
   );
   if (paragraphs.length) {
     blocks.push(gap(12));

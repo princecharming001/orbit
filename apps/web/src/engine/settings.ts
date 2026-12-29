@@ -1,4 +1,5 @@
 import type {
+  EmailChoice,
   MeetingLinkChoice,
   ProfileSettingsRequest,
   RecruitingGoals,
@@ -363,6 +364,12 @@ export async function setBountyEmails(userId: string, on: boolean): Promise<bool
 export async function setFriendsEmails(userId: string, on: boolean): Promise<boolean> {
   await db.settings.update(userId, { friendsEmails: on });
   return !isServerUser(userId) || (await pushProfileSettings(userId, { friendsEmails: on }));
+}
+
+/** Which emails Orbit sends: all of them, only when a person is waiting, or none. Kept here and on the server. */
+export async function setEmails(userId: string, emails: EmailChoice): Promise<boolean> {
+  await db.settings.update(userId, { emails });
+  return !isServerUser(userId) || (await pushProfileSettings(userId, { emails }));
 }
 
 /** "Only people active on LinkedIn": a search leaves out anyone with no post in a year. Off unless turned on. */

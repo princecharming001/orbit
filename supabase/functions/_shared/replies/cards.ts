@@ -3,15 +3,18 @@
  * question a reply asked, a `breaker` card when the breaker fires. Each is one row in orbit.suggestions (the shape the
  * browser's own cards have, pulled into the same table), one in orbit.notifications, and, when the app has been
  * closed for four hours and a mailer is configured, one email to the student's own address that names nothing of
- * the reply ("Dan asked one thing. Reply in Orbit.").
+ * the reply ("Dan wrote back").
  */
 import type { SuggestionKind } from '@orbit/core/types';
 import type { Db } from '../db.ts';
 import { needsYouEmail } from '../email/messages.ts';
+import { drawnPicture } from '../email/pictures.ts';
 import type { Services } from '../services.ts';
 
 /** A card lives this long unless answered. */
 export const CARD_TTL_DAYS = 14;
+/** An email went to them this recently: another question waits and goes with the rest (orbit-notify/letters). */
+export const ONE_EMAIL_MS = 12 * 3_600_000;
 /** The app is "closed" when no session has been used for this long (plan 29 §B2.6). */
 export const CLOSED_AFTER_MS = 4 * 3_600_000;
 
@@ -89,14 +92,36 @@ export async function lastSeenAt(db: Db, userId: string): Promise<Date | undefin
 export async function mailIfAway(
   s: Services,
   userId: string,
-  p: { personFirstName: string; now: Date },
+  p: { personFirstName: string; person?: { name: string; photoUrl: string | null }; now: Date },
 ): Promise<{ sent: boolean; reason?: string }> {
   if (!s.mailer.configured) return { sent: false, reason: 'unconfigured' };
   const seen = await lastSeenAt(s.db, userId);
   if (seen && p.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: 'app_open' };
-  const [u] = await s.db.sql<{ email: string }>`select email from orbit.users where id = ${userId}::uuid`;
+  const [u] = await s.db.sql<{
+    email: string;
+    full_name: string | null;
+    avatar_url: string | null;
+    emails: string | null;
+    mailed: boolean;
+  }>`
+    select u.email, u.full_name, u.avatar_url, u.settings->>'emails' as emails,
+           exists (select 1 from orbit.emails_sent e where e.user_id = u.id
+                    and e.at > ${new Date(p.now.getTime() - ONE_EMAIL_MS)}::timestamptz)
+        or exists (select 1 from orbit.audit_log a where a.user_id = u.id
+                    and a.action in ('needs_you.mailed', 'friends_email.mailed')
+                    and a.created_at > ${new Date(p.now.getTime() - ONE_EMAIL_MS)}::timestamptz) as mailed
+      from orbit.users u where u.id = ${userId}::uuid`;
   if (!u?.email) return { sent: false, reason: 'no_email' };
-  const r = await s.mailer.send({ to: u.email, ...needsYouEmail({ personFirstName: p.personFirstName }) });
+  if (u.emails === 'none') return { sent: false, reason: 'off' };
+  if (u.mailed) return { sent: false, reason: 'mailed_already' };
+  const picture = await drawnPicture({ fetch: s.fetch, storage: s.env.pictureStore }, 'reply', {
+    you: { name: u.full_name, photoUrl: u.avatar_url },
+    them: p.person ?? { name: p.personFirstName },
+  });
+  const r = await s.mailer.send({
+    to: u.email,
+    ...needsYouEmail({ personFirstName: p.personFirstName, picture }),
+  });
   if (!r.ok) return { sent: false, reason: r.error };
   await s.db.sql`
     insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)

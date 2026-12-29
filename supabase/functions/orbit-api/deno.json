@@ -2,6 +2,7 @@
   "imports": {
     "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@0.133.0",
     "@anthropic-ai/sdk/": "npm:@anthropic-ai/sdk@0.133.0/",
+    "jpeg-js": "npm:jpeg-js@0.4.4",
     "jose": "npm:jose@6.2.12",
     "libphonenumber-js": "npm:libphonenumber-js@1.13.14",
     "libphonenumber-js/": "npm:libphonenumber-js@1.13.14/",

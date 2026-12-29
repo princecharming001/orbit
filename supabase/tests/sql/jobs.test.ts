@@ -302,6 +302,8 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.usage_ledger (user_id, provider, operation, units, cost_usd) values ('${u}', 'anthropic', 'x', 1, 0.01);
       insert into orbit.job_runs (queue, user_id, kind, status) values ('orbit_sync', '${u}', 'noop', 'ok');
       insert into orbit.audit_log (user_id, actor, action) values ('${u}', 'user', 'x');
+      insert into orbit.emails_sent (user_id, day, lane, kind) values ('${u}', '2027-01-01', 'idea', 'first');
+      insert into orbit.seen_hours (user_id, hour) values ('${u}', now());
       insert into orbit.facet_assertions (user_id, person_id, kind, value, positive, source) values ('${u}', '${p2}', 'place', 'Austin', true, 'census');
       insert into orbit.search_census (user_id, seen) values ('${u}', 10);
       insert into orbit.search_census_schools (user_id, school, seen) values ('${u}', 'Stanford University', 3);

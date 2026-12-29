@@ -10,6 +10,7 @@ import { BOUNTY_EMAILS_PER_DAY } from '@orbit/core/text/groupCommunity';
 import { behindOf, behindOrNow } from '../../_shared/behind.ts';
 import type { Db } from '../../_shared/db.ts';
 import { bountyEmail } from '../../_shared/email/messages.ts';
+import { drawnPicture } from '../../_shared/email/pictures.ts';
 import { CLOSED_AFTER_MS, lastSeenAt } from '../../_shared/replies/cards.ts';
 import type { Services } from '../../_shared/services.ts';
 import type { Ctx } from '../api.ts';
@@ -226,7 +227,8 @@ export async function mailBounty(
     [n.claimId],
   );
   if (!u?.email) return { sent: false, reason: 'no_email' };
-  if (u.settings?.bounty_emails === false) return { sent: false, reason: 'off' };
+  if (u.settings?.bounty_emails === false || u.settings?.emails === 'none')
+    return { sent: false, reason: 'off' };
   const quiet = typeof u.settings?.quiet_until === 'string' ? Date.parse(u.settings.quiet_until) : Number.NaN;
   if (quiet > now.getTime()) return { sent: false, reason: 'paused' };
   const seen = await lastSeenAt(s.db, u.id);
@@ -257,13 +259,22 @@ export async function mailBounty(
     return { before: before.at, log: log!.id };
   });
   if (typeof claimed === 'string') return { sent: false, reason: claimed };
-  const names = await sideNames(s.db, n.claimId);
+  const { you, them, company, logo } = await whoIsIn(s.db, n);
+  const deps = { fetch: s.fetch, storage: s.env.pictureStore };
+  const picture =
+    n.what === 'claim'
+      ? await drawnPicture(deps, 'claim', { you, them, logo })
+      : n.what === 'message'
+        ? await drawnPicture(deps, 'reply', { you, them })
+        : await drawnPicture(deps, 'thanks', { them: you });
   const r = await s.mailer
     .send({
       to: u.email,
       ...bountyEmail({
         what: n.what,
-        firstName: n.to === 'asker' ? names.helper : names.asker,
+        firstName: them.first,
+        company,
+        picture,
         link: `${appUrl}/friends?chat=${n.claimId}`,
       }),
     })
@@ -275,6 +286,34 @@ export async function mailBounty(
   );
   await s.db.sql`delete from orbit.audit_log where id = ${claimed.log}::bigint`;
   return { sent: false, reason: r.error };
+}
+
+/** The two people of a chat and the company its bounty is about, as an email to one of them shows them. */
+async function whoIsIn(db: Db, n: BountyNotice) {
+  const names = await sideNames(db, n.claimId);
+  const [r] = await db.sql<{
+    company: string | null;
+    logo: string | null;
+    asker: string | null;
+    asker_photo: string | null;
+    helper: string | null;
+    helper_photo: string | null;
+  }>`
+    select b.company, a.full_name as asker, a.avatar_url as asker_photo, h.full_name as helper,
+           h.avatar_url as helper_photo,
+           (select l.logo_url from orbit_private.linkedin_companies l
+             where lower(l.name) = lower(trim(b.company)) and l.logo_url is not null limit 1) as logo
+      from orbit.group_bounty_claims c join orbit.group_bounties b on b.id = c.bounty_id
+      join orbit.users a on a.id = c.asker_user_id join orbit.users h on h.id = c.user_id
+     where c.id = ${n.claimId}::uuid`;
+  const asker = { first: names.asker, name: r?.asker ?? names.asker, photoUrl: r?.asker_photo };
+  const helper = { first: names.helper, name: r?.helper ?? names.helper, photoUrl: r?.helper_photo };
+  const company = r?.company?.trim() || null;
+  return {
+    ...(n.to === 'asker' ? { you: asker, them: helper } : { you: helper, them: asker }),
+    company,
+    logo: company ? { name: company, photoUrl: r?.logo } : undefined,
+  };
 }
 
 /** The emails a move calls for, behind the answer: a press never waits for them, and one that fails changes nothing. */

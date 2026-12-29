@@ -267,6 +267,8 @@ export interface FakeState {
     bountyEmails?: boolean;
     /** "Email me about inviting friends" (users.settings.friends_emails): false is off, unset is on */
     friendsEmails?: boolean;
+    /** which emails Orbit sends (users.settings.emails): unset is all */
+    emails?: string;
   };
   /** what the next /memory/extract finds (each added like /memory/add) */
   extractable: { text: string; kind: MemoryKind }[];
@@ -2490,6 +2492,8 @@ export function createFakeOrbitApi(
           state.profile.bountyEmails = body.bountyEmails ? undefined : false;
         if (typeof body.friendsEmails === 'boolean')
           state.profile.friendsEmails = body.friendsEmails ? undefined : false;
+        if (typeof body.emails === 'string')
+          state.profile.emails = body.emails === 'all' ? undefined : body.emails;
         return json(200, state.profile);
       }
       case '/cadence/due':

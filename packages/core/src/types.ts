@@ -304,6 +304,9 @@ export interface User {
   createdAt: string;
 }
 
+/** Which emails Orbit sends: all it thinks worth it, only when a person is waiting, or none. */
+export type EmailChoice = 'all' | 'people' | 'none';
+
 export interface UserSettings {
   userId: ID;
   briefTimeLocal: string; // "07:00"
@@ -360,6 +363,8 @@ export interface UserSettings {
   bountyEmails?: boolean;
   /** the one email about inviting friends; on unless turned off */
   friendsEmails?: boolean;
+  /** which emails Orbit sends; all unless chosen */
+  emails?: EmailChoice;
   /** Find people shows only those who posted on LinkedIn in the last year; off unless turned on */
   onlyActiveOnLinkedIn?: boolean;
   /**

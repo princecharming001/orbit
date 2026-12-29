@@ -130,7 +130,10 @@ export function bringFriendsEmail(o: {
 
 const enc = new TextEncoder();
 
-async function signed(secret: string, userId: string): Promise<string> {
+/** what an Unsubscribe turns off: the one email about friends, or every email */
+export type StopWhat = 'friends' | 'emails';
+
+async function signed(secret: string, userId: string, what: StopWhat): Promise<string> {
   const key = await crypto.subtle.importKey(
     'raw',
     enc.encode(secret),
@@ -139,17 +142,23 @@ async function signed(secret: string, userId: string): Promise<string> {
     ['sign'],
   );
   return base64url(
-    new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`stop-friends-email:${userId}`))),
+    new Uint8Array(
+      await crypto.subtle.sign(
+        'HMAC',
+        key,
+        enc.encode(`${what === 'friends' ? 'stop-friends-email' : 'stop-emails'}:${userId}`),
+      ),
+    ),
   );
 }
 
 /** What the Unsubscribe link carries: whose emails, signed. It can turn these off and do nothing else. */
-export async function stopToken(secret: string, userId: string): Promise<string> {
-  return `${base64url(enc.encode(userId))}.${await signed(secret, userId)}`;
+export async function stopToken(secret: string, userId: string, what: StopWhat = 'friends'): Promise<string> {
+  return `${base64url(enc.encode(userId))}.${await signed(secret, userId, what)}`;
 }
 
 /** POST /notify/stop?t=…: no sign-in, since an unsubscribe must work from any mail app. */
-export async function stopFriendsEmails(db: Db, secret: string, token: string | null): Promise<void> {
+export async function stopEmails(db: Db, secret: string, token: string | null): Promise<StopWhat> {
   const [who = '', sig = ''] = (token ?? '').split('.');
   let userId = '';
   try {
@@ -157,11 +166,19 @@ export async function stopFriendsEmails(db: Db, secret: string, token: string | 
   } catch {
     // not base64: refused below
   }
-  if (!isUuid(userId) || !(await timingSafeEqual(sig, await signed(secret, userId))))
-    throw new HttpError(400, 'bad_request', 'that link is not whole');
+  const [friends, all] = isUuid(userId)
+    ? await Promise.all(
+        (['friends', 'emails'] as const).map(async (w) =>
+          timingSafeEqual(sig, await signed(secret, userId, w)),
+        ),
+      )
+    : [false, false];
+  if (!friends && !all) throw new HttpError(400, 'bad_request', 'that link is not whole');
+  const off = all ? { emails: 'none' } : { friends_emails: false };
   await db.sql`
-    update orbit.users set settings = coalesce(settings, '{}'::jsonb) || '{"friends_emails": false}'::jsonb
+    update orbit.users set settings = coalesce(settings, '{}'::jsonb) || ${off}::jsonb
      where id = ${userId}::uuid`;
+  return all ? 'emails' : 'friends';
 }
 
 // ---- sending ---------------------------------------------------------------------------------------------------------
@@ -207,7 +224,9 @@ async function friendsOne(
   const seen = await lastSeenAt(db, u.id);
   if (seen && now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return no('app_open');
   const [busy] = await db.sql<{ mailed: boolean; needed: boolean }>`
-    select exists (select 1 from orbit.audit_log
+    select exists (select 1 from orbit.emails_sent
+                    where user_id = ${u.id}::uuid and at > ${new Date(now.getTime() - APART_MS)}::timestamptz)
+        or exists (select 1 from orbit.audit_log
                     where user_id = ${u.id}::uuid and action in ('needs_you.mailed', 'bounty.mailed')
                       and created_at > ${new Date(now.getTime() - APART_MS)}::timestamptz)
         or exists (select 1 from orbit.user_notify
@@ -277,6 +296,7 @@ export async function friendsSweep(
      where u.deleted_at is null and u.email is not null
        and u.created_at > ${new Date(now.getTime() - FIRST_WEEK_MS)}::timestamptz
        and u.settings->'friends_emails' is distinct from 'false'::jsonb
+       and coalesce(u.settings->>'emails', '') not in ('people', 'none')
        and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
             or u.id = ${owner}::uuid)
        and not exists (select 1 from orbit.user_notify n where n.user_id = u.id and n.friends_asked_at is not null)

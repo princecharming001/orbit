@@ -98,6 +98,19 @@ test.describe('a phone number for the "Orbit is ready" text (plan 40)', () => {
     await friends.click();
     await expect(friends).toHaveAttribute('aria-checked', 'false');
     await expect.poll(() => api.state.profile.friendsEmails).toBe(false);
+    // which emails at all: Never takes the switches for single ones away with it
+    const emails = row.getByLabel('Emails from Orbit');
+    await expect(emails).toHaveValue('all');
+    await emails.selectOption('people');
+    await expect.poll(() => api.state.profile.emails).toBe('people');
+    await emails.selectOption('none');
+    await expect.poll(() => api.state.profile.emails).toBe('none');
+    await expect(friends).toHaveCount(0);
+    // the chat's card for "too many emails" lands here, lit
+    await page.goto('settings/profile#emails');
+    const spot = page.locator('[data-setting-flash="emails"]');
+    await expect(spot).toHaveCount(1, { timeout: 8000 });
+    await expect(spot).toBeInViewport();
   });
 
   test('Unsubscribe in an email works with nobody signed in', async ({ page }) => {

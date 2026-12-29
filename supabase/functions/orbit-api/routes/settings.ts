@@ -14,7 +14,8 @@
  *          meetingLink (meet, zoom or none) as users.settings.meeting_link, the call link on invites Orbit books
  *          (Google Meet when unset); and hideEmptyProfiles as users.settings.hide_empty_profiles (false only) and
  *          onlyActiveOnLinkedIn as users.settings.only_active_linkedin (true only), plan 49; and bountyEmails as
- *          users.settings.bounty_emails (false only), plan 52; and friendsEmails as users.settings.friends_emails
+ *          users.settings.bounty_emails (false only), plan 52; and friendsEmails as users.settings.friends_emails;
+ *          emails (all, people or none) as users.settings.emails
  *          (false only): "Bring your friends" (orbit-notify/friendsEmail.ts).
  *   The autopilot settings an older browser may still send (autoKinds, autoReplies, autopilotMode,
  *   autopilotPausedUntil) are ignored: Orbit never sends on its own, so there is nothing for them to change.
@@ -189,6 +190,9 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (b.friendsEmails !== undefined && typeof b.friendsEmails !== 'boolean')
     throw badRequest('friendsEmails must be true or false');
   const friendsEmails = b.friendsEmails as boolean | undefined;
+  if (b.emails !== undefined && !['all', 'people', 'none'].includes(String(b.emails)))
+    throw badRequest('emails is all, people or none');
+  const emails = b.emails as 'all' | 'people' | 'none' | undefined;
   if (b.onlyActiveOnLinkedIn !== undefined && typeof b.onlyActiveOnLinkedIn !== 'boolean')
     throw badRequest('onlyActiveOnLinkedIn must be true or false');
   const onlyActive = b.onlyActiveOnLinkedIn as boolean | undefined;
@@ -229,6 +233,7 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (hideEmpty !== undefined) given.hide_empty_profiles = hideEmpty ? null : false;
   if (bountyEmails !== undefined) given.bounty_emails = bountyEmails ? null : false;
   if (friendsEmails !== undefined) given.friends_emails = friendsEmails ? null : false;
+  if (emails !== undefined) given.emails = emails === 'all' ? null : emails;
   // off is the default for this one, so only "on" is stored
   if (onlyActive !== undefined) given.only_active_linkedin = onlyActive ? true : null;
   // and here: only "off" is stored

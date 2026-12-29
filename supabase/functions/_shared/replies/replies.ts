@@ -515,8 +515,9 @@ export async function raiseNeedsYou(
     display_name: string;
     first_name: string | null;
     org_raw: string | null;
+    photo_url: string | null;
   }>`
-    select display_name, first_name, org_raw from orbit.people where id = ${p.personId}::uuid`;
+    select display_name, first_name, org_raw, photo_url from orbit.people where id = ${p.personId}::uuid`;
   const name = person?.display_name ?? 'They';
   const first = person
     ? firstNameOf({ first_name: person.first_name, display_name: person.display_name })
@@ -543,7 +544,11 @@ export async function raiseNeedsYou(
       link: '/inbox?tab=needs_you',
     },
   });
-  await mailIfAway(s, userId, { personFirstName: first, now: p.now }).catch(() => undefined);
+  await mailIfAway(s, userId, {
+    personFirstName: first,
+    person: person && { name, photoUrl: person.photo_url },
+    now: p.now,
+  }).catch(() => undefined);
   return id;
 }
 

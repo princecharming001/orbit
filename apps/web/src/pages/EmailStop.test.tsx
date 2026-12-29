@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const stop = vi.hoisted(() => vi.fn());
-vi.mock('../integrations/emailStop', () => ({ stopFriendsEmails: stop }));
+vi.mock('../integrations/emailStop', () => ({ stopEmails: stop }));
 
 import { EmailStopPage } from './EmailStop';
 
@@ -32,11 +32,18 @@ afterEach(() => {
 
 describe('Unsubscribe', () => {
   it('turns the emails off as it opens, says so, and takes the code out of the address', async () => {
-    stop.mockResolvedValue(true);
+    stop.mockResolvedValue('friends');
     await open('?t=abc.def');
     expect(host.querySelector('h1')?.textContent).toBe('You’re unsubscribed');
     expect(stop.mock.calls).toEqual([['abc.def']]);
     expect(window.location.search).toBe('');
+  });
+
+  it('says every email is off when the code was for all of them', async () => {
+    stop.mockResolvedValue('emails');
+    await open('?t=abc.def');
+    expect(host.textContent).toContain('Orbit won’t email you. To get some back');
+    expect(host.querySelector('a[href="/settings/profile#emails"]')).toBeTruthy();
   });
 
   it('says when it did not work and where to do it instead', async () => {

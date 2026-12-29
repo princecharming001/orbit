@@ -935,7 +935,7 @@ describe('the email someone away gets', () => {
     await s.send(maya, c, 'and another');
     expect(sent()).toHaveLength(1);
     const m = sent()[0]!;
-    expect(m.subject).toBe('Maya wrote to you on Orbit');
+    expect(m.subject).toBe('Maya wrote to you');
     expect(m.text).toContain(`/friends?chat=${c}`);
     expect(m.text + m.html).not.toContain('secret');
     expect(m.subject + m.text).not.toMatch(/[\u2014!]/);
@@ -945,7 +945,7 @@ describe('the email someone away gets', () => {
     // thanked, while away
     await away(maya);
     await s.on('resolve', s.asker, { helped: [maya.userId] });
-    expect(sent()[2]!.subject).toBe('Dana thanked you for the intro');
+    expect(sent()[2]!.subject).toBe('Dana says thanks');
   });
 
   it('is off by the setting and by a pause, and is at most three a day', async () => {
@@ -969,9 +969,9 @@ describe('the email someone away gets', () => {
     await s.send(m1, c, 'hi again');
     for (const m of rest) await s.claim(m);
     expect(sent().map((x) => x.subject)).toEqual([
-      'M1 wrote to you on Orbit',
-      'M2 can help with your bounty',
-      'M3 can help with your bounty',
+      'M1 wrote to you',
+      'M2 can help you with your bounty',
+      'M3 can help you with your bounty',
     ]);
   });
 
@@ -989,6 +989,26 @@ describe('the email someone away gets', () => {
     expect(await kept()).toBe(false);
     expect((await set(true)).status).toBe(200);
     expect(await kept()).toBeNull();
+  });
+
+  it('the choice of which emails is kept beside it, all is not written down, and none stops these too', async () => {
+    const { net, sent } = mail();
+    const s = await scene(['Maya'], { env }, net);
+    const set = (emails: unknown) => s.call('/settings/profile', s.asker.token, { emails });
+    const kept = async () =>
+      (
+        await t.db.sql<{ v: unknown }>`
+          select settings->'emails' as v from orbit.users where id = ${s.asker.userId}::uuid`
+      )[0]!.v;
+    expect((await set('some')).status).toBe(400);
+    expect((await set('people')).status).toBe(200);
+    expect(await kept()).toBe('people');
+    expect((await set('all')).status).toBe(200);
+    expect(await kept()).toBeNull();
+    await set('none');
+    await away(s.asker);
+    await s.claim(s.others[0]!);
+    expect(sent()).toHaveLength(0);
   });
 
   it('one that did not go does not use up the stretch', async () => {

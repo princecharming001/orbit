@@ -2,6 +2,7 @@
   "imports": {
     "@anthropic-ai/sdk": "npm:@anthropic-ai/sdk@0.133.0",
     "@anthropic-ai/sdk/": "npm:@anthropic-ai/sdk@0.133.0/",
+    "jpeg-js": "npm:jpeg-js@0.4.4",
     "jose": "npm:jose@6.2.12",
     "postgres": "npm:postgres@3.4.9",
     "tldts": "npm:tldts@7.4.18",

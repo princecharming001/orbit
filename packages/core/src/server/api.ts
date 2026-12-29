@@ -15,7 +15,7 @@ import type { OwnWords } from '../ownWords';
 import type { ContactState } from '../scoring/contact';
 import type { TieBand } from '../scoring/tieScore';
 import type { SchoolGroupSlug } from '../text/schoolGroups';
-import type { BountyChat, Dossier, Goal, GoalKind, MessageKind, StyleCard } from '../types';
+import type { BountyChat, Dossier, EmailChoice, Goal, GoalKind, MessageKind, StyleCard } from '../types';
 
 export type ApiChannel = 'gmail' | 'linkedin';
 
@@ -1056,6 +1056,8 @@ export interface ProfileSettingsRequest {
   bountyEmails?: boolean;
   /** the one email about inviting friends: false turns it off (users.settings.friends_emails); on otherwise */
   friendsEmails?: boolean;
+  /** which emails Orbit sends: all, only when a person is waiting, or none (users.settings.emails); all unless chosen */
+  emails?: EmailChoice;
   /** Find people shows only those who posted in the last year (users.settings.only_active_linkedin); off by default */
   onlyActiveOnLinkedIn?: boolean;
   /**

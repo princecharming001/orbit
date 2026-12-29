@@ -102,6 +102,9 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
   // and the one about inviting friends, which its Unsubscribe link turns off too
   if (local && (local.friendsEmails !== false) !== (s.friends_emails !== false))
     ladder.friendsEmails = s.friends_emails !== false;
+  // which emails, all unless the student chose otherwise here, in an email or on another device
+  const emails = s.emails === 'people' || s.emails === 'none' ? s.emails : 'all';
+  if (local && (local.emails ?? 'all') !== emails) ladder.emails = emails;
   if (local && !!local.onlyActiveOnLinkedIn !== (s.only_active_linkedin === true))
     ladder.onlyActiveOnLinkedIn = s.only_active_linkedin === true;
   if (local && Object.keys(ladder).length) await db.settings.update(user.id, ladder);
