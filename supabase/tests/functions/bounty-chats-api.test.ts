@@ -991,6 +991,26 @@ describe('the email someone away gets', () => {
     expect(await kept()).toBeNull();
   });
 
+  it('the choice of which emails is kept beside it, all is not written down, and none stops these too', async () => {
+    const { net, sent } = mail();
+    const s = await scene(['Maya'], { env }, net);
+    const set = (emails: unknown) => s.call('/settings/profile', s.asker.token, { emails });
+    const kept = async () =>
+      (
+        await t.db.sql<{ v: unknown }>`
+          select settings->'emails' as v from orbit.users where id = ${s.asker.userId}::uuid`
+      )[0]!.v;
+    expect((await set('some')).status).toBe(400);
+    expect((await set('people')).status).toBe(200);
+    expect(await kept()).toBe('people');
+    expect((await set('all')).status).toBe(200);
+    expect(await kept()).toBeNull();
+    await set('none');
+    await away(s.asker);
+    await s.claim(s.others[0]!);
+    expect(sent()).toHaveLength(0);
+  });
+
   it('one that did not go does not use up the stretch', async () => {
     const { net, sent } = mail();
     const s = await scene(['Maya'], { env }, net);

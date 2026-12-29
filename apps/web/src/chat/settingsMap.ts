@@ -317,6 +317,14 @@ export const SETTINGS: SettingSpot[] = [
     words: /\b(phone|mobile|cell|text me|sms)\b/i,
   },
   {
+    id: 'emails',
+    label: 'Emails from Orbit',
+    section: 'profile',
+    target: '#profile-emails',
+    what: 'Which emails Orbit sends you: when it’s worth it, only when a person is waiting, or never.',
+    words: /\b(emails? from orbit|orbit(?:'s)? emails?|email(?:ing)? me|unsubscribe|too many emails)\b/i,
+  },
+  {
     id: 'timezone',
     label: 'Time zone',
     section: 'profile',

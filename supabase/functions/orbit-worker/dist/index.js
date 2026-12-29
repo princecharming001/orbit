@@ -51628,6 +51628,7 @@ var FONT2 = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,
 var PAGE = "#f6f5f3";
 var INK = "#0a0a0a";
 var QUIET = "#6b655e";
+var UP = "#1c652a";
 var TABLE2 = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
 function renderPictureEmail(m) {
   const src = m.picture.src ?? `${SITE_URL}/email/${m.picture.file}`;
@@ -51652,6 +51653,7 @@ function renderPictureEmail(m) {
 <style>
 @media (max-width:480px){
 .o-h1{font-size:36px!important;line-height:38px!important}
+.o-num{font-size:88px!important;line-height:88px!important}
 .o-side{padding-left:24px!important;padding-right:24px!important}
 }
 </style>
@@ -51663,7 +51665,7 @@ function renderPictureEmail(m) {
 <!--[if mso]><table ${TABLE2} width="600" align="center"><tr><td><![endif]-->
 <table ${TABLE2} width="100%" style="max-width:600px;margin:0 auto">
 <tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT2};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
-<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT2};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
+<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="${m.under ? "o-num" : "o-h1"}" style="margin:0;font:700 ${m.under ? "104px/100px" : "50px/52px"} ${FONT2};letter-spacing:${m.under ? "-0.06em" : "-0.045em"};color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1>${m.under ? `<div style="padding-top:8px;font:500 19px/28px ${FONT2};letter-spacing:-0.015em;color:${UP}">${escapeHtml(m.under)}</div>` : ""}</td></tr>
 <tr><td align="center"><img src="${escapeHtml(src)}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT2};color:${QUIET}"></td></tr>
 <tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT2};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
 <tr><td align="center" style="padding:0 24px 48px"><table ${TABLE2}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT2};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
@@ -51677,6 +51679,7 @@ ${under ? `<tr><td align="center" style="padding:0 24px 36px;${foot}">${under}</
 `;
   const text6 = [
     lines.join(" "),
+    m.under,
     m.said,
     `${m.cta.label}: ${m.cta.url}`,
     [m.why, m.stopUrl && `Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
@@ -52213,7 +52216,46 @@ var DRAWINGS = {
   reply: 340,
   invite: 340,
   claim: 505,
-  thanks: 404
+  thanks: 404,
+  first: 270,
+  "streak-0": 152,
+  "streak-1": 152,
+  "streak-2": 152,
+  "streak-3": 152,
+  "streak-4": 152,
+  "streak-5": 152,
+  "streak-6": 152,
+  "recap-0": 450,
+  "recap-1": 450,
+  "recap-2": 450,
+  "recap-3": 450,
+  chat: 296,
+  "level-1": 600,
+  "level-2": 600,
+  "level-3": 600,
+  "level-4": 600,
+  "level-5": 630,
+  quiet: 470,
+  "joined-1": 420,
+  "joined-2": 420,
+  "joined-3": 420,
+  "joined-4": 420,
+  help: 340,
+  "waiting-2": 462,
+  "waiting-3": 462,
+  "follow-1": 116,
+  "follow-2": 228,
+  "follow-3": 340,
+  "tomorrow-0": 330,
+  "tomorrow-1": 330,
+  "tomorrow-2": 330,
+  "tomorrow-3": 330,
+  "tomorrow-4": 330,
+  "tomorrow-5": 330,
+  "tomorrow-6": 330,
+  broken: 236,
+  cold: 420,
+  often: 348
 };
 async function drawnPicture(deps, name, shown) {
   const plain6 = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
@@ -52250,6 +52292,7 @@ async function drawnPicture(deps, name, shown) {
 
 // supabase/functions/_shared/replies/cards.ts
 var CARD_TTL_DAYS = 14;
+var ONE_EMAIL_MS = 12 * 36e5;
 var CLOSED_AFTER_MS = 4 * 36e5;
 async function raiseCard(db, userId, c) {
   const expires = new Date(c.now.getTime() + CARD_TTL_DAYS * 864e5);
@@ -52285,8 +52328,16 @@ async function mailIfAway(s, userId, p2) {
   const seen = await lastSeenAt(s.db, userId);
   if (seen && p2.now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return { sent: false, reason: "app_open" };
   const [u2] = await s.db.sql`
-    select email, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
+    select u.email, u.full_name, u.avatar_url, u.settings->>'emails' as emails,
+           exists (select 1 from orbit.emails_sent e where e.user_id = u.id
+                    and e.at > ${new Date(p2.now.getTime() - ONE_EMAIL_MS)}::timestamptz)
+        or exists (select 1 from orbit.audit_log a where a.user_id = u.id
+                    and a.action in ('needs_you.mailed', 'friends_email.mailed')
+                    and a.created_at > ${new Date(p2.now.getTime() - ONE_EMAIL_MS)}::timestamptz) as mailed
+      from orbit.users u where u.id = ${userId}::uuid`;
   if (!u2?.email) return { sent: false, reason: "no_email" };
+  if (u2.emails === "none") return { sent: false, reason: "off" };
+  if (u2.mailed) return { sent: false, reason: "mailed_already" };
   const picture = await drawnPicture({ fetch: s.fetch, storage: s.env.pictureStore }, "reply", {
     you: { name: u2.full_name, photoUrl: u2.avatar_url },
     them: p2.person ?? { name: p2.personFirstName }

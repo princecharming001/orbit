@@ -148,14 +148,14 @@ function pooledUrl(url) {
 }
 function gate(max) {
   let running = 0;
-  const waiting = [];
+  const waiting2 = [];
   return async (run) => {
-    if (running >= max) await new Promise((go) => waiting.push(go));
+    if (running >= max) await new Promise((go) => waiting2.push(go));
     else running++;
     try {
       return await run();
     } finally {
-      const next = waiting.shift();
+      const next = waiting2.shift();
       if (next) next();
       else running--;
     }
@@ -219,6 +219,9 @@ function fromBase64(text) {
 }
 async function sha256Bytes(text) {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(text)));
+}
+async function sha256Hex(text) {
+  return Array.from(await sha256Bytes(text), (x) => x.toString(16).padStart(2, "0")).join("");
 }
 async function timingSafeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || !b) return false;
@@ -326,9 +329,9 @@ async function readJson(req, { optional = false, maxBytes = 1e6 } = {}) {
 var asks = /* @__PURE__ */ new WeakMap();
 function readSecret(db2, kind, name) {
   return new Promise((done) => {
-    const waiting = asks.get(db2);
-    if (waiting) {
-      waiting.push({ kind, name, done });
+    const waiting2 = asks.get(db2);
+    if (waiting2) {
+      waiting2.push({ kind, name, done });
       return;
     }
     const batch = [{ kind, name, done }];
@@ -437,8 +440,8 @@ function readiness(i) {
       detail: !sourcesDone && i.pending > 0 ? `${fmt(i.pending)} ${i.pending === 1 ? "task" : "tasks"} left` : sourcesDone && i.counts?.ties ? `${fmt(i.counts.ties)} ties` : void 0
     });
   }
-  const weight = (s) => s.state === "done" ? 1 : s.state === "working" ? Math.max(0.15, Math.min(0.9, s.share ?? 0.35)) : 0;
-  const progress = steps.length ? steps.reduce((a, s) => a + weight(s), 0) / steps.length : 0;
+  const weight2 = (s) => s.state === "done" ? 1 : s.state === "working" ? Math.max(0.15, Math.min(0.9, s.share ?? 0.35)) : 0;
+  const progress = steps.length ? steps.reduce((a, s) => a + weight2(s), 0) / steps.length : 0;
   const problem = steps.some((s) => s.state === "problem");
   const all = steps.length > 0 && steps.every((s) => s.state === "done");
   const peopleIn = !li || steps.find((s) => s.key === "linkedin_people")?.state === "done";
@@ -460,6 +463,7 @@ var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,A
 var PAGE = "#f6f5f3";
 var INK = "#0a0a0a";
 var QUIET = "#6b655e";
+var UP = "#1c652a";
 var TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
 function renderPictureEmail(m) {
   const src = m.picture.src ?? `${SITE_URL}/email/${m.picture.file}`;
@@ -484,6 +488,7 @@ function renderPictureEmail(m) {
 <style>
 @media (max-width:480px){
 .o-h1{font-size:36px!important;line-height:38px!important}
+.o-num{font-size:88px!important;line-height:88px!important}
 .o-side{padding-left:24px!important;padding-right:24px!important}
 }
 </style>
@@ -495,7 +500,7 @@ function renderPictureEmail(m) {
 <!--[if mso]><table ${TABLE} width="600" align="center"><tr><td><![endif]-->
 <table ${TABLE} width="100%" style="max-width:600px;margin:0 auto">
 <tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
-<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
+<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="${m.under ? "o-num" : "o-h1"}" style="margin:0;font:700 ${m.under ? "104px/100px" : "50px/52px"} ${FONT};letter-spacing:${m.under ? "-0.06em" : "-0.045em"};color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1>${m.under ? `<div style="padding-top:8px;font:500 19px/28px ${FONT};letter-spacing:-0.015em;color:${UP}">${escapeHtml(m.under)}</div>` : ""}</td></tr>
 <tr><td align="center"><img src="${escapeHtml(src)}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT};color:${QUIET}"></td></tr>
 <tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
 <tr><td align="center" style="padding:0 24px 48px"><table ${TABLE}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
@@ -509,6 +514,7 @@ ${under ? `<tr><td align="center" style="padding:0 24px 36px;${foot}">${under}</
 `;
   const text = [
     lines.join(" "),
+    m.under,
     m.said,
     `${m.cta.label}: ${m.cta.url}`,
     [m.why, m.stopUrl && `Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
@@ -535,7 +541,7 @@ function openGif(b) {
     skipBlocks();
   }
   if (b[i] !== 44) throw new Error("gif has no picture");
-  const at = i;
+  const at2 = i;
   if (u16(b, i + 1) || u16(b, i + 3) || u16(b, i + 5) !== width || u16(b, i + 7) !== height || b[i + 9] & 64)
     throw new Error("the first frame is not the whole picture");
   const own = b[i + 9] & 128 ? 3 * 2 ** ((b[i + 9] & 7) + 1) : 0;
@@ -545,7 +551,7 @@ function openGif(b) {
   const from = i;
   skipBlocks();
   const first = unpack(b, from, min, width * height);
-  return { width, height, palette, first, head: b.subarray(0, at), tail: b.subarray(i) };
+  return { width, height, palette, first, head: b.subarray(0, at2), tail: b.subarray(i) };
 }
 function unpack(b, from, min, size) {
   const out = new Uint8Array(size);
@@ -705,10 +711,10 @@ async function readPng(b) {
   for (let y = 0; y < height; y++) {
     const f = raw[y * (row + 1)];
     for (let x = 0; x < row; x++) {
-      const at = y * row + x;
-      const l = x >= channels2 ? flat[at - channels2] : 0;
-      const u = y ? flat[at - row] : 0;
-      const c = x >= channels2 && y ? flat[at - row - channels2] : 0;
+      const at2 = y * row + x;
+      const l = x >= channels2 ? flat[at2 - channels2] : 0;
+      const u = y ? flat[at2 - row] : 0;
+      const c = x >= channels2 && y ? flat[at2 - row - channels2] : 0;
       let add2 = 0;
       if (f === 1) add2 = l;
       else if (f === 2) add2 = u;
@@ -718,7 +724,7 @@ async function readPng(b) {
         const [pl, pu, pc] = [Math.abs(p - l), Math.abs(p - u), Math.abs(p - c)];
         add2 = pl <= pu && pl <= pc ? l : pu <= pc ? u : c;
       }
-      flat[at] = raw[y * (row + 1) + 1 + x] + add2;
+      flat[at2] = raw[y * (row + 1) + 1 + x] + add2;
     }
   }
   const data = new Uint8Array(width * height * 4);
@@ -748,11 +754,11 @@ function squareOf(m, size) {
         for (let sx = Math.ceil(cx - reach); sx <= cx + reach; sx++) {
           const k = (1 - Math.abs(sx - cx) / reach) * (1 - Math.abs(sy - cy) / reach);
           if (k <= 0) continue;
-          const at = (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
-          const alpha = m.data[at + 3] / 255 * k;
-          r += m.data[at] * alpha;
-          g += m.data[at + 1] * alpha;
-          b += m.data[at + 2] * alpha;
+          const at2 = (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
+          const alpha = m.data[at2 + 3] / 255 * k;
+          r += m.data[at2] * alpha;
+          g += m.data[at2 + 1] * alpha;
+          b += m.data[at2 + 2] * alpha;
           a += alpha;
           w += k;
         }
@@ -781,22 +787,22 @@ function drawPeople(base, spots, fills, letters) {
     if (!f?.image && !(f?.initials && letters)) return;
     const side = (s.d ?? s.w) * scale;
     const left = (s.d ? s.x - s.d / 2 : s.x) * scale;
-    const top = (s.d ? s.y - s.d / 2 : s.y) * scale;
+    const top2 = (s.d ? s.y - s.d / 2 : s.y) * scale;
     const px = Math.max(1, Math.round(side));
     const photo = f.image ? squareOf(f.image, px) : drawInitials(f.initials, px, letters, n);
     const radius = s.d ? side / 2 : s.r * scale;
-    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + side); y++)
+    for (let y = Math.max(0, Math.floor(top2)); y < Math.min(height, top2 + side); y++)
       for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + side); x++) {
         const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + side - radius), 0);
-        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + side - radius), 0);
+        const dy = Math.max(top2 + radius - (y + 0.5), y + 0.5 - (top2 + side - radius), 0);
         const cover = Math.min(1, Math.max(0, radius - Math.hypot(dx, dy) + 0.5));
         if (!cover) continue;
-        const at = y * width + x;
-        const from = (Math.min(px - 1, Math.max(0, Math.round(y - top))) * px + Math.min(px - 1, Math.max(0, Math.round(x - left)))) * 4;
-        const under = touched[at] ? over.subarray(at * 3, at * 3 + 3) : PAGE2;
+        const at2 = y * width + x;
+        const from = (Math.min(px - 1, Math.max(0, Math.round(y - top2))) * px + Math.min(px - 1, Math.max(0, Math.round(x - left)))) * 4;
+        const under = touched[at2] ? over.subarray(at2 * 3, at2 * 3 + 3) : PAGE2;
         for (let c = 0; c < 3; c++)
-          over[at * 3 + c] = Math.round(photo[from + c] * cover + under[c] * (1 - cover));
-        touched[at] = 1;
+          over[at2 * 3 + c] = Math.round(photo[from + c] * cover + under[c] * (1 - cover));
+        touched[at2] = 1;
       }
   });
   const { colours, pixels } = recolour(first, palette, over, touched, width, height);
@@ -846,8 +852,8 @@ function drawInitials(text, size, l, n) {
               a += q * l.sheet.data[(v * l.sheet.width + u) * 4 + 3];
           }
         const on = t ? a / t / 255 : 0;
-        const at = (y * size + x) * 4;
-        for (let i = 0; i < 3; i++) out[at + i] = out[at + i] + (255 - out[at + i]) * on;
+        const at2 = (y * size + x) * 4;
+        for (let i = 0; i < 3; i++) out[at2 + i] = out[at2 + i] + (255 - out[at2 + i]) * on;
       }
     x0 += w;
   }
@@ -867,29 +873,29 @@ function recolour(first, palette, over, touched, width, height) {
     }
     pixels[i] = moved[c];
   }
-  const count = new Uint32Array(32768);
+  const count2 = new Uint32Array(32768);
   for (let i = 0; i < touched.length; i++)
     if (touched[i])
-      count[over[i * 3] >> 3 << 10 | over[i * 3 + 1] >> 3 << 5 | over[i * 3 + 2] >> 3]++;
+      count2[over[i * 3] >> 3 << 10 | over[i * 3 + 1] >> 3 << 5 | over[i * 3 + 2] >> 3]++;
   const seen = [];
-  for (let k = 0; k < 32768; k++) if (count[k]) seen.push(k);
+  for (let k = 0; k < 32768; k++) if (count2[k]) seen.push(k);
   if (!seen.length) return { colours, pixels };
   const part = (k, c) => k >> 10 - c * 5 & 31;
   const boxOf = (keys) => {
-    let [score, axis] = [-1, 0];
+    let [score2, axis] = [-1, 0];
     let total = 0;
-    for (const k of keys) total += count[k];
+    for (const k of keys) total += count2[k];
     for (let c = 0; c < 3; c++) {
       let [sum, sq] = [0, 0];
       for (const k of keys) {
         const v = part(k, c);
-        sum += v * count[k];
-        sq += v * v * count[k];
+        sum += v * count2[k];
+        sq += v * v * count2[k];
       }
       const spread = (sq - sum * sum / total) * [0.9, 1.2, 0.7][c];
-      if (spread > score) [score, axis] = [spread, c];
+      if (spread > score2) [score2, axis] = [spread, c];
     }
-    return { keys, score: keys.length > 1 ? score : -1, axis };
+    return { keys, score: keys.length > 1 ? score2 : -1, axis };
   };
   const boxes = [boxOf(seen)];
   while (boxes.length < 256 - n) {
@@ -902,8 +908,8 @@ function recolour(first, palette, over, touched, width, height) {
     b.keys.sort((p, q) => part(p, b.axis) - part(q, b.axis));
     let [sum, total] = [0, 0];
     for (const k of b.keys) {
-      sum += part(k, b.axis) * count[k];
-      total += count[k];
+      sum += part(k, b.axis) * count2[k];
+      total += count2[k];
     }
     const mean = sum / total;
     const cut = Math.min(
@@ -920,10 +926,10 @@ function recolour(first, palette, over, touched, width, height) {
   for (const b of boxes) {
     let [r, g, bl, t] = [0, 0, 0, 0];
     for (const k of b.keys) {
-      r += part(k, 0) * count[k];
-      g += part(k, 1) * count[k];
-      bl += part(k, 2) * count[k];
-      t += count[k];
+      r += part(k, 0) * count2[k];
+      g += part(k, 1) * count2[k];
+      bl += part(k, 2) * count2[k];
+      t += count2[k];
     }
     colours.set(
       [r, g, bl].map((v) => Math.min(255, Math.round(v / t * 8 + 4))),
@@ -934,14 +940,14 @@ function recolour(first, palette, over, touched, width, height) {
   const nearest = (r, g, b) => {
     const k = r >> 3 << 10 | g >> 3 << 5 | b >> 3;
     if (near[k] >= 0) return near[k];
-    let [best, at] = [1e9, start];
+    let [best, at2] = [1e9, start];
     for (let i = 0; i < n; i++) {
       const [dr, dg, db2] = [colours[i * 3] - r, colours[i * 3 + 1] - g, colours[i * 3 + 2] - b];
       const d = dr * dr * 2 + dg * dg * 4 + db2 * db2 * 3;
-      if (d < best) [best, at] = [d, i];
+      if (d < best) [best, at2] = [d, i];
     }
-    near[k] = at;
-    return at;
+    near[k] = at2;
+    return at2;
   };
   let now = new Float32Array((width + 2) * 3);
   let after = new Float32Array((width + 2) * 3);
@@ -949,12 +955,12 @@ function recolour(first, palette, over, touched, width, height) {
   for (let y = 0; y < height; y++) {
     after.fill(0);
     for (let x = 0; x < width; x++) {
-      const at = y * width + x;
-      if (!touched[at]) continue;
+      const at2 = y * width + x;
+      if (!touched[at2]) continue;
       const e = (x + 1) * 3;
-      const want = [0, 1, 2].map((c) => clamp(over[at * 3 + c] + now[e + c] * 0.8));
+      const want = [0, 1, 2].map((c) => clamp(over[at2 * 3 + c] + now[e + c] * 0.8));
       const i = nearest(want[0], want[1], want[2]);
-      pixels[at] = i;
+      pixels[at2] = i;
       for (let c = 0; c < 3; c++) {
         const off = want[c] - colours[i * 3 + c];
         now[e + 3 + c] += off * 7 / 16;
@@ -1029,12 +1035,51 @@ var DRAWINGS = {
   reply: 340,
   invite: 340,
   claim: 505,
-  thanks: 404
+  thanks: 404,
+  first: 270,
+  "streak-0": 152,
+  "streak-1": 152,
+  "streak-2": 152,
+  "streak-3": 152,
+  "streak-4": 152,
+  "streak-5": 152,
+  "streak-6": 152,
+  "recap-0": 450,
+  "recap-1": 450,
+  "recap-2": 450,
+  "recap-3": 450,
+  chat: 296,
+  "level-1": 600,
+  "level-2": 600,
+  "level-3": 600,
+  "level-4": 600,
+  "level-5": 630,
+  quiet: 470,
+  "joined-1": 420,
+  "joined-2": 420,
+  "joined-3": 420,
+  "joined-4": 420,
+  help: 340,
+  "waiting-2": 462,
+  "waiting-3": 462,
+  "follow-1": 116,
+  "follow-2": 228,
+  "follow-3": 340,
+  "tomorrow-0": 330,
+  "tomorrow-1": 330,
+  "tomorrow-2": 330,
+  "tomorrow-3": 330,
+  "tomorrow-4": 330,
+  "tomorrow-5": 330,
+  "tomorrow-6": 330,
+  broken: 236,
+  cold: 420,
+  often: 348
 };
 async function drawnPicture(deps, name, shown) {
-  const plain = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
+  const plain2 = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
   const { url, serviceKey } = deps.storage ?? {};
-  if (!url || !serviceKey) return plain;
+  if (!url || !serviceKey) return plain2;
   try {
     const plans = JSON.parse(new TextDecoder().decode(await shared(deps, "pictures.json")));
     const plan = plans[name];
@@ -1058,9 +1103,9 @@ async function drawnPicture(deps, name, shown) {
       body: gif
     });
     await r.body?.cancel().catch(() => void 0);
-    return r.ok ? { ...plain, src: `${url}/storage/v1/object/public/${PICTURE_BUCKET}/${file}` } : plain;
+    return r.ok ? { ...plain2, src: `${url}/storage/v1/object/public/${PICTURE_BUCKET}/${file}` } : plain2;
   } catch {
-    return plain;
+    return plain2;
   }
 }
 
@@ -1252,6 +1297,20 @@ function stripDiacritics(s) {
   if (/^[\x20-\x7e]*$/.test(s)) return s;
   return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[øØłŁßẞæÆœŒđĐðÐþÞıħĦŧŦŀĿĸŋŊſ]/g, (c) => LATIN_LETTERS[c] ?? c);
 }
+function normalizeEmail(raw) {
+  let e = raw.trim().toLowerCase();
+  const m = e.match(/<([^>]+)>/);
+  if (m?.[1]) e = m[1].trim().toLowerCase();
+  const at2 = e.lastIndexOf("@");
+  if (at2 < 0) return e;
+  let local = e.slice(0, at2);
+  let domain = e.slice(at2 + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") {
+    local = local.split("+")[0].replace(/\./g, "");
+  }
+  return `${local}@${domain}`;
+}
 var NICKNAMES = {
   bill: "william",
   billy: "william",
@@ -1422,10 +1481,10 @@ function bareDomain(s) {
   const tld = labels[labels.length - 1];
   if (!COMPANY_TLDS.has(tld)) return void 0;
   const twoLevel = labels.length >= 3 && tld.length === 2 && SECOND_LEVELS.has(labels[labels.length - 2]);
-  const at = labels.length - (twoLevel ? 3 : 2);
-  const stem = labels[at];
+  const at2 = labels.length - (twoLevel ? 3 : 2);
+  const stem = labels[at2];
   if (!stem) return void 0;
-  const suffix = labels.slice(at + 1).join(".");
+  const suffix = labels.slice(at2 + 1).join(".");
   return { domain: `${stem}.${suffix}`, stem, suffix };
 }
 function dropProgramSegments(s) {
@@ -1439,11 +1498,11 @@ function dropProgramSegments(s) {
 }
 var HEADLINE_SEGMENT = /\b(?:mba|m\.?s\.?|m\.?eng|m\.?e\.?t|b\.?s\.?|b\.?a\.?|ph\.?d|candidate|student|alum(?:nus|ni|na)?|intern|engineer|manager|founder|investor|ex-[a-z]+)\b/i;
 function cutAtBar(s) {
-  const at = s.indexOf("|");
-  if (at <= 0) return s;
-  const first = s.slice(0, at).trim();
+  const at2 = s.indexOf("|");
+  if (at2 <= 0) return s;
+  const first = s.slice(0, at2).trim();
   if (!first) return s;
-  const rest = s.slice(at + 1).split("|").map((x) => x.trim()).filter(Boolean);
+  const rest = s.slice(at2 + 1).split("|").map((x) => x.trim()).filter(Boolean);
   return rest.some((seg) => looksLikeSchool(seg) || HEADLINE_SEGMENT.test(seg)) ? first : s;
 }
 function companyCore(raw) {
@@ -3348,6 +3407,7 @@ var YEAR = 365.25 * DAY;
 
 // packages/core/src/sources.ts
 var KNOWN_SOURCES = ["instagram", "x", "imessage"];
+var OPTIONAL_SOURCES = [];
 var SOURCES = {
   instagram: {
     id: "instagram",
@@ -3387,6 +3447,11 @@ var SOURCES = {
     mutuals: false
   }
 };
+function sourcesInUse(offered, states) {
+  const out = /* @__PURE__ */ new Set();
+  for (const s of offered) if (states?.[s] === "on") out.add(s);
+  return out;
+}
 var TOUCH_SOURCE = /* @__PURE__ */ new Map();
 var TIE_SOURCE = /* @__PURE__ */ new Map();
 var PROVIDER_SOURCE = /* @__PURE__ */ new Map();
@@ -3415,7 +3480,37 @@ function excludedBy(inUse) {
 }
 
 // supabase/functions/_shared/sources/states.ts
+var OFFERED_TTL_MS = 6e4;
+var launchCache = /* @__PURE__ */ new WeakMap();
+function launchedSources(db2, clock = Date.now) {
+  const hit = launchCache.get(db2);
+  if (hit && clock() - hit.at < OFFERED_TTL_MS) return hit.launched;
+  const launched = Promise.resolve().then(() => db2.sql`select public.orbit_sources_offered() as offered`).then((rows) => OPTIONAL_SOURCES.filter((s) => (rows[0]?.offered ?? []).includes(s))).catch(() => []);
+  launchCache.set(db2, { at: clock(), launched });
+  return launched;
+}
+async function offeredNow(db2, envList = [], clock) {
+  const launched = await launchedSources(db2, clock);
+  const out = [...envList];
+  for (const s of launched) if (!out.includes(s)) out.push(s);
+  return out;
+}
+async function loadSourceStates(db2, userId) {
+  const rows = await db2.sql`
+    select source, state from orbit.source_states where user_id = ${userId}::uuid`;
+  const out = {};
+  for (const r of rows)
+    if (KNOWN_SOURCES.includes(r.source))
+      out[r.source] = r.state;
+  return out;
+}
 var hiddenOf = (inUse) => KNOWN_SOURCES.filter((s) => !inUse.has(s));
+async function sourcesFor(db2, userId, envList) {
+  const offered = await offeredNow(db2, envList);
+  const states = offered.length ? await loadSourceStates(db2, userId) : {};
+  const inUse = sourcesInUse(offered, states);
+  return { offered: [...offered], states, inUse, excluded: excludedBy(inUse), hidden: hiddenOf(inUse) };
+}
 var NO_SOURCES = {
   offered: [],
   states: {},
@@ -3434,9 +3529,9 @@ var IMPORT_QUEUES = [
   "orbit_enrich"
 ];
 var PHASE_RANK = { recent: 0, deep: 1, complete: 2 };
-function backfillStopped(gmail) {
-  const bf = gmail?.backfill;
-  return !!gmail?.backfillStopped && bf?.phase !== "complete";
+function backfillStopped(gmail2) {
+  const bf = gmail2?.backfill;
+  return !!gmail2?.backfillStopped && bf?.phase !== "complete";
 }
 function worstGoogle(rows) {
   const live = rows.filter((r) => r.status !== "revoked");
@@ -3452,7 +3547,7 @@ function worstGoogle(rows) {
   };
   return pool.reduce((w, r) => !w || rank(r) < rank(w) ? r : w, void 0);
 }
-async function readinessInput(db2, userId, { kept: kept2 = false } = {}) {
+async function readinessInput(db2, userId, { kept: kept3 = false } = {}) {
   const [accounts, counts, pending] = await Promise.all([
     db2.sql`
       select provider, status, sync_state from orbit.integration_accounts
@@ -3463,7 +3558,7 @@ async function readinessInput(db2, userId, { kept: kept2 = false } = {}) {
     db2.sql`
       with kept as (
         select m.counts from orbit.user_marks m join orbit.users u on u.id = m.user_id
-         where ${kept2}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
+         where ${kept3}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
            and (m.counts_at >= m.changed_at
                 or (coalesce(u.onboarding->>'completed_at', '') <> '' and m.counts_at > now() - interval '1 day')))
       select
@@ -3592,6 +3687,7 @@ var SETTINGS_URL = `${SITE_URL}/settings`;
 var INBOX_URL = `${SITE_URL}/inbox`;
 
 // supabase/functions/_shared/replies/cards.ts
+var ONE_EMAIL_MS = 12 * 36e5;
 var CLOSED_AFTER_MS = 4 * 36e5;
 async function lastSeenAt(db2, userId) {
   const [r] = await db2.sql`
@@ -3681,7 +3777,7 @@ function bringFriendsEmail(o) {
   });
 }
 var enc2 = new TextEncoder();
-async function signed(secret, userId) {
+async function signed(secret, userId, what) {
   const key = await crypto.subtle.importKey(
     "raw",
     enc2.encode(secret),
@@ -3690,24 +3786,36 @@ async function signed(secret, userId) {
     ["sign"]
   );
   return base64url(
-    new Uint8Array(await crypto.subtle.sign("HMAC", key, enc2.encode(`stop-friends-email:${userId}`)))
+    new Uint8Array(
+      await crypto.subtle.sign(
+        "HMAC",
+        key,
+        enc2.encode(`${what === "friends" ? "stop-friends-email" : "stop-emails"}:${userId}`)
+      )
+    )
   );
 }
-async function stopToken(secret, userId) {
-  return `${base64url(enc2.encode(userId))}.${await signed(secret, userId)}`;
+async function stopToken(secret, userId, what = "friends") {
+  return `${base64url(enc2.encode(userId))}.${await signed(secret, userId, what)}`;
 }
-async function stopFriendsEmails(db2, secret, token) {
+async function stopEmails(db2, secret, token) {
   const [who = "", sig = ""] = (token ?? "").split(".");
   let userId = "";
   try {
     userId = new TextDecoder().decode(fromBase64url(who));
   } catch {
   }
-  if (!isUuid(userId) || !await timingSafeEqual(sig, await signed(secret, userId)))
-    throw new HttpError(400, "bad_request", "that link is not whole");
+  const [friends, all] = isUuid(userId) ? await Promise.all(
+    ["friends", "emails"].map(
+      async (w) => timingSafeEqual(sig, await signed(secret, userId, w))
+    )
+  ) : [false, false];
+  if (!friends && !all) throw new HttpError(400, "bad_request", "that link is not whole");
+  const off = all ? { emails: "none" } : { friends_emails: false };
   await db2.sql`
-    update orbit.users set settings = coalesce(settings, '{}'::jsonb) || '{"friends_emails": false}'::jsonb
+    update orbit.users set settings = coalesce(settings, '{}'::jsonb) || ${off}::jsonb
      where id = ${userId}::uuid`;
+  return all ? "emails" : "friends";
 }
 function hourIn(timeZone, now) {
   const read2 = (tz) => Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(now));
@@ -3726,7 +3834,9 @@ async function friendsOne(deps, db2, u, now) {
   const seen = await lastSeenAt(db2, u.id);
   if (seen && now.getTime() - seen.getTime() < CLOSED_AFTER_MS) return no("app_open");
   const [busy] = await db2.sql`
-    select exists (select 1 from orbit.audit_log
+    select exists (select 1 from orbit.emails_sent
+                    where user_id = ${u.id}::uuid and at > ${new Date(now.getTime() - APART_MS)}::timestamptz)
+        or exists (select 1 from orbit.audit_log
                     where user_id = ${u.id}::uuid and action in ('needs_you.mailed', 'bounty.mailed')
                       and created_at > ${new Date(now.getTime() - APART_MS)}::timestamptz)
         or exists (select 1 from orbit.user_notify
@@ -3780,6 +3890,7 @@ async function friendsSweep(deps, db2, now) {
      where u.deleted_at is null and u.email is not null
        and u.created_at > ${new Date(now.getTime() - FIRST_WEEK_MS)}::timestamptz
        and u.settings->'friends_emails' is distinct from 'false'::jsonb
+       and coalesce(u.settings->>'emails', '') not in ('people', 'none')
        and (exists (select 1 from orbit.memberships ms where ms.user_id = u.id and ms.revoked_at is null)
             or u.id = ${owner}::uuid)
        and not exists (select 1 from orbit.user_notify n where n.user_id = u.id and n.friends_asked_at is not null)
@@ -3796,13 +3907,5575 @@ async function friendsSweep(deps, db2, now) {
   return { on, results };
 }
 
+// supabase/functions/orbit-notify/letters/clock.ts
+var HOUR2 = 36e5;
+var DAY_MS = 24 * HOUR2;
+var MONDAY = 4 * DAY_MS;
+var kept2 = /* @__PURE__ */ new Map();
+function reader(timeZone) {
+  const had = kept2.get(timeZone);
+  if (had) return had;
+  const f = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric"
+  });
+  kept2.set(timeZone, f);
+  return f;
+}
+function clockIn(timeZone) {
+  let f;
+  try {
+    f = reader(timeZone || "America/New_York");
+  } catch {
+    f = reader("America/New_York");
+  }
+  const off = /* @__PURE__ */ new Map();
+  const wall = (t) => {
+    const h = Math.floor(t / HOUR2);
+    let d = off.get(h);
+    if (d === void 0) {
+      const p = Object.fromEntries(f.formatToParts(h * HOUR2).map((x) => [x.type, Number(x.value)]));
+      d = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - h * HOUR2;
+      off.set(h, d);
+    }
+    return t + d;
+  };
+  return {
+    wall,
+    hours: (t) => (wall(t) - MONDAY) / HOUR2,
+    day: (t) => new Date(wall(t)).toISOString().slice(0, 10)
+  };
+}
+
+// packages/core/src/drafts/sector.ts
+var FINANCE_TITLE = /\b(investment bank|banking analyst|ib analyst|analyst, (m&a|tmt|healthcare|fig|leveraged)|associate, (m&a|tmt|healthcare|fig)|vice president|managing director|\bvp\b|\bmd\b|private equity|hedge fund|equity research|capital markets|sales and trading|trading|asset management|wealth management|portfolio manager|\bm&a\b|leveraged finance|\bfig\b|\btmt\b|corporate finance|venture capital|investor)\b/i;
+var FINANCE_ORG = /\b(goldman|morgan stanley|jpmorgan|j\.p\. morgan|bank of america|bofa|citi|barclays|ubs|credit suisse|deutsche bank|evercore|lazard|moelis|pjt|centerview|jefferies|rbc|wells fargo|houlihan|guggenheim|perella|rothschild|blackstone|kkr|apollo|carlyle|tpg|bain capital|jane street|citadel|two sigma|de shaw|point72|millennium|bridgewater|sequoia|a16z|andreessen|accel|benchmark|jump trading|hudson river trading|optiver|susquehanna|drw|imc trading|tower research|akuna|lightspeed venture|founders fund|greylock|kleiner|index ventures|general catalyst|insight partners|tiger global|coatue)\b/i;
+var FINANCE_ORG_WORD = /\b(trading|securities|capital|ventures|venture partners|investments|asset management)\b/i;
+var CONSULTING_TITLE = /\b(consultant|engagement manager|business analyst|associate consultant|case team|principal|partner|senior associate)\b/i;
+var CONSULTING_ORG = /\b(mckinsey|bain|bcg|boston consulting|deloitte|accenture|kearney|oliver wyman|l\.?e\.?k\.?|roland berger|strategy&|pwc|ey|kpmg|ey-parthenon|alixpartners|fti)\b/i;
+var TECH_TITLE = /\b(software|engineer|engineering|developer|\bswe\b|\bsde\b|product manager|product lead|\bpm\b|designer|\bux\b|data scientist|machine learning|\bml\b|research scientist|technical program|devops|infrastructure|platform|frontend|backend|full[- ]?stack|security engineer|solutions engineer|founder|cto)\b/i;
+var TECH_ORG = /\b(google|meta|apple|amazon|microsoft|netflix|stripe|figma|notion|anthropic|openai|airbnb|uber|lyft|doordash|snowflake|databricks|datadog|ramp|brex|linear|vercel|coinbase|robinhood|plaid|square|block|shopify|salesforce|adobe|nvidia|palantir|scale ai|rippling|ramp)\b/i;
+var GENERIC_FINANCE_TITLE = /\b(analyst|associate|vice president|\bvp\b|director|principal|partner|banker|invest\w*|trader|research|intern|summer)\b/i;
+var GENERIC_CONSULTING_TITLE = /\b(analyst|associate|consult\w*|principal|partner|intern|summer)\b/i;
+var MEDICINE_TITLE = /\b(physician|surgeon|surgery|hospitalist|attending|medical (resident|student|director|fellow)|resident physician|chief resident|cardiolog\w*|oncolog\w*|pediatric\w*|radiolog\w*|anesthesi\w*|dermatolog\w*|psychiatr\w*|neurolog\w*|obstetric\w*|ob-?gyn|internist|family medicine|internal medicine|emergency medicine|nurse|\brn\b|physician assistant|physician associate|\bpa-c\b|dentist|orthodontist|\bdds\b|\bdmd\b|pharmacist|physical therapist|occupational therapist|veterinarian|\bdvm\b|optometrist|clinician|paramedic|\bemt\b|m\.d\.|\bmd[,/ -]+phd\b|\bdo\b,)\b/i;
+var MEDICINE_ORG = /\b(hospitals?|medical (center|centre|group|school|college)|clinics?|health (system|network|partners|care)|healthcare|school of medicine|college of medicine|children's|kaiser|mayo|cleveland clinic|mass general|johns hopkins medicine|mount sinai|cedars|dental|pharmacy|urgent care)\b/i;
+var LAW_TITLE = /\b(attorney|lawyer|counsel|paralegal|law clerk|judicial clerk|clerk to|judge|justice|magistrate|litigat\w*|solicitor|barrister|prosecutor|public defender|district attorney|esq\.?|j\.?d\.? candidate|law student|legal (intern|fellow|assistant|aid|director|officer)|summer associate)\b/i;
+var LAW_ORG = /\b(llp|l\.l\.p\.|law (firm|offices?|group|school|center|clinic)|school of law|attorneys|legal (aid|services|defense)|public defender|district attorney|court|aclu|kirkland|skadden|latham|cravath|wachtell|sullivan & cromwell|davis polk|simpson thacher|paul,? weiss|gibson,? dunn|sidley|jones day|white & case|ropes & gray|cooley|wilson sonsini|fenwick|orrick|covington|wilmerhale|debevoise|weil,? gotshal|quinn emanuel|baker mckenzie|dla piper|hogan lovells)\b/i;
+var PUBLIC_TITLE = /\b(legislative (assistant|aide|director|correspondent|fellow|counsel)|staff assistant|press secretary|communications director|policy (analyst|advisor|adviser|associate|fellow|director|manager|lead|researcher)|program officer|research fellow|senior fellow|campaign (manager|staff|organizer)|field organizer|organizer|foreign service|diplomat|city council|council ?member|mayor|senator|congress(man|woman|ional)|state representative|assembly ?member|commissioner|city manager|executive director|development (director|associate|officer)|grant(s)? (manager|writer)|case ?worker|social worker)\b/i;
+var PUBLIC_ORG = /\b(u\.?s\.? (senate|house)|senate|house of representatives|congress|white house|department of|dept\.? of|\bagency\b|administration|city of|state of|county of|town of|government|embassy|consulate|united nations|\bun\b|unicef|brookings|rand corporation|urban institute|cato|heritage foundation|\baei\b|csis|council on foreign relations|foundation|nonprofit|non-profit|\bngo\b|teach for america|peace corps|americorps|habitat for humanity|red cross|institute for)\b/i;
+var CREATIVE_TITLE = /\b(reporter|journalist|editor|correspondent|columnist|producer|screenwriter|staff writer|writer|author|showrunner|film ?maker|director of photography|cinematographer|(film|creative|art|music|casting|artistic) director|photographer|illustrator|animator|(graphic|fashion|interior|motion|game|sound|costume|set) designer|musician|composer|songwriter|actor|actress|talent agent|literary agent|agent trainee|publicist|curator|copywriter|anchor|podcaster|architect|artist|stylist)\b/i;
+var NOT_CREATIVE = /\b(underwriter|technical writer|solutions architect|software architect|cloud architect|data architect|enterprise architect|security architect|product director)\b/i;
+var CREATIVE_ORG = /\b(the (new york|los angeles|financial) times|washington post|wall street journal|the atlantic|the new yorker|new yorker|vox|buzzfeed|politico|axios|reuters|associated press|bloomberg news|npr|bbc|cnn|msnbc|nbc|abc news|cbs|fox news|espn|vice|conde nast|condé nast|hearst|magazine|newspaper|news\b|gazette|tribune|herald|media|studios?|pictures|records|entertainment|publishing|publishers|press\b|broadcasting|productions|a24|pixar|disney|warner|paramount|universal|sony music|caa|wme|uta|theat(er|re)|gallery|museum)\b/i;
+var EDUCATION_TITLE = /\b(teacher|school (principal|counselor|psychologist)|superintendent|headmaster|head of school|instructional coach|librarian|admissions (officer|counselor)|academic advis[oe]r|career (advis[oe]r|counselor|coach))\b/i;
+var EDUCATION_ORG = /\b((elementary|middle|high|public|charter|prep|preparatory|day) schools?|school district|unified school|academy|kipp|k-12|board of education)\b/i;
+var PEER_TITLE = /\b(student|undergraduate|undergrad|freshman|sophomore|class of ['’]?\d{2,4}|b\.?[sa]\.? candidate|mba candidate|graduate student|grad student|incoming\b[^,;|]{0,40}\b(analyst|intern|associate|consultant|engineer|swe|pm))\b/i;
+function fieldOf(person2) {
+  const t = person2.title ?? "";
+  const o = `${person2.org ?? ""} ${person2.industry ?? ""}`;
+  if (ACADEMIC_TITLE.test(t)) return void 0;
+  if (PEER_TITLE.test(t) && !/\b(phd|ph\.d|doctoral)\b/i.test(t) && !/\b(affairs|services|success|life|programs?)\b/i.test(t))
+    return "peer";
+  if (LAW_TITLE.test(t) || LAW_ORG.test(o) && !/\b(engineer|developer|recruit|marketing|analyst)\b/i.test(t))
+    return "law";
+  if (MEDICINE_TITLE.test(t) || /\b(m\.?d\.?|doctor|dr\.?|resident|fellow)\b/i.test(t) && MEDICINE_ORG.test(o))
+    return "medicine";
+  if (CREATIVE_TITLE.test(t) && !NOT_CREATIVE.test(t) && !TECH_ORG.test(o)) return "creative";
+  if (PUBLIC_TITLE.test(t) && !/\bexecutive director\b/i.test(t)) return "public_service";
+  if (PUBLIC_ORG.test(o) && !TECH_TITLE.test(t) && !FINANCE_TITLE.test(t)) return "public_service";
+  if (/\bexecutive director\b/i.test(t) && !FINANCE_ORG.test(o) && !FINANCE_ORG_WORD.test(person2.org ?? ""))
+    return "public_service";
+  if (EDUCATION_TITLE.test(t) || EDUCATION_ORG.test(o) && !TECH_TITLE.test(t)) return "education";
+  if (CREATIVE_ORG.test(o) && !TECH_TITLE.test(t) && !FINANCE_TITLE.test(t) && !isRecruiter(t) && t.trim())
+    return "creative";
+  return void 0;
+}
+function sectorOf(person2, userFunctions = []) {
+  const t = `${person2.title ?? ""}`;
+  const o = `${person2.org ?? ""} ${person2.industry ?? ""}`;
+  if (FINANCE_ORG.test(o) || FINANCE_ORG_WORD.test(person2.org ?? "") || /\b(fintech|investment bank|banking|private equity|trading|asset management|finance|financial)\b/i.test(
+    person2.industry ?? ""
+  )) {
+    const bankingTitle = /\b(analyst|vice president|managing director)\b/i.test(t) || /\bassociate\b(?!\s+(product|software|design|data|engineer|program))/i.test(t);
+    if (TECH_TITLE.test(t) && !bankingTitle) return "tech";
+    return "finance";
+  }
+  if (CONSULTING_ORG.test(o) || /\bconsulting\b/i.test(person2.industry ?? "")) return "consulting";
+  if (fieldOf(person2)) return "general";
+  if (FINANCE_TITLE.test(t) && !TECH_TITLE.test(t) && !TECH_ORG.test(o)) return "finance";
+  if (CONSULTING_TITLE.test(t) && !TECH_TITLE.test(t)) return "consulting";
+  if (TECH_TITLE.test(t) || TECH_ORG.test(o) || /\b(software|technology|tech|ai|saas|internet)\b/i.test(person2.industry ?? ""))
+    return "tech";
+  if (ACADEMIC_TITLE.test(t)) return "general";
+  const f = userFunctions[0];
+  const none = !t.trim();
+  if (f === "ib" || f === "finance" || f === "vc" || f === "quant")
+    return none || GENERIC_FINANCE_TITLE.test(t) ? "finance" : "general";
+  if (f === "consulting") return none || GENERIC_CONSULTING_TITLE.test(t) ? "consulting" : "general";
+  if (f === "swe" || f === "pm" || f === "design" || f === "data") return none ? "tech" : "general";
+  return "general";
+}
+var ACADEMIC_TITLE = /\b(professor|prof\.|lecturer|faculty|dean|provost|postdoc(toral)?|principal investigator|department chair)\b/i;
+function seniorityOf(title) {
+  const t = (title ?? "").toLowerCase();
+  if (!t) return "mid";
+  if (ACADEMIC_TITLE.test(t)) return /\bpostdoc/.test(t) ? "mid" : "senior";
+  const execTitle = /\b(ceo|cfo|coo|cto|chief|founder|co-founder|partner|managing director|\bmd\b|managing partner|president|general partner|head of|svp|evp)\b/.test(
+    t
+  );
+  const onlyVicePresident = /\bpresident\b/.test(t) && /\b(vice|assistant|associate|executive assistant to the)\s+president\b/.test(t) && !/\b(ceo|cfo|coo|cto|chief|founder|co-founder|partner|managing director|\bmd\b|managing partner|general partner|head of|svp|evp)\b/.test(
+    t
+  );
+  if (execTitle && !onlyVicePresident) return "exec";
+  if (/\b(vice president|\bvp\b|director|principal|senior manager|group product manager|staff|distinguished|engineering manager|engagement manager|project leader|case team leader|lead)\b/.test(
+    t
+  ))
+    return "senior";
+  if (/\b(intern|analyst|associate|junior|new grad|graduate|entry)\b/.test(t) && !/senior/.test(t))
+    return "junior";
+  return "mid";
+}
+var RECRUITER_TITLE = new RegExp(
+  [
+    String.raw`\brecruit(?:er|ers|ing|ment)\b`,
+    String.raw`\b(?:talent|technical|tech|recruiting)\s+sourc(?:er|ing)\b`,
+    String.raw`\bsourcer\b`,
+    String.raw`\btalent\s+(?:acquisition|partner|lead|manager|advisor|specialist|team|attraction)\b`,
+    String.raw`\b(?:head|director|vp|vice president|manager)\s*(?:of|,)?\s*talent\b`,
+    String.raw`\b(?:early|emerging)\s+(?:careers?|talent)\b`,
+    String.raw`\b(?:university|campus|college|student)\s+(?:relations|recruiting|programs?\s+(?:lead|manager|coordinator))\b`,
+    String.raw`\b(?:hr|human resources|people)\s+(?:business\s+)?partner\b`,
+    String.raw`\b(?:hr|human resources)\s+(?:generalist|manager|director|lead|specialist|coordinator|associate)\b`,
+    "^(?:hr|human resources)$"
+  ].join("|"),
+  "i"
+);
+var NOT_RECRUITER = /\b(?:chair(?:man|woman|person)?|ambassador|captain|rush|procurement|supply)\b/i;
+function isRecruiter(title) {
+  const t = title?.trim() ?? "";
+  return RECRUITER_TITLE.test(t) && !NOT_RECRUITER.test(t);
+}
+var BANK_ORG = /\b(goldman|morgan stanley|jpmorgan|j\.p\. morgan|bank of america|bofa|citi|barclays|ubs|credit suisse|deutsche bank|evercore|lazard|moelis|pjt|centerview|jefferies|rbc|wells fargo|houlihan|guggenheim|perella|rothschild)\b/i;
+var PE_ORG = /\b(blackstone|kkr|apollo|carlyle|tpg|bain capital)\b/i;
+var TRADING_ORG = /\b(jane street|citadel|two sigma|de shaw|point72|millennium|bridgewater|jump trading|hudson river trading|optiver|susquehanna|drw|imc trading|tower research|akuna)\b/i;
+var VC_ORG = /\b(sequoia|a16z|andreessen|accel|benchmark|lightspeed venture|founders fund|greylock|kleiner|index ventures|general catalyst|ventures|venture partners)\b/i;
+function financeFirmKind(org) {
+  const o = org ?? "";
+  if (VC_ORG.test(o)) return "vc";
+  if (PE_ORG.test(o)) return "pe";
+  if (TRADING_ORG.test(o)) return "trading";
+  if (BANK_ORG.test(o)) return "bank";
+  return void 0;
+}
+var BIG_TECH_ORG = /\b(google|alphabet|meta|facebook|apple|amazon|aws|microsoft|netflix|nvidia|salesforce|adobe|oracle|ibm|intel|uber|airbnb|linkedin|tiktok|bytedance)\b/i;
+function firmKindOf(person2, sector, userFunctions = []) {
+  const t = person2.title ?? "";
+  if (ACADEMIC_TITLE.test(t)) return "academic";
+  const known = sector === "tech" ? void 0 : financeFirmKind(person2.org);
+  if (known) return known;
+  if (/\b(quant\w*|trader|trading)\b/i.test(t)) return "trading";
+  if (/\b(venture|general partner)\b/i.test(t) || /\bventure/i.test(person2.industry ?? "")) return "vc";
+  if (sector === "finance") {
+    if (/\bprivate equity\b/i.test(`${t} ${person2.industry ?? ""}`)) return "pe";
+    const nothingKnown = !t.trim() && !(person2.org ?? "").trim() && !(person2.industry ?? "").trim();
+    if (nothingKnown && userFunctions[0] === "vc") return "vc";
+    return "bank";
+  }
+  if (sector === "consulting") return "consulting";
+  if (sector === "tech") {
+    if (BIG_TECH_ORG.test(person2.org ?? "")) return "big_tech";
+    if (/\b(founder|co-founder|cofounder|founding|ceo|cto)\b/i.test(t) || /\bstartup\b/i.test(person2.industry ?? ""))
+      return "startup";
+    return "tech";
+  }
+  return "other";
+}
+function isSeniorTitle(title) {
+  const s = seniorityOf(title);
+  return s === "senior" || s === "exec";
+}
+
+// packages/core/src/drafts/niche.ts
+var COMMON_FOLLOW_UP = 'Open by pointing back to the first note in a few words ("Following up on my note from last week about ..."), then who the student is and the real link in one clause written for someone who may not remember the first note ("I am a junior at UT studying finance"), never as if they should. Add one new, true line of context, stated and never asked: something of the student’s from the inputs the first note did not use (a role, a project, a result), or a fact about them from the facts. The only question in the message is the same ask, in one line. Plain words, short sentences. Never "just bumping this", "circling back", "bringing this to the top of your inbox" or "in case it got buried", and no guilt.';
+var NICHE_PLAYBOOKS = {
+  ib_coffee_chat: {
+    label: "an investment banking coffee chat",
+    first: 'Four to six short sentences. Open with the real link (same school or club, a referral, a shared employer) or one specific thing about their group. One line on who the student is, only the most relevant fact. Ask for 15 to 20 minutes by phone or Zoom to hear how they chose their group and what their first year has been like. Never a job, an interview, a referral, "openings" or a resume in a first message. Sign off with the full name.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP} Bankers expect a follow-up; two in total is normal.`,
+    reply: "They said yes: thank them in a few words, then offer two or three concrete times from the free slots (or take the time they gave), say phone or Zoom and how long, and stop. No new questions, no pitch.",
+    thankYou: "Within a day of the call: one specific thing they said and what the student will do with it, then a light permission to keep in touch. Never ask for a referral in the thank-you.",
+    known: 'Help from a banker the student has already talked with is never asked as "can you refer me" or "can you get me an interview". In the thread they already have, around when the student applies: say which program or group the application is for and ask what else would help, or who else on the team is worth a conversation, and offer the resume. An update (an application in, a superday, an offer) is one or two lines and asks for nothing.',
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.wallstreetoasis.com/forum/investment-banking/what-kind-of-networking-cold-emails-do-you-respond-to",
+      "https://banking-at-michigan.squarespace.com/s/Email-Guide-for-IB-Recruitment-2.pdf"
+    ]
+  },
+  consulting_coffee_chat: {
+    label: "a consulting coffee chat",
+    first: 'Four to six short sentences. Open with the real link (school, club, office city) or one specific thing about their practice or office. One line on who the student is. Ask for 15 to 20 minutes to hear how they chose the firm and their office or practice, and what their first year of staffing was like. Never a referral, an interview or "openings" in a first message.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, confirm the medium and length, and stop.",
+    thankYou: "Within a day: one specific thing they said (about staffing, the case, the office) and what the student took from it, then a light permission to stay in touch.",
+    known: "Help from a consultant the student has already talked with is asked lightly: say which office and role the application is for, ask what would help or whether they would be comfortable passing the resume along, and make no easy to say. An update after a case interview or an offer is one or two lines and asks for nothing.",
+    firstWords: [60, 120],
+    sources: [
+      "https://mergersandinquisitions.com/investment-banking/recruitment/networking/",
+      "https://www.preplounge.com/en/blog/finance/investment-banking/interview/cold-email-ib"
+    ]
+  },
+  finance_coffee_chat: {
+    label: "a coffee chat in private equity, venture or trading",
+    first: "Four to six short sentences. The real link or one specific thing about their firm or a deal or post of theirs. One line on who the student is. Ask for 15 to 20 minutes on how they made the move into their seat and what the work is really like. Never a job or a referral in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the medium and length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "Someone in private equity, venture or trading the student has already talked with is never asked outright for a job or a referral: say what the student is applying to and ask what would help or who else is worth talking to. An update is one or two lines and asks for nothing.",
+    firstWords: [60, 120],
+    sources: ["https://mergersandinquisitions.com/investment-banking/recruitment/networking/"]
+  },
+  tech_recruiting: {
+    label: "a recruiting chat with an engineer, PM or designer",
+    first: "Three to five sentences. The real link or one specific thing about their team or product. One line of proof about the student (something they built, with a result, or a link) rather than adjectives. Ask for 15 minutes on what the team owns and how they got there. Never a referral to a stranger in a first message.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, offer two or three concrete times from the free slots or take theirs, confirm the length.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "Between people who have talked, a direct referral ask is normal in tech: one named role, with its link or job ID when the inputs give one, one line on fit by way of something the student built, the resume offered, and an easy out. One role, never a list.",
+    firstWords: [50, 110],
+    sources: ["https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job"]
+  },
+  startup_job: {
+    label: "a note to a startup about a role it is hiring for now",
+    first: `Direct and concrete, 60 to 130 words. Name the role (from the topic or facts) and one specific thing about the product or a recent post or launch, with the student's own short reaction to it (what it made them think, never a summary). Proof of work is the heart of it: the student's strongest project or job from the inputs, by name, with what it did and its number or result and the tools used, in one or two plain sentences, and its link when the inputs give one (a GitHub or portfolio link goes in as it is). Never "I can share what I have built": show it. One line on why this company now, tied to the student. The ask: a short call about the role, or the best way to be considered. Subject names the role and the proof in a few words ("Backend intern: Go retry queue, 80% fewer failures"). Interest in the open role is welcome here; never "any openings?", never a referral ask to a stranger, never "passionate about startups".`,
+    followUp: `After about a week, three or four sentences: point back to the first note and the role in a few words, the student's proof again in one clause (the project by name and its number), then one new, concrete thing tied to their product or a post of theirs: a specific idea (what, for whom, how the student would try it), a short take on their launch, or a new piece of work with its result or link. "I keep thinking about your product" is not new. The same ask in one line. Stop after two follow-ups.`,
+    reply: "They want to talk: say yes and name the role once, take their time or offer two or three concrete times from the free slots, and answer what they asked (a GitHub link, hours, a start date) with what the student gave, including the link itself when the inputs have it. One concrete thing the student would bring up only if it comes from the inputs. Short.",
+    thankYou: "Within a day: thank them, one thing from the conversation that made the role more interesting, and anything promised (a link, a sample) or when it will come.",
+    known: "Short and concrete: where things stand with the role, one new piece of work or a result (its link when the inputs give one), and the one next step asked for.",
+    firstWords: [60, 130],
+    sources: [
+      "https://www.1752.vc/learn/how-to-cold-email-a-startup-founder-for-a-job",
+      "https://nextplayso.substack.com/p/extremely-practical-advice-for-getting",
+      "https://www.colinkeeley.com/blog/cold-email-your-way-into-an-internshipjob-at-any-startup"
+    ]
+  },
+  research_position: {
+    label: "an undergraduate asking about a place in a lab",
+    first: 'Formal and warm: "Dear Professor X" (a PhD student or postdoc by first name). 80 to 180 words in two or three short paragraphs. Name one specific paper or project of theirs from the facts and one honest sentence on what drew the student to it, never a copied summary. Their year and major, the relevant coursework or skills, any lab or project experience, or plainly that they are new and eager to learn. Their availability (hours a week, which terms) when the inputs give it. One ask, a single question: whether there might be a place for an undergraduate in the lab (to a PhD student or postdoc: whether they would have 15 minutes to talk about getting started). Never two questions joined by "or". Offer to send a CV and transcript; never say they are attached. Never flattery, never asking about pay first. Subject names the research area and that they are an undergraduate.',
+    followUp: "After one to two weeks, three short polite sentences, 40 to 70 words, never a second copy of the first note: point back to it and the paper or project it named; year and major with the student’s most relevant skill or result in one clause (a course grade, a tool, a project) and the availability in hours a week or terms when the inputs give it; then the same ask and the offer of a CV and transcript. Professors are busy and a follow-up is normal.",
+    reply: "Answer exactly what they asked (availability, interests, CV) with what the student gave and nothing more. Weekly availability for lab work (hours a week, which days, which terms) comes only from the student's own words; the calendar's free hours are for meeting times only and never stand in for it. When the student gave no weekly availability, say they will send their schedule. Offer times from the free hours if a meeting is proposed. When they asked about a paper, a review or a project, one honest sentence on it. Say the CV or transcript will follow today rather than claiming an attachment, and only when they asked for it. Short and formal.",
+    thankYou: "After meeting: thank them, one thing they said about the project, and the next step that was agreed (a reading, a start date, a form).",
+    known: 'A professor or lab member the student has met or worked with is still written to in full sentences, with the greeting the conversation already uses ("Professor X" until they sign with a first name). A recommendation letter is asked as whether they could write a strong one, with the program, the deadline when the inputs give it, the course or project and term they know the student from, and the offer of a CV, transcript and draft statement; three to four weeks of notice at least. An update names the work done, not feelings about it.',
+    firstWords: [80, 180],
+    sources: [
+      "https://urop.mit.edu/students/resources/approaching-faculty/email-templates/",
+      "https://exl.cns.utexas.edu/do-research/find-research-lab/how-reach-out-professors",
+      "https://our.unc.edu/find/emails-to-faculty/",
+      "https://pcur.princeton.edu/2025/04/21/cracking-cold-emails-reaching-out-to-professors-in-a-way-that-works/"
+    ]
+  },
+  research_collaboration: {
+    label: "a researcher proposing a collaboration",
+    first: 'Precise and collegial, 50 to 150 words. One specific question about their paper and the overlap with the student’s own work, named concretely. The ask: a 20 minute call to compare notes, or whether they would be open to it. Never flattery, never a vague "let’s collaborate".',
+    followUp: `After about two weeks, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, propose concrete times from the free slots if they want to talk, short.",
+    thankYou: "After the call: the one idea agreed on and the next step with its owner.",
+    known: "Collegial and exact: the result, draft or question since they last spoke, the one decision or next step wanted, and who does what.",
+    firstWords: [50, 150],
+    sources: ["https://urop.mit.edu/students/resources/approaching-faculty/email-templates/"]
+  },
+  fundraising: {
+    label: "a founder writing to an investor",
+    first: 'Crisp, numbers first: two lines on what the company does and why now, one line of traction only if the inputs give one, then "would you be open to a look?" Never a valuation, a fake deadline or the whole pitch.',
+    followUp: `After about a week, two sentences with one new number or milestone if the inputs give one. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked, offer times from the free slots, and send what they asked for if the inputs have it.",
+    thankYou: "After the meeting: thank them, the one question they raised and when the answer comes.",
+    known: "An investor the founder has met gets news, never a nudge: one or two numbers or milestones since they last talked when the inputs give them, anything that was promised (the deck, an answer) or when it comes, and one clear next step. Under about 120 words. After two notes with no answer, stop asking and only send updates.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/fundraising.md"]
+  },
+  sales: {
+    label: "a first sales note",
+    first: 'Short and concrete: the trigger or a specific observation about them, what the product does for people like them in plain words with one result if the inputs give one, then "worth a quick look?" with an out.',
+    followUp: `After about a week, one new reason it matters to them now. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots. No feature list.",
+    thankYou: "After the call: the one problem they named and the next step.",
+    known: "Someone already spoken with: the problem they named, the one thing that changed since (a result, a release, a date), and the next step in one line. No feature list, no pressure.",
+    firstWords: [40, 90],
+    sources: ["packages/core/src/knowledge/sales.md"]
+  },
+  hiring: {
+    label: "a founder recruiting someone",
+    first: 'Direct and respectful of their current job: why them (something they built or did), the company and stage and the one thing that makes the role interesting, then "open to hearing about it?"',
+    followUp: `After about a week, one new line about the role or the team. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they asked and offer times from the free slots.",
+    thankYou: "After the call: thank them and the next step.",
+    known: "A candidate already spoken with: what was agreed last, the one new fact about the role or the team, and the next step. They have a job: no pressure and an easy no.",
+    firstWords: [50, 110],
+    sources: ["packages/core/src/knowledge/hiring.md"]
+  },
+  advice: {
+    label: "asking someone for advice",
+    first: 'Warm and humble: the real link, the one question only this person can answer, and 15 to 20 minutes with an easy out. Never "any advice you have", never "be my mentor".',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Thank them briefly, take their time or offer two or three concrete times from the free slots.",
+    thankYou: "Within a day: what they said and what the student will do with it.",
+    known: "A mentor or adviser hears from the student every month or two at most: what the student did with their last advice and what came of it, then at most one small question. Never an update on everything, never a new favour each time.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/advice.md"]
+  },
+  cofounder: {
+    label: "looking for a co-founder",
+    first: "Peer to peer: what the student is building and why, why this person (what they built or spent years inside), and 20 minutes to compare notes on the problem. Never equity or titles.",
+    followUp: `After about a week, one new line on the problem or progress. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said and offer times from the free slots.",
+    thankYou: "After the call: the one thing to try next and who does it.",
+    known: "Peer to peer: what moved on the problem since they last talked, and the one thing to try or decide next.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/cofounder.md"]
+  },
+  community: {
+    label: "an invitation to an event or group",
+    first: "Friendly and concrete: the named event or group with the date and place, who else is coming if the inputs say so, why this person would add something, and a plain invitation.",
+    followUp: "Closer to the date, one line with the details and the invitation again.",
+    reply: "Confirm the details they asked about.",
+    thankYou: "After the event: thank them for coming and one thing from it.",
+    known: "Friendly and short: the date, the place and the one thing wanted from them.",
+    firstWords: [40, 100],
+    sources: ["packages/core/src/knowledge/community.md"]
+  },
+  medicine: {
+    label: "a pre-health student writing to a clinician",
+    first: '"Dear Dr. <last name>," (a physician assistant or nurse practitioner by Ms. or Mr.), 80 to 150 words. Who the student is comes first: year, school and that they are pre-med or pre-health. Why this clinician or specialty in one honest line, and how the student found them. Any clinical or volunteer experience from the inputs, or plainly that they are starting out. One ask: whether their clinic or hospital allows students to shadow and, if so, whether the student could; or a short conversation about the path when shadowing is not what the student is after. Offer to complete whatever paperwork or training the site requires, and give availability only when the inputs give it. Never assume shadowing is allowed, never mention patients or cases, never ask for a letter of recommendation in a first message.',
+    followUp: "After about a week, two or three sentences: point back to the first note, year and school in one clause, the same ask, and availability when the inputs give it. Clinicians are busy and one follow-up is normal.",
+    reply: "They said yes: thank them in a few words, give concrete days and times, and say the student will complete any HIPAA or site requirements they named. They said no: thank them and ask whether a short conversation, or a colleague who takes students, would be possible.",
+    thankYou: "Within a few days of shadowing or talking: one specific thing the student learned, never anything that could identify a patient, and what they will do next.",
+    known: 'A clinician the student has shadowed or talked with: something specific the student learned, never anything that could identify a patient. A letter of recommendation is asked only once shadowing or work with them went well, naming the program and the deadline when the inputs give it, with three to four weeks of notice. "Dr. X" stays until they sign with a first name.',
+    firstWords: [80, 150],
+    sources: [
+      "https://students-residents.aamc.org/aspiring-docs-fact-sheets-get-experience/shadowing-doctor",
+      "https://prehealth.wisc.edu/wp-content/uploads/2016/06/Sample-Shadowing-Request-E-mail.pdf",
+      "https://aed.ua.edu/wp-content/uploads/2013/05/Shadowing-Etiquette.pdf"
+    ]
+  },
+  law: {
+    label: "a student writing to a lawyer",
+    first: 'Polite and exact, 90 to 160 words. "Dear Ms. or Mr. <last name>," unless the inputs show a first-name tie; a judge is "Judge <last name>". Open with the referrer or the shared school when there is one, else one specific thing about their practice, a matter or an article of theirs from the facts. One line on the student: year, school and the area of law they are drawn to, with a clinic, internship or course when the inputs give one. Ask for 15 to 20 minutes of advice on their practice area and path, and make plain that advice is what the student is after. Never ask for a job or an interview, never send a list of questions to answer by email, never mention pay.',
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots, offer to call or come to their office, and stop.",
+    thankYou: "Within a day or two: the one or two things they said that helped and what the student will do with them; when they named people to talk to, say the student will write to them.",
+    known: "A lawyer the student has talked with: what the student did with their advice, and whether they wrote to the people the lawyer named. More names or a view on a decision can be asked; a job never is. The greeting the conversation already uses stays.",
+    firstWords: [90, 160],
+    sources: [
+      "https://hls.harvard.edu/bernard-koteen-office-of-public-interest-advising/opia-job-search-toolkit/sample-networking-emails-and-thank-you-notes/",
+      "https://hls.harvard.edu/wp-content/uploads/2022/08/UC-Hastings-School-of-Law-Informational-Interviews.pdf"
+    ]
+  },
+  public_service: {
+    label: "a student writing to someone in government, policy or a nonprofit",
+    first: `Four to six sentences, 70 to 130 words. Open with the real connection: the same state or district, the same school, a referrer, or one specific piece of their work (a report, a bill, a program) from the facts. Year, major and the issue the student cares about in one line. Ask for 20 minutes by phone, video or coffee to hear how they got into the office or organization and what experience helps. "Dear Ms., Mr. or Dr. <last name>," to someone senior or not yet met. Never ask to be hired, never ask about a posted vacancy in their own office, never ask about their principal's positions or any work that is not public.`,
+    followUp: "After about a week, once, two or three sentences: point back to the first note and make the ask smaller (15 minutes, or the name of someone else to talk to). Then stop.",
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots around their schedule, and keep to the length asked for.",
+    thankYou: "Within a day or two: one specific thing they said and what the student will do with it, and a light ask to stay in touch.",
+    known: "Someone in government, policy or a nonprofit the student has talked with: one specific thing they said and what came of it, a line on where the search stands, and at most a pointer wanted (who else to talk to, where openings are posted). Never ask them to hire, never ask about work of their office that is not public.",
+    firstWords: [70, 130],
+    sources: [
+      "https://employment.senate.gov/wp-content/uploads/2023/05/Guide-to-Networking.pdf",
+      "https://alumni.stanford.edu/career-connections/cold-contacting-an-alum-here-s-what-you-should-do/"
+    ]
+  },
+  creative: {
+    label: "a student writing to someone in media or creative work",
+    first: `Short, 60 to 120 words, by first name. Open with one specific piece of their work from the facts (an article, an episode, a film, a design) and the student's own short reaction to it, never a summary. Who the student is in one line, and the link to their own clips or portfolio when the inputs give one (the link itself, never "attached"). One ask: 20 minutes on how they got in and which skills to build, or one specific piece of feedback on the linked work. Never ask for a job or openings, never an essay, never anything a search would answer, never a note that could go to any outlet or studio.`,
+    followUp: "After about a week, two or three sentences in the same thread: point back to the first note and add one new true thing (a new clip or piece, with its link when the inputs give one), then the same ask.",
+    reply: "They said yes: thank them briefly, take their time or offer two or three concrete times from the free slots with the zone; when they offered feedback, put the work one click away with its link from the inputs.",
+    thankYou: "Within a day: one or two points from the conversation and what the student will make or change because of them.",
+    known: 'New work is the reason to write to someone in media or creative work the student has talked with: one link when the inputs give one, one line on what changed since they last saw it, and one specific reaction wanted, never "any feedback". Every two or three months at most.',
+    firstWords: [60, 120],
+    sources: [
+      "https://roselynromero.com/2023/03/15/informational-interview-101-how-i-build-connections/",
+      "https://muddycolors.com/2022/12/how-to-cold-call-email-art-directors/"
+    ]
+  },
+  recruiter: {
+    label: "a note to a recruiter",
+    first: `Three to five sentences, under 100 words, by first name. The exact role or program in the first line, with its job ID when the inputs give one. Year, major, school and one proof point from the inputs. One easy, factual question a recruiter can answer in a line: eligibility, the timeline, or how to prepare for the next stage. Offer the resume. Never "do you have any open roles", never a long call in a first message, never a question the careers page answers, never questions about the team's day-to-day work (those go to people doing the job).`,
+    followUp: "Once, after seven to ten days, two sentences: the role again, one new true thing (an application sent, a deadline), and the same question.",
+    reply: "Answer exactly what they asked and send or offer what they asked for (the resume, availability, a link from the inputs). Then at most one question about the process: the timeline, the next stage, how to prepare.",
+    thankYou: "Within a day or two of a call or a fair: one specific thing they said about the process and the step the student took because of it.",
+    known: "A recruiter the student is already in touch with: answer what they asked and send or offer what they asked for, then at most one question about the process (timeline, the next stage, how to prepare). Questions about the team's daily work go to people doing the job.",
+    firstWords: [40, 100],
+    sources: [
+      "https://joinhandshake.com/blog/students/recruiters-vs-hiring-managers-what-you-need-to-know-to-ace-the-job-search/"
+    ]
+  },
+  peer: {
+    label: "a note to another student or a recent graduate",
+    first: 'Short and plain, 40 to 80 words, "Hey" and their first name. Open with what the two share (a club, a class, a major, the school). One or two specific questions the student actually wants answered (how they chose or got the role, what they would do differently), or 15 minutes to talk. Never the tone of a cover letter, never a referral in a first message, never their pay or the details of their offer, never something a search would answer.',
+    followUp: "Once, after about a week, one or two lines: the same question, made easier to answer by message.",
+    reply: "Answer the way they wrote, short, and take their time or offer two or three concrete times from the free slots.",
+    thankYou: "The same day or the next, two lines: what helped and what the student will do with it.",
+    known: "Two students: short and plain, the way they already write to each other, one specific question or a time to meet, nothing formal.",
+    firstWords: [40, 80],
+    sources: [
+      "https://career.umn.edu/career-resources/build-career-skills/expand-your-networkmentor",
+      "https://alumni.stanford.edu/career-connections/cold-contacting-an-alum-here-s-what-you-should-do/"
+    ]
+  },
+  general: {
+    label: "a networking message",
+    first: "The real link or one specific thing about them, one line on who the student is, and one small, clear ask with an easy out.",
+    followUp: `After about a week, two or three sentences. ${COMMON_FOLLOW_UP}`,
+    reply: "Answer what they said, offer concrete times from the free slots if they want to talk, short.",
+    thankYou: "Within a day: one specific thing they said and what the student will do with it.",
+    known: "What came of what they last said or did, in a line, then the one thing this message is for. A favour is asked once, plainly, with an easy no.",
+    firstWords: [50, 120],
+    sources: ["packages/core/src/knowledge/etiquette.md"]
+  }
+};
+
+// packages/core/src/email/when.ts
+var ZONE_ABBR = {
+  ET: "America/New_York",
+  EST: "America/New_York",
+  EDT: "America/New_York",
+  CT: "America/Chicago",
+  CST: "America/Chicago",
+  CDT: "America/Chicago",
+  MT: "America/Denver",
+  MST: "America/Denver",
+  MDT: "America/Denver",
+  PT: "America/Los_Angeles",
+  PST: "America/Los_Angeles",
+  PDT: "America/Los_Angeles",
+  AKST: "America/Anchorage",
+  AKDT: "America/Anchorage",
+  HST: "Pacific/Honolulu",
+  GMT: "UTC",
+  UTC: "UTC",
+  BST: "Europe/London",
+  CET: "Europe/Paris",
+  CEST: "Europe/Paris",
+  IST: "Asia/Kolkata",
+  SGT: "Asia/Singapore",
+  JST: "Asia/Tokyo"
+};
+var ZONE_NAME = {
+  eastern: "America/New_York",
+  central: "America/Chicago",
+  mountain: "America/Denver",
+  pacific: "America/Los_Angeles"
+};
+var CITY_ZONE = {
+  "new york": "America/New_York",
+  nyc: "America/New_York",
+  boston: "America/New_York",
+  "washington dc": "America/New_York",
+  dc: "America/New_York",
+  philadelphia: "America/New_York",
+  atlanta: "America/New_York",
+  miami: "America/New_York",
+  toronto: "America/Toronto",
+  chicago: "America/Chicago",
+  austin: "America/Chicago",
+  dallas: "America/Chicago",
+  houston: "America/Chicago",
+  denver: "America/Denver",
+  phoenix: "America/Phoenix",
+  "los angeles": "America/Los_Angeles",
+  la: "America/Los_Angeles",
+  "san francisco": "America/Los_Angeles",
+  sf: "America/Los_Angeles",
+  "bay area": "America/Los_Angeles",
+  seattle: "America/Los_Angeles",
+  london: "Europe/London",
+  dublin: "Europe/Dublin",
+  paris: "Europe/Paris",
+  berlin: "Europe/Berlin",
+  amsterdam: "Europe/Amsterdam",
+  zurich: "Europe/Zurich",
+  singapore: "Asia/Singapore",
+  "hong kong": "Asia/Hong_Kong",
+  tokyo: "Asia/Tokyo",
+  sydney: "Australia/Sydney",
+  bangalore: "Asia/Kolkata",
+  bengaluru: "Asia/Kolkata",
+  mumbai: "Asia/Kolkata"
+};
+var CITY_ALT = Object.keys(CITY_ZONE).sort((a, b) => b.length - a.length).map((c) => c.replace(/ /g, "\\s+")).join("|");
+var CITY_TIME_AFTER = new RegExp(`^\\s+(?:${CITY_ALT})\\s+time\\b`, "i");
+var ZONE_ALT = `\\(?\\b(?:ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|AKST|AKDT|HST|GMT|UTC|BST|CET|CEST|IST|SGT|JST)\\)?(?![A-Za-z])|\\b(?:eastern|central|mountain|pacific)(?:\\s+(?:standard|daylight))?(?:\\s+time)?(?![a-z])|[A-Z][a-z]+\\/[A-Z][A-Za-z_]+(?:\\/[A-Z][A-Za-z_]+)?|\\b(?:${CITY_ALT})\\s+time\\b`;
+var TOKEN_RE = new RegExp(
+  [
+    // 1 m/d(/y)
+    "(?<mdy>(?<![\\d/.])(\\d{1,2})\\/(\\d{1,2})(?:\\/(\\d{2,4}))?(?![\\d/]))",
+    // month name + day
+    "(?<mon>\\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?(?![\\d:a-z]))",
+    // day + month name
+    "(?<dmon>(?<![\\d/.:])(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?)",
+    // the 8th
+    "(?<ord>\\bthe\\s+(\\d{1,2})(?:st|nd|rd|th)\\b)",
+    // the day named last: "later that day", "that afternoon", "the same day"
+    "(?<same>\\b(?:(?:later|earlier)\\s+(?:on\\s+|in\\s+)?)?(?:that|the\\s+same)\\s+(day|morning|afternoon|evening|night)\\b)",
+    // weekday
+    "(?<day>\\b(monday|mon|tuesday|tues|tue|wednesday|weds|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\\b\\.?)",
+    // relative day
+    "(?<rel>\\b(today|tonight|tomorrow|tmrw|tmr|this\\s+(?:morning|afternoon|evening))\\b)",
+    // week scope: "next week", "the week after", "week after next"
+    "(?<week>\\b(?:(?:this\\s+coming|this|next|the\\s+following|following|the\\s+coming|coming)\\s+week|(?:the\\s+)?week\\s+after(?:\\s+(?:next|that))?)\\b)",
+    "(?<named>\\b(noon|midday|midnight)\\b)",
+    // clock time
+    "(?<time>(?<![\\d/:.$£€#])(\\d{1,2})(?::([0-5]\\d))?(?:\\s?(a\\.m\\.?|p\\.m\\.?|am|pm)(?![a-z])|([ap])(?![a-z]))?(-?ish|\\s?o'?clock)?(?![\\d/:%a-z]))",
+    `(?<zone>${ZONE_ALT})`,
+    "(?<part>\\b(?:in\\s+the\\s+)?(morning|afternoon|evening|night)\\b)",
+    "(?<mod>(?:\\b(?:any\\s?time\\s+|sometime\\s+)?(at|around|about|after|before|by|from|between|approx(?:imately)?)\\b)|@|~)",
+    "(?<range>\\s-\\s|-|\\b(?:to|through|thru|until|till|til|and)\\b)",
+    "(?<or>\\bor\\b|\\/)",
+    "(?<next>\\b(?:next|this(?:\\s+coming)?|coming)\\b)",
+    "(?<past>\\b(?:last|past|yesterday|ago|earlier|previous)\\b)",
+    "(?<conn>\\b(?:on|the|either|works?|my\\s+time|your\\s+time)\\b)"
+  ].join("|"),
+  "gi"
+);
+var NOT_TIME_AFTER = /^\s*(min(ute)?s?|hours?|hrs?|people|years?|yrs?|days?|weeks?|months?|percent|k\b|x\b|times\b|of\b|interns?|students?|questions?|projects?|teams?|slides?)/i;
+var COUNT_RANGE_AFTER = new RegExp(
+  `^\\s*(?:-|to|through|and|or)\\s*\\d{1,4}(?:\\.\\d+)?\\+?\\s*${NOT_TIME_AFTER.source.replace(/^\^\\s\*/, "")}`,
+  "i"
+);
+var CLAUSE_BREAK = /[.!?;\n,]|\b(?:but|however|though|although|instead|otherwise|whereas|while|so|how about|what about)\b/gi;
+var NEGATION_LEAD = "^\\s*(?:(?:so|well|honestly|actually|hey|hmm|and|or|ok|okay)[\\s,]+)*(?:why\\s+)?(?:can['’]?t|cannot|couldn['’]?t|wouldn['’]?t|won['’]?t|shouldn['’]?t|don['’]?t|doesn['’]?t|didn['’]?t|isn['’]?t|aren['’]?t|wasn['’]?t)";
+var NEGATIVE_QUESTION = new RegExp(`${NEGATION_LEAD}\\s+(?:we|you|i|it|that|this|there|they)\\b`, "i");
+var NEGATIVE_QUESTION_BARE = new RegExp(`${NEGATION_LEAD}\\s*$`, "i");
+var HAS_CLAUSE_BREAK = new RegExp(CLAUSE_BREAK.source, "i");
+for (const table of [ZONE_ABBR, ZONE_NAME, CITY_ZONE]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/text/personName.ts
+import { getDomain, getDomainWithoutSuffix } from "npm:tldts@7.4.18";
+
+// packages/core/src/entity/givenNames.ts
+var LIST = [
+  // US and UK
+  "aaron abigail ada adam addison adrian aiden alan albert alex alexa alexander alexandra alexis alfie alice alicia",
+  "alison allison alyssa amanda amber amelia amy andrew andy angela angelina angus anna annabelle anne annie anthony",
+  "archie ariana arthur ashley aubrey audrey austin ava avery barbara beatrice becky ben benjamin beth bethany betty",
+  "beverly blake bobby brad bradley brady brandon brayden brenda brett brian brianna bridget brittany brooke bruce",
+  "bryan caitlin caleb callum cameron camille carl carla carol caroline carolyn carter casey catherine charlie",
+  "charles charlotte chelsea cheryl chloe chris christian christina christine christopher cindy claire clara",
+  "clayton cody colin colleen connor conor cooper courtney craig crystal curtis cynthia daisy dakota dale dana",
+  "daniel danielle danny darren dave david dean deborah debra declan dennis derek devin devon diana diane dominic",
+  "donald donna doris dorothy douglas drew dustin dylan easton edward elaine eleanor eli elijah elizabeth ella ellie",
+  "emerson emily emma eric erica erin ethan eugene evan evelyn everly ezra faith felicity finley finn fiona frances",
+  "frank fraser freddie frederick gabriel gabrielle garrett gary gavin gemma george georgia gerald gianna gillian",
+  "glenn gloria grace graham grant grayson greg gregory hailey haley hannah harold harper harriet harry hayden",
+  "hazel heather helen henry holly hope howard hudson hugh hunter ian imogen iris isaac isabel isabella isabelle",
+  "isla ivy jack jackson jacob jacqueline jaden jake james jamie jane janet janice jared jasmine jason jasper jay",
+  "jayden jean jeff jeffrey jenna jennifer jenny jeremy jerry jess jesse jessica jessie jill jim jimmy joan joanna",
+  "joe joel joey john johnny jon jonathan jordan josephine joseph josh joshua joy joyce judith judy julia julian",
+  "julie june justin kaitlyn karen kate katelyn katherine kathleen kathryn kathy katie kayla kaylee keith kelly",
+  "kelsey ken kendall kenneth kennedy kevin kim kimberly kinsley kirsten krista kristen kristin kyle lance landon",
+  "larry laura lauren lawrence layla leah lee leo levi liam lily lincoln linda lindsay lindsey lisa logan lori",
+  "louis lucas lucy luke lydia mackenzie madeline madelyn madison maggie mandy marcus margaret margot maria mariah",
+  "marie marilyn marissa mark martha martin mary mason matt matthew maureen max maxwell megan melanie melissa",
+  "meredith mia micah michael michelle mike miles mitchell molly monica morgan nancy naomi natalie nate nathan",
+  "nathaniel neil nicholas nick nicole noah nolan nora oliver olivia oscar owen paige pamela parker patricia",
+  "patrick paul paula penelope peter peyton phil philip phoebe piper poppy preston priscilla quinn rachel ralph",
+  "randy ray raymond rebecca reese riley rob robert robin roger ronald rory rose ross rowan roy ruby russell ruth",
+  "ryan sadie sage sally samantha samuel sandra sara sarah savannah sawyer scarlett scott sean seth shane shannon",
+  "sharon shawn shelby shirley sienna silas skylar sophia sophie spencer stacy stella stephanie stephen steve",
+  "steven stewart stuart summer susan sydney tanner tara taylor ted teresa terry tessa theo theodore theresa thomas",
+  "tiffany tim timothy tina toby todd tom tommy tony tracy travis trevor tristan troy tyler valerie vanessa",
+  "veronica victor victoria vincent violet virginia walter wayne wendy wesley whitney will william willow wyatt",
+  "zach zachary zack zoe zoey",
+  // short forms people type for each other
+  "abby becca dan doug ed eddie fred jen liz meg mikey nina ollie pete rick ricky sam stevie tess val vic vince",
+  // Spanish and Portuguese
+  "adriana agustin alberto alejandra alejandro alfonso alvaro ana andres angel antonia antonio arturo beatriz",
+  "camila carlos carmen catalina cesar cristina daniela diego dolores eduardo elena emilio enrique esteban fernanda",
+  "fernando francisco gabriela graciela guadalupe guillermo gustavo hector ignacio ines javier jimena joaquin",
+  "jorge jose josefina juan juana julieta julio leonardo lorena lorenzo lucia luciana luis manuel marcela marco",
+  "mariana marisol mateo mercedes miguel natalia nicolas pablo paloma pedro pilar rafael ramon raul renata ricardo",
+  "rodrigo rosa ruben santiago sebastian sergio sofia tomas valentina valeria ximena yesenia joao thiago gabriel",
+  "beatriz goncalo rafaela leticia vitoria tiago nuno caio rafa iker gio nico enzo bruno lola",
+  // South Asian
+  "aarav abhishek aditi aditya aishwarya ajay akash alok amit amrita anand ananya anil anita anjali ankit ankita",
+  "anushka aparna archana arjun arun aryan ashok ashwin avani ayush bhavna chitra deepa deepak dev devika dhruv",
+  "divya gaurav gayatri geeta gopal hari harsh heena isha ishaan jayesh jyoti kajal kavya karan karthik keerthi",
+  "kiran krishna kunal lakshmi lavanya madhu manish mansi meena meenakshi meera mohan murali nandini naresh naveen",
+  "neha nikhil nisha nitin padma pallavi pooja pranav prakash prasad pratik preeti priya priyanka radha raghav",
+  "rahul raj rajesh rakesh ramesh rashmi ravi revathi rishi ritu riya rohan rohit sachin sameer sana sandeep",
+  "sanjana sanjay santosh sapna satish seema shalini shilpa shiv shreya shruti shyam siddharth sid sneha sonal",
+  "sonia sowmya sriram srinivas sudha sunil sunita suresh swati tanvi tanya tarun trisha uday usha vandana varun",
+  "venkat vijay vikram vinay vishal vivek yash yamini zara harini kriti nikita parth pranavi riddhi tanish vedant",
+  // Chinese (pinyin)
+  "bo chen fang feng hao hong hua hui jia jiahui jian jiawei jiayi jie jing jun junjie kaiwen lan lei li lin ling",
+  "mei meiling ming mingyu na qian qing rui ruoxi shan shuang siyu tao tianyi ting wei wenjie xiao xiaoming xiaoyu",
+  "xin xinyi xue yan yang yi yichen yifan ying yu yun yutong yuting yuxuan zhi zhiwei zihan zixuan haoran",
+  // Korean, Japanese, Vietnamese
+  "minjun min-jun jiwoo ji-woo seoyeon seo-yeon jimin ji-min hyun hyunwoo hyun-woo sungmin sung-min jisoo ji-soo",
+  "yuna eunji eun-ji minji min-ji jihoon ji-hoon soyeon so-yeon taeyang hana jaehyun jae-hyun seojun seo-jun",
+  "haruto yuto sota yuki hiro hiroshi takeshi kenji satoshi daiki ryo kenta akira yuko yumi aiko emi sakura yui",
+  "mio rin keiko naoko mai saki kaori haruka takumi riku shota sora ren jae ji soo eun seo min",
+  "anh bao duc hai hieu hoa hung huong khanh lan linh long mai minh ngoc phuong quang tam thanh thao trang trung",
+  "tuan van vy",
+  // Arabic, Persian, Turkish
+  "ahmad ahmed aisha ali amina amir ayman bilal dina farah faisal fatima hamza hana hassan hiba huda hussein",
+  "ibrahim karim khalid layla leila lina mariam maryam mohamed mohammad mohammed muhammad nabil noor nour omar",
+  "rami rania reem salma samir sara tariq yasmin yasmine youssef yusuf zainab ziad arash darius dariush kian",
+  "leyla mehdi nasrin parisa reza roya shirin emre elif zeynep mehmet ayse can idris dara navid yara",
+  // West, East and Southern African
+  "abena ada adaeze adebayo ade akua ama amara amani baraka chidi chinedu chioma chinonso emeka femi folake imani",
+  "jabari kofi kwame kwesi lerato ngozi nneka obinna oluwaseun segun sipho thabo thandiwe tunde wanjiru yetunde",
+  "zanele zuri efua kojo yaw tendai tariro amaka ifeoma uchenna olu seun yemi bola kemi tobi dayo uche obi wale",
+  "kunle funmi esi akosua",
+  // European
+  "agnieszka alessandro alessia amelie anastasia anders antoine astrid bjorn chiara dmitri elisa elsa erik federico",
+  "francesca giovanni giulia giuseppe greta ida ingrid irina ivan jakub jan johan jonas julien katarzyna katya",
+  "klara lars lea lena leon luca lukas magda manon martina mathieu matteo maximilian mikhail moritz niklas nikolai",
+  "nils olaf olga piotr pierre sergei svetlana sven tatiana tomasz yulia zofia nikos dimitris eleni aoife niamh",
+  "siobhan ciara saoirse cormac oisin sinead padraig pieter joost sanne femke annelies henrik mats freja liv saga",
+  "elias emil hugo felix oskar viktor marta lucie tereza petra kristof andras gergely",
+  // Hebrew
+  "avi yosef moshe eitan noa tamar shira yael talia ari",
+  // gender-neutral and newer names
+  "alexis ari blair charlie dakota eden ellis emerson finley harley jules kai kendall marley noel reagan remy",
+  "river rory sasha sky skyler tatum"
+].join(" ");
+var GIVEN = new Set(LIST.split(/\s+/).filter(Boolean));
+var MORE = [
+  // more of the names on a student's mail: the last decades of US and UK births
+  "aaliyah abby abel abram addie adele adeline adriel aidan ainsley alaina alana alani alaya alayna alden alec",
+  "alessandra alfred alina alisha alisa aliyah allie alma alvin alyson amari amaya amelie amos anabelle anderson",
+  "andre andrea angelica angie anika anissa annabel annette ansel anton anya arabella archer ariel arielle arlo",
+  "armando arnold aron asher ashlyn ashton aspen athena atlas atticus aubree augustine aurora axel bailey barrett",
+  "barry beau beckett bella benedict bennett benny bernard bert bethany bianca billie blaine blaire bob bodhi",
+  "bonnie boris brady braxton brendan brenna brent brianne brielle brinley bristol britney brock brody bronwyn",
+  "brooklyn brooks bryce brynn byron cade caden cal cali callie calvin camden campbell cara carina carissa carly",
+  "carmela carolina carson cassandra cassidy cassie cecilia cedric celeste celia celine chad chanel chandler",
+  "chantal charity charlene chaz cherie chester chip chuck ciaran clarence clarissa clark claudia clay clement",
+  "cleo cliff clifford clint clinton clive clyde coby colby cole colette colton conrad constance cora coral",
+  "corbin cordelia corey corinne cornelius cory cristian cruz cyrus dahlia daisy dallas dalton damian damien damon",
+  "dane danica daphne darcy daria darius darla darnell darrell darryl davis dawson dax dayton deandre deanna debbie",
+  "declan deirdre delaney delilah della demetrius denise denzel derrick desiree desmond destiny devante dexter",
+  "dewayne diego dillon dixie dolly dominick dominique donovan dora dorian duncan dwayne dwight earl ebony edgar",
+  "edith edmund edwin eileen elaina eleanora elena eliana elise eliza elle ellen elliot elliott elmer eloise elsie",
+  "elton elvis elyse emanuel emerald emery emilia emmanuel emmett emmy enid ernest ernie esme esmeralda esperanza",
+  "essence estelle esther ethel etta eva evangeline eve everett evie ezekiel fabian farrah faye fern fernanda",
+  "fletcher flora floyd flynn ford forrest foster francis frankie franklin freya gail galen gareth garrison",
+  "gary gemma genesis geneva genevieve geoff geoffrey georgina geraldine gerard gideon gigi gilbert gina ginny",
+  "gladys glen gordon grady greer greta gretchen griffin gunnar gus gwen gwendolyn hadley hal hank hanna harlan",
+  "harlow harmony harris harrison harvey hattie haven heath heidi helena henrietta herbert herman hilary hillary",
+  "holden hollis homer horace hubert hugo humphrey ignatius ike ilana imani ingrid ira irene irving isaiah isadora",
+  "isiah ivan ivana jace jacinda jackie jacklyn jaclyn jada jade jaime jalen jamal jamar jameson jana janelle",
+  "janine janis jaquan jarrett jarvis jaxon jayla jaylen jazmin jazmine jeanette jeanne jed jefferson jemma jena",
+  "jenson jeremiah jermaine jerome jewel jillian jo joanne jocelyn jodi jodie jody joelle johanna jolene jonah",
+  "jonas joni jordyn josie journey jovan joyce juanita jude judah julianna julianne juliet juliette julius juniper",
+  "justice justine kacey kade kaden kaia kailey kaitlin kaleb kali kallie kameron kara kareem karina karl karla",
+  "karlie kasey kassandra kat katarina katharine kathrine katrina kay kaya kaylie keaton keegan keenan keira",
+  "keisha kellan kellen kellie kelvin kendra kendrick kenna kent kenya kenzie kerri kerry khloe kiana kiara kiera",
+  "kieran kiley kimber kimora kingston kinley kip kira kirk kit kobe kody kolby kora kory kris krista kristian",
+  "kristie kristina kristine kristopher kristy krystal kurt kurtis kyla kylee kyler kylie kyra lacey laila lamar",
+  "lamont lana landry lara larissa latasha latisha latoya laurel laurie laverne lavon lawson layton leandro leanna",
+  "leanne leif leighton leila leland lena lenny leona leonard leroy lesley leslie lester lettie lewis lexi lexie",
+  "libby lila lilah lilian liliana lillian lillie lilly lina linus lionel livia liza lizzie lloyd lois lola london",
+  "lonnie lorelei loren loretta lorna lorraine lottie lou louie louisa louise lowell luann luciano lucille lucinda",
+  "lula luna luther lyla lyle lynda lyndon lynette lynn lyric mabel mac macy maddie maddox madeleine mae maeve",
+  "magnolia maia maisie malachi malcolm malia malik mallory mara marc marcel marcella marci marcia marcie marco",
+  "marcy margo marguerite mariam marian marianne maribel maricela mariel marina mario marion marisa marjorie",
+  "marlene marlon marquis marshall marty marvin maryann maryanne matilda mattie maude maura maurice mavis maxine",
+  "maya mckenna mckenzie meadow meghan mekhi mel melinda melody melvin mercy merle mervin meryl michaela mickey",
+  "mikayla mila mildred millie milo milton mina mindy minnie mira miranda miriam misty mitch moira mona monique",
+  "monroe monty morris moses muriel murphy murray myles myra myrna myron nadia nadine nanette nell nellie nelson",
+  "nettie neve nevaeh neville nia nichole nickolas nico nigel niko nikki nikolas nina noelle nola nona noreen norma",
+  "norman nova nyla oakley octavia odell odessa odette olive ollie omari opal ophelia orion orlando orson orville",
+  "oswald otis otto paisley palmer paloma pam pansy paris parrish patience patsy patti patty paulette pauline",
+  "pearl peggy percy perry petra phyllis pierce polly porter portia presley princess prudence quentin quincy",
+  "rachael rachelle rae raegan raina ramona randall randolph raphael raquel raven rayna reba reed regan reggie",
+  "regina reginald reid remi remington rena renee reuben rex reyna rhea rhett rhiannon rhoda rhonda rhys ricardo",
+  "richard richie rita robbie roberta roberto robyn rocco rochelle rocky roderick rodney roland rolando roman",
+  "romeo ron ronan ronnie roosevelt rosa rosalie rosalind rosalyn rosanna roscoe roseanne rosemary rosie roslyn",
+  "rowena roxanne royce rubin rudolph rudy rufus rupert russ ryder ryker ryland rylee ryleigh sabrina sadie",
+  "salvador sam samara sammy samson sandy santino sarai sasha saul scarlet scottie selena selina selma serena",
+  "serenity shana shanice shania shanna shari sharron shaun shauna shawna shay shayla shea sheila shelia shelley",
+  "shelly sheldon sheri sherman sherri sherry sheryl shiloh shirley sidney sierra silvia simon simone sky skye",
+  "skyla sloane sol solomon sonja sonny sonya soren stacey staci stacie stan stanley stefan stefanie steph",
+  "stephan sterling stevie stone sue sullivan susanna susannah susie suzanne suzette sybil sylvester sylvia",
+  "tabitha talia tamara tamia tami tammy tamika tania tasha tate tatiana tatum tawny teagan teddy terrance",
+  "terrell terrence terri tess thaddeus thea thelma theresa tia tiana tierra tillie tobias tom tomas toni tonya",
+  "tori trace tracey traci tracie trent trenton trey tricia trina trinity trisha tristen trudy tucker ty tyra",
+  "tyree tyrell tyrese tyrone tyson ulysses ursula valentin valentina valentine van vance vaughn vera vern verna",
+  "vernon vicki vickie vicky vince viola vivian vivienne von wade walker wallace wally wanda ward warren wendell",
+  "wes weston whitley wilbur wiley wilfred wilhelmina willa willard willie willis wilma wilson winifred winnie",
+  "winona winston woody xander xavier yolanda yvette yvonne zander zane zara zelda zion zola zora zuri",
+  // more South Asian, East Asian, Middle Eastern, African and Latin American given names
+  "aadhya aaditya aakash aanya aarti aarushi abhay abhijit abhinav adarsh advait ahana aishani ajit akhil akshay",
+  "akshara amar ambika amitabh amol amrit anika anirudh anisha ankur anmol anshul anuj anupama apoorva arnav arpit",
+  "arya ashish ashutosh atharva avinash ayaan bhavya chaitanya chandni charu darshan deepika devansh dhanush diya",
+  "eshan gauri girish gautam harish harsha hemant himanshu hrithik indira ishita jatin jay juhi kabir kalpana",
+  "kamal kartik kaushik kavita keshav komal kshitij lalit madhav mahesh mallika manav manoj mayank mihir mira",
+  "mohit mridul mukesh naina namrata nidhi nihal nirav nishant om pankaj paras payal piyush prachi pradeep",
+  "pranay prateek prerna puja rachit raghu rajat rajiv ram ramya ranjit rashi ratan raunak rhea rishabh ritika",
+  "rupal sagar sahil sakshi saloni samarth sanya saurabh shanti sharad shikha shivani shubham simran smriti",
+  "soham sourav srishti subhash sudhir suhani sumit surya sushant tanmay tara tejas tushar ujjwal utkarsh vaibhav",
+  "vaishnavi vani vasudha vidya vihaan vikas vinod vipul yogesh zoya",
+  "aoi asuka ayaka ayumi chihiro daisuke eri haruki hinata hiroki kaito kazuki koji kota mariko masato mayu",
+  "megumi misaki nanami naoki natsuki noriko rina ryota shinji shun tatsuya tomoko yoko yoshi yuka yusuke",
+  "baozhai chun dong fei guang haoyu jiaqi jin jingyi kang lian liang mengyao peng ping qiang shu tian wen",
+  "xia xiang xiaohong xiaoli yifei yue zhen zhong ziyi",
+  "dohyun eunwoo haeun jaemin jiho jiyeon junho minseo seojin siwoo sooyoung subin taeyong yejin yeonwoo yoona",
+  "abdul abdullah adnan ahmet aliya amal asma ayesha aziz basma dalia ehsan fadi farid farouk ghada habib hadi",
+  "hala hamid hanan hasan iman jamila kamran khadija laith latifa lubna mahmoud majid mona mustafa nadia nasser",
+  "nizar osama rashid sami samira sana shadi soraya tamer walid yasin yasser zahra zaid zeinab",
+  "abiodun adeola adwoa ayodele babajide chiamaka chukwudi ebele ekene emmanuel ifeanyi kelechi kwabena kwaku",
+  "mwangi nia nkechi nnamdi oluwadamilare oluwatobi onyeka temitope thandi themba titilayo tolu wambui zainabu",
+  "abril alondra araceli benito brenda clemente consuelo delfina eugenia eva fabiola facundo felipe flor gael",
+  "gonzalo ivonne lautaro leandro lisandro lourdes macarena marcelo martin matias maximiliano mayra noemi octavio",
+  "paola patricio rebeca regina rocio rodolfo rosario salvador santino saul silvana susana tatiana vicente wilmer"
+].join(" ");
+var BROAD = new Set(MORE.split(/\s+/).filter(Boolean));
+var WORDLIKE_GIVEN = new Set(
+  [
+    "will may mark bill grace hope faith joy rich sunny art summer april june august dawn rose frank pat sue max",
+    "gene chase hunter carter cash angel sky river reed drew ray rob jack miles lane grant sage dean dale glenn",
+    "guy jay page holly ivy iris daisy violet hazel amber crystal autumn penny chip buck rusty sterling wade earl",
+    "royal christian dallas houston paris london sydney georgia carolina virginia savannah brooklyn",
+    "chelsea india phoenix florence dakota bo li na yu can long van lan mai hana ada sid noel min"
+  ].join(" ").split(" ")
+);
+
+// packages/core/src/entity/nicknames.data.ts
+var NICKNAME_DATA = [
+  "aaron:erin ron ronnie",
+  "abbigail:abbe abbey abbi abbie abby gail nabby",
+  "abbigale:abbe abbey abbi abbie abby gail nabby",
+  "abednego:bedney",
+  "abel:ab abe eb ebbie",
+  "abiel:ab",
+  "abigail:abbe abbey abbi abbie abby gail nabby",
+  "abigale:abbe abbey abbi abbie abby gail nabby",
+  "abijah:ab bige",
+  "abner:ab",
+  "abraham:ab abe",
+  "abram:ab abe",
+  "absalom:ab abbie app",
+  "ada:addy adie",
+  "adaline:ada addy adie delia dell lena",
+  "addison:addie addy",
+  "adela:adie della",
+  "adelaide:addy adele adie dell della heidi",
+  "adelbert:albert bert del delbert",
+  "adele:addy dell",
+  "adeline:ada addy delia dell lena",
+  "adelphia:addy adele dell delphia philly",
+  "adena:adina deena dena dina",
+  "adolphus:ado adolph dolph",
+  "adrian:rian",
+  "adriane:riane",
+  "adrienne:addie enne rienne",
+  "agatha:aga aggy",
+  "agnes:aggy inez nessa",
+  "aileen:allie lena",
+  "alan:al",
+  "alanson:al lanson",
+  "alastair:al",
+  "alazama:ali",
+  "albert:al bert",
+  "alberta:allie bert bertie",
+  "aldo:al",
+  "aldrich:rich riche richie",
+  "aleksandr:alek alex",
+  "aleva:leve levy",
+  "alex:al",
+  "alexa:alex lexi",
+  "alexander:al alec alex sandy",
+  "alexandra:alex alla sandra sandy",
+  "alexandria:alex alexander alla drina sandra",
+  "alexis:alex lexi",
+  "alfonse:al",
+  "alfred:al fred freddy",
+  "alfreda:alfy freda freddy frieda",
+  "algernon:algy",
+  "alice:allie elsie lisa",
+  "alicia:allie elsie lisa",
+  "aline:adeline",
+  "alison:ali allie",
+  "alixandra:alix",
+  "allan:al alan allen",
+  "allen:al alan allan",
+  "allisandra:ali allie ally",
+  "allison:ali allie ally",
+  "allyson:ali allie ally",
+  "allyssa:ali allie ally",
+  "almena:ali allie ally mena",
+  "almina:minnie",
+  "almira:myra",
+  "alonzo:al lon lonzo",
+  "alphinias:alphus",
+  "althea:ally",
+  "alverta:vert virdie",
+  "alyssa:al ally lissia",
+  "alzada:zada",
+  "amanda:manda mandy",
+  "ambrose:brose",
+  "amelia:amy emily mel millie",
+  "amos:moses",
+  "anastasia:ana stacy",
+  "anderson:andy",
+  "andre:drea",
+  "andrea:andi andrew andy drea rea",
+  "andrew:andy drew randy",
+  "andriane:ada adri rienne",
+  "angela:angel angie",
+  "angelica:angel angelika angelique angie",
+  "angelina:angel angie lina",
+  "ann:annie nan",
+  "anna:ann anne annie nan",
+  "anne:ann annie nan",
+  "annette:anna nettie",
+  "annie:ann anna",
+  "anselm:ance anse ansel selma",
+  "anthony:ant tony",
+  "antoinette:ann netta tony",
+  "antonia:ann netta tony",
+  "antonio:ant tony",
+  "appoline:appie appy",
+  "aquilla:quil quillie",
+  "ara:arry belle",
+  "arabella:ara arry bella belle",
+  "arabelle:ara arry bella belle",
+  "araminta:armida middie minty ruminta",
+  "archibald:archie",
+  "archilles:kill killis",
+  "ariadne:ari arie",
+  "ariana:ari",
+  "arianna:ari",
+  "ariel:ari",
+  "arielle:arie",
+  "aristotle:telly",
+  "arizona:ona onie",
+  "arlene:arly lena",
+  "armanda:mandy",
+  "armena:arry mena",
+  "armilda:milly",
+  "arminda:mindie",
+  "arminta:minite minnie",
+  "arnold:arnie",
+  "aron:erin ron ronnie",
+  "artelepsa:epsey",
+  "artemus:art",
+  "arthur:art",
+  "arthusa:thursa",
+  "arzada:zaddi",
+  "asahel:asa",
+  "asaph:asa",
+  "asenath:assene natty sene",
+  "ashley:ash ashly leah lee",
+  "aubrey:bree",
+  "audrey:audree dee",
+  "august:gus",
+  "augusta:aggy gatsy gussie tina",
+  "augustina:aggy gatsy gussie tina",
+  "augustine:august austin gus",
+  "augustus:august austin gus",
+  "aurelia:aurilla ora orilla ree rilly",
+  "aurora:rory",
+  "avarilla:rilla",
+  "axel:ax",
+  "azariah:aze riah",
+  "bab:barby",
+  "babs:bab barbara barby",
+  "barbara:bab babs barbie barby bobbie",
+  "barbery:barbara",
+  "barbie:barbara",
+  "barnabas:barney",
+  "barney:barnabas",
+  "barrett:barry",
+  "bart:bartholomew",
+  "bartholomew:bart bartel bat mees meus",
+  "barticus:bart",
+  "bazaleel:basil",
+  "bea:beatrice",
+  "beatrice:bea trisha trix trixie",
+  "becca:beck",
+  "beck:becky",
+  "bedelia:bridgit delia",
+  "belinda:belle linda",
+  "bella:arabella belle isabella",
+  "ben:benji bennie benny",
+  "benedict:ben bennie",
+  "benjamin:ben benjy bennie benny jamie",
+  "benjy:benjamin",
+  "bennett:ben bennie benny",
+  "bernard:barney berney bernie berny",
+  "berney:bernie",
+  "bert:bertie bob bobby",
+  "bertha:bert bertie birdie",
+  "bertram:bert",
+  "bertrand:randy",
+  "bess:bessie",
+  "bessie:bess",
+  "beth:betsy betty elizabeth",
+  "bethena:beth thaney",
+  "beverly:bev",
+  "bezaleel:zeely",
+  "biddie:biddy",
+  "bill:billy fred robert william willie",
+  "billy:fred robert william",
+  "blanche:bea",
+  "bob:rob robert",
+  "bobby:bob rob",
+  "boetius:bo",
+  "brad:bradford ford",
+  "bradford:brad ford",
+  "bradley:brad",
+  "brady:brody",
+  "breanna:bree bri",
+  "breeanna:bree",
+  "brenda:brandy",
+  "brian:bryan bryant",
+  "briana:bri",
+  "brianna:bri",
+  "bridget:biddie biddy bridgie bridie",
+  "brittany:britt brittnie",
+  "brittney:britt brittnie",
+  "broderick:brady brody rick ricky rod",
+  "brooklyn:brook brooke",
+  "bryanna:ana anna bri briana brianna",
+  "bryant:bry bryan",
+  "caitlin:cait caity",
+  "caitlyn:cait caity",
+  "caldonia:calliedona",
+  "caleb:cal",
+  "california:callie",
+  "calista:kissy",
+  "callie:cal",
+  "calpurnia:cally",
+  "calvin:cal vin vinny",
+  "cameron:cam ron ronny",
+  "camila:cami mila",
+  "camile:cammie",
+  "camille:cammie millie",
+  "campbell:cam",
+  "candace:candy dacey",
+  "carla:carly karla",
+  "carlotta:lottie",
+  "carlton:carl",
+  "carmellia:mellia",
+  "carmelo:melo",
+  "carmon:cammie carm charm",
+  "carol:carolann carole caroline carri carrie cassie kara kari lynn",
+  "carolann:carol carole",
+  "caroline:carol carole carrie cassie lynn",
+  "carolyn:carrie cassie lynn",
+  "carrie:cassie",
+  "carthaette:etta etty",
+  "casper:jasper",
+  "cassandra:cassie sandra sandy",
+  "cassidy:cass cassie",
+  "cassie:cass",
+  "caswell:cass",
+  "catherine:casey cassie cathy kathy katy kay kit kittie lena trina",
+  "cathleen:casey cassie cathy kathy katy kay kit kittie lena trina",
+  "cathy:catherine cathleen kathy",
+  "cecilia:celia cissy",
+  "cedric:ced rick ricky",
+  "celeste:celia lessie",
+  "celinda:linda lindy lynn",
+  "charity:chat",
+  "charles:carl charlie chick chuck",
+  "charlie:charles chuck",
+  "charlotte:char lotta lottie sherry",
+  "chauncey:chan",
+  "chelsea:chels chelsie",
+  "chelsey:chelsie",
+  "cheryl:cher",
+  "chesley:chet",
+  "chester:chet",
+  "chet:chester",
+  "chick:caroline charlotte chuck",
+  "chloe:clo",
+  "chris:kris",
+  "christa:chris",
+  "christian:chris kit",
+  "christiana:ann chris christy crissy kris kristy tina",
+  "christiano:chris",
+  "christina:chris chrissy christy crissy kris kristy tina",
+  "christine:chris chrissy christy crissy kris kristy tina",
+  "christoffer:chris",
+  "christoph:chris",
+  "christopher:chris kit",
+  "christy:crissy",
+  "cicely:cilla",
+  "cinderella:arilla cindy rella rilla",
+  "cindy:cinderella",
+  "claire:clair clara clare",
+  "clara:clarissa",
+  "clare:clara",
+  "clarence:clair clare",
+  "clarinda:clara",
+  "clarissa:cissy clara",
+  "claudia:claud",
+  "cleatus:cleat",
+  "clement:clem",
+  "clementine:clem clement",
+  "cliff:clifford",
+  "clifford:cliff ford",
+  "clifton:cliff tony",
+  "cole:colie",
+  "colton:colt",
+  "columbus:clum",
+  "con:conny",
+  "conrad:con conny",
+  "constance:connie",
+  "cooper:coop",
+  "cordelia:cordy delia",
+  "corey:coco cordy ree",
+  "corinne:cora ora",
+  "cornelia:cornie corny nelia nelle nelly",
+  "cornelius:con conny corny neil niel",
+  "cory:coco cordy ree",
+  "courtney:court curt",
+  "crystal:chris crys stal tal",
+  "curtis:curt",
+  "cynthia:cindy cintha",
+  "cyrenius:cene cy renius serene swene",
+  "cyrus:cy",
+  "dahl:dal",
+  "dalton:dahl dal",
+  "dan:danny",
+  "daniel:dan dann danny",
+  "danielle:dani ellie",
+  "danny:daniel",
+  "daphne:daph daphie",
+  "darlene:darry lena",
+  "dave:davey",
+  "david:dave davey day",
+  "daycia:dacia daisha",
+  "deanna:dee deedee",
+  "deanne:ann dee",
+  "debbie:deb debby deborah debra",
+  "debby:deb",
+  "debora:deb debbie debby",
+  "deborah:deb debbie debby",
+  "debra:deb debbie",
+  "deidre:deedee",
+  "delbert:bert del",
+  "delia:cordelia delius fidelia",
+  "delilah:dell della lil lila",
+  "deliverance:della delly dilly",
+  "della:adela adelaide delilah dell",
+  "delores:dee dell della lola lolly",
+  "delpha:philadelphia",
+  "delphine:del delf delphi",
+  "demaris:dea maris mary",
+  "demerias:dea maris mary",
+  "democrates:mock",
+  "denise:dee",
+  "dennis:dennie denny",
+  "dennison:dennis denny",
+  "derek:derrek rick ricky",
+  "derick:rick ricky",
+  "derrick:eric rick ricky",
+  "deuteronomy:duty",
+  "diana:di dicey didi",
+  "diane:di dian dianne dicey didi",
+  "dicey:dicie",
+  "dick:richard rick",
+  "dickson:dick",
+  "domenic:dom nic",
+  "dominic:dom nic",
+  "dominick:dom nick nicky",
+  "dominico:dom",
+  "don:donnie donny",
+  "donald:don donnie donny dony",
+  "donato:don",
+  "donna:dona",
+  "donovan:don donnie donny dony",
+  "dorcus:darkey",
+  "dorinda:dora dorothea",
+  "doris:dora",
+  "dorothea:doda dora",
+  "dorothy:dolly dora dortha dot dottie dotty",
+  "dotha:dotty",
+  "dotty:dot",
+  "douglas:doug",
+  "drusilla:silla",
+  "duncan:dunk",
+  "dustin:dusty",
+  "earnest:ernestine ernie",
+  "ebbie:eb",
+  "ebenezer:eb ebbie eben",
+  "eddie:ed",
+  "eddy:ed",
+  "edgar:ed eddie eddy",
+  "edith:edie edye",
+  "edmond:ed eddie eddy",
+  "edmund:ed eddie eddy ned ted",
+  "edna:edny",
+  "eduardo:ed eddie eddy",
+  "edward:ed eddie eddy ned ted teddy",
+  "edwin:ed eddie eddy ned win",
+  "edwina:edwin",
+  "edyth:edie edye",
+  "edythe:edie edye",
+  "egbert:bert burt",
+  "eighta:athy",
+  "eileen:helen",
+  "elaine:helen lainie",
+  "elbert:albert bert",
+  "elbertson:bert elbert",
+  "eldora:dora",
+  "eleanor:elaine ellen ellie lanna lenora nelly nora",
+  "eleazer:lazar",
+  "elena:helen",
+  "eliana:ella elle ellie",
+  "elias:eli lee lias",
+  "elijah:eli lige",
+  "eliphalel:life",
+  "eliphalet:left",
+  "elisa:lisa",
+  "elisha:eli lish",
+  "eliza:elizabeth",
+  "elizabeth:bess bessie beth betsy betty eliza lib libby lisa liz liza lizzie lizzy",
+  "ella:el ellen",
+  "ellen:helen nell nellie",
+  "ellender:ellen helen nellie",
+  "ellie:elly",
+  "ellswood:elsey",
+  "elminie:minnie",
+  "elmira:ellie elly mira",
+  "elnora:nora",
+  "eloise:heloise louise",
+  "elouise:louise",
+  "elsie:elsey",
+  "elswood:elsey",
+  "elvira:elvie",
+  "elwood:woody",
+  "elysia:lisa lissa",
+  "elze:elsey",
+  "emanuel:manny manuel",
+  "emeline:em emily emma emmy milly",
+  "emil:em emily",
+  "emilia:em emmy millie",
+  "emily:em emma emmy mel millie",
+  "emma:em emmy",
+  "emmanuel:manny manuel",
+  "epaphroditius:dite ditus dyce dyche eppa",
+  "ephraim:eph",
+  "erasmus:rasmus raze",
+  "eric:rick ricky",
+  "erick:eric rick ricky",
+  "erik:eric rick ricky",
+  "ernest:ernie",
+  "ernestine:erna ernest teeny tina",
+  "erwin:irwin",
+  "eseneth:senie",
+  "essy:es",
+  "estella:essy stella",
+  "estelle:essy stella",
+  "esther:essie hester",
+  "eudicy:dicey",
+  "eudora:dora",
+  "eudoris:dosie dossie",
+  "eugene:gene",
+  "eunice:nicie",
+  "euphemia:effie effy",
+  "eurydice:dicey",
+  "eustacia:stacia stacy",
+  "eva:eve",
+  "evaline:eva eve lena",
+  "evangeline:ev evan vangie",
+  "evelyn:ev eve evelina",
+  "experience:exie",
+  "ezekiel:ez zeke",
+  "ezideen:ez",
+  "ezra:ez",
+  "faith:fay",
+  "fallon:fal falcon fall fallie fally falon lon lonnie",
+  "felicia:fel feli felix",
+  "felicity:flick tick",
+  "feltie:felty",
+  "ferdinand:ferdie fred freddie freddy",
+  "ferdinando:ferdie fred nando",
+  "fidelia:delia",
+  "fionna:fiona",
+  "flora:florence",
+  "florence:flo flora flossy",
+  "floyd:lloyd",
+  "fran:frannie",
+  "frances:cissy fanny fran francie frankie frannie franniey franny sis",
+  "francie:francine",
+  "francine:fran francie frannie franniey franny",
+  "francis:fran frank frankie",
+  "frank:frankie franky",
+  "frankie:francis frank",
+  "franklin:fran frank",
+  "franklind:fran frank",
+  "fred:freddie freddy",
+  "freda:frieda",
+  "frederica:erica erika freddy frederick rickey",
+  "frederick:derick erick fred freddie freddy fritz rick ricky",
+  "fredericka:ericka freda freddy frieda ricka rickey",
+  "frieda:fred freddie freddy",
+  "gabriel:gabby gabe",
+  "gabriella:ella gabby",
+  "gabrielle:ella gabby",
+  "gareth:gare gary",
+  "garrett:barrett gare garratt garret garry gary jerry rhett",
+  "garrick:garri",
+  "genevieve:eve jean jenny",
+  "geoffrey:geoff jeff",
+  "george:georgie",
+  "georgia:georgie",
+  "georgiana:georgia",
+  "georgine:george",
+  "gerald:gerry jerry",
+  "geraldine:dina gerri gerrie gerry jerry",
+  "gerhardt:gay",
+  "gertie:gert gertrude",
+  "gertrude:gert gertie trudy",
+  "gilbert:bert gil wilber",
+  "giovanni:gio",
+  "glenn:glen",
+  "gloria:glory",
+  "governor:govie",
+  "grace:gracie",
+  "grayson:gray",
+  "greenberry:berry green",
+  "greggory:gregg",
+  "gregory:gory greg",
+  "gretchen:margaret",
+  "griselda:grissel",
+  "gum:monty",
+  "gus:gussie",
+  "gustavus:gus gussie",
+  "gwen:wendy",
+  "gwendolyn:gwen wendy",
+  "hailey:haylee hayley",
+  "hamilton:ham",
+  "hannah:anna nan nanny",
+  "harold:hal hap haps harry",
+  "harriet:hattie",
+  "harrison:hap haps harry",
+  "harry:hap haps harold henry",
+  "haseltine:hassie",
+  "haylee:hailey hayley",
+  "hayley:hailey haylee",
+  "heather:hetty",
+  "helen:ella ellen ellie lena",
+  "helena:aileen eileen elaine eleanor ellen lena nell nellie",
+  "helene:ella ellen ellie lena",
+  "heloise:eloise elouise lois",
+  "henrietta:etta etty hank henny nettie retta",
+  "henry:hal hank hap haps harry",
+  "hephsibah:hipsie",
+  "hepsibah:hipsie",
+  "herbert:bert herb",
+  "herman:dutch harman",
+  "hermione:hermie",
+  "hester:esther hessy hetty",
+  "hezekiah:hez hy kiah",
+  "hillary:hilary",
+  "hipsbibah:hipsie",
+  "hiram:hy",
+  "honora:honey nora norah norry",
+  "hopkins:hop hopp",
+  "horace:horry",
+  "hortense:harty tensey",
+  "hosea:hosey hosie",
+  "howard:hal howie",
+  "hubert:bert hub hugh",
+  "ian:john",
+  "ignatius:iggy nace nate natius",
+  "ignatzio:iggy nace naz",
+  "immanuel:emmanuel manuel",
+  "india:indie indy",
+  "inez:agnes",
+  "iona:onnie",
+  "irene:rena",
+  "irvin:irving",
+  "irving:irv",
+  "irwin:erwin",
+  "isaac:ike zeke",
+  "isabel:bell bella belle ib issy nib nibby tibbie",
+  "isabella:bella belle ib issy nib nibby tibbie",
+  "isabelle:bella belle ib issy nib nibby tibbie",
+  "isadora:dora issy",
+  "isadore:izzy",
+  "isaiah:zadie zay",
+  "isidore:izzy",
+  "iva:ivy",
+  "ivan:john",
+  "jack:jackie",
+  "jackson:jack",
+  "jacob:jaap jake jay",
+  "jacobus:jacob",
+  "jacqueline:jack jackie jacqui",
+  "jahoda:hoda hodie hody",
+  "jakob:jake",
+  "jalen:al alen haylen jaelin jaelyn jailyn jay jaye jaylin jaylyn len lennie lenny",
+  "james:jamie jem jim jimmie jimmy",
+  "jamey:james jamie",
+  "jamie:james",
+  "jane:janie jean jennie jessie",
+  "janet:jan jessie",
+  "janice:jan",
+  "jannett:nettie",
+  "jasmine:jas jazz jazzy",
+  "jason:jase jay",
+  "jasper:casper jap",
+  "jayme:jay",
+  "jean:jane jeannie",
+  "jeanette:janet jean jessie nettie",
+  "jeanne:jane jeannie",
+  "jebadiah:jeb",
+  "jedediah:diah dyer jed",
+  "jedidiah:diah dyer jed",
+  "jefferey:jeff",
+  "jefferson:jeff sonny",
+  "jeffery:jeff",
+  "jeffrey:geoff jeff",
+  "jehiel:hiel",
+  "jehu:gee hugh",
+  "jemima:mima",
+  "jennet:jenn jenny jessie",
+  "jennie:jen jenny",
+  "jennifer:jen jenn jenni jennie jenny",
+  "jeremiah:jereme jerry",
+  "jeremy:jez jezza",
+  "jerita:rita",
+  "jerry:geraldine geri gerry jereme",
+  "jesse:jess",
+  "jessica:jess jessie",
+  "jessie:jane janet jess",
+  "jillian:jill",
+  "jim:jimmie",
+  "jimmie:jim jimmy",
+  "jincy:jane",
+  "jinsy:jane",
+  "joan:jo nonie",
+  "joann:jo",
+  "joanna:hannah jo joan jodi jody",
+  "joanne:jo",
+  "jocelyn:jo joss",
+  "jody:jo",
+  "joe:joey",
+  "joey:joe",
+  "johann:john",
+  "johanna:jo",
+  "johannah:hannah jo joan jody nonie",
+  "johannes:john johnny jonathan",
+  "john:ian jack jock johnny jon jonnie jonny",
+  "johnathan:john johnathon johny jon jonathan jonathon jonnie jonny nathan",
+  "johnathon:john johnathan johny jon jonathan jonathon jonnie jonny",
+  "jon:john johnny jonnie jonny",
+  "jonathan:john johnathan johnathon johny jon jonathon jonnie jonny nathan",
+  "jonathon:john johnathan johnathon johny jon jonathan jonnie jonny",
+  "jordan:jordy",
+  "joseph:jody joe joey jos",
+  "josephine:fina jo jody joey josey josie",
+  "josetta:jettie",
+  "josey:josophine",
+  "joshua:joe jos josh",
+  "josiah:jos",
+  "josophine:jo joey josey",
+  "joyce:joy",
+  "juanita:nettie nita",
+  "judah:jude juder",
+  "judith:juda jude judi judie judy",
+  "judson:jud sonny",
+  "judy:judith",
+  "julia:jill jules julie",
+  "julian:jule jules",
+  "julias:jule jules",
+  "julie:jule jules julia",
+  "june:junius",
+  "junior:jr june junie",
+  "justin:justina juston justus",
+  "kaitlin:kait kaitie",
+  "kaitlyn:kait kaitie",
+  "kaitlynn:kait kaitie",
+  "kalli:cali kali",
+  "kameron:kam",
+  "karla:carla carly",
+  "katarina:catherine tina",
+  "kate:kay",
+  "katelin:kate kay kaye",
+  "katelyn:kate kay kaye",
+  "katherine:cassie cathy kate kathy katie katy kay kaye kit kittie lena trina",
+  "kathleen:cassie cathy kathy katy kay kit kittie lena trina",
+  "kathryn:kate kathy katie",
+  "katia:kate katie",
+  "katy:kate kathy katie",
+  "kayla:kay",
+  "kelley:kelli kellie kelly",
+  "kendall:ken kenny",
+  "kendra:kay kenj kenji kenny",
+  "kendrick:ken kenny",
+  "kendrik:ken kenny",
+  "kennedy:ken kenny",
+  "kenneth:ken kendrick kenny",
+  "kenny:ken kenneth",
+  "kent:ken kendrick kenny",
+  "kerry:kerri",
+  "kevin:kev",
+  "keziah:kizza kizzie",
+  "kim:kimmy",
+  "kimberley:kim kimberli kimberly",
+  "kimberly:kim kimberley kimberli",
+  "kingsley:king",
+  "kingston:king",
+  "kit:kittie",
+  "kris:chris",
+  "kristel:kris",
+  "kristen:chris",
+  "kristin:chris",
+  "kristina:christina kris krissy tina",
+  "kristine:chris christy crissy kris kristy tina",
+  "kristofer:chris kris",
+  "kristoffer:chris kris",
+  "kristopher:chris kris",
+  "kristy:chris",
+  "kymberly:kym",
+  "lafayette:fate laffie",
+  "lamont:monty",
+  "laodicia:cenia dicy",
+  "larry:laurence lawrence",
+  "latisha:tish tisha",
+  "laura:laurie lori",
+  "laurel:laurie",
+  "lauren:laurie ren",
+  "laurence:larry lon lonny lorne lorry",
+  "laurinda:laura lawrence",
+  "lauryn:laurie",
+  "laveda:veda",
+  "laverne:verna vernon",
+  "lavina:ina vina viney",
+  "lavinia:ina vina viney",
+  "lavonia:vina viney vonnie wyncha",
+  "lavonne:von",
+  "lawrence:larry lawrie lon lonny lorne lorry",
+  "leanne:annie lea",
+  "lecurgus:curg",
+  "leilani:lani",
+  "lemuel:lem",
+  "lena:ellen",
+  "lenora:lee nora",
+  "leo:leon",
+  "leonard:len lenny leo leon lineau",
+  "leonidas:lee leon",
+  "leonora:nell nellie nora",
+  "leonore:elenor honor nora",
+  "leroy:lee roy",
+  "lesley:les",
+  "leslie:les",
+  "lester:les",
+  "letitia:lettice lettie tish titia",
+  "levi:lee",
+  "levicy:vicy",
+  "levone:von",
+  "lexi:lex",
+  "lib:libby",
+  "lidia:lyddy",
+  "lil:lilly lily",
+  "liliana:lil lilly lily",
+  "lillah:lil lilly lily lolly",
+  "lillian:lil lilly lolly",
+  "lilly:lil lily",
+  "lily:lil lilly",
+  "lincoln:link",
+  "linda:lindy lynn",
+  "lindsay:lindsey lindsie lindsy",
+  "lindy:lynn",
+  "lionel:leon",
+  "lisa:liz",
+  "littleberry:berry little",
+  "lizzie:liz",
+  "lois:lou louise",
+  "lonzo:lon",
+  "lorelei:laurie lori lorrie",
+  "lorenzo:loren",
+  "loretta:etta lorie lorrie retta",
+  "lorraine:lorie lorrie",
+  "lotta:lottie",
+  "lou:louis lu",
+  "louis:lewis lou louie louise",
+  "louisa:eliza lois lou",
+  "louise:eliza lois lou",
+  "louvinia:vina viney vonnie wyncha",
+  "lucas:luke",
+  "lucia:lucius lucy",
+  "lucias:luke",
+  "lucille:cille lou lu lucy",
+  "lucina:sinah",
+  "lucinda:cindy lou lu lucy",
+  "lucretia:creasey",
+  "lucy:lucinda",
+  "luella:ella lu lula",
+  "luke:lucas",
+  "lunetta:nettie",
+  "lurana:lura",
+  "luther:luke",
+  "lydia:lyddy",
+  "lyndon:lindy lynn",
+  "mabel:amabel mehitabel",
+  "mac:mc",
+  "mack:mac mc",
+  "mackenzie:kenzy mac mack",
+  "maddison:maddi maddie",
+  "maddy:madeline madelyn madge",
+  "madeline:lena maddi maddie maddy madge madie magda maggie maud",
+  "madelyn:maddy madie",
+  "madie:madeline madelyn",
+  "madison:maddy mattie",
+  "maegen:meg",
+  "magdalena:lena maggie",
+  "magdelina:lena madge magda maggie",
+  "mahala:hallie",
+  "makayla:kayla",
+  "malachi:mally",
+  "malcolm:mac mal malc",
+  "malinda:lindy",
+  "manda:mandy",
+  "mandie:amanda",
+  "mandy:amanda",
+  "manerva:eve minerva nerva nervie",
+  "manny:manuel",
+  "manoah:noah",
+  "manola:nonnie",
+  "manuel:emanuel manny",
+  "marcus:marc mark",
+  "margaret:daisy gretta madge maggie maggy marge margery margie margy meg midge peg peggy polly rita",
+  "margaretta:daisy gretta madge maggie marge margery margie meg midge peg peggy rita",
+  "margarita:daisy greta madge maggie maisie marge margo meg megan metta midge peggie rita",
+  "marge:margaret margaretta margery",
+  "margie:marjorie",
+  "marguerite:peggy",
+  "maria:mia ria",
+  "mariah:maria mary",
+  "marian:marianna marion",
+  "marie:mae mary",
+  "marietta:mae mamie maria mariah marie marion mary maureen may mercy minnie mitzi mollie molly polly",
+  "marilyn:mary",
+  "marion:mary",
+  "marissa:rissa",
+  "marjorie:margie margy",
+  "marni:marnie",
+  "marsha:marcia marcie mary",
+  "martha:marty mat mattie patsy patty",
+  "martin:marty",
+  "martina:tina",
+  "martine:tine",
+  "marv:marvin",
+  "marvin:marv",
+  "mary:mae mamie marie mitzi molly polly",
+  "masayuki:masa",
+  "mat:mattie",
+  "mathew:mat matt maty",
+  "mathilda:patty tillie",
+  "matilda:matty maud tilla tilly",
+  "matt:matty",
+  "matthew:matt mattie matty thias thys",
+  "matthews:matt mattie matty",
+  "matthias:matt thias thys",
+  "maud:middy",
+  "maureen:mary",
+  "maurice:morey",
+  "mavery:mave",
+  "mavine:mave",
+  "max:maxie",
+  "maximilian:max",
+  "maximillian:max",
+  "maxine:max",
+  "maxwell:max",
+  "may:mae",
+  "mckenna:ken kenna meaka",
+  "medora:dora",
+  "megan:meg",
+  "meghan:meg",
+  "mehitabel:hetty hitty mabel mitty",
+  "melanie:mellie",
+  "melchizedek:dick zadock",
+  "melinda:linda lindy lynn mel mindy",
+  "melissa:lisa lissa mel milly missy",
+  "mellony:mellia",
+  "melody:lodi",
+  "melvin:mel",
+  "melvina:vina",
+  "mercedes:merci mercy sadie",
+  "merv:mervin",
+  "mervin:merv",
+  "mervyn:merv",
+  "micajah:cage",
+  "michael:micah mick mickey micky mike mikey",
+  "micheal:mike mikey miky",
+  "michele:chelle mickey shelley shellie shelly",
+  "michelle:chelle mickey shelley shellie shelly shely",
+  "mick:micky",
+  "miguel:michael miggy miguael miguaell miguail miguaill miguayl miguayll miguell mike",
+  "mike:michael mick micky",
+  "mildred:milly",
+  "millicent:milly missy",
+  "minerva:minnie",
+  "minnie:wilhelmina",
+  "miranda:mandy mira randi randy",
+  "miriam:mimi mitzi mitzie",
+  "missy:melissa",
+  "mitch:mitchell",
+  "mitchell:mitch",
+  "mitzi:mary mittie mitty",
+  "mitzie:mittie mitty",
+  "monet:nettie",
+  "monica:monna monnie",
+  "monte:monty",
+  "monteleon:monte",
+  "montesque:monty",
+  "montgomery:gum monty",
+  "monty:lamont",
+  "morris:morey",
+  "mortimer:mort",
+  "moses:amos mose moss",
+  "muriel:mur",
+  "myrtle:mert myrt myrti",
+  "nadine:deedee nada",
+  "nancy:ann nan nanny",
+  "naomi:omi",
+  "napoleon:leon nap nappy",
+  "natalia:nat talia",
+  "natalie:natty nettie",
+  "natasha:nat tasha",
+  "nathan:nat nate",
+  "nathaniel:nat nate nathan natty than",
+  "nelle:nelly",
+  "nellie:nell",
+  "nelson:nels",
+  "newt:newton",
+  "newton:newt",
+  "nicholas:claas claes nic nick nickie nicky nico",
+  "nichole:cole nicki nicky nikki",
+  "nicholette:cole nichole nickey nicki nicky nicole nikki",
+  "nicodemus:nic nick nickie nicky nico",
+  "nicolas:nic nick nickie nicky nico",
+  "nicole:cole nicki nicky nikki nole",
+  "nikolas:claes nic nick nickie nicky nico",
+  "nikole:nikki",
+  "nora:nonie",
+  "norbert:bert norby",
+  "norbusamte:norbu",
+  "norman:norm",
+  "nowell:noel",
+  "obadiah:diah dyer obed obie",
+  "obediah:obie",
+  "obedience:beda beedy biddie obed",
+  "obie:obediah",
+  "octavia:tave tavia",
+  "odell:odo",
+  "olive:livia nollie ollie",
+  "oliver:ollie",
+  "olivia:livia nollie ollie",
+  "ollie:oliver",
+  "onicyphorous:cy cyphorus one osaforum osaforus syphorous",
+  "orilla:ora rilly",
+  "orlando:roland",
+  "orphelia:phelia",
+  "ossy:ozzy",
+  "oswald:ossy ozzy waldo",
+  "otis:ode ote",
+  "pamela:pam",
+  "pandora:dora",
+  "parmelia:amelia melia milly",
+  "parthenia:parsuny pasoonie phenie teeny",
+  "patience:pat patty",
+  "patricia:pat patsy patti patty tricia trish trisha",
+  "patrick:paddy pat pate patsy peter",
+  "patsy:patty",
+  "patty:patricia",
+  "paul:polly",
+  "paula:lina polly",
+  "paulina:lina polly",
+  "pauline:polly",
+  "peggy:peg",
+  "pelegrine:perry",
+  "penelope:penny",
+  "percival:percy",
+  "peregrine:perry",
+  "permelia:mellie melly milly",
+  "pernetta:nettie",
+  "persephone:seph sephy",
+  "pete:petey",
+  "peter:pate pete",
+  "petronella:nellie",
+  "pheney:josephine",
+  "pheriba:ferbie pherbia",
+  "philadelphia:delphia",
+  "philander:fie",
+  "philetus:leet phil",
+  "philinda:linda lindy lynn",
+  "philip:phil pip",
+  "philipina:penie phoebe pip",
+  "phillip:phil pip",
+  "philly:delphia",
+  "philomena:menaalmena",
+  "phoebe:fifi",
+  "phyllis:phyl",
+  "pinckney:pink",
+  "pleasant:ples",
+  "pocahontas:pokey",
+  "posthuma:humey",
+  "prescott:pres scott scotty",
+  "priscilla:cilla cissy prissy",
+  "providence:provy",
+  "prudence:prudy prue",
+  "prudy:prudence",
+  "rachael:rach",
+  "rachel:rachael shelly",
+  "rafaela:rafa",
+  "ramona:mona",
+  "randall:randy",
+  "randolf:dolph randy",
+  "randolph:dolph randy",
+  "raphael:ralph",
+  "ray:raymond",
+  "raymond:ray",
+  "reba:becca beck",
+  "rebecca:becca beck becky reba",
+  "reggie:reg reginald",
+  "regina:gina reggie",
+  "reginald:naldo reg reggie renny",
+  "relief:leafa",
+  "reuben:rube",
+  "reynold:reginald",
+  "rhoda:rodie",
+  "rhodella:della",
+  "rhyna:rhynie",
+  "ricardo:rick ricky",
+  "rich:dick rick",
+  "richard:dick dickie dickon dicky rich richie rick ricky",
+  "rick:ricky",
+  "ricky:dick rich",
+  "robert:bill billy bob bobby dob dobbin hob hobkin rob robby rupert",
+  "roberta:bert bertie birdie birtie bobbie robbie roby",
+  "roberto:rob",
+  "robin:rob robbie",
+  "roderick:erick rickie rod roddy",
+  "rodger:bobby hodge rod roge roger",
+  "rodney:rod",
+  "roger:bobby hodge rod rodger roge",
+  "roland:lanny orlando rollo rolly",
+  "ron:ronnie ronny",
+  "ronald:naldo ron ronnie ronny",
+  "ronny:ronald",
+  "rosa:rose",
+  "rosabel:belle rosa rose roz",
+  "rosabella:bella belle rosa rose roz",
+  "rosaenn:ann",
+  "rosaenna:ann",
+  "rosalinda:linda rosa rose roz",
+  "rosalyn:linda rosa rose roz",
+  "roscoe:ross",
+  "rose:rosie",
+  "roseann:ann rose rosie roz",
+  "roseanna:ann rose rosie roz",
+  "roseanne:ann",
+  "rosemarie:rose rosie",
+  "rosemary:marie mary rose rosemarie rosey",
+  "rosina:sina",
+  "roxane:rox roxie",
+  "roxanna:ann rose roxie",
+  "roxanne:ann rose roxie",
+  "rudolph:dolph olph rolf rudy",
+  "rudolphus:dolph olph rolf rudy",
+  "russell:russ rusty",
+  "ruth:ruthie",
+  "ryan:ry",
+  "sabrina:brina",
+  "safieel:safie",
+  "salome:loomie",
+  "salvador:sal sally",
+  "sam:sammy",
+  "samantha:mantha sam sammy",
+  "sampson:sam sammy",
+  "samson:sam sammy",
+  "samuel:sam sammy",
+  "samyra:myra sam sammy",
+  "sandra:cassandra sandy",
+  "sandy:sandra",
+  "sanford:sandy",
+  "sarah:sadie sally sara",
+  "sarilla:silla",
+  "savannah:anna savanna vannie",
+  "scott:sceeter scottie scotty squat",
+  "sebastian:seb sebby",
+  "selma:anselm",
+  "serena:rena",
+  "serilla:rilla",
+  "seymour:morey see",
+  "shaina:sha shay",
+  "sharon:sha shay",
+  "shaun:shawn",
+  "shawn:shaun",
+  "sheila:cecilia",
+  "sheldon:shelly",
+  "shelton:shel shelly tony",
+  "sheridan:dan danny sher",
+  "sheryl:cheri cherie sher sheri sherri sherry sherryl",
+  "shirley:lee sherry shirl",
+  "sibbilla:sibbell sibbie sybill",
+  "sidney:sid syd",
+  "sigfired:sid",
+  "sigfrid:sid",
+  "sigismund:sig",
+  "silas:si",
+  "silence:liley",
+  "silvester:si sly syl vest vester",
+  "simeon:si sion",
+  "simon:si sion",
+  "smith:smitty",
+  "socrates:crate",
+  "sofia:sofie sophie",
+  "solomon:sal salmon saul sol solly zolly",
+  "sondra:dre sonnie",
+  "sophia:sophie",
+  "sophronia:frona fronia sophia",
+  "stacey:staci stacie stacy",
+  "stacie:stacey staci stacy",
+  "stacy:staci",
+  "stanley:stan",
+  "stephan:steve",
+  "stephanie:annie steffi steffie steph stephani stephany stephie stephine stevie",
+  "stephen:steph steve",
+  "steve:stevie",
+  "steven:steph steve stevie",
+  "stuart:stu",
+  "sue:susan susie",
+  "sullivan:sully van",
+  "susan:hannah sue sukey susie suzie",
+  "susannah:hannah sue sukey susie",
+  "susie:suzie",
+  "suzanne:sue suki susie",
+  "sybill:sibbie",
+  "sydney:sid",
+  "sylvanus:sly syl",
+  "sylvester:si sly sy syl vessie vester vet",
+  "sylvia:syl sylvie",
+  "tabby:tabitha",
+  "tabitha:tabby",
+  "tamara:tami tammie tammy",
+  "tamarra:tammy",
+  "tammie:tami tammy",
+  "tammy:tami tammie",
+  "tanafra:tanny",
+  "tasha:tash tashie",
+  "ted:teddy",
+  "temperance:tempy",
+  "terence:terry",
+  "teresa:terry tess tessa tessie",
+  "terri:teri terrie terry",
+  "terry:terence",
+  "tess:teresa theresa",
+  "tessa:teresa theresa",
+  "thad:thaddeus",
+  "thaddeus:thad",
+  "theo:theodore",
+  "theodora:dora",
+  "theodore:ted teddy theo",
+  "theodosia:dosia theo theodosius",
+  "theophilus:ophi",
+  "theotha:otha",
+  "theresa:terry tess tessa tessie thirza thursa traci tracie tracy",
+  "thom:thomas tom tommy",
+  "thomas:thom tom tommy",
+  "thomasa:tamzine",
+  "tiffany:tiff tiffy",
+  "tilford:tillie",
+  "tim:timmy",
+  "timothy:tim timmy",
+  "tina:christina",
+  "tisha:tish",
+  "tobias:bias toby",
+  "tom:thomas tommy",
+  "tony:anthony",
+  "tonya:toni",
+  "tracey:traci tracie tracy",
+  "tranquilla:quilla trannie",
+  "travis:trav",
+  "trevor:trev",
+  "tricia:trish",
+  "trish:patricia trisha",
+  "tristan:tris",
+  "trix:trixie",
+  "trudy:gertrude",
+  "tryphena:phena",
+  "tyler:ty",
+  "unice:eunice nicie",
+  "uriah:riah",
+  "ursula:sula sulie",
+  "valentina:felty val vallie",
+  "valentine:felty",
+  "valeri:val valerie",
+  "valeria:val",
+  "valerie:val",
+  "vanburen:buren",
+  "vandalia:vannie",
+  "vanessa:essa nessa vanna",
+  "vernisee:nicey",
+  "vernon:vern",
+  "veronica:franky frony ron ronie ronna ronnie ronny vonnie",
+  "vic:vicki vickie vicky victor",
+  "vicki:vickie vicky victoria",
+  "victor:vic",
+  "victoria:tori torie torri torrie tory vic vicki vickie vicky",
+  "vijay:vij",
+  "vincent:vic vin vince vinnie vinny",
+  "vincenzo:vic vin vince vinnie vinny",
+  "vinson:vin vince vinnie vinny",
+  "viola:ola vi",
+  "violet:vi",
+  "violetta:lettie",
+  "virginia:ginger ginny jane jennie virgy",
+  "vivian:vi viv",
+  "waldo:ossy ozzy",
+  "wallace:wally",
+  "wally:walt",
+  "walter:wally walt",
+  "washington:wash",
+  "webster:webb",
+  "wendy:wen",
+  "wesley:wes",
+  "westley:farmboy wes west",
+  "weston:wes",
+  "wilber:bert will",
+  "wilbur:will willie willy",
+  "wilda:willie",
+  "wilfred:fred wil will willie",
+  "wilhelm:wil willie",
+  "wilhelmina:mina minnie willie wilma",
+  "will:bill fred wilbur willie",
+  "william:bela bell bill billy wil will willie willy",
+  "willie:fred william",
+  "willis:bill willy",
+  "wilma:billiewilhelm william",
+  "wilson:will willie willy",
+  "winfield:field win winny",
+  "winifred:freddie winnet winnie",
+  "winnie:winnifred",
+  "winnifred:fred freddie freddy winnie winny",
+  "winny:winnifred",
+  "winton:wint",
+  "woodrow:drew wood woody",
+  "yeona:ona onie",
+  "yoshihiko:yoshi",
+  "yulan:lan yul",
+  "yvonne:vonna",
+  "zach:zack zak",
+  "zachariah:zac zach zachy zack zak zakk zeke",
+  "zachary:zac zach zachy zack zak zakk zeke",
+  "zachery:zac zach zachy zack zak zakk zeke",
+  "zack:zach zak",
+  "zebedee:zeb",
+  "zedediah:diah dyer zed",
+  "zephaniah:zeph"
+];
+
+// packages/core/src/entity/nicknames.ts
+var NICKNAME_VARIANTS = (() => {
+  const map = /* @__PURE__ */ new Map();
+  const link = (a, b) => {
+    const s = map.get(a) ?? /* @__PURE__ */ new Set();
+    s.add(b);
+    map.set(a, s);
+  };
+  for (const row of NICKNAME_DATA) {
+    const i = row.indexOf(":");
+    const name = row.slice(0, i);
+    for (const nick of row.slice(i + 1).split(" ")) {
+      if (!nick) continue;
+      link(name, nick);
+      link(nick, name);
+    }
+  }
+  return map;
+})();
+
+// packages/core/src/entity/translit.data.ts
+var CJK_INDEX_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+// packages/core/src/entity/translit.ts
+var digit = new Map([...CJK_INDEX_ALPHABET].map((c, i) => [c, i]));
+
+// packages/core/src/text/personName.ts
+var ORG_WORDS = new Set(
+  [
+    // events
+    "invitational invitationals tournament tournaments championship championships conference conferences symposium",
+    "hackathon webinar webinars expo convention olympiad competition festival workshop workshops seminar seminars",
+    "bootcamp orientation commencement reunion",
+    // schools and public bodies
+    "university universidad universite universitat universita universidade college colleges school schools academy",
+    "institute institution polytechnic faculty department dept division office bureau ministry agency commission",
+    "committee society association federation foundation club clubs fraternity sorority chapter alumni alumnae",
+    "registrar bursar admissions admission housing dining library bookstore athletics museum theatre theater",
+    "ministries initiative collective coalition alliance consortium campus",
+    // companies
+    "inc incorporated llc llp ltd limited corp corporation company gmbh plc pllc group holdings ventures partners",
+    "capital insurance financial securities investments consulting solutions technologies technology software",
+    "systems labs lab studio studios media network networks communications enterprises industries international",
+    "global worldwide logistics airlines airways hotels resorts pharmacy clinic hospital health medical dental",
+    "realty properties mortgage rentals store shop market marketplace digital online marketing operations",
+    "engineering research analytics finance travel education learning training",
+    // teams, inboxes and systems
+    "team teams support helpdesk services customer customers members membership billing payments payment",
+    "invoice invoices receipt receipts orders shipping delivery account accounts security notification notifications",
+    "alert alerts update updates news newsletter newsletters digest bulletin announcements announcement reminder",
+    "reminders noreply mailer system admin administrator administration info information feedback survey",
+    "surveys rewards offers promotions events event tickets ticketing reservations booking bookings calendar",
+    "scheduling portal community communities program programs programme programmes scholarship scholarships",
+    "fellowship fellowships internship internships students student employees payroll benefits compliance privacy",
+    "career careers recruiting recruitment hiring talent",
+    // publications
+    "magazine journal times gazette tribune podcast blog official cohort"
+  ].join(" ").split(" ")
+);
+var ORG_OR_SURNAME = new Set(
+  "bank council league board center centre press post staff law church temple union summit forum service sales trust daily weekly".split(
+    " "
+  )
+);
+var PERSON_NAMED_COMPANIES = new Set(
+  [
+    "morganstanley goldmansachs wellsfargo janestreet charlesschwab edwardjones raymondjames williamblair",
+    "franklintempleton johnsonjohnson johndeere ernstyoung bakermckenzie russellreynolds pipersandler houlihanlokey",
+    "merrilllynch kirklandellis lathamwatkins sullivancromwell arthurandersen roberthalf levistrauss marksspencer",
+    "harleydavidson rollsroyce proctergamble benjerrys abercrombiefitch morganlewis dowjones troweprice elililly",
+    "philipmorris marykay tommyhilfiger ralphlauren calvinklein michaelkors katespade toryburch louisvuitton",
+    "christiandior saralee lauraashley bettycrocker jackdaniels johnniewalker traderjoes samsclub lehmanbrothers",
+    "bearstearns duffphelps deanwitter smithbarney davispolk jonesday bakerbotts wilmerhale oliverwyman",
+    "rolandberger simonkucher grantthornton boozallen boozallenhamilton paulweiss paulhastings gibsondunn",
+    "wilsonsonsini mayerbrown ropesgray alvarezmarsal cantorfitzgerald perellaweinberg brownadvisory bakertilly",
+    "simpsonthacher cravath skaddenarps sidleyaustin weilgotshal whitecase cliffordchance allenovery",
+    "lazardfreres stifelnicolaus robertwbaird williamsonoma annsummers lordabbett"
+  ].join(" ").split(" ")
+);
+
+// packages/core/src/text/email.ts
+var ENTITIES = {
+  nbsp: " ",
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  rsquo: "’",
+  lsquo: "‘",
+  rdquo: "”",
+  ldquo: "“",
+  ndash: "–",
+  mdash: "—",
+  hellip: "...",
+  bull: "•",
+  middot: "·",
+  copy: "©"
+};
+var MORE_ENTITIES = {
+  szlig: "ß",
+  aelig: "æ",
+  AElig: "Æ",
+  oelig: "œ",
+  OElig: "Œ",
+  oslash: "ø",
+  Oslash: "Ø",
+  eth: "ð",
+  ETH: "Ð",
+  thorn: "þ",
+  THORN: "Þ",
+  euro: "€",
+  pound: "£",
+  yen: "¥",
+  cent: "¢",
+  sect: "§",
+  para: "¶",
+  deg: "°",
+  plusmn: "±",
+  times: "×",
+  divide: "÷",
+  frac12: "½",
+  frac14: "¼",
+  frac34: "¾",
+  laquo: "«",
+  raquo: "»",
+  lsaquo: "‹",
+  rsaquo: "›",
+  sbquo: "‚",
+  bdquo: "„",
+  iexcl: "¡",
+  iquest: "¿",
+  trade: "™",
+  reg: "®",
+  dagger: "†",
+  Dagger: "‡",
+  prime: "′",
+  Prime: "″",
+  rarr: "→",
+  larr: "←",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  zwnj: "",
+  zwj: "",
+  shy: "",
+  lrm: "",
+  rlm: "",
+  ordf: "ª",
+  ordm: "º",
+  micro: "µ",
+  sup1: "¹",
+  sup2: "²",
+  sup3: "³"
+};
+var MARKS = {
+  acute: "́",
+  grave: "̀",
+  circ: "̂",
+  uml: "̈",
+  tilde: "̃",
+  ring: "̊",
+  cedil: "̧",
+  caron: "̌"
+};
+for (const table of [ENTITIES, MORE_ENTITIES, MARKS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/style/card.ts
+var PLAIN = new Set(
+  "a an the and or but so to of in on at for with from by about as is am are was were be been it its this that i me my you your we our they them he she his her would could can will should do did have has had not if just how what when where who which there here up out any some more very really also than then too all one next week weeks couple time day days minutes min chat call quick talk meet meeting coffee happy free thanks thank hope know let like love get got make sure please best hi hey hello dear".split(" ")
+);
+var FILLER = new Set(
+  "i hope you|hope you are|let me know|thank you for|thanks for the|i would love|would love to|you have time|have time to|look forward to|i wanted to|to hear from|hear from you|if you have|in the next|for your time".split(
+    "|"
+  )
+);
+
+// packages/core/src/util/ids.ts
+var QUARTER = 15 * 6e4;
+
+// packages/core/src/suggestions/calendar.ts
+var MONTH_NAME = "(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+var NAMED_DATE = new RegExp(`\\b${MONTH_NAME} (\\d{1,2})(?:st|nd|rd|th)?\\b`);
+var NAMED_DATE_REV = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (?:of )?${MONTH_NAME}`);
+var MONTH_EDGE = new RegExp(
+  `\\b(?:(end|start|beginning) of (?:(the|this|next) month\\b|${MONTH_NAME})|next month\\b)`
+);
+
+// packages/core/src/drafts/phrasing.ts
+var SCHOOL_SHORT = {
+  "massachusetts institute of technology": "MIT",
+  "california institute of technology": "Caltech",
+  "georgia institute of technology": "Georgia Tech",
+  "university of pennsylvania": "Penn",
+  "new york university": "NYU",
+  "university of california, berkeley": "Berkeley",
+  "university of california berkeley": "Berkeley",
+  "uc berkeley": "Berkeley",
+  "university of california, los angeles": "UCLA",
+  "university of southern california": "USC",
+  "the ohio state university": "Ohio State",
+  "university of texas at austin": "UT Austin",
+  "the university of texas at austin": "UT Austin",
+  "university of north carolina at chapel hill": "UNC",
+  "university of illinois urbana-champaign": "UIUC",
+  "university of illinois at urbana-champaign": "UIUC",
+  "washington university in st. louis": "WashU",
+  "boston university": "BU",
+  "boston college": "BC",
+  "london school of economics": "LSE",
+  "carnegie mellon university": "Carnegie Mellon",
+  "universidad de los andes": "Los Andes",
+  "london school of economics and political science": "LSE"
+};
+var FUNCTION_LABEL = {
+  swe: "software engineering",
+  pm: "product management",
+  ib: "investment banking",
+  consulting: "consulting",
+  data: "data science",
+  design: "product design",
+  finance: "finance",
+  marketing: "marketing",
+  research: "research",
+  vc: "venture capital",
+  ops: "operations",
+  quant: "quant"
+};
+var IRREGULAR = {
+  is: "are",
+  was: "were",
+  has: "have",
+  does: "do",
+  "isn't": "aren't",
+  "wasn't": "weren't",
+  "hasn't": "haven't",
+  "doesn't": "don't"
+};
+for (const table of [SCHOOL_SHORT, FUNCTION_LABEL, IRREGULAR]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/zone.ts
+var STATES = [
+  ["CT", "connecticut", "America/New_York"],
+  ["DE", "delaware", "America/New_York"],
+  ["DC", "district of columbia", "America/New_York"],
+  ["FL", "florida", "America/New_York"],
+  ["GA", "georgia", "America/New_York"],
+  ["IN", "indiana", "America/New_York"],
+  ["KY", "kentucky", "America/New_York"],
+  ["ME", "maine", "America/New_York"],
+  ["MD", "maryland", "America/New_York"],
+  ["MA", "massachusetts", "America/New_York"],
+  ["MI", "michigan", "America/New_York"],
+  ["NH", "new hampshire", "America/New_York"],
+  ["NJ", "new jersey", "America/New_York"],
+  ["NY", "new york", "America/New_York"],
+  ["NC", "north carolina", "America/New_York"],
+  ["OH", "ohio", "America/New_York"],
+  ["PA", "pennsylvania", "America/New_York"],
+  ["RI", "rhode island", "America/New_York"],
+  ["SC", "south carolina", "America/New_York"],
+  ["VT", "vermont", "America/New_York"],
+  ["VA", "virginia", "America/New_York"],
+  ["WV", "west virginia", "America/New_York"],
+  ["AL", "alabama", "America/Chicago"],
+  ["AR", "arkansas", "America/Chicago"],
+  ["IL", "illinois", "America/Chicago"],
+  ["IA", "iowa", "America/Chicago"],
+  ["KS", "kansas", "America/Chicago"],
+  ["LA", "louisiana", "America/Chicago"],
+  ["MN", "minnesota", "America/Chicago"],
+  ["MS", "mississippi", "America/Chicago"],
+  ["MO", "missouri", "America/Chicago"],
+  ["NE", "nebraska", "America/Chicago"],
+  ["ND", "north dakota", "America/Chicago"],
+  ["OK", "oklahoma", "America/Chicago"],
+  ["SD", "south dakota", "America/Chicago"],
+  ["TN", "tennessee", "America/Chicago"],
+  ["TX", "texas", "America/Chicago"],
+  ["WI", "wisconsin", "America/Chicago"],
+  ["CO", "colorado", "America/Denver"],
+  ["ID", "idaho", "America/Denver"],
+  ["MT", "montana", "America/Denver"],
+  ["NM", "new mexico", "America/Denver"],
+  ["UT", "utah", "America/Denver"],
+  ["WY", "wyoming", "America/Denver"],
+  ["AZ", "arizona", "America/Phoenix"],
+  ["CA", "california", "America/Los_Angeles"],
+  ["NV", "nevada", "America/Los_Angeles"],
+  ["OR", "oregon", "America/Los_Angeles"],
+  ["WA", "washington", "America/Los_Angeles"],
+  ["AK", "alaska", "America/Anchorage"],
+  ["HI", "hawaii", "Pacific/Honolulu"]
+];
+var BY_ABBR = new Map(STATES.map(([a, , z]) => [a, z]));
+var BY_NAME = new Map(STATES.map(([, n, z]) => [n, z]));
+
+// packages/core/src/drafts/templates.ts
+var ROLE_VERBS = {
+  work: ["works", "working"],
+  cover: ["covers", "covering"],
+  trade: ["trades", "trading"],
+  focus: ["focuses", "focusing"],
+  invest: ["invests", "investing"],
+  advise: ["advises", "advising"],
+  build: ["builds", "building"],
+  support: ["supports", "supporting"],
+  lead: ["leads", "leading"],
+  run: ["runs", "running"],
+  manage: ["manages", "managing"],
+  own: ["owns", "owning"],
+  started: ["started"],
+  built: ["built"],
+  founded: ["founded"],
+  led: ["led"]
+};
+var WHY_THEM = "Why them";
+var WHY_THEM_GAP = new RegExp(`\\[${WHY_THEM}:[^\\]]*\\]`);
+var SCHOOL_DEMONYM = {
+  Cornell: "Cornellian",
+  Princeton: "Princetonian",
+  Harvard: "Harvard alum"
+};
+for (const table of [ROLE_VERBS, SCHOOL_DEMONYM]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/validate.ts
+var NEED_DETAIL = {
+  news: "Say what you are congratulating them on.",
+  target: "Name the person you would like to be introduced to.",
+  answer: "Answer their question in your own words.",
+  role: "Name the role and company you are applying to.",
+  takeaway: "Add one thing they said that stuck with you.",
+  posting: "Add the link to the posting they asked for.",
+  mutual: "Name the person you both know, so they can place the connection."
+};
+var COMMON_CAPS = new Set(
+  `i i'm i'd i'll i've hi hey hello dear thanks thank best kind regards cheers warmly sincerely ps re fwd
+  ms mr mrs mx dr prof professor judge justice dean senator representative
+  monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
+  january february march april may june july august september october november december jan feb mar apr jun jul aug sep sept oct nov dec
+  et pt ct mt est edt pst pdt cst cdt mst mdt utc gmt am pm zoom google meet linkedin email ok
+  would could can will should do does did is are was were have has had may might must
+  what which why how when where who whatever whenever however
+  quick small just also and but so or if as at in on for to of from by with about after before since though
+  the a an this that these those there here it its my your our their his her we you they he she
+  no yes not completely totally absolutely happy glad sorry hope hoping looking last one two few next
+  any anything anyone someone something all some most many much more still even only really
+  saw read found noticed met came floating following followed surfacing congratulations congrats well
+  speaking also especially again either neither both each every other another mostly for context
+  resume cv professor prof dr phd postdoc lab undergraduate it's it'll it'd that's that'd there's let's you're you'll you'd
+  we're we'll we'd they're they'll they'd isn't aren't wasn't don't doesn't didn't can't won't wouldn't couldn't
+  api apis ai ml llm llms sql ui ux pm cs ceo cto coo cfo vp mba ib
+  json csv html css sdk sdks ios aws gcp gpu gpus nlp cv saas b2b b2c mvp seo kpi okr crm url urls pdf faq`.split(
+    /\s+/
+  )
+);
+for (const table of [NEED_DETAIL]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/drafts/compose.ts
+var FIRST_TOUCH_KINDS = /* @__PURE__ */ new Set([
+  "first_touch",
+  "warm_first_touch",
+  "outreach"
+]);
+
+// packages/core/src/text/jaro.ts
+function jaroWinkler(a, b) {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  const matchDistance = Math.max(0, Math.floor(Math.max(a.length, b.length) / 2) - 1);
+  const aMatches = new Array(a.length).fill(false);
+  const bMatches = new Array(b.length).fill(false);
+  let matches = 0;
+  for (let i = 0; i < a.length; i++) {
+    const start = Math.max(0, i - matchDistance);
+    const end = Math.min(i + matchDistance + 1, b.length);
+    for (let j = start; j < end; j++) {
+      if (bMatches[j] || a[i] !== b[j]) continue;
+      aMatches[i] = true;
+      bMatches[j] = true;
+      matches++;
+      break;
+    }
+  }
+  if (!matches) return 0;
+  let t = 0;
+  let k = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (!aMatches[i]) continue;
+    while (!bMatches[k]) k++;
+    if (a[i] !== b[k]) t++;
+    k++;
+  }
+  const m = matches;
+  const jaro = (m / a.length + m / b.length + (m - t / 2) / m) / 3;
+  let prefix = 0;
+  for (let i = 0; i < Math.min(4, a.length, b.length); i++) {
+    if (a[i] === b[i]) prefix++;
+    else break;
+  }
+  return jaro + prefix * 0.1 * (1 - jaro);
+}
+
+// packages/core/src/recommend/title.ts
+var FUNCTION_TITLE = {
+  swe: /\b(software|engineer|developer|swe|sde|backend|frontend|full[- ]?stack|ml engineer|infrastructure|platform)\b/i,
+  pm: /\b(product manager|product lead|\bpm\b|head of product|product owner|associate product)\b/i,
+  ib: /\b(investment bank(ing|er)?|m&a|mergers|capital markets|leveraged finance|ecm|dcm|restructuring)\b/i,
+  consulting: /\b(consult(ant|ing)?|strategy|bain|mckinsey|bcg|boston consulting|deloitte|accenture|oliver wyman|kearney|engagement manager)\b/i,
+  data: /\b(data (scientist|analyst|engineer)|analytics|machine learning|ml|ai research|quant)\b/i,
+  design: /\b(designer|design lead|ux|product design|ui)\b/i,
+  finance: /\b(finance|fp&a|treasury|controller|accounting|private equity|hedge fund|asset management|wealth|credit|lending|underwriting)\b/i,
+  marketing: /\b(marketing|growth|brand|content|communications|demand gen)\b/i,
+  research: /\b(research|scientist|lab|phd|postdoc)\b/i,
+  vc: /\b(venture|vc|investor|principal|partner)\b/i,
+  ops: /\b(operations|ops|chief of staff|bizops|strategy & operations)\b/i
+};
+var FUNCTION_SEARCH_TITLE = {
+  swe: "Software Engineer",
+  pm: "Product Manager",
+  ib: "Investment Banking Analyst",
+  consulting: "Consultant",
+  data: "Data Scientist",
+  design: "Product Designer",
+  finance: "Financial Analyst",
+  marketing: "Marketing Manager",
+  research: "Research Scientist",
+  vc: "Venture Capital Investor",
+  ops: "Operations Associate"
+};
+var PHRASES = [
+  [/\bsr\b\.?/g, "senior"],
+  [/\bjr\b\.?/g, "junior"],
+  [/\b(swe|sde)\b/g, "software engineer"],
+  [/\bapm\b/g, "associate product manager"],
+  [/\btpm\b/g, "technical program manager"],
+  [/\bpm\b/g, "product manager"],
+  [/\bib\b/g, "investment banking"],
+  [/\bsvp\b/g, "senior vice president"],
+  [/\bevp\b/g, "executive vice president"],
+  [/\bvp\b/g, "vice president"],
+  [/\bmd\b/g, "managing director"],
+  [/\bmgr\b\.?/g, "manager"],
+  [/\bengr?\b\.?/g, "engineer"],
+  [/\bassoc\b\.?/g, "associate"],
+  [/\bmktg\b|\bmkt\b/g, "marketing"],
+  [/\bbiz ?dev\b|\bbd\b/g, "business development"],
+  [/\bm&a\b/g, "mergers acquisitions"],
+  [/\bfp&a\b/g, "financial planning analysis"],
+  [/\bs&t\b/g, "sales trading"],
+  [/\bpe\b/g, "private equity"],
+  [/\bvc\b/g, "venture capital"],
+  [/\bhr\b/g, "people"],
+  [/\bceo\b/g, "chief executive officer"],
+  [/\bcto\b/g, "chief technology officer"],
+  [/\bcoo\b/g, "chief operating officer"],
+  [/\bcfo\b/g, "chief financial officer"],
+  [/\bcpo\b/g, "chief product officer"],
+  [/\bcmo\b/g, "chief marketing officer"],
+  [/\bco-?founder\b/g, "founder"],
+  [/\bfull[- ]?stack\b/g, "fullstack"],
+  [/\bfront[- ]?end\b/g, "frontend"],
+  [/\bback[- ]?end\b/g, "backend"],
+  [/\bmachine learning\b/g, "ml"],
+  [/\bartificial intelligence\b/g, "ai"],
+  [/\buser experience\b/g, "ux"],
+  [/\bnew grad(uate)?\b/g, "entry"]
+];
+var WORD_FORM = {
+  engineering: "engineer",
+  engineers: "engineer",
+  consulting: "consultant",
+  consultants: "consultant",
+  banking: "banker",
+  bank: "banker",
+  bankers: "banker",
+  management: "manager",
+  managers: "manager",
+  managing: "managing",
+  science: "scientist",
+  sciences: "scientist",
+  analytics: "analyst",
+  analysis: "analyst",
+  analysts: "analyst",
+  designer: "design",
+  designers: "design",
+  designing: "design",
+  marketer: "marketing",
+  researcher: "research",
+  researchers: "research",
+  strategist: "strategy",
+  strategic: "strategy",
+  financial: "finance",
+  trader: "trading",
+  traders: "trading",
+  products: "product",
+  developers: "developer",
+  development: "development",
+  investments: "investment",
+  investing: "investment",
+  operation: "operations",
+  internship: "intern",
+  interns: "intern",
+  programs: "program",
+  programme: "program",
+  technologies: "technology",
+  technical: "technology",
+  sales: "sales"
+};
+var LEVEL_WORDS = /* @__PURE__ */ new Set([
+  "intern",
+  "summer",
+  "coop",
+  "co",
+  "op",
+  "junior",
+  "senior",
+  "staff",
+  "principal",
+  "lead",
+  "head",
+  "chief",
+  "vice",
+  "president",
+  "director",
+  "managing",
+  "executive",
+  "entry",
+  "level",
+  "incoming",
+  "aspiring",
+  "founder",
+  "owner",
+  "partner",
+  "officer",
+  "apprentice",
+  "trainee"
+]);
+var GENERIC = /* @__PURE__ */ new Set([
+  "analyst",
+  "associate",
+  "manager",
+  "engineer",
+  "consultant",
+  "specialist",
+  "member",
+  "representative",
+  "coordinator",
+  "assistant",
+  "scientist",
+  "developer",
+  "advisor",
+  "fellow",
+  "generalist"
+]);
+var STOP = /* @__PURE__ */ new Set([
+  "a",
+  "an",
+  "and",
+  "at",
+  "for",
+  "in",
+  "of",
+  "on",
+  "the",
+  "to",
+  "with",
+  "team",
+  "group",
+  "global",
+  "i",
+  "ii",
+  "iii",
+  "iv",
+  "v",
+  "l1",
+  "l2",
+  "l3",
+  "l4",
+  "l5",
+  "l6",
+  "l7",
+  "l8",
+  "l9"
+]);
+var NEAR = {
+  ml: ["ai", "data"],
+  ai: ["ml"],
+  ux: ["design", "ui"],
+  ui: ["design", "ux"],
+  design: ["ux", "ui"],
+  developer: ["engineer"],
+  engineer: ["developer"],
+  frontend: ["fullstack"],
+  backend: ["fullstack", "infrastructure", "platform"],
+  fullstack: ["frontend", "backend"],
+  investment: ["banker", "investor"],
+  investor: ["investment", "venture"],
+  venture: ["investor"],
+  strategy: ["consultant", "operations"],
+  operations: ["strategy"]
+};
+function normalizeTitle(title) {
+  return title ? plainTitle(title) : "";
+}
+var plainTitle = remembered((title) => {
+  let s = ` ${stripDiacritics(title).toLowerCase()} `;
+  s = s.replace(/\([^)]*\)|\[[^\]]*\]/g, " ");
+  for (const [re, to] of PHRASES) s = s.replace(re, ` ${to} `);
+  return s.replace(/[^a-z0-9&+#\s]/g, " ").replace(/\s+/g, " ").trim();
+});
+function wordForm(w) {
+  const f = WORD_FORM[w];
+  if (f) return f;
+  if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss") && !w.endsWith("us")) return w.slice(0, -1);
+  return w;
+}
+var wordsOf = remembered((title) => {
+  const out = [];
+  for (const raw of normalizeTitle(title).split(" ")) {
+    if (!raw || STOP.has(raw) || /^\d+$/.test(raw)) continue;
+    const w = wordForm(raw);
+    if (LEVEL_WORDS.has(w) || STOP.has(w)) continue;
+    if (!out.includes(w)) out.push(w);
+  }
+  return out;
+});
+var functionsOf = remembered((title) => {
+  const out = /* @__PURE__ */ new Set();
+  const t = `${title} ${normalizeTitle(title)}`;
+  for (const [code, re] of Object.entries(FUNCTION_TITLE)) if (re.test(t)) out.add(code);
+  return out;
+});
+var weight = (w) => GENERIC.has(w) ? 0.5 : 1;
+function wordMatch(w, others) {
+  let best = 0;
+  for (const o of others) {
+    if (o === w) return 1;
+    if (NEAR[w]?.includes(o) || NEAR[o]?.includes(w)) best = Math.max(best, 0.7);
+    else if (w.length >= 5 && o.length >= 5) {
+      const jw = jaroWinkler(w, o);
+      if (jw >= 0.94) best = Math.max(best, 0.85 * jw);
+    }
+  }
+  return best;
+}
+function wordOverlap(a, b) {
+  if (!a.length || !b.length) return 0;
+  let num = 0;
+  let den = 0;
+  for (const w of a) {
+    num += weight(w) * wordMatch(w, b);
+    den += weight(w);
+  }
+  for (const w of b) {
+    num += weight(w) * wordMatch(w, a);
+    den += weight(w);
+  }
+  return den ? num / den : 0;
+}
+var alike = remembered((pair) => {
+  const cut = pair.indexOf("\0");
+  const a = pair.slice(0, cut);
+  const b = pair.slice(cut + 1);
+  const A = wordsOf(a);
+  const B = wordsOf(b);
+  let s = wordOverlap(A, B);
+  const fa = functionsOf(a);
+  const fb = functionsOf(b);
+  if (fa.size && fb.size) {
+    const shared2 = [...fa].some((f) => fb.has(f));
+    s = shared2 ? 0.5 + 0.5 * s : s * 0.6;
+  }
+  return Math.round(Math.max(0, Math.min(1, s)) * 1e3) / 1e3;
+}, 4e4);
+function withoutLadder(t) {
+  return t.replace(/\s+\b(i{1,3}|iv|v|[1-5]|l[1-9])\s*$/i, "").trim();
+}
+var levelOf = remembered((title) => {
+  const t = ` ${withoutLadder(normalizeTitle(title))} `;
+  if (!t.trim()) return null;
+  if (/\b(intern|internship|summer analyst|summer associate|co ?op|student|undergraduate|incoming|aspiring|candidate|trainee)\b/.test(
+    t
+  ))
+    return "student";
+  if (/\bchief of staff\b/.test(t)) return "senior";
+  if (/\bvice president\b/.test(t)) return "vp";
+  if (/\b(chief|founder|owner|president|managing director|general partner|managing partner|partner|executive director)\b/.test(
+    t
+  ))
+    return "exec";
+  if (/\b(director|head of|head)\b/.test(t)) return "director";
+  if (/\b(principal|staff|tech lead|team lead|lead|engineering manager|general manager|senior manager|people manager|manager of)\b/.test(
+    t
+  ))
+    return "lead";
+  if (/\b(senior|engagement manager)\b/.test(t)) return "senior";
+  if (/\b(junior|associate|analyst|entry|apprentice|fellow|assistant|graduate)\b/.test(t)) return "entry";
+  return "mid";
+});
+for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
+  Object.setPrototypeOf(table, null);
+
+// packages/core/src/search/companies.ts
+var MORE_SUFFIXES = /* @__PURE__ */ new Set([
+  "pvt",
+  "private",
+  "pty",
+  "bv",
+  "nv",
+  "oy",
+  "ab",
+  "srl",
+  "sas",
+  "spa",
+  "kk",
+  "kg",
+  "sarl",
+  "sro",
+  "ug",
+  "pte",
+  "sdn",
+  "bhd",
+  "tbk",
+  "ooo",
+  "zao",
+  "llc",
+  "inc",
+  "ltda",
+  "sa de cv",
+  "technologies",
+  "technology",
+  "labs",
+  "hq",
+  "ai",
+  "io",
+  "com"
+]);
+var NO_COMPANY = new Set(
+  "inc llc ltd ai labs stealth stealth startup stealth mode self self employed selfemployed freelance freelancer independent confidential various n a na none tbd startup company corp my own business own business".split(
+    " "
+  )
+);
+function orgKey(raw) {
+  let k = normalizeCompany(raw);
+  if (!k || NO_COMPANY.has(k) || /\bstealth\b/.test(k)) return "";
+  k = k.replace(/\.(com|ai|io|co|app|dev|xyz|so|gg|org|net)$/, "");
+  const parts = k.split(" ");
+  while (parts.length > 1 && MORE_SUFFIXES.has(parts[parts.length - 1])) parts.pop();
+  const key = parts.join(" ");
+  return NO_COMPANY.has(key) ? "" : key;
+}
+var PARENTS = {
+  instagram: "meta",
+  whatsapp: "meta",
+  oculus: "meta",
+  "reality labs": "meta",
+  youtube: "google",
+  deepmind: "google",
+  "google deepmind": "google",
+  waymo: "google",
+  verily: "google",
+  fitbit: "google",
+  alphabet: "google",
+  slack: "salesforce",
+  tableau: "salesforce",
+  mulesoft: "salesforce",
+  linkedin: "microsoft",
+  github: "microsoft",
+  "microsoft research": "microsoft",
+  "cash app": "block",
+  square: "block",
+  tidal: "block",
+  "amazon web services": "amazon",
+  twitch: "amazon",
+  "whole foods market": "amazon",
+  zappos: "amazon",
+  ring: "amazon",
+  "beats by dre": "apple",
+  tiktok: "bytedance",
+  "merrill lynch": "bank of america",
+  merrill: "bank of america",
+  "bofa securities": "bank of america",
+  "citadel securities": "citadel",
+  "nvidia research": "nvidia",
+  "ibm research": "ibm",
+  "red hat": "ibm",
+  aws: "amazon",
+  gs: "goldman sachs",
+  "marcus by goldman sachs": "goldman sachs",
+  "mckinsey digital": "mckinsey",
+  quantumblack: "mckinsey",
+  "deloitte consulting": "deloitte",
+  "deloitte digital": "deloitte",
+  "pwc strategy&": "pwc",
+  "strategy&": "pwc",
+  "ey parthenon": "ey",
+  kearney: "kearney",
+  "a16z crypto": "andreessen horowitz",
+  a16z: "andreessen horowitz"
+};
+var KIND_OF = {};
+var KIND_LISTS = [
+  [
+    "big_tech",
+    "google meta apple amazon microsoft netflix nvidia salesforce oracle ibm intel adobe uber airbnb linkedin bytedance tiktok tesla spacex palantir snap pinterest spotify shopify stripe openai anthropic databricks doordash instacart lyft dropbox atlassian coinbase robinhood twitter x cisco qualcomm amd samsung sony tencent alibaba baidu block paypal intuit workday servicenow snowflake".split(
+      " "
+    )
+  ],
+  [
+    "bank",
+    "jpmorgan chase|goldman sachs|morgan stanley|bank of america|citi|wells fargo|barclays|deutsche bank|ubs|credit suisse|hsbc|bnp paribas|rbc|rbc capital markets|td|td securities|bmo|jefferies|evercore|lazard|centerview|moelis|pjt partners|perella weinberg|guggenheim|houlihan lokey|william blair|piper sandler|raymond james|nomura|mizuho|mufg|santander|capital one|us bank|pnc|truist|state street|bny mellon|charles schwab|fidelity|vanguard|blackrock".split(
+      "|"
+    )
+  ],
+  [
+    "consulting",
+    "mckinsey|boston consulting group|bain|deloitte|pwc|ey|kpmg|accenture|oliver wyman|kearney|lek|l e k|roland berger|alixpartners|alvarez & marsal|booz allen hamilton|capgemini|zs|zs associates|huron|guidehouse|fti|cornerstone research|analysis group|charles river associates".split(
+      "|"
+    )
+  ],
+  [
+    "vc_firm",
+    "andreessen horowitz|sequoia capital|sequoia|accel|benchmark|greylock|kleiner perkins|lightspeed|index ventures|general catalyst|founders fund|khosla ventures|nea|bessemer venture|insight partners|tiger global|coatue|thrive capital|first round|first round capital|lux capital|8vc|felicis|redpoint|initialized|y combinator|techstars|500 global|sv angel|gv|google ventures|cowboy ventures|floodgate|pear vc|pear|kleiner|ivp|battery ventures|spark capital|union square ventures|craft ventures|neo|south park commons|contrary|dorm room fund|rough draft ventures|a16z".split(
+      "|"
+    )
+  ],
+  [
+    "pe",
+    "blackstone|kkr|apollo|carlyle|tpg|bain capital|warburg pincus|vista equity|thoma bravo|silver lake|advent international|hellman & friedman|general atlantic|cvc|eqt|permira|leonard green|clayton dubilier & rice|ares".split(
+      "|"
+    )
+  ],
+  [
+    "hedge_fund",
+    "citadel|jane street|two sigma|d e shaw|de shaw|bridgewater|millennium|point72|renaissance technologies|aqr|man group|elliott|tower research|hudson river trading|jump trading|optiver|imc|susquehanna|sig|drw|five rings|virtu|akuna|old mission|radix|xtx|squarepoint|balyasny|schonfeld".split(
+      "|"
+    )
+  ],
+  [
+    "government",
+    "nasa|nih|nsf|cdc|fbi|cia|nsa|darpa|department of defense|us army|us navy|us air force|white house|state department|federal reserve|sec|ftc|fda".split(
+      "|"
+    )
+  ],
+  [
+    "nonprofit",
+    "teach for america|peace corps|red cross|unicef|world bank|imf|gates foundation|wikimedia|mozilla|khan academy".split(
+      "|"
+    )
+  ]
+];
+for (const [kind, names] of KIND_LISTS) for (const n of names) KIND_OF[orgKey(n)] ??= kind;
+var INDUSTRY_WORDS = {
+  fintech: [
+    "fintech",
+    "payments",
+    "banking",
+    "lending",
+    "insurance",
+    "insurtech",
+    "neobank",
+    "credit",
+    "finance"
+  ],
+  ai: [
+    "ai",
+    "artificial intelligence",
+    "machine learning",
+    "ml",
+    "llm",
+    "generative ai",
+    "agents",
+    "ai agents",
+    "nlp",
+    "computer vision"
+  ],
+  climate: [
+    "climate",
+    "climate tech",
+    "clean energy",
+    "renewable",
+    "solar",
+    "carbon",
+    "energy",
+    "sustainability",
+    "battery",
+    "ev"
+  ],
+  health: [
+    "health",
+    "healthcare",
+    "health tech",
+    "digital health",
+    "medical",
+    "medtech",
+    "telehealth",
+    "clinic"
+  ],
+  bio: ["biotech", "bio", "biology", "drug discovery", "therapeutics", "genomics", "life sciences"],
+  crypto: ["crypto", "web3", "blockchain", "defi", "ethereum", "bitcoin", "solana"],
+  devtools: [
+    "developer tools",
+    "devtools",
+    "infrastructure",
+    "api",
+    "open source",
+    "devops",
+    "observability"
+  ],
+  edtech: ["edtech", "education", "learning", "tutoring"],
+  consumer: ["consumer", "social", "marketplace", "e commerce", "ecommerce", "retail", "d2c"],
+  enterprise: ["b2b", "saas", "enterprise", "productivity", "sales", "hr tech", "legal tech"],
+  hardware: [
+    "hardware",
+    "robotics",
+    "hard tech",
+    "manufacturing",
+    "semiconductors",
+    "drones",
+    "aerospace",
+    "space"
+  ],
+  security: ["security", "cybersecurity", "infosec", "identity", "fraud"],
+  defense: ["defense", "defence", "national security", "govtech", "dual use"],
+  gaming: ["gaming", "games", "esports"],
+  realestate: ["real estate", "proptech", "construction"],
+  media: ["media", "creator economy", "content", "entertainment", "music"]
+};
+for (const table of [PARENTS, KIND_OF, INDUSTRY_WORDS]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/profile/stats.ts
+var DAY3 = 864e5;
+var REPLY_WINDOW_DAYS = 30;
+var REPLY_RATE_MIN_SENT = 3;
+var IN_KINDS = /* @__PURE__ */ new Set(["email_in", "linkedin_in"]);
+var OUT_KINDS = /* @__PURE__ */ new Set(["email_out", "linkedin_out"]);
+var ms = (iso3) => {
+  if (!iso3) return Number.NaN;
+  const t = Date.parse(iso3);
+  return Number.isFinite(t) ? t : Number.NaN;
+};
+function weekStartOf(t) {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  const back = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - back);
+  return d.getTime();
+}
+function dayKey(t) {
+  const d = new Date(t);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+var clamp100 = (x) => Math.max(0, Math.min(100, Math.round(x)));
+function top(counts, n) {
+  return [...counts.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, n);
+}
+var FOLLOW_UP_AFTER_MS = DAY3;
+var plain = (name) => (name ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+function withoutSelf(input, selfIds = []) {
+  const me = new Set(selfIds);
+  const name = plain(input.user.name);
+  if (name.includes(" ")) {
+    for (const p of input.people) if (plain(p.name) === name) me.add(p.id);
+  }
+  if (!me.size) return input;
+  const chatIds = new Set(input.chats.filter((c) => me.has(c.personId)).map((c) => c.id));
+  return {
+    ...input,
+    people: input.people.filter((p) => !me.has(p.id)),
+    chats: input.chats.filter((c) => !chatIds.has(c.id)),
+    events: input.events.filter((e) => !e.chatId || !chatIds.has(e.chatId)),
+    outbound: input.outbound.filter((o) => !me.has(o.personId)),
+    touchpoints: input.touchpoints.filter((t) => !me.has(t.personId)),
+    stageEvents: input.stageEvents.filter((e) => !chatIds.has(e.chatId)),
+    introRequests: input.introRequests.filter((r) => !r.targetPersonId || !me.has(r.targetPersonId))
+  };
+}
+function heatLevels(counts) {
+  const active = counts.filter((n) => n > 0).sort((a, b) => a - b);
+  const cut = [0.25, 0.5, 0.75].map((q) => active[Math.ceil(q * active.length) - 1] ?? 0);
+  return counts.map((n) => n <= 0 ? 0 : 1 + cut.filter((c) => n > c).length);
+}
+var inOrbit = (p) => p.isHuman && !p.hiddenAt;
+function findReplies(sent, touchesByPerson) {
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const o of sent) {
+    const at2 = ms(o.sentAt);
+    if (o.status !== "sent" || !Number.isFinite(at2)) continue;
+    const list = byPerson.get(o.personId) ?? [];
+    list.push({ at: at2, kind: o.kind, untimed: o.untimed });
+    byPerson.set(o.personId, list);
+  }
+  const out = [];
+  for (const [personId, list] of byPerson) {
+    list.sort((a, b) => a.at - b.at);
+    const ins = (touchesByPerson.get(personId) ?? []).filter((t) => IN_KINDS.has(t.kind)).map((t) => ms(t.occurredAt)).filter(Number.isFinite).sort((a, b) => a - b);
+    let j = 0;
+    for (let i = 0; i < list.length; i++) {
+      const s = list[i];
+      const next = list[i + 1]?.at ?? Number.POSITIVE_INFINITY;
+      while (j < ins.length && ins[j] <= s.at) j++;
+      const r = ins[j];
+      if (r !== void 0 && r < next && r - s.at <= REPLY_WINDOW_DAYS * DAY3) {
+        out.push({ personId, sentAt: s.at, at: r, kind: s.kind, ...s.untimed ? { untimed: true } : {} });
+      }
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+var OUTSIDE_WINDOW_DAYS = 365;
+function sentOutsideOrbit(input, orbitSent, touchesByPerson) {
+  const now = input.now.getTime();
+  const from = now - OUTSIDE_WINDOW_DAYS * DAY3;
+  const orbitAt = /* @__PURE__ */ new Map();
+  for (const o of orbitSent) {
+    const list = orbitAt.get(o.personId) ?? [];
+    list.push(ms(o.sentAt));
+    orbitAt.set(o.personId, list);
+  }
+  const chatsAt = /* @__PURE__ */ new Map();
+  for (const c of input.chats) {
+    const at2 = ms(c.completedAt);
+    if (!Number.isFinite(at2)) continue;
+    const list = chatsAt.get(c.personId) ?? [];
+    list.push(at2);
+    chatsAt.set(c.personId, list);
+  }
+  const contactAt = new Map(input.people.map((p) => [p.id, ms(p.firstContactAt)]));
+  const out = [];
+  for (const [personId, touches] of touchesByPerson) {
+    const msgs = touches.filter((t) => IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind)).map((t) => ({ at: ms(t.occurredAt), out: OUT_KINDS.has(t.kind), clock: t.clock })).filter((t) => Number.isFinite(t.at) && t.at <= now).sort((a, b) => a.at - b.at || Number(a.out) - Number(b.out));
+    const mine = orbitAt.get(personId) ?? [];
+    const calls2 = chatsAt.get(personId) ?? [];
+    const known = contactAt.get(personId) ?? Number.NaN;
+    let waiting2 = false;
+    let last = Number.NEGATIVE_INFINITY;
+    msgs.forEach((t, i) => {
+      if (!t.out) {
+        waiting2 = false;
+        return;
+      }
+      const kind = i === 0 && !(known < t.at - 6e4) ? "outreach" : calls2.some((c) => t.at >= c && t.at - c <= DAY3) ? "thank_you" : waiting2 && t.at - last >= FOLLOW_UP_AFTER_MS ? "bump" : void 0;
+      waiting2 = true;
+      last = t.at;
+      if (!kind || t.at < from) return;
+      if (mine.some((m) => Math.abs(m - t.at) <= 10 * 6e4)) return;
+      out.push({
+        personId,
+        kind,
+        status: "sent",
+        sentAt: new Date(t.at).toISOString(),
+        ...t.clock ? { untimed: true } : {}
+      });
+    });
+  }
+  return out;
+}
+function weeklyStreak(firstsByWeek, target, now) {
+  if (target <= 0) return 0;
+  let wk = weekStartOf(now.getTime());
+  let n = 0;
+  if ((firstsByWeek.get(wk) ?? 0) >= target) n++;
+  for (; ; ) {
+    wk = weekStartOf(wk - 3 * DAY3);
+    if ((firstsByWeek.get(wk) ?? 0) >= target) n++;
+    else break;
+  }
+  return n;
+}
+var OPENS_AFTER_DAYS = 3;
+var SAME_MESSAGE_MS = 10 * 6e4;
+function progressOf(now, people, touchesByPerson, heatmap) {
+  const talkedAt = [];
+  for (const p of people) {
+    let wrote = Number.POSITIVE_INFINITY;
+    let answered = Number.POSITIVE_INFINITY;
+    let met = Number.POSITIVE_INFINITY;
+    for (const t of touchesByPerson.get(p.id) ?? []) {
+      const at3 = ms(t.occurredAt);
+      if (!(at3 <= now.getTime())) continue;
+      if (OUT_KINDS.has(t.kind)) wrote = Math.min(wrote, at3);
+      else if (IN_KINDS.has(t.kind)) answered = Math.min(answered, at3);
+      else if (t.kind === "meeting") met = Math.min(met, at3);
+    }
+    const at2 = Math.min(met, Math.max(wrote, answered));
+    if (Number.isFinite(at2)) talkedAt.push(at2);
+  }
+  const ends = Array.from({ length: 12 }, (_, i) => new Date(now.getFullYear(), now.getMonth() - 10 + i, 1));
+  const upTo = (dates, total) => ends.map((e, i) => i === 11 ? total : dates.filter((d) => !(d >= e.getTime())).length);
+  const weeks = /* @__PURE__ */ new Map();
+  for (const d of heatmap) {
+    const wk = weekStartOf(Date.parse(`${d.day}T12:00:00`));
+    weeks.set(wk, (weeks.get(wk) ?? 0) + d.messages);
+  }
+  return {
+    months: ends.map((e) => dayKey(new Date(e.getFullYear(), e.getMonth() - 1, 1).getTime()).slice(0, 7)),
+    people: upTo(
+      people.map((p) => ms(p.firstSeenAt)),
+      people.length
+    ),
+    talked: upTo(talkedAt, talkedAt.length),
+    weeks: [...weeks].map(([wk, count2]) => ({ start: dayKey(wk), count: count2 })),
+    sent: heatmap.reduce((n, d) => n + d.messages, 0)
+  };
+}
+function profileStats(input) {
+  const now = input.now.getTime();
+  const people = input.people.filter(inOrbit);
+  const peopleById = new Map(input.people.map((p) => [p.id, p]));
+  const touchesByPerson = /* @__PURE__ */ new Map();
+  for (const t of input.touchpoints) {
+    const who = peopleById.get(t.personId);
+    if (who && !inOrbit(who)) continue;
+    const list = touchesByPerson.get(t.personId);
+    if (list) list.push(t);
+    else touchesByPerson.set(t.personId, [t]);
+  }
+  const orbitSent = input.outbound.filter((o) => o.status === "sent" && Number.isFinite(ms(o.sentAt)));
+  const sent = [...orbitSent, ...sentOutsideOrbit(input, orbitSent, touchesByPerson)];
+  const replies = findReplies(sent, touchesByPerson);
+  const firstByPerson = /* @__PURE__ */ new Map();
+  for (const o of sent) {
+    if (!FIRST_TOUCH_KINDS.has(o.kind)) continue;
+    const at2 = ms(o.sentAt);
+    const had = firstByPerson.get(o.personId);
+    if (!had || at2 < had.at) firstByPerson.set(o.personId, { personId: o.personId, at: at2, kind: o.kind });
+  }
+  const firstSends = [...firstByPerson.values()].sort((a, b) => a.at - b.at);
+  const firstsByWeek = /* @__PURE__ */ new Map();
+  for (const f of firstSends) {
+    const wk = weekStartOf(f.at);
+    firstsByWeek.set(wk, (firstsByWeek.get(wk) ?? 0) + 1);
+  }
+  const repliedFirst = /* @__PURE__ */ new Set();
+  for (const r of replies) {
+    const f = firstByPerson.get(r.personId);
+    if (f && r.sentAt >= f.at) repliedFirst.add(r.personId);
+  }
+  const completedChats = input.chats.map((c) => ({ personId: c.personId, at: ms(c.completedAt) })).filter((c) => Number.isFinite(c.at)).sort((a, b) => a.at - b.at);
+  const closeTies = people.filter((p) => p.tieBand === "strong" || p.tieBand === "close").length;
+  const replyRate = firstSends.length >= REPLY_RATE_MIN_SENT ? Math.round(100 * repliedFirst.size / firstSends.length) : void 0;
+  const streak = weeklyStreak(firstsByWeek, input.weeklyTarget, input.now);
+  const introTargets = /* @__PURE__ */ new Set();
+  for (const t of input.touchpoints) if (t.kind === "intro_observed") introTargets.add(t.personId);
+  let introsNoTarget = 0;
+  for (const r of input.introRequests) {
+    if (r.status !== "intro_made" && r.status !== "meeting") continue;
+    if (r.targetPersonId) introTargets.add(r.targetPersonId);
+    else introsNoTarget++;
+  }
+  const headline = {
+    people: people.length,
+    closeTies,
+    chatsDone: completedChats.length,
+    meetings: 0,
+    replyRate,
+    firstMessages: firstSends.length,
+    weeklyStreak: streak,
+    warmIntros: introTargets.size + introsNoTarget
+  };
+  const companies = /* @__PURE__ */ new Map();
+  const schools = /* @__PURE__ */ new Map();
+  const kinds = /* @__PURE__ */ new Map();
+  for (const p of people) {
+    const named2 = p.org?.trim();
+    const org = named2 && !looksLikeSchool(named2) && !/^stealth\b/i.test(named2) ? named2 : void 0;
+    if (org) {
+      const k = orgKey(org) || org.toLowerCase();
+      const c = companies.get(k);
+      if (c) c.count++;
+      else companies.set(k, { name: org, count: 1 });
+    }
+    const sc = p.school?.trim();
+    if (sc) {
+      const k = sc.toLowerCase();
+      const c = schools.get(k);
+      if (c) c.count++;
+      else schools.set(k, { name: sc, count: 1 });
+    }
+    if (org || !named2 && p.title) {
+      const person2 = { title: p.title, org: p.org, industry: p.industry };
+      const kind = firmKindOf(person2, sectorOf(person2));
+      if (kind !== "other") {
+        const c = kinds.get(kind);
+        if (c) c.count++;
+        else kinds.set(kind, { name: kind, count: 1 });
+      }
+    }
+  }
+  const makeup = {
+    companies: top(companies, 5),
+    schools: top(schools, 5),
+    firmKinds: top(kinds, 6).map((k) => ({ kind: k.name, count: k.count })),
+    distinctCompanies: companies.size
+  };
+  const start = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  start.setDate(start.getDate() - 363);
+  const days = /* @__PURE__ */ new Map();
+  const engagedWeeks = /* @__PURE__ */ new Set();
+  const busy = /* @__PURE__ */ new Map();
+  const humanIds = new Set(people.map((p) => p.id));
+  const firstOut = /* @__PURE__ */ new Map();
+  for (const o of orbitSent) {
+    const at2 = ms(o.sentAt);
+    if (at2 < (firstOut.get(o.personId) ?? Number.POSITIVE_INFINITY)) firstOut.set(o.personId, at2);
+  }
+  for (const [id, ts] of touchesByPerson)
+    for (const t of ts) {
+      const at2 = ms(t.occurredAt);
+      if (OUT_KINDS.has(t.kind) && !(at2 >= (firstOut.get(id) ?? Number.POSITIVE_INFINITY)))
+        firstOut.set(id, at2);
+    }
+  const did = /* @__PURE__ */ new Map();
+  for (const a of input.activity ?? []) {
+    const at2 = ms(a.at);
+    if (at2 <= now) did.set(`${did.size}`, { at: at2, meeting: !!a.meeting });
+  }
+  for (const t of input.touchpoints) {
+    if (!humanIds.has(t.personId)) continue;
+    const isIn = IN_KINDS.has(t.kind);
+    const isOut = OUT_KINDS.has(t.kind);
+    const isMeeting = t.kind === "meeting";
+    if (!isIn && !isOut && !isMeeting) continue;
+    const at2 = ms(t.occurredAt);
+    if (!Number.isFinite(at2) || at2 > now) continue;
+    const wk = weekStartOf(at2);
+    if (isMeeting || isIn && at2 > (firstOut.get(t.personId) ?? Number.POSITIVE_INFINITY))
+      engagedWeeks.add(wk);
+    if (input.activity || isIn || t.clock === "accepted") continue;
+    did.set(`${t.kind}|${t.occurredAt}`, { at: at2, meeting: isMeeting });
+  }
+  for (const { at: at2, meeting } of did.values()) {
+    const wk = weekStartOf(at2);
+    busy.set(wk, (busy.get(wk) ?? 0) + 1);
+    if (at2 < start.getTime()) continue;
+    const k = dayKey(at2);
+    const day = days.get(k) ?? { messages: 0, meetings: 0 };
+    if (meeting) day.meetings++;
+    else day.messages++;
+    days.set(k, day);
+  }
+  const laid = Array.from({ length: 364 }, (_, i) => {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const day = dayKey(d.getTime());
+    const { messages, meetings } = days.get(day) ?? { messages: 0, meetings: 0 };
+    return { day, messages, meetings, count: messages + meetings };
+  });
+  const levels = heatLevels(laid.map((d) => d.count));
+  const heatmap = laid.map((d, i) => ({ ...d, level: levels[i] }));
+  headline.meetings = Math.max(
+    laid.reduce((n, d) => n + d.meetings, 0),
+    completedChats.filter((c) => c.at >= start.getTime()).length
+  );
+  const reachedOut = new Set(firstSends.map((f) => f.personId));
+  const metAt = /* @__PURE__ */ new Map();
+  const meet = (id, at2) => {
+    const f = firstByPerson.get(id);
+    if (!f || !Number.isFinite(at2) || at2 < f.at || at2 > now) return;
+    if (at2 < (metAt.get(id) ?? Number.POSITIVE_INFINITY)) metAt.set(id, at2);
+  };
+  for (const c of completedChats) meet(c.personId, c.at);
+  for (const id of reachedOut)
+    for (const t of touchesByPerson.get(id) ?? []) if (t.kind === "meeting") meet(id, ms(t.occurredAt));
+  const keptInTouch = /* @__PURE__ */ new Set();
+  for (const [id, at2] of metAt) {
+    const later = (touchesByPerson.get(id) ?? []).some(
+      (t) => (IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind)) && ms(t.occurredAt) >= at2 + 30 * DAY3
+    );
+    if (later) keptInTouch.add(id);
+  }
+  const funnel = {
+    reachedOut: reachedOut.size,
+    replied: repliedFirst.size,
+    met: metAt.size,
+    keptInTouch: keptInTouch.size
+  };
+  const records = {};
+  for (const r of replies) {
+    if (r.untimed) continue;
+    const min = Math.round((r.at - r.sentAt) / 6e4);
+    if (records.fastestReplyMin === void 0 || min < records.fastestReplyMin) records.fastestReplyMin = min;
+  }
+  for (const [wk, count2] of busy)
+    if (!records.busiestWeek || count2 > records.busiestWeek.count)
+      records.busiestWeek = { start: dayKey(wk), count: count2 };
+  for (const p of people) {
+    const ts = touchesByPerson.get(p.id);
+    if (!ts?.some((t) => IN_KINDS.has(t.kind)) || !ts.some((t) => OUT_KINDS.has(t.kind))) continue;
+    let lo = Number.POSITIVE_INFINITY;
+    let hi = Number.NEGATIVE_INFINITY;
+    const inMonths = /* @__PURE__ */ new Set();
+    for (const t of ts) {
+      if (!IN_KINDS.has(t.kind) && !OUT_KINDS.has(t.kind) && t.kind !== "meeting") continue;
+      const at2 = ms(t.occurredAt);
+      if (!Number.isFinite(at2)) continue;
+      lo = Math.min(lo, at2);
+      hi = Math.max(hi, at2);
+      inMonths.add(dayKey(at2).slice(0, 7));
+    }
+    if (inMonths.size < 3) continue;
+    const daysLong = Math.floor((hi - lo) / DAY3);
+    if (daysLong > 0 && (!records.longestRelationship || daysLong > records.longestRelationship.days))
+      records.longestRelationship = { personId: p.id, name: p.name, days: daysLong };
+  }
+  const months = /* @__PURE__ */ new Map();
+  for (const c of completedChats) {
+    const k = dayKey(c.at).slice(0, 7);
+    months.set(k, (months.get(k) ?? 0) + 1);
+  }
+  for (const [month, count2] of months)
+    if (!records.mostChatsInMonth || count2 > records.mostChatsInMonth.count)
+      records.mostChatsInMonth = { month, count: count2 };
+  for (const r of replies) {
+    if (r.untimed) continue;
+    const running = (touchesByPerson.get(r.personId) ?? []).some((t) => {
+      const before = r.sentAt - ms(t.occurredAt);
+      if (OUT_KINDS.has(t.kind) && before <= SAME_MESSAGE_MS) return false;
+      return before > 0 && before <= OPENS_AFTER_DAYS * DAY3 && (IN_KINDS.has(t.kind) || OUT_KINDS.has(t.kind));
+    });
+    if (running) continue;
+    const sec = Math.max(1, Math.round((r.at - r.sentAt) / 1e3));
+    if (records.fastestReplySec === void 0 || sec < records.fastestReplySec) records.fastestReplySec = sec;
+  }
+  let run = 0;
+  for (const d of heatmap) {
+    if (d.messages > (records.busiestDay?.count ?? 0)) records.busiestDay = { day: d.day, count: d.messages };
+    run = d.count > 0 ? run + 1 : 0;
+    if (run > (records.longestRun ?? 0)) records.longestRun = run;
+  }
+  const scores = people.map((p) => p.tieScore ?? 0).sort((a, b) => b - a).slice(0, 50);
+  const warmth = scores.length ? scores.reduce((a, b) => a + b, 0) / Math.max(50, scores.length) : 0;
+  const thisWeek = weekStartOf(now);
+  const lastWeeks = [1, 2, 3, 4].map((i) => weekStartOf(thisWeek - (i * 7 - 3) * DAY3));
+  const target = Math.max(1, input.weeklyTarget);
+  const hustle = 100 * lastWeeks.reduce((a, wk) => a + Math.min(target, firstsByWeek.get(wk) ?? 0), 0) / (4 * target);
+  let thanked = 0;
+  for (const c of completedChats)
+    if (sent.some(
+      (o) => o.personId === c.personId && (o.kind === "thank_you" || o.kind === "report_back") && ms(o.sentAt) >= c.at - DAY3 && ms(o.sentAt) <= c.at + 3 * DAY3
+    ))
+      thanked++;
+  const firstReplyAt = /* @__PURE__ */ new Map();
+  for (const r of replies)
+    if (r.at < (firstReplyAt.get(r.personId) ?? Number.POSITIVE_INFINITY)) firstReplyAt.set(r.personId, r.at);
+  const bumped = new Set(sent.filter((o) => o.kind === "bump").map((o) => o.personId));
+  const silent = firstSends.filter(
+    (f) => f.at <= now - 7 * DAY3 && (firstReplyAt.get(f.personId) ?? Number.POSITIVE_INFINITY) > f.at + 7 * DAY3
+  );
+  const bumpShare = silent.length ? silent.filter((f) => bumped.has(f.personId)).length / silent.length : 0;
+  const followThrough = (completedChats.length ? 70 * thanked / completedChats.length : 0) + 30 * bumpShare;
+  const twelve = Array.from({ length: 12 }, (_, i) => weekStartOf(thisWeek - (i * 7 + 4) * DAY3));
+  const weeksHit = twelve.filter(
+    (wk) => (firstsByWeek.get(wk) ?? 0) >= input.weeklyTarget && input.weeklyTarget > 0
+  );
+  const reach = 60 * Math.min(1, Math.log10(people.length + 1) / Math.log10(1500)) + 40 * Math.min(1, makeup.distinctCompanies / 150);
+  const attributes = {
+    reach: clamp100(reach),
+    warmth: clamp100(warmth),
+    hustle: clamp100(hustle),
+    charm: clamp100(replyRate ?? 0),
+    followThrough: clamp100(followThrough),
+    consistency: clamp100(100 * weeksHit.length / 12)
+  };
+  return {
+    headline,
+    attributes,
+    heatmap,
+    funnel,
+    records,
+    progress: progressOf(input.now, people, touchesByPerson, heatmap),
+    makeup,
+    facts: {
+      replies,
+      sent,
+      firstSends,
+      completedChats,
+      firstsByWeek,
+      engagedWeeks,
+      peopleById,
+      touchesByPerson
+    }
+  };
+}
+
+// packages/core/src/profile/elo.ts
+var ELO_BASE = 800;
+var ELO_WINDOW_DAYS = 120;
+var PLACEMENT_DAYS = 120;
+var MAX_DAYS = 365;
+var NEW_DAYS = 14;
+var NEW_TIMES = 2;
+var HOLD_DAYS = 14;
+var QUIET_DAYS = 21;
+var REPLY_AGAIN_DAYS = 30;
+var WEEK_DAYS = 3;
+var WEEK_POINTS = 10;
+var WEEK_DIFFICULTY = 1e3;
+var ELO_RULES = {
+  first_message: {
+    points: 10,
+    cap: 5,
+    week: 10,
+    difficulty: 950,
+    one: "first message",
+    many: "first messages"
+  },
+  follow_up: { points: 10, cap: 4, week: 8, difficulty: 950, one: "follow-up", many: "follow-ups" },
+  answered: { points: 6, cap: 5, week: 10, difficulty: 900, one: "reply sent", many: "replies sent" },
+  connect: {
+    points: 6,
+    cap: 6,
+    week: 10,
+    difficulty: 850,
+    one: "connection request",
+    many: "connection requests"
+  },
+  warm_up: { points: 4, cap: 4, week: 10, difficulty: 800, one: "warm-up step", many: "warm-up steps" },
+  intro_asked: {
+    points: 10,
+    cap: 3,
+    week: 4,
+    difficulty: 1050,
+    one: "intro asked for",
+    many: "intros asked for"
+  },
+  reply_earned: { points: 24, cap: 5, one: "reply earned", many: "replies earned" },
+  chat_booked: { points: 12, cap: 3, one: "chat booked", many: "chats booked" },
+  chat_done: { points: 32, cap: 3, one: "chat had", many: "chats had" },
+  intro_made: { points: 32, cap: 3, difficulty: 1500, one: "intro made", many: "intros made" }
+};
+var TIER = { known: 1e3, connected: 1150, stranger: 1350 };
+var SENIOR_HARDER = 200;
+var CHAT_HARDER = 150;
+var ELO_LEVELS = [
+  { name: "Moon", floor: ELO_BASE, quiet: 0 },
+  { name: "Planet", floor: 1e3, quiet: 0 },
+  { name: "Star", floor: 1200, quiet: 0 },
+  { name: "Solar system", floor: 1400, quiet: 2 },
+  { name: "Galaxy", floor: 1700, quiet: 3 },
+  { name: "Black hole", floor: 2e3, quiet: 4 }
+];
+var GALAXY = 4;
+var EFFORT_FADE = [ELO_LEVELS[3].floor, ELO_LEVELS[GALAXY].floor];
+var PLACED_AT_MOST = ELO_LEVELS[3].floor - 1;
+var PLACED_EASE = 200;
+var levelIndex = (elo) => {
+  let i = 0;
+  for (let k = 0; k < ELO_LEVELS.length; k++) if (elo >= ELO_LEVELS[k].floor) i = k;
+  return i;
+};
+function eloLevelOf(elo) {
+  const i = levelIndex(elo);
+  const at2 = ELO_LEVELS[i];
+  const nx = ELO_LEVELS[i + 1];
+  return { name: at2.name, floor: at2.floor, ...nx && { next: { name: nx.name, at: nx.floor } } };
+}
+function eloGain(points, difficulty, elo) {
+  return points / (1 + 10 ** ((elo - difficulty) / 400));
+}
+var effortLeft = (elo) => Math.max(0, Math.min(1, (EFFORT_FADE[1] - elo) / (EFFORT_FADE[1] - EFFORT_FADE[0])));
+function wholeParts(parts, total) {
+  const sum = parts.reduce((a, b) => a + b, 0);
+  if (sum <= 0) return parts.map(() => 0);
+  const exact = parts.map((p) => p / sum * total);
+  const out = exact.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  for (const i of exact.map((_, k) => k).sort((a, b) => exact[b] - out[b] - (exact[a] - out[a]) || a - b)) {
+    if (left <= 0) break;
+    out[i]++;
+    left--;
+  }
+  return out;
+}
+var IN = /* @__PURE__ */ new Set(["email_in", "linkedin_in"]);
+var DAY4 = 864e5;
+function personalElo(input, stats) {
+  const now = input.now;
+  const today = dayKey(now.getTime());
+  const byDay = /* @__PURE__ */ new Map();
+  const add2 = (t, kind, difficulty) => {
+    if (!Number.isFinite(t) || t > now.getTime()) return;
+    const d = dayKey(t);
+    const list = byDay.get(d);
+    const h = { kind, difficulty };
+    if (list) list.push(h);
+    else byDay.set(d, [h]);
+  };
+  const f = stats.facts;
+  const difficultyOf = (personId, t) => {
+    const heard = (x) => (IN.has(x.kind) || x.kind === "meeting") && ms(x.occurredAt) < t;
+    if ((f.touchesByPerson.get(personId) ?? []).some(heard)) return TIER.known;
+    const who = f.peopleById.get(personId);
+    const connected = ms(who?.connectedOn);
+    const base = Number.isFinite(connected) && dayKey(connected) < dayKey(t) ? TIER.connected : TIER.stranger;
+    return base + (isSeniorTitle(who?.title) ? SENIOR_HARDER : 0);
+  };
+  const firstAt = new Map(f.firstSends.map((s) => [s.personId, s.at]));
+  const inboundOf = (pid) => (f.touchesByPerson.get(pid) ?? []).filter((t) => IN.has(t.kind)).map((t) => ms(t.occurredAt));
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const o of f.sent) {
+    if (o.untimed) continue;
+    const t = ms(o.sentAt);
+    if (!Number.isFinite(t)) continue;
+    const list = byPerson.get(o.personId);
+    if (list) list.push(t);
+    else byPerson.set(o.personId, [t]);
+  }
+  for (const [pid, times] of byPerson) {
+    times.sort((a, b) => a - b);
+    const ins = inboundOf(pid);
+    const first = firstAt.get(pid);
+    const answeredOn = /* @__PURE__ */ new Set();
+    const answer = (t) => {
+      const d = dayKey(t);
+      if (!answeredOn.has(d)) add2(t, "answered");
+      answeredOn.add(d);
+    };
+    let prev2;
+    for (const t of times) {
+      if (first !== void 0 && t === first) add2(t, "first_message");
+      else if (prev2 !== void 0) {
+        const answeredThem = ins.some((i) => i > prev2 && i <= t);
+        if (answeredThem) answer(t);
+        else if (t - prev2 >= FOLLOW_UP_AFTER_MS) add2(t, "follow_up");
+      } else if (ins.some((i) => i <= t)) answer(t);
+      prev2 = t;
+    }
+  }
+  for (const [, touches] of f.touchesByPerson)
+    for (const t of touches) if (t.kind === "linkedin_comment_out") add2(ms(t.occurredAt), "warm_up");
+  for (const at2 of input.connectRequests ?? []) add2(ms(at2), "connect");
+  for (const at2 of input.warmupSteps ?? []) add2(ms(at2), "warm_up");
+  const lastReply = /* @__PURE__ */ new Map();
+  for (const r of f.replies) {
+    const had = lastReply.get(r.personId);
+    if (had !== void 0 && r.at - had < REPLY_AGAIN_DAYS * DAY4) continue;
+    lastReply.set(r.personId, r.at);
+    add2(r.at, "reply_earned", difficultyOf(r.personId, r.sentAt));
+  }
+  const chatDifficulty = (personId, again) => {
+    if (again) return TIER.known + CHAT_HARDER;
+    const opened = firstAt.get(personId);
+    return (opened === void 0 ? TIER.known : difficultyOf(personId, opened)) + CHAT_HARDER;
+  };
+  const met = /* @__PURE__ */ new Set();
+  for (const c of f.completedChats) {
+    add2(c.at, "chat_done", chatDifficulty(c.personId, met.has(c.personId)));
+    met.add(c.personId);
+  }
+  const personOf = new Map(input.chats.map((c) => [c.id, c.personId]));
+  const booked = /* @__PURE__ */ new Set();
+  for (const e of input.stageEvents) {
+    if (e.toStage !== "scheduled" || e.status === "rejected" || e.status === "proposed") continue;
+    if (booked.has(e.chatId)) continue;
+    booked.add(e.chatId);
+    add2(ms(e.createdAt), "chat_booked", chatDifficulty(personOf.get(e.chatId) ?? "", false));
+  }
+  for (const r of input.introRequests) {
+    if (r.askedAt) add2(ms(r.askedAt), "intro_asked");
+    if ((r.status === "intro_made" || r.status === "meeting") && r.outcomeAt)
+      add2(ms(r.outcomeAt), "intro_made");
+  }
+  const firstDay = [...byDay.keys()].sort()[0];
+  const joinedAt = ms(input.user.createdAt);
+  const joined = Number.isFinite(joinedAt) ? dayKey(joinedAt) : firstDay ?? today;
+  const start = noon(joined);
+  start.setDate(start.getDate() - PLACEMENT_DAYS);
+  const oldest = noon(today);
+  oldest.setDate(oldest.getDate() - (MAX_DAYS - 1));
+  const drawn = noon(today);
+  drawn.setDate(drawn.getDate() - (ELO_WINDOW_DAYS - 1));
+  const from = new Date(Math.min(Math.max(start.getTime(), oldest.getTime()), drawn.getTime()));
+  const newUntil = noon(joined);
+  newUntil.setDate(newUntil.getDate() + NEW_DAYS);
+  const newBefore = dayKey(newUntil.getTime());
+  const days = [];
+  let exact = ELO_BASE;
+  let best = ELO_BASE;
+  let sinceDone = 0;
+  let sinceResult = 0;
+  let begun = false;
+  let hold = { floor: ELO_BASE, days: 0 };
+  let week = Number.NaN;
+  let inWeek = /* @__PURE__ */ new Map();
+  let daysInWeek = 0;
+  for (const d = from; dayKey(d.getTime()) <= today; d.setDate(d.getDate() + 1)) {
+    const key = dayKey(d.getTime());
+    const wk = weekStartOf(d.getTime());
+    if (wk !== week) {
+      week = wk;
+      inWeek = /* @__PURE__ */ new Map();
+      daysInWeek = 0;
+    }
+    const times = (key < newBefore ? NEW_TIMES : 1) * (key < joined ? Math.max(0, Math.min(1, (PLACED_AT_MOST - exact) / PLACED_EASE)) : 1);
+    const effort = effortLeft(exact);
+    const earned = /* @__PURE__ */ new Map();
+    let active = false;
+    let result = false;
+    for (const h of byDay.get(key) ?? []) {
+      begun = true;
+      const rule = ELO_RULES[h.kind];
+      if (h.kind !== "reply_earned") active = true;
+      if (h.kind === "reply_earned" || h.kind === "chat_done" || h.kind === "intro_made") result = true;
+      const e = earned.get(h.kind) ?? { count: 0, gain: 0 };
+      earned.set(h.kind, e);
+      e.count++;
+      if (e.count > rule.cap) continue;
+      if (rule.week !== void 0) {
+        const n = (inWeek.get(h.kind) ?? 0) + 1;
+        inWeek.set(h.kind, n);
+        if (n > rule.week) continue;
+      }
+      const worth = eloGain(rule.points, h.difficulty ?? rule.difficulty ?? TIER.connected, exact);
+      e.gain += worth * times * (rule.week === void 0 ? 1 : effort);
+    }
+    if (active && ++daysInWeek === WEEK_DAYS)
+      earned.set("week", {
+        count: WEEK_DAYS,
+        gain: eloGain(WEEK_POINTS, WEEK_DIFFICULTY, exact) * times * effort
+      });
+    sinceDone = active || result ? 0 : sinceDone + 1;
+    sinceResult = result ? 0 : sinceResult + 1;
+    const level = levelIndex(exact);
+    const quiet = level >= GALAXY ? sinceResult : sinceDone;
+    let cost = begun && quiet > QUIET_DAYS && key !== today ? ELO_LEVELS[level].quiet : 0;
+    let gain = 0;
+    for (const e of earned.values()) gain += e.gain;
+    if (hold.days > 0) {
+      hold.days--;
+      cost = Math.min(cost, Math.max(0, Math.floor(exact + gain - hold.floor)));
+    }
+    let next = Math.max(ELO_BASE, exact + gain - cost);
+    if (key < joined) next = Math.min(next, PLACED_AT_MOST);
+    const reached = levelIndex(next);
+    if (reached > level) hold = { floor: ELO_LEVELS[reached].floor, days: HOLD_DAYS };
+    const delta = Math.floor(next) - Math.floor(exact);
+    const kinds = [...earned.entries()];
+    const whole = wholeParts(
+      kinds.map(([, e]) => e.gain),
+      Math.max(0, delta + cost)
+    );
+    const items = kinds.map(([kind, e], i) => ({ kind, count: e.count, points: whole[i] }));
+    if (cost > 0) items.push({ kind: active ? "no_result" : "quiet", count: 1, points: -cost });
+    items.sort((a, b) => b.points - a.points);
+    exact = next;
+    best = Math.max(best, Math.floor(exact));
+    days.push({ day: key, delta, elo: Math.floor(exact), items, active });
+  }
+  const last = days[days.length - 1];
+  const prev = days[days.length - 2] ?? { day: "", delta: 0, elo: ELO_BASE, items: [], active: false };
+  let streak = 0;
+  for (let i = days.length - 1; i >= 0; i--) {
+    const day = days[i];
+    if (day.active) streak++;
+    else if (i === days.length - 1) continue;
+    else break;
+  }
+  return {
+    elo: last.elo,
+    days: days.slice(-ELO_WINDOW_DAYS),
+    today: last,
+    yesterday: prev,
+    streak,
+    best,
+    level: eloLevelOf(last.elo)
+  };
+}
+function noon(day) {
+  return /* @__PURE__ */ new Date(`${day}T12:00:00`);
+}
+
+// packages/core/src/graph/connectors.ts
+var ADJACENT_MONTHS = 6;
+var DAY5 = 864e5;
+var YEAR2 = 365.25 * DAY5;
+var ADJACENT_MS = ADJACENT_MONTHS * 30.44 * DAY5;
+
+// packages/core/src/scoring/rapport.ts
+var RAPPORT_CUES = [
+  "asks_about_you",
+  "offers_help",
+  "personal_news",
+  "plans_together",
+  "congratulates",
+  "glad_to_hear",
+  "casual",
+  "uses_your_name",
+  "thoughtful",
+  "formal",
+  "distant",
+  "asked_to_stop",
+  "hostile"
+];
+var FUNCTION_CLASSES = {
+  personal: new Set(
+    "i me my mine myself we us our ours ourselves you your yours yourself yourselves he him his she her hers they them their theirs".split(
+      " "
+    )
+  ),
+  impersonal: new Set(
+    "it its itself this that these those something anything everything nothing someone anyone".split(" ")
+  ),
+  articles: new Set("a an the".split(" ")),
+  prepositions: new Set(
+    "about above across after against along among around at before behind below beside between by during for from in inside into near of off on onto out over through to toward under until up upon with within without".split(
+      " "
+    )
+  ),
+  auxiliary: new Set(
+    "am is are was were be been being have has had do does did will would shall should can could may might must i'm you're we're they're it's i've you've we've i'd you'd i'll you'll we'll".split(
+      " "
+    )
+  ),
+  adverbs: new Set(
+    "very really just so too also then now here there even only quite rather almost always never often".split(
+      " "
+    )
+  ),
+  conjunctions: new Set(
+    "and but or so because if although though while whereas unless since nor yet".split(" ")
+  ),
+  negations: new Set(
+    "no not never none nobody nothing neither nor don't can't won't isn't aren't wasn't didn't doesn't".split(
+      " "
+    )
+  ),
+  quantifiers: new Set("all some many much more most few several any each every both lot lots".split(" "))
+};
+var RAPPORT_LLM_GUIDE = `rapport: how the sender feels about the student, separate from their answer to the request.
+- warmth −2..2: 2 = clearly warm and personal (asks about the student, offers help or intros, shares their own news, suggests meeting up); 0 = neutral or businesslike, including short replies such as "ok" or "sounds good"; −2 = distant, annoyed, or asks not to be contacted. A polite decline that wishes the student well is warm, not cold.
+- familiarity: stranger, professional, friendly, or friend, from how they write to the student.
+- effort 0..2: 0 a one-liner, 1 a normal reply, 2 a long, thoughtful reply.
+- cues: any of ${RAPPORT_CUES.join(", ")} that apply.`;
+for (const table of [FUNCTION_CLASSES]) Object.setPrototypeOf(table, null);
+
+// packages/core/src/text/school.ts
+var SUB_SCHOOL = /\b(school of [a-z ]+|college of [a-z ]+|business school|law school|graduate school(?: of [a-z ]+)?|medical school|[a-z]+ school of [a-z ]+)\b/;
+function fold(s) {
+  return stripDiacritics(s).toLowerCase().replace(/&/g, " and ").replace(/[’'`.]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function schoolKey(raw) {
+  let k = fold(raw ?? "");
+  if (!k) return "";
+  k = k.replace(/^the /, "");
+  k = k.replace(/^university of california (?:at )?/, "uc ");
+  k = k.replace(/ at /g, " ");
+  return k.trim();
+}
+function universityPart(raw) {
+  const text = (raw ?? "").trim();
+  if (!text) return "";
+  const parts = text.split(/\s+[-–—|]\s+|,\s+/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) return text;
+  const kept3 = parts.filter((p) => !SUB_SCHOOL.test(fold(p)) || /universit|college$|institute/i.test(p));
+  if (/^(the )?university of california$/i.test(parts[0])) return text;
+  return kept3.length && kept3.length < parts.length ? kept3.join(", ") : text;
+}
+function sameSchool(a, b, alias) {
+  if (!a?.trim() || !b?.trim()) return false;
+  const fa = schoolForms(a, alias);
+  for (const f of schoolForms(b, alias)) if (fa.has(f)) return true;
+  return false;
+}
+function schoolForms(x, alias) {
+  const base = universityPart(x);
+  const out = /* @__PURE__ */ new Set([schoolKey(x), schoolKey(base)]);
+  for (const f of [x, base]) {
+    const c = alias?.(f);
+    if (c) out.add(schoolKey(c));
+  }
+  out.delete("");
+  return out;
+}
+
+// packages/core/src/text/schoolGroups.ts
+var SCHOOL_GROUPS = [
+  { slug: "berkeley", name: "UC Berkeley", short: "Berkeley", emailDomains: ["berkeley.edu"] },
+  { slug: "stanford", name: "Stanford", short: "Stanford", emailDomains: ["stanford.edu"] },
+  { slug: "hustlers", name: "Hustlers University", short: "Hustlers", emailDomains: [], open: true }
+];
+var SCHOOL_GROUP_SLUGS = SCHOOL_GROUPS.map((g) => g.slug);
+function schoolGroup(slug) {
+  return SCHOOL_GROUPS.find((g) => g.slug === slug);
+}
+
+// supabase/functions/_shared/friends/shares.ts
+function emailHash(email) {
+  return sha256Hex(`orbit-friend:${normalizeEmail(email)}`);
+}
+function underMode(rows, mode, domains) {
+  if (mode === "none") return [];
+  if (mode === "all") return rows;
+  const want = new Set(domains.map((d) => d.toLowerCase().trim()).filter(Boolean));
+  const names = new Set([...want].map((d) => normalizeCompany(d.replace(/\.[a-z]+$/, ""))).filter(Boolean));
+  return rows.filter(
+    (r) => r.company_domain && want.has(r.company_domain.toLowerCase()) || r.company && names.has(normalizeCompany(r.company))
+  );
+}
+async function sharingFriends(db2, viewerId) {
+  const rows = await db2.sql`
+    with f as (
+      select f.id as friendship_id, case when f.a = ${viewerId}::uuid then f.b else f.a end as other
+        from orbit.friendships f
+       where f.status = 'active' and (f.a = ${viewerId}::uuid or f.b = ${viewerId}::uuid)),
+    g as (
+      select b.user_id as other, min(b.group_slug) as group_slug
+        from orbit.group_members a
+        join orbit.group_members b on b.group_slug = a.group_slug and b.user_id <> a.user_id and b.status = 'member'
+       where a.user_id = ${viewerId}::uuid and a.status = 'member'
+         -- two students with a block between them never read each other, group or no group
+         and not exists (select 1 from orbit.friendships x
+                          where x.status = 'blocked' and ((x.a = a.user_id and x.b = b.user_id)
+                                                       or (x.a = b.user_id and x.b = a.user_id)))
+       group by b.user_id)
+    select f.friendship_id, u.id as user_id, u.full_name, u.first_name, u.email, s.mode, s.company_domains,
+           g.group_slug
+      from (select other from f union select other from g) o
+      join orbit.users u on u.id = o.other and u.deleted_at is null
+      left join f on f.other = u.id
+      left join orbit.friend_share_settings s on s.friendship_id = f.friendship_id and s.owner_user_id = u.id
+      left join g on g.other = u.id
+     where g.other is not null or coalesce(s.mode, 'none') <> 'none'`;
+  return rows.map((r) => {
+    const name = r.full_name?.trim() || r.first_name?.trim() || r.email.split("@")[0];
+    const group = schoolGroup(r.group_slug);
+    return {
+      friendshipId: r.friendship_id,
+      userId: r.user_id,
+      name,
+      firstName: r.first_name?.trim() || name.split(/\s+/)[0],
+      mode: group ? "all" : r.mode ?? "none",
+      domains: group ? [] : r.company_domains ?? [],
+      ...group ? { group: { slug: group.slug, short: group.short } } : {}
+    };
+  });
+}
+var SHARE_SELECT = `s.owner_user_id, s.person_id, s.display_name, s.title, s.company, s.company_domain,
+       s.linkedin_member_id, s.linkedin_slug, s.email_hash, s.school, s.is_alumni, s.closeness::int as closeness,
+       s.photo_url, s.updated_at`;
+async function modeIds(db2, friend) {
+  if (friend.mode === "all") return null;
+  if (friend.mode === "none") return [];
+  const rows = await db2.sql`
+    select person_id, company, company_domain from orbit.friend_shares
+     where owner_user_id = ${friend.userId}::uuid and company is not null`;
+  return underMode(rows, friend.mode, friend.domains).map((r) => r.person_id);
+}
+var ROW_SCORE = `coalesce((select ts.share_score::int from orbit.tie_scores ts
+        where ts.user_id = s.owner_user_id and ts.person_id = s.person_id),
+      case s.closeness when 3 then 70 when 2 then 50 else 10 end)`;
+async function sharesPage(db2, friend, o) {
+  return ownerPage(db2, friend.userId, await modeIds(db2, friend), o);
+}
+async function ownerPage(db2, ownerId2, allowed, o) {
+  if (allowed && !allowed.length) return { rows: [], total: 0 };
+  const company = o.company?.trim().toLowerCase() || null;
+  const q = o.q?.trim().toLowerCase();
+  const like = q ? `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%` : null;
+  const params = [
+    ownerId2,
+    allowed,
+    company,
+    like,
+    o.personIds?.length ? [...o.personIds] : null,
+    o.minCloseness ?? null,
+    o.without?.members ?? [],
+    o.without?.slugs ?? [],
+    o.without?.emailHashes ?? []
+  ];
+  const ranged = !!o.scored && (o.minScore !== void 0 || o.maxScore !== void 0);
+  const range = ranged ? ` and ${ROW_SCORE} between ${Math.floor(Number(o.minScore ?? 0))} and ${Math.floor(Number(o.maxScore ?? 100))}` : "";
+  const where = `s.owner_user_id = $1::uuid
+        and ($2::uuid[] is null or s.person_id = any($2::uuid[]))
+        and ($3::text is null or lower(btrim(s.company)) = $3 or lower(s.company_domain) = $3)
+        and ($4::text is null or lower(s.display_name) like $4 or lower(s.company) like $4 or lower(s.title) like $4)
+        and ($5::uuid[] is null or s.person_id = any($5::uuid[]))
+        and ($6::int is null or s.closeness >= $6)
+        and coalesce(s.linkedin_member_id = any($7::text[]), false) is false
+        and coalesce(lower(s.linkedin_slug) = any($8::text[]), false) is false
+        and coalesce(s.email_hash = any($9::text[]), false) is false${range}`;
+  const counted = db2.query(
+    `select count(*)::int as n from orbit.friend_shares s where ${where}`,
+    params
+  );
+  if (o.limit <= 0) return { rows: [], total: (await counted)[0]?.n ?? 0 };
+  const offset = Math.max(0, o.offset ?? 0);
+  const first = [...new Set((o.first ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean))];
+  const [count2, rows] = await Promise.all([
+    counted,
+    db2.query(
+      `select ${SHARE_SELECT}${o.scored ? `, ${ROW_SCORE} as score` : ""} from orbit.friend_shares s
+        where ${where}
+        order by s.closeness desc, ${o.scored ? "score" : ROW_SCORE} desc,
+                 ${first.length ? "case when lower(btrim(s.company)) = any($12::text[]) then 0 else 1 end," : ""}
+                 s.display_name, s.person_id
+        limit $10 offset $11`,
+      [...params, o.limit, offset, ...first.length ? [first] : []]
+    )
+  ]);
+  const total = count2[0]?.n ?? 0;
+  return { rows, total };
+}
+async function selfKeys(db2, viewerId) {
+  const rows = await db2.sql`
+    select 'email' as kind, email as value from orbit.users where id = ${viewerId}::uuid
+    union all
+    select 'email', p.primary_email from orbit.people p
+     where p.user_id = ${viewerId}::uuid and p.is_self and p.primary_email is not null
+    union all
+    select 'linkedin_member', p.linkedin_member_id from orbit.people p
+     where p.user_id = ${viewerId}::uuid and p.is_self and p.linkedin_member_id is not null
+    union all
+    select 'linkedin_slug', p.linkedin_slug from orbit.people p
+     where p.user_id = ${viewerId}::uuid and p.is_self and p.linkedin_slug is not null
+    union all
+    select i.kind, i.value_norm from orbit.person_identities i
+      join orbit.people p on p.id = i.person_id and p.is_self
+     where i.user_id = ${viewerId}::uuid and i.kind in ('email', 'linkedin_member', 'linkedin_slug')`;
+  const keys = { members: [], slugs: [], emailHashes: [], names: [] };
+  for (const r of rows) {
+    if (!r.value) continue;
+    if (r.kind === "linkedin_member") keys.members.push(r.value);
+    else if (r.kind === "linkedin_slug") keys.slugs.push(r.value.toLowerCase());
+    else if (r.value.includes("@")) keys.emailHashes.push(await emailHash(r.value));
+  }
+  return keys;
+}
+
+// supabase/functions/orbit-notify/letters/letters.ts
+var NUMBERS = [
+  "no",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "ten",
+  "eleven"
+];
+var inWords = (n) => NUMBERS[n] ?? String(n);
+var upper = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+var listed = (names) => names.length < 2 ? names[0] ?? "" : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+var count = (n, one2, many) => n === 1 ? `one ${one2}` : `${n} ${many}`;
+var person = (w) => `/people/${w.id}`;
+var LETTERS = {
+  first: (you, them, o) => {
+    const facts = [o.sameSchool && "went to your school too", o.org && `works at ${o.org}`].filter(Boolean);
+    return {
+      drawing: "first",
+      shown: { you, them },
+      alt: `The word hi, written in one line from you to ${them.first}`,
+      headline: `Say hi to ${them.first}`,
+      said: `${facts.length ? `${them.first} ${facts.join(" and ")}. ` : ""}Your note is written.`,
+      cta: { label: "Read the note", path: person(them) }
+    };
+  },
+  follow: (them) => ({
+    drawing: `follow-${them.length}`,
+    shown: { p: them },
+    alt: `A line to ${listed(them.map((t) => t.first))}, and nothing after`,
+    headline: them.length === 1 ? `${them[0].first} hasn’t answered` : `${upper(inWords(them.length))} people haven’t answered`,
+    said: them.length === 1 ? "A short follow-up is written." : "A follow-up to each one is written.",
+    cta: them.length === 1 ? { label: "Read it", path: person(them[0]) } : { label: "Read them", path: "/inbox" }
+  }),
+  cold: (you, them, months) => ({
+    drawing: "cold",
+    shown: { you, them },
+    alt: `You and ${them.first} side by side, then further and further apart`,
+    headline: `You and ${them.first} used to talk`,
+    said: `It’s been ${months >= 12 ? "a year" : `${inWords(months)} months`}. A quick hello is written.`,
+    cta: { label: "Read it", path: person(them) }
+  }),
+  tomorrow: (them, o) => ({
+    drawing: `tomorrow-${o.weekday}`,
+    shown: { them },
+    alt: `Tomorrow circled in the week, with a line to ${them.first}`,
+    headline: `You’re talking to ${them.first} tomorrow`,
+    said: `${o.time}${o.minutes > 0 ? `, ${o.minutes} minutes` : ""}.`,
+    cta: { label: "Get ready", path: person(them) }
+  }),
+  thanks: (them, o) => ({
+    drawing: "thanks",
+    shown: { them },
+    alt: `The word thanks, written in one line that ends at ${them.first}`,
+    headline: `Thank ${them.first} while it’s fresh`,
+    said: `You talked ${o.today ? "today" : "yesterday"}. ${o.written ? "Your note is written." : "Orbit can write the note."}`,
+    cta: { label: o.written ? "Read the note" : "Write the note", path: person(them) }
+  }),
+  broken: (you) => ({
+    drawing: "broken",
+    shown: { you },
+    alt: "The line between Gmail and you, broken in the middle",
+    headline: "Orbit can’t see your Gmail",
+    said: "New replies won’t show up until you sign in again.",
+    cta: { label: "Reconnect Gmail", path: "/settings" }
+  }),
+  help: (asker, target) => ({
+    drawing: "help",
+    shown: { them: asker, p: [target] },
+    alt: `${asker.first} and ${target.first}, with a gap between their lines`,
+    headline: `Can you help ${asker.first}?`,
+    said: `${asker.first} wants to meet ${target.first}, who you know.`,
+    cta: { label: "Introduce them", path: "/friends" }
+  }),
+  reply: (you, them) => ({
+    drawing: "reply",
+    shown: { you, them },
+    alt: `A line from you to ${them.first} and back`,
+    headline: `${them.first} wrote back`,
+    said: `${them.first} asked one thing. Answer it in a line and Orbit writes the reply.`,
+    cta: { label: "Answer", path: "/inbox" }
+  }),
+  waiting: (you, them) => {
+    const some = them.slice(0, 3);
+    return {
+      drawing: some.length === 2 ? "waiting-2" : "waiting-3",
+      shown: { you, p: some.map((t) => t.who) },
+      alt: `${listed(some.map((t) => t.who.first))}, each with a line to you`,
+      headline: `${upper(inWords(them.length))} people are waiting for you`,
+      said: `${listed(some.map((t) => t.note))}.`,
+      cta: { label: "Open Orbit", path: "/inbox" }
+    };
+  },
+  joined: (you, friend, o) => ({
+    drawing: `joined-${o.people.length}`,
+    shown: { you, them: friend, p: o.people },
+    alt: `You, ${friend.first}, and the people ${friend.first} knows at ${o.company}`,
+    headline: `${friend.first} is in`,
+    said: `${friend.first} knows ${o.total === 1 ? "one person" : `${o.total} people`} at ${o.company}. You can ask for an intro.`,
+    cta: { label: `See who ${friend.first} knows`, path: "/friends" }
+  }),
+  quiet: (you, them, o) => ({
+    drawing: "quiet",
+    shown: { you, p: them, logo: { name: o.company, photoUrl: o.logo } },
+    alt: `Three lines from you to ${o.company}, each through someone you know`,
+    headline: `You know three people at ${o.company}`,
+    said: o.sameSchool ? `${listed(them.map((t) => t.first))} all went to your school.` : `${listed(them.map((t) => t.first))}. One hello is enough to start.`,
+    cta: { label: "Say hi to one", path: person(them[0]) }
+  }),
+  streak: (days, weekday, past, next) => ({
+    drawing: `streak-${weekday}`,
+    shown: { p: [...past, next] },
+    alt: `Five days each closed with someone you talked to. Today is still open, with ${next.first} in it`,
+    headline: `${days} days in a row`,
+    said: `Write to ${next.first} today and it’s ${days + 1}.`,
+    cta: { label: `Write to ${next.first}`, path: person(next) }
+  }),
+  recap: (you, o) => {
+    const did = [
+      o.sent && count(o.sent, "message", "messages"),
+      o.replies && count(o.replies, "reply", "replies"),
+      o.chats && count(o.chats, "chat", "chats")
+    ].filter((x) => !!x);
+    const more = o.next && o.next.at - o.elo <= 100 ? ` ${o.next.at - o.elo} more and you’re a ${o.next.name}.` : "";
+    return {
+      drawing: `recap-${o.people.length}`,
+      shown: { you, p: o.people },
+      alt: "Your score climbing, with the people who moved it",
+      subject: `Your ELO is up ${o.up} ${o.when}`,
+      headline: String(o.elo),
+      under: `Up ${o.up} ${o.when}`,
+      said: `${did.length ? `${upper(listed(did))}.` : "Your ELO keeps climbing."}${more}`,
+      cta: { label: "See your week", path: "/settings" }
+    };
+  },
+  level: (you, o) => ({
+    drawing: `level-${o.index}`,
+    shown: { you },
+    alt: `The levels as a road, with you on ${o.name}`,
+    headline: `You’re a ${o.name}`,
+    said: `Your ELO hit ${o.elo}.${o.next ? ` ${o.next.name} starts at ${o.next.at}.` : ""}`,
+    cta: { label: "See your profile", path: "/settings" }
+  }),
+  medal: (you, them, headline, said) => ({
+    drawing: "chat",
+    shown: { you, them },
+    alt: `You and ${them.first} talking`,
+    headline,
+    said,
+    cta: { label: `Open ${them.first}`, path: person(them) }
+  }),
+  often: () => ({
+    drawing: "often",
+    shown: {},
+    alt: "Three choices: when it’s worth it, only when a person is waiting, never",
+    headline: "Too many emails?",
+    said: "The last few didn’t help, so Orbit is stopping. Pick one if you want them back.",
+    cta: { label: "Pick one", path: "/settings/profile#emails" }
+  })
+};
+
+// packages/core/src/text/groupCommunity.ts
+var FORUM_TRACKS = [
+  { id: "banking", name: "Banking", hint: "Investment banking, S&T, ER" },
+  { id: "consulting", name: "Consulting", hint: "Strategy and management consulting" },
+  { id: "pm", name: "Product", hint: "Product management and design" },
+  { id: "software", name: "Software", hint: "Engineering, data and ML roles" },
+  { id: "vc", name: "Venture", hint: "VC, growth equity and PE" },
+  { id: "startups", name: "Startups", hint: "Early-stage companies and founders" },
+  { id: "research", name: "Research", hint: "Labs, PhDs and research roles" }
+];
+var FORUM_TRACK_IDS = FORUM_TRACKS.map((t) => t.id);
+var ELO_START = 1e3;
+var BOUNTY_URGENCY = ["No rush", "Low", "Medium", "High", "Urgent"];
+var BOUNTY_URGENCY_MAX = BOUNTY_URGENCY.length;
+var ELO_TRUSTED = 1050;
+
+// packages/core/src/profile/achievements.ts
+var DAY6 = 864e5;
+var MEDALS = [
+  { id: "lift_off", name: "Lift-off", group: "start", how: "Connect LinkedIn and Gmail" },
+  { id: "mission_set", name: "Mission set", group: "start", how: "Write your goals in your own words" },
+  { id: "first_contact", name: "First contact", group: "start", how: "Send your first message" },
+  { id: "know_thyself", name: "Know thyself", group: "start", how: "Upload your resume" },
+  { id: "heard_back", name: "Heard back", group: "outreach", how: "Get replies", tiers: [5, 25, 100] },
+  {
+    id: "sharpshooter",
+    name: "Sharpshooter",
+    group: "outreach",
+    how: "A 40% reply rate over 20 or more first messages"
+  },
+  { id: "the_bump", name: "The bump", group: "outreach", how: "Get a reply to a follow-up" },
+  {
+    id: "cold_to_warm",
+    name: "Cold to warm",
+    group: "outreach",
+    how: "Get a reply from someone you had never talked to"
+  },
+  {
+    id: "target_acquired",
+    name: "Target acquired",
+    group: "outreach",
+    how: "Get a reply from someone at a target company"
+  },
+  { id: "first_coffee", name: "First coffee", group: "chats", how: "Finish your first coffee chat" },
+  { id: "regular", name: "Regular", group: "chats", how: "Finish coffee chats", tiers: [5, 15, 40] },
+  {
+    id: "full_calendar",
+    name: "Full calendar",
+    group: "chats",
+    how: "Have 3 coffee chats booked in one week"
+  },
+  { id: "gracious", name: "Gracious", group: "chats", how: "Send a thank-you within 24 hours of a call" },
+  {
+    id: "inside_track",
+    name: "Inside track",
+    group: "chats",
+    how: "Have a coffee chat at every target company"
+  },
+  {
+    id: "inner_circle",
+    name: "Inner circle",
+    group: "relationships",
+    how: "Have close ties",
+    tiers: [5, 15, 30]
+  },
+  {
+    id: "rekindled",
+    name: "Rekindled",
+    group: "relationships",
+    how: "Hear back from someone quiet for 6 months"
+  },
+  {
+    id: "long_game",
+    name: "Long game",
+    group: "relationships",
+    how: "Stay in touch with someone for 3 months"
+  },
+  { id: "bridge", name: "Bridge", group: "relationships", how: "Get a warm intro" },
+  {
+    id: "connector",
+    name: "Connector",
+    group: "relationships",
+    how: "Make an intro for a friend, or help a group member with a bounty"
+  },
+  { id: "wide_orbit", name: "Wide orbit", group: "relationships", how: "Know people at 25 companies" },
+  {
+    id: "streak",
+    name: "Streak",
+    group: "consistency",
+    how: "Hit your weekly target weeks in a row",
+    tiers: [4, 12, 26]
+  },
+  {
+    id: "steady_hand",
+    name: "Steady hand",
+    group: "consistency",
+    how: "A reply or a meeting in 8 of the last 12 weeks"
+  },
+  {
+    id: "clean_inbox",
+    name: "Clean inbox",
+    group: "consistency",
+    how: "Answer every message within 48 hours for a week"
+  },
+  {
+    id: "got_referral",
+    name: "Got the referral",
+    group: "moments",
+    how: "Mark it when it happens",
+    selfReported: true
+  },
+  {
+    id: "landed_interview",
+    name: "Landed the interview",
+    group: "moments",
+    how: "Mark it when it happens",
+    selfReported: true
+  },
+  {
+    id: "signed_offer",
+    name: "Signed the offer",
+    group: "moments",
+    how: "Mark it when it happens",
+    selfReported: true,
+    rare: true
+  },
+  {
+    id: "full_circle",
+    name: "Full circle",
+    group: "hidden",
+    how: "A past no that became a yes",
+    hidden: true
+  },
+  { id: "same_day", name: "Same day", group: "hidden", how: "A reply within an hour", hidden: true },
+  {
+    id: "home_team",
+    name: "Home team",
+    group: "hidden",
+    how: "Ten coffee chats with alumni of your school",
+    hidden: true
+  }
+];
+var MEDAL_BY_ID = new Map(MEDALS.map((m) => [m.id, m]));
+var ORDER = new Map(MEDALS.map((m, i) => [m.id, i]));
+var TIERS = ["bronze", "silver", "gold"];
+var iso2 = (t) => t !== void 0 && Number.isFinite(t) ? new Date(t).toISOString() : void 0;
+function ladder(id, times, steps) {
+  const have = times.length;
+  let reached = -1;
+  for (let i = 0; i < 3; i++) if (have >= steps[i]) reached = i;
+  const next = steps[Math.min(2, reached + 1)];
+  return {
+    id,
+    earned: reached >= 0,
+    tier: reached >= 0 ? TIERS[reached] : void 0,
+    earnedAt: reached >= 0 ? iso2(times[steps[reached] - 1]) : void 0,
+    progress: reached === 2 ? 1 : Math.min(1, have / next),
+    have,
+    need: reached === 2 ? steps[2] : next
+  };
+}
+function once(id, at2, progress = 0, have, need) {
+  const earned = at2 !== void 0 && Number.isFinite(at2);
+  return {
+    id,
+    earned,
+    tier: earned ? "bronze" : void 0,
+    earnedAt: iso2(at2),
+    progress: earned ? 1 : Math.max(0, Math.min(0.99, progress)),
+    have,
+    need
+  };
+}
+function achievements(input, stats, moments = {}) {
+  const f = stats.facts;
+  const now = input.now.getTime();
+  const out = [];
+  const sent = input.outbound.filter((o) => o.status === "sent" && Number.isFinite(ms(o.sentAt))).sort((a, b) => ms(a.sentAt) - ms(b.sentAt));
+  const sentByPerson = /* @__PURE__ */ new Map();
+  for (const o of sent) {
+    const l = sentByPerson.get(o.personId);
+    if (l) l.push(o);
+    else sentByPerson.set(o.personId, [o]);
+  }
+  const replyTimes = f.replies.map((r) => r.at);
+  out.push(
+    once(
+      "lift_off",
+      input.linkedinConnected && input.gmailConnected ? now : void 0,
+      (Number(input.linkedinConnected) + Number(input.gmailConnected)) / 2,
+      Number(input.linkedinConnected) + Number(input.gmailConnected),
+      2
+    )
+  );
+  out.push(once("mission_set", input.goalsWritten ? now : void 0));
+  {
+    const firsts = [sent[0] ? ms(sent[0].sentAt) : Number.NaN, f.firstSends[0]?.at ?? Number.NaN];
+    const at2 = firsts.filter(Number.isFinite);
+    out.push(once("first_contact", at2.length ? Math.min(...at2) : void 0));
+  }
+  out.push(once("know_thyself", input.resumeOnFile ? now : void 0));
+  out.push(ladder("heard_back", replyTimes, [5, 25, 100]));
+  {
+    const n = f.firstSends.length;
+    const rate = n ? stats.funnel.replied / n : 0;
+    const ok = n >= 20 && rate >= 0.4;
+    out.push(
+      once(
+        "sharpshooter",
+        ok ? f.replies.at(-1)?.at : void 0,
+        n >= REPLY_RATE_MIN_SENT ? Math.min(n / 20, rate / 0.4) : n / 20,
+        n,
+        20
+      )
+    );
+  }
+  out.push(once("the_bump", f.replies.find((r) => r.kind === "bump")?.at));
+  {
+    const cold = f.replies.find((r) => {
+      const first = f.firstSends.find((s) => s.personId === r.personId);
+      if (!first || r.sentAt < first.at) return false;
+      if (ms(f.peopleById.get(r.personId)?.firstContactAt) < first.at - 6e4) return false;
+      return !(f.touchesByPerson.get(r.personId) ?? []).some(
+        (t) => ms(t.occurredAt) < first.at - 6e4 && t.kind !== "linkedin_connected"
+      );
+    });
+    out.push(once("cold_to_warm", cold?.at));
+  }
+  {
+    const targets = new Set(input.targetCompanies.map((t) => orgKey(t.name)).filter(Boolean));
+    const hit = f.replies.find((r) => {
+      const org = f.peopleById.get(r.personId)?.org;
+      return !!org && targets.has(orgKey(org));
+    });
+    out.push(once("target_acquired", hit?.at));
+  }
+  const chatTimes = f.completedChats.map((c) => c.at);
+  out.push(once("first_coffee", chatTimes[0]));
+  out.push(ladder("regular", chatTimes, [5, 15, 40]));
+  {
+    const byWeek = /* @__PURE__ */ new Map();
+    let at2;
+    for (const e of [...input.events].sort((a, b) => ms(a.startAt) - ms(b.startAt))) {
+      if (e.status === "cancelled" || !(e.isCoffeeChat || e.chatId)) continue;
+      const t = ms(e.startAt);
+      if (!Number.isFinite(t) || t > now) continue;
+      const wk = weekStartOf(t);
+      const n = (byWeek.get(wk) ?? 0) + 1;
+      byWeek.set(wk, n);
+      if (n >= 3 && at2 === void 0) at2 = t;
+    }
+    const best = Math.max(0, ...byWeek.values());
+    out.push(once("full_calendar", at2, best / 3, Math.min(best, 3), 3));
+  }
+  {
+    let at2;
+    for (const c of f.completedChats) {
+      const ty = (sentByPerson.get(c.personId) ?? []).find(
+        (o) => (o.kind === "thank_you" || o.kind === "report_back") && ms(o.sentAt) >= c.at && ms(o.sentAt) <= c.at + DAY6
+      );
+      if (ty) {
+        at2 = ms(ty.sentAt);
+        break;
+      }
+    }
+    out.push(once("gracious", at2));
+  }
+  {
+    const targets = input.targetCompanies.filter((t) => t.status !== "closed").map((t) => orgKey(t.name));
+    const metAt = /* @__PURE__ */ new Map();
+    for (const c of f.completedChats) {
+      const org = f.peopleById.get(c.personId)?.org;
+      const k = org ? orgKey(org) : "";
+      if (k && !metAt.has(k)) metAt.set(k, c.at);
+    }
+    const covered = targets.filter((k) => k && metAt.has(k));
+    const ok = targets.length > 0 && covered.length === targets.length;
+    out.push(
+      once(
+        "inside_track",
+        ok ? Math.max(...covered.map((k) => metAt.get(k))) : void 0,
+        targets.length ? covered.length / targets.length : 0,
+        covered.length,
+        targets.length || void 0
+      )
+    );
+  }
+  {
+    const close = input.people.filter((p) => inOrbit(p) && (p.tieBand === "strong" || p.tieBand === "close"));
+    const times = close.map(() => now);
+    out.push(ladder("inner_circle", times, [5, 15, 30]));
+  }
+  {
+    let at2;
+    for (const r of f.replies) {
+      const before = (f.touchesByPerson.get(r.personId) ?? []).map((t) => ms(t.occurredAt)).filter((t) => Number.isFinite(t) && t < r.sentAt - 6e4);
+      const last = before.length ? Math.max(...before) : void 0;
+      if (last !== void 0 && r.sentAt - last >= 182 * DAY6) {
+        at2 = r.at;
+        break;
+      }
+    }
+    out.push(once("rekindled", at2));
+  }
+  {
+    let best = 0;
+    let at2;
+    for (const [personId, ts] of f.touchesByPerson) {
+      if (!f.peopleById.get(personId) || !inOrbit(f.peopleById.get(personId))) continue;
+      const ins = ts.filter((t) => t.kind === "email_in" || t.kind === "linkedin_in").map((t) => ms(t.occurredAt));
+      const outs = ts.filter((t) => t.kind === "email_out" || t.kind === "linkedin_out").map((t) => ms(t.occurredAt));
+      if (!ins.length || !outs.length) continue;
+      if (new Set([...ins, ...outs].filter(Number.isFinite).map((t) => dayKey(t).slice(0, 7))).size < 3)
+        continue;
+      const lo = Math.min(...ins, ...outs);
+      const hi = Math.max(...ins);
+      const span = hi - lo;
+      if (span > best) best = span;
+      if (span >= 90 * DAY6 && (at2 === void 0 || lo + 90 * DAY6 < at2)) at2 = lo + 90 * DAY6;
+    }
+    const days = Math.floor(best / DAY6);
+    out.push(once("long_game", at2, days / 90, Math.min(days, 90), 90));
+  }
+  {
+    const intro = input.touchpoints.filter((t) => t.kind === "intro_observed").map((t) => ms(t.occurredAt)).concat(
+      input.introRequests.filter((r) => r.status === "intro_made" || r.status === "meeting").map((r) => ms(r.outcomeAt ?? r.askedAt))
+    ).filter(Number.isFinite).sort((a, b) => a - b);
+    out.push(once("bridge", intro[0] ?? (stats.headline.warmIntros > 0 ? now : void 0)));
+  }
+  {
+    const fwd = sent.find((o) => o.kind === "forward_intro");
+    const g = input.groups;
+    const inGroups = !!g && (g.helped > 0 || g.elo >= ELO_TRUSTED);
+    out.push(
+      once("connector", fwd ? ms(fwd.sentAt) : input.friendAsksForwarded > 0 || inGroups ? now : void 0)
+    );
+  }
+  {
+    const n = stats.makeup.distinctCompanies;
+    out.push(once("wide_orbit", n >= 25 ? now : void 0, n / 25, Math.min(n, 25), 25));
+  }
+  {
+    const s = stats.headline.weeklyStreak;
+    const steps = [4, 12, 26];
+    const p = ladder(
+      "streak",
+      Array.from({ length: s }, () => now),
+      steps
+    );
+    out.push(p);
+  }
+  {
+    const thisWeek = weekStartOf(now);
+    const twelve = Array.from({ length: 12 }, (_, i) => weekStartOf(thisWeek - (i * 7 + 4) * DAY6));
+    const n = twelve.filter((wk) => f.engagedWeeks.has(wk)).length;
+    out.push(once("steady_hand", n >= 8 ? now : void 0, n / 8, Math.min(n, 8), 8));
+  }
+  out.push(once("clean_inbox", cleanInboxAt(input)));
+  for (const id of ["got_referral", "landed_interview", "signed_offer"])
+    out.push(once(id, moments[id] ? ms(moments[id]) : void 0));
+  out.push(once("full_circle", fullCircleAt(input)));
+  {
+    const quick = f.replies.find((r) => !r.untimed && r.at - r.sentAt <= 60 * 6e4);
+    out.push(once("same_day", quick?.at));
+  }
+  {
+    const alum = f.completedChats.filter((c) => {
+      const p = f.peopleById.get(c.personId);
+      return !!p && (p.isAlumni || sameSchool(p.school, input.user.school));
+    });
+    out.push(once("home_team", alum[9]?.at, alum.length / 10, Math.min(alum.length, 10), 10));
+  }
+  return out;
+}
+function cleanInboxAt(input) {
+  const byPerson = /* @__PURE__ */ new Map();
+  for (const t of input.touchpoints) {
+    const isIn = t.kind === "email_in" || t.kind === "linkedin_in";
+    const isOut = t.kind === "email_out" || t.kind === "linkedin_out";
+    if (!isIn && !isOut) continue;
+    const at2 = ms(t.occurredAt);
+    if (!Number.isFinite(at2)) continue;
+    const e = byPerson.get(t.personId) ?? { ins: [], outs: [] };
+    (isIn ? e.ins : e.outs).push(at2);
+    byPerson.set(t.personId, e);
+  }
+  const ins = [];
+  const now = input.now.getTime();
+  for (const { ins: i, outs } of byPerson.values()) {
+    outs.sort((a, b) => a - b);
+    for (const at2 of i) {
+      if (at2 > now - 2 * DAY6) continue;
+      const answered = outs.some((o) => o > at2 && o <= at2 + 2 * DAY6);
+      ins.push({ at: at2, answered });
+    }
+  }
+  ins.sort((a, b) => a.at - b.at);
+  let lo = 0;
+  let missed = 0;
+  for (let hi = 0; hi < ins.length; hi++) {
+    if (!ins[hi].answered) missed++;
+    while (ins[hi].at - ins[lo].at > 7 * DAY6) {
+      if (!ins[lo].answered) missed--;
+      lo++;
+    }
+    if (hi - lo + 1 >= 3 && missed === 0 && ins[hi].at - ins[lo].at >= 5 * DAY6)
+      return ins[hi].at + 2 * DAY6;
+  }
+  return void 0;
+}
+function fullCircleAt(input) {
+  const byChat = /* @__PURE__ */ new Map();
+  for (const e of input.stageEvents) {
+    if (e.status === "rejected" || e.status === "proposed") continue;
+    const at2 = ms(e.createdAt);
+    if (!Number.isFinite(at2)) continue;
+    const l = byChat.get(e.chatId) ?? [];
+    l.push({ to: e.toStage, at: at2 });
+    byChat.set(e.chatId, l);
+  }
+  let best;
+  for (const l of byChat.values()) {
+    l.sort((a, b) => a.at - b.at);
+    const no = l.find((e) => e.to === "declined" || e.to === "no_response");
+    if (!no) continue;
+    const yes = l.find(
+      (e) => e.at > no.at && (e.to === "replied" || e.to === "scheduled" || e.to === "completed")
+    );
+    if (yes && (best === void 0 || yes.at < best)) best = yes.at;
+  }
+  return best;
+}
+var TIER_NAMES = ["Comet", "Satellite", "Moon", "Planet", "Star"];
+var GROUP_REACH_CAP = 2e3;
+var MEDAL_XP = { bronze: 60, silver: 120, gold: 240 };
+function profileXp(input, stats, medals) {
+  let xp = 0;
+  xp += 25 * stats.facts.replies.length;
+  xp += 80 * stats.headline.chatsDone;
+  xp += 15 * stats.headline.closeTies;
+  xp += 50 * stats.headline.warmIntros;
+  const target = Math.max(0, input.weeklyTarget);
+  for (const n of stats.facts.firstsByWeek.values()) xp += 5 * Math.min(n, target);
+  const g = input.groups;
+  if (g) {
+    xp += Math.floor(Math.min(Math.max(g.reach, 0), GROUP_REACH_CAP) / 100);
+    xp += 10 * Math.max(0, g.helped);
+    xp += Math.floor(Math.max(0, g.elo - ELO_START) / 10);
+  }
+  for (const m of medals) {
+    if (!m.earned) continue;
+    const def = MEDAL_BY_ID.get(m.id);
+    if (!def) continue;
+    xp += def.tiers ? MEDAL_XP[m.tier ?? "bronze"] : def.rare ? 300 : 80;
+  }
+  return xp;
+}
+function xpForLevel(level) {
+  const n = Math.max(0, level - 1);
+  return 100 * n + 25 * n * (n - 1);
+}
+var MAX_LEVEL = 50;
+function levelOf2(xp) {
+  let level = 1;
+  while (level < MAX_LEVEL && xp >= xpForLevel(level + 1)) level++;
+  const base = xpForLevel(level);
+  const span = level >= MAX_LEVEL ? 1 : xpForLevel(level + 1) - base;
+  return {
+    level,
+    tier: TIER_NAMES[Math.min(TIER_NAMES.length - 1, Math.floor((level - 1) / 10))],
+    xp,
+    into: level >= MAX_LEVEL ? 1 : xp - base,
+    span
+  };
+}
+function nextUp(medals, n = 3) {
+  return medals.filter((m) => {
+    const def = MEDAL_BY_ID.get(m.id);
+    if (!def || def.hidden || def.selfReported) return false;
+    if (def.tiers) return m.tier !== "gold";
+    return !m.earned;
+  }).sort((a, b) => b.progress - a.progress || ORDER.get(a.id) - ORDER.get(b.id)).slice(0, n);
+}
+function profileSummary(input, stats, moments = {}) {
+  const medals = achievements(input, stats, moments);
+  const xp = profileXp(input, stats, medals);
+  return { medals, xp, level: levelOf2(xp), next: nextUp(medals) };
+}
+
+// supabase/functions/_shared/profileRecord.ts
+var PROFILE_TOUCHES = 6e4;
+var CODE = {
+  gmailin: 0,
+  gmailout: 1,
+  linkedinin: 2,
+  linkedinout: 3,
+  meeting: 4,
+  note: 5,
+  maybenote: 6
+};
+var MET = `e.status <> 'cancelled' and coalesce(e.end_at, e.start_at) < now()
+          and cardinality(e.attendee_person_ids) between 1 and 3
+          and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
+                           where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
+          and (jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) = 0
+               or exists (select 1 from jsonb_array_elements(e.attendees) a
+                           where coalesce(a->>'self', 'false') <> 'true'
+                             and coalesce(a->>'responseStatus', '') <> 'declined'))`;
+async function profileRecord(db2, userId, src) {
+  const self = await db2.sql`
+    select p.id from orbit.people p join orbit.users u on u.id = p.user_id
+     where p.user_id = ${userId}::uuid
+       and (p.is_self or lower(p.primary_email) = lower(u.email)
+            or (position(' ' in btrim(coalesce(u.full_name, ''))) > 0
+                and lower(btrim(p.display_name)) = lower(btrim(u.full_name))))`;
+  const selfIds = self.map((r) => r.id);
+  const rows = await db2.query(
+    `with m as (
+       select m.provider, m.direction,
+              m.provider = 'linkedin' and m.direction = 'out'
+                and row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens, m.from_person_id, m.to_person_ids, m.sent_at,
+              coalesce(t.is_networking, false) and coalesce(cardinality(t.participant_person_ids), 0) <= 3 as counts
+         from orbit.messages m join orbit.threads t on t.id = m.thread_id
+        where m.user_id = $1::uuid and not coalesce(m.is_automated, false) and m.sent_at is not null
+          and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
+     ), x as (
+       select from_person_id as pid, provider || 'in' as code, sent_at, counts, false as opens from m
+        where direction = 'in' and from_person_id is not null
+       union all
+       select unnest(to_person_ids), provider || 'out', sent_at, counts, opens from m where direction = 'out'
+       union all
+       select unnest(e.attendee_person_ids), 'meeting', e.start_at, true, false
+         from orbit.calendar_events e
+        where e.user_id = $1::uuid and ${MET}
+     )
+     select x.pid,
+            case when x.opens and p.linkedin_connected_on is null then 'maybenote'
+                 when x.opens and abs(extract(epoch from x.sent_at - p.linkedin_connected_on)) <= 120 then 'note'
+                 else x.code end as code,
+            extract(epoch from x.sent_at)::float8 as at, x.counts
+       from x join orbit.people p on p.id = x.pid
+      where p.user_id = $1::uuid and p.deleted_at is null and p.id <> all($2::uuid[])
+        and orbit.person_in_use(p.sources, p.source_account, $4::text[])
+      order by x.sent_at desc limit $5`,
+    [userId, selfIds, src.excluded.providers, src.hidden, PROFILE_TOUCHES]
+  );
+  const activity = await db2.query(
+    `with m as (
+       select m.provider, m.to_person_ids, m.sent_at, t.category,
+              row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens
+         from orbit.messages m join orbit.threads t on t.id = m.thread_id
+        where m.user_id = $1::uuid and m.direction = 'out' and not coalesce(m.is_automated, false)
+          and m.sent_at is not null and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
+     )
+     select false as meeting, extract(epoch from m.sent_at)::float8 as at from m
+      where m.sent_at > now() - interval '366 days' and coalesce(m.category, '') <> 'transactional'
+        and exists (select 1 from unnest(m.to_person_ids) x where x <> all($2::uuid[]))
+        and not (m.provider = 'linkedin' and m.opens and exists (
+              select 1 from orbit.people p where p.id = any(m.to_person_ids)
+                 and abs(extract(epoch from m.sent_at - p.linkedin_connected_on)) <= 120))
+     union all
+     select true, extract(epoch from e.start_at)::float8 from orbit.calendar_events e
+      where e.user_id = $1::uuid and e.start_at > now() - interval '366 days' and ${MET}
+        and exists (select 1 from unnest(e.attendee_person_ids) x where x <> all($2::uuid[]))
+      order by 2 desc limit $4`,
+    [userId, selfIds, src.excluded.providers, PROFILE_TOUCHES]
+  );
+  const index = /* @__PURE__ */ new Map();
+  const people = [];
+  const touches = [];
+  for (const r of rows) {
+    const at2 = Math.floor(Number(r.at));
+    let i = index.get(r.pid);
+    if (i === void 0) {
+      i = people.length;
+      index.set(r.pid, i);
+      people.push([r.pid, at2]);
+    }
+    if (r.code !== "meeting") people[i][1] = Math.min(people[i][1], at2);
+    if (r.counts) touches.push([i, CODE[r.code], at2]);
+  }
+  return {
+    self: selfIds,
+    people,
+    touches,
+    activity: activity.map((a) => [a.meeting ? 1 : 0, Math.floor(Number(a.at))])
+  };
+}
+
+// supabase/functions/orbit-notify/letters/score.ts
+var KINDS = [
+  "email_in",
+  "email_out",
+  "linkedin_in",
+  "linkedin_out",
+  "meeting",
+  "linkedin_out",
+  "linkedin_out"
+];
+var CLOCKS = { 5: "accepted", 6: "unsure" };
+async function standingOf(db2, userId, clock, now) {
+  const here = (t) => {
+    const w = clock.wall(t);
+    return w + new Date(w).getTimezoneOffset() * 6e4;
+  };
+  const shift = here(now.getTime()) - now.getTime();
+  const at2 = (v) => {
+    if (!v) return void 0;
+    const t = new Date(v).getTime();
+    return Number.isFinite(t) ? new Date(here(t)).toISOString() : void 0;
+  };
+  const sec = (s) => new Date(here(s * 1e3)).toISOString();
+  const src = await sourcesFor(db2, userId, []);
+  const [record, [user], people, chats, drafts, stages, intros] = await Promise.all([
+    profileRecord(db2, userId, src),
+    db2.sql`
+      select created_at, school, full_name, (settings->>'weekly_target')::numeric::int as weekly
+        from orbit.users where id = ${userId}::uuid`,
+    db2.query(
+      `select p.id, p.display_name, p.hidden_at, p.title, coalesce(o.name, p.org_raw) as org, p.school, p.is_alumni,
+              p.linkedin_connected_on, p.first_seen_at, t.score, t.band
+         from orbit.people p left join orbit.organizations o on o.id = p.org_id
+         left join orbit.tie_scores t on t.user_id = p.user_id and t.person_id = p.id
+        where p.user_id = $1::uuid and p.deleted_at is null and p.merged_into is null and p.listed
+          and orbit.person_in_use(p.sources, p.source_account, $2::text[])`,
+      [userId, src.hidden]
+    ),
+    db2.sql`
+      select id, person_id, data from orbit.chats where user_id = ${userId}::uuid and person_id is not null`,
+    db2.sql`
+      select person_id, kind, status, sent_at from orbit.drafts
+       where user_id = ${userId}::uuid and person_id is not null and status = 'sent'`,
+    db2.sql`
+      select chat_id, to_stage, status, created_at from orbit.stage_events where user_id = ${userId}::uuid`,
+    db2.sql`
+      select target_person_id, status, outcome_at, asked_at, created_at
+        from orbit.intro_requests where user_id = ${userId}::uuid`
+  ]);
+  const first = new Map(record.people);
+  const input = withoutSelf(
+    {
+      now: new Date(here(now.getTime())),
+      user: {
+        createdAt: at2(user?.created_at),
+        school: user?.school ?? void 0,
+        name: user?.full_name ?? ""
+      },
+      people: people.map((p) => ({
+        id: p.id,
+        name: p.display_name,
+        isHuman: true,
+        hiddenAt: at2(p.hidden_at),
+        tieScore: p.score ?? void 0,
+        tieBand: p.band ?? void 0,
+        title: p.title ?? void 0,
+        org: p.org ?? void 0,
+        school: p.school ?? void 0,
+        isAlumni: !!p.is_alumni,
+        connectedOn: at2(p.linkedin_connected_on),
+        firstSeenAt: at2(p.first_seen_at),
+        firstContactAt: first.has(p.id) ? sec(first.get(p.id)) : void 0
+      })),
+      chats: chats.map((c) => ({
+        id: c.id,
+        personId: c.person_id,
+        completedAt: at2(c.data?.completedAt)
+      })),
+      events: [],
+      outbound: drafts.map((d) => ({
+        personId: d.person_id,
+        kind: d.kind,
+        status: d.status,
+        sentAt: at2(d.sent_at)
+      })),
+      touchpoints: record.touches.flatMap(([who, code, s]) => {
+        const personId = record.people[who]?.[0];
+        const kind = KINDS[code];
+        if (!personId || !kind) return [];
+        const clockIs = CLOCKS[code];
+        return [{ personId, kind, occurredAt: sec(s), ...clockIs && { clock: clockIs } }];
+      }),
+      activity: record.activity.map(([meeting, s]) => ({ at: sec(s), meeting: meeting === 1 })),
+      stageEvents: stages.map((e) => ({
+        chatId: e.chat_id,
+        toStage: e.to_stage,
+        status: e.status,
+        createdAt: at2(e.created_at)
+      })),
+      introRequests: intros.map((r) => ({
+        targetPersonId: r.target_person_id ?? void 0,
+        status: r.status,
+        outcomeAt: at2(r.outcome_at),
+        askedAt: at2(r.asked_at) ?? at2(r.created_at)
+      })),
+      friendAsksForwarded: 0,
+      connectRequests: chats.flatMap((c) => at2(c.data?.connectionRequestedAt) ?? []),
+      warmupSteps: chats.flatMap(
+        (c) => (c.data?.warmUp?.actions ?? []).filter((a) => !!a.doneAt && a.kind !== "connect" && a.kind !== "message").flatMap((a) => at2(a.doneAt) ?? [])
+      ),
+      targetCompanies: [],
+      weeklyTarget: user?.weekly ?? 4,
+      linkedinConnected: true,
+      gmailConnected: true,
+      goalsWritten: true,
+      resumeOnFile: true
+    },
+    record.self
+  );
+  const stats = profileStats(input);
+  return {
+    elo: personalElo(input, stats),
+    stats,
+    medals: profileSummary(input, stats).medals,
+    real: (t) => t - shift
+  };
+}
+
+// supabase/functions/orbit-notify/letters/facts.ts
+var HOUR3 = 36e5;
+var PERSON = "p.id, p.display_name, p.first_name, p.photo_url";
+var SHOWABLE = `not p.is_self and p.deleted_at is null and p.hidden_at is null and p.merged_into is null
+  and not p.private and not coalesce(p.do_not_contact, false)`;
+var whoOf = (r) => ({
+  id: r.id,
+  first: (r.first_name?.trim() || r.display_name.trim().split(/\s+/)[0]) ?? "",
+  name: r.display_name,
+  photoUrl: r.photo_url
+});
+var at = (v) => new Date(v).getTime();
+var since = (now, days) => new Date(now.getTime() - days * DAY_MS);
+async function waiting(r) {
+  const [cards, asks2] = await Promise.all([
+    // one the worker mailed as it came is not said twice
+    r.db.query(
+      `select s.id as card, s.created_at, ${PERSON}
+         from orbit.suggestions s join orbit.people p on p.id = s.person_id
+        where s.user_id = $1::uuid and s.kind = 'needs_you' and s.status = 'pending' and s.deleted_at is null
+          and s.created_at > $2::timestamptz and (s.expires_at is null or s.expires_at > $3::timestamptz) and ${SHOWABLE}
+          and not exists (select 1 from orbit.audit_log a
+                           where a.user_id = s.user_id and a.action = 'needs_you.mailed'
+                             and a.created_at between s.created_at - interval '2 minutes'
+                                                  and s.created_at + interval '10 minutes')
+        order by s.created_at limit 6`,
+      [r.userId, since(r.now, 5), r.now]
+    ),
+    r.db.query(
+      `select a.id as ask, a.created_at, coalesce(nullif(btrim(u.full_name), ''), u.first_name) as asker,
+              u.avatar_url as asker_photo, ${PERSON}
+         from orbit.friend_intro_asks a join orbit.users u on u.id = a.asker_user_id and u.deleted_at is null
+         join orbit.people p on p.id = a.target_person_id and p.user_id = a.friend_user_id
+         join orbit.friendships f on f.id = a.friendship_id and f.status = 'active'
+        where a.friend_user_id = $1::uuid and a.status = 'asked' and a.created_at > $2::timestamptz and ${SHOWABLE}
+        order by a.created_at limit 4`,
+      [r.userId, since(r.now, 7)]
+    )
+  ]);
+  return [
+    ...cards.map((c) => {
+      const who = whoOf(c);
+      return {
+        id: `reply:${c.card}`,
+        kind: "reply",
+        t: r.clock.hours(at(c.created_at)),
+        who: who.id,
+        letter: LETTERS.reply(r.you, who),
+        note: { who, note: `${who.first} wrote back` }
+      };
+    }),
+    ...asks2.filter((a) => a.asker).map((a) => {
+      const target = whoOf(a);
+      const asker = {
+        id: a.ask,
+        first: a.asker.trim().split(/\s+/)[0],
+        name: a.asker,
+        photoUrl: a.asker_photo
+      };
+      return {
+        id: `help:${a.ask}`,
+        kind: "help",
+        t: r.clock.hours(at(a.created_at)),
+        letter: LETTERS.help(asker, target),
+        note: { who: asker, note: `${asker.first} wants to meet ${target.first}` }
+      };
+    })
+  ];
+}
+var CALL_MINUTES = 120;
+async function calls(r) {
+  const rows = await r.db.query(
+    `select e.id as event, e.start_at, e.end_at, ${PERSON},
+            (select count(*)::int from orbit.calendar_events o
+              where o.user_id = e.user_id and o.id <> e.id and p.id = any(o.attendee_person_ids)
+                and o.status <> 'cancelled' and o.start_at between e.start_at - interval '45 days' and e.start_at) as met,
+            exists (select 1 from orbit.messages m
+                     where m.user_id = e.user_id and m.direction = 'out' and p.id = any(m.to_person_ids)
+                       and m.sent_at > coalesce(e.end_at, e.start_at)) as wrote,
+            exists (select 1 from orbit.drafts d
+                     where d.user_id = e.user_id and d.person_id = p.id and d.kind = 'thank_you' and d.status = 'draft') as written
+       from orbit.calendar_events e
+       join orbit.people p on p.user_id = e.user_id and p.id = any(e.attendee_person_ids) and ${SHOWABLE}
+      where e.user_id = $1::uuid and e.status = 'confirmed' and e.attendee_count between 1 and 3
+        and cardinality(e.attendee_person_ids) = 1
+        and e.start_at between $2::timestamptz and $3::timestamptz
+        and coalesce(e.end_at, e.start_at) - e.start_at <= interval '${CALL_MINUTES} minutes'
+        and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
+                         where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
+      order by e.start_at limit 20`,
+    [r.userId, since(r.now, 2), since(r.now, -2)]
+  );
+  const now = r.now.getTime();
+  const today = r.clock.day(now);
+  const tomorrow = r.clock.day(now + DAY_MS);
+  const out = [];
+  for (const e of rows) {
+    if (e.met > 1) continue;
+    const who = whoOf(e);
+    const start = at(e.start_at);
+    const end = e.end_at ? at(e.end_at) : start;
+    if (r.clock.day(start) === tomorrow) {
+      const w = new Date(r.clock.wall(start));
+      const h = w.getUTCHours();
+      out.push({
+        id: `tomorrow:${e.event}:${tomorrow}`,
+        kind: "tomorrow",
+        t: Math.floor(r.clock.hours(now) / 24) * 24,
+        who: who.id,
+        letter: LETTERS.tomorrow(who, {
+          weekday: w.getUTCDay(),
+          time: `${h % 12 || 12}:${String(w.getUTCMinutes()).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`,
+          minutes: Math.round((end - start) / 6e4)
+        })
+      });
+    } else if (end <= now && !e.wrote)
+      out.push({
+        id: `thanks:${e.event}`,
+        kind: "thanks",
+        t: r.clock.hours(end),
+        who: who.id,
+        letter: LETTERS.thanks(who, { today: r.clock.day(end) === today, written: e.written })
+      });
+  }
+  return out;
+}
+async function gmail(r) {
+  const rows = await r.db.sql`
+    select id, last_synced_at, updated_at from orbit.integration_accounts
+     where user_id = ${r.userId}::uuid and provider = 'google' and status = 'needs_reauth'
+       and not exists (select 1 from orbit.integration_accounts o
+                        where o.user_id = ${r.userId}::uuid and o.provider = 'google' and o.status = 'active')
+     order by last_synced_at desc nulls last limit 1`;
+  return rows.map((a) => {
+    const read2 = at(a.last_synced_at ?? a.updated_at);
+    return {
+      id: `broken:${a.id}:${new Date(read2).toISOString().slice(0, 13)}`,
+      kind: "broken",
+      t: r.clock.hours(read2),
+      letter: LETTERS.broken(r.you)
+    };
+  });
+}
+async function peopleOffers(r) {
+  return (await Promise.all([waiting(r), calls(r), gmail(r)])).flat();
+}
+async function notes(r) {
+  const rows = await r.db.query(
+    `select d.id as draft, d.kind, d.created_at, ${PERSON}, p.is_alumni, coalesce(o.name, p.org_raw) as org,
+            t.last_contact_at, t.score,
+            exists (select 1 from orbit.messages m where m.user_id = d.user_id and m.from_person_id = p.id) as talked,
+            exists (select 1 from orbit.messages m where m.user_id = d.user_id
+                       and (m.from_person_id = p.id or p.id = any(m.to_person_ids)) and m.sent_at > d.created_at) as wrote_since
+       from orbit.drafts d join orbit.people p on p.id = d.person_id and ${SHOWABLE}
+       left join orbit.organizations o on o.id = p.org_id
+       left join orbit.tie_scores t on t.user_id = d.user_id and t.person_id = p.id
+      where d.user_id = $1::uuid and d.status = 'draft' and d.kind in ('outreach', 'cold_outreach', 'bump', 'nurture', 'reengage')
+        and coalesce(cardinality(d.needs), 0) = 0 and d.created_at > $2::timestamptz
+        and not exists (select 1 from orbit.drafts x
+                         where x.user_id = d.user_id and x.person_id = p.id and x.status = 'sent' and x.sent_at > d.created_at)
+      order by (coalesce(p.photo_url, '') = ''), d.starred_at desc nulls last, t.score desc nulls last, d.created_at desc
+      limit 200`,
+    [r.userId, since(r.now, 14)]
+  );
+  const live = rows.filter((d) => !d.wrote_since);
+  const out = [];
+  const hello = live.find(
+    (d) => (d.kind === "outreach" || d.kind === "cold_outreach") && !d.talked && at(d.created_at) > since(r.now, 6).getTime() && !r.told.has(`first:${d.id}`)
+  );
+  if (hello) {
+    const org = hello.org?.trim();
+    out.push({
+      // one per person: a note written again is not a new reason to write
+      id: `first:${hello.id}`,
+      kind: "first",
+      t: r.clock.hours(at(hello.created_at)),
+      who: hello.id,
+      letter: LETTERS.first(r.you, whoOf(hello), {
+        sameSchool: !!hello.is_alumni,
+        org: org && org.length <= 40 && !looksLikeSchool(org) ? org : void 0
+      })
+    });
+  }
+  const bumps = live.filter((d) => d.kind === "bump" && !r.told.has(`follow:${d.draft}`)).slice(0, 3);
+  if (bumps.length) {
+    const ids = bumps.map((d) => `follow:${d.draft}`);
+    out.push({
+      id: ids[0],
+      also: ids.slice(1),
+      kind: "follow",
+      t: r.clock.hours(Math.max(...bumps.map((d) => at(d.created_at)))),
+      letter: LETTERS.follow(bumps.map(whoOf))
+    });
+  }
+  const old = live.find(
+    (d) => (d.kind === "nurture" || d.kind === "reengage") && d.talked && (d.score ?? 0) >= 50 && d.last_contact_at && at(d.last_contact_at) < since(r.now, 90).getTime() && !r.told.has(`cold:${d.id}`)
+  );
+  if (old)
+    out.push({
+      id: `cold:${old.id}`,
+      kind: "cold",
+      t: r.clock.hours(at(old.created_at)),
+      who: old.id,
+      letter: LETTERS.cold(
+        r.you,
+        whoOf(old),
+        Math.max(3, Math.round((r.now.getTime() - at(old.last_contact_at)) / (30.4 * DAY_MS)))
+      )
+    });
+  return out;
+}
+var placeable = (name) => name.length <= 40 && !looksLikeSchool(name) && !/\b(uc|univ|berkeley|stealth|self|freelance|independent|student|startup|unemployed|seeking)\b/i.test(name);
+async function friendsIn(r) {
+  const rows = await r.db.sql`
+    select id, accepted_at, case when a = ${r.userId}::uuid then b else a end as friend from orbit.friendships
+     where requested_by = ${r.userId}::uuid and status = 'active' and accepted_at > ${since(r.now, 4)}::timestamptz
+     order by accepted_at desc limit 3`;
+  const fresh = rows.find((f) => !r.told.has(`joined:${f.id}`));
+  if (!fresh) return [];
+  const [sharers, self, [u], goals] = await Promise.all([
+    sharingFriends(r.db, r.userId),
+    selfKeys(r.db, r.userId),
+    r.db.sql`
+      select full_name, first_name, avatar_url from orbit.users where id = ${fresh.friend}::uuid and deleted_at is null`,
+    r.db.sql`
+      select targets from orbit.goals where user_id = ${r.userId}::uuid and status = 'active' and deleted_at is null`
+  ]);
+  const friend = sharers.find((s) => s.userId === fresh.friend);
+  const name = u?.full_name?.trim() || u?.first_name?.trim();
+  if (!friend || !name) return [];
+  const wanted = new Set(
+    goals.flatMap((g) => g.targets?.organizations ?? []).map((o) => o.trim().toLowerCase())
+  );
+  const { rows: known } = await sharesPage(r.db, friend, { without: self, first: [...wanted], limit: 400 });
+  const places = /* @__PURE__ */ new Map();
+  for (const k of known) {
+    const company = k.company?.trim();
+    if (!company || !placeable(company)) continue;
+    const key = company.toLowerCase();
+    places.set(key, { name: company, n: (places.get(key)?.n ?? 0) + 1 });
+  }
+  const [best] = [...places.entries()].sort(
+    ([a, x], [b, y]) => Number(wanted.has(b)) - Number(wanted.has(a)) || y.n - x.n || a.localeCompare(b)
+  );
+  if (!best) return [];
+  const there = await sharesPage(r.db, friend, { without: self, company: best[1].name, limit: 12 });
+  const people = there.rows.map((s) => ({ name: s.display_name, photoUrl: s.photo_url })).sort((a, b) => Number(!a.photoUrl) - Number(!b.photoUrl)).slice(0, 4);
+  if (!people.length) return [];
+  return [
+    {
+      id: `joined:${fresh.id}`,
+      kind: "joined",
+      t: r.clock.hours(at(fresh.accepted_at)),
+      letter: LETTERS.joined(
+        r.you,
+        { id: fresh.friend, first: name.split(/\s+/)[0], name, photoUrl: u.avatar_url },
+        { company: best[1].name, total: there.total, people }
+      )
+    }
+  ];
+}
+async function goneQuiet(r, seen) {
+  const idle = 4 * 24;
+  const t = seen + idle;
+  if (r.clock.hours(r.now.getTime()) < t) return [];
+  const rows = await r.db.query(
+    `with free as (
+       select ${PERSON}, p.is_alumni, t.score, btrim(coalesce(o.name, p.org_raw)) as org
+         from orbit.people p left join orbit.organizations o on o.id = p.org_id
+         left join orbit.tie_scores t on t.user_id = p.user_id and t.person_id = p.id
+        where p.user_id = $1::uuid and ${SHOWABLE} and p.listed and coalesce(p.photo_url, '') <> ''
+          and p.first_name is not null and t.last_contact_at is null),
+     best as (
+       select lower(org) as key, count(*) filter (where is_alumni) as alumni, count(*) as n
+         from free where org <> '' group by 1 having count(*) >= 3
+        order by least(count(*) filter (where is_alumni), 3) desc, 3 desc limit 40)
+     select f.*, l.logo_url as logo from best b join free f on lower(f.org) = b.key
+       join lateral (select logo_url from orbit_private.linkedin_companies l
+                      where lower(l.name) = b.key and l.logo_url is not null limit 1) l on true
+      order by least(b.alumni, 3) desc, b.n desc, b.key, coalesce(f.is_alumni, false) desc, f.score desc nulls last, f.id
+      limit 400`,
+    [r.userId]
+  );
+  const groups = /* @__PURE__ */ new Map();
+  for (const p of rows) {
+    if (!placeable(p.org) || r.told.has(`quiet:${p.org.toLowerCase()}`)) continue;
+    const g = groups.get(p.org.toLowerCase());
+    if (g) g.push(p);
+    else groups.set(p.org.toLowerCase(), [p]);
+  }
+  const [first] = groups;
+  if (!first) return [];
+  const [key, there] = first;
+  const three = there.slice(0, 3);
+  return [
+    {
+      id: `quiet:${key}`,
+      kind: "quiet",
+      t,
+      letter: LETTERS.quiet(r.you, three.map(whoOf), {
+        company: three[0].org,
+        logo: three[0].logo,
+        sameSchool: three.every((p) => p.is_alumni)
+      })
+    }
+  ];
+}
+async function named(r, ids) {
+  if (!ids.length) return /* @__PURE__ */ new Map();
+  const rows = await r.db.query(
+    `select ${PERSON} from orbit.people p where p.user_id = $1::uuid and p.id = any($2::uuid[]) and ${SHOWABLE}`,
+    [r.userId, [...new Set(ids)]]
+  );
+  return new Map(rows.map((p) => [p.id, whoOf(p)]));
+}
+var dayHours = (r, day) => {
+  const today = r.clock.day(r.now.getTime());
+  const back = Math.round((Date.parse(today) - Date.parse(day)) / DAY_MS);
+  return Math.floor(r.clock.hours(r.now.getTime()) / 24) * 24 - back * 24;
+};
+var SENT = /* @__PURE__ */ new Set(["first_message", "follow_up", "answered"]);
+async function scoreOffers(r, s, joined, next) {
+  const out = [];
+  const { elo, stats } = s;
+  const now = r.clock.hours(r.now.getTime());
+  const today = Math.floor(now / 24) * 24;
+  const f = stats.facts;
+  const metOn = (day) => [
+    ...f.completedChats.filter((c) => dayKey(c.at) === day).map((c) => c.personId),
+    ...f.replies.filter((x) => dayKey(x.at) === day).map((x) => x.personId),
+    ...f.sent.filter((o) => o.sentAt && dayKey(Date.parse(o.sentAt)) === day).map((o) => o.personId)
+  ];
+  if (elo.streak >= 5 && !elo.today.active && next) {
+    const days2 = elo.days.slice(-6, -1).map((d) => metOn(d.day));
+    const people = await named(r, days2.flat());
+    const used = /* @__PURE__ */ new Set([next.id]);
+    const past = days2.map((ids) => {
+      const shown = ids.filter((id2) => people.has(id2));
+      const id = shown.find((x) => !used.has(x) && people.get(x).photoUrl) ?? shown.find((x) => !used.has(x)) ?? shown[0];
+      if (id) used.add(id);
+      return id ? people.get(id) : void 0;
+    });
+    if (past.every(Boolean))
+      out.push({
+        id: `streak:${r.clock.day(r.now.getTime())}`,
+        kind: "streak",
+        // open until midnight, so it is as fresh now as it was this morning
+        t: now,
+        letter: LETTERS.streak(elo.streak, (today / 24 + 1) % 7, past, next)
+      });
+  }
+  const weekday = today / 24 % 7;
+  const sunday = weekday === 6 ? today : today - (weekday + 1) * 24;
+  const week = elo.days.filter((d) => {
+    const h = dayHours(r, d.day);
+    return h > sunday - 7 * 24 && h <= sunday;
+  });
+  const up = week.reduce((n, d) => n + d.delta, 0);
+  if (up > 0 && week.length === 7) {
+    const count2 = (of) => week.reduce((n, d) => n + d.items.filter((i) => of(i.kind)).reduce((a, i) => a + i.count, 0), 0);
+    const inWeek = new Set(week.map((d) => d.day));
+    const moments = [
+      ...f.completedChats.map((c) => ({ id: c.personId, at: c.at, rank: 0 })),
+      ...f.replies.map((x) => ({ id: x.personId, at: x.at, rank: 1 })),
+      ...f.sent.map((o) => ({ id: o.personId, at: Date.parse(o.sentAt ?? ""), rank: 2 }))
+    ].filter((m) => Number.isFinite(m.at) && inWeek.has(dayKey(m.at))).sort((a, b) => a.rank - b.rank || b.at - a.at);
+    const people = await named(
+      r,
+      moments.slice(0, 60).map((m) => m.id)
+    );
+    const top2 = [];
+    for (const m of moments)
+      if (top2.length < 3 && people.has(m.id) && !top2.some((x) => x.id === m.id)) top2.push(m);
+    out.push({
+      id: `recap:${week[0].day}`,
+      kind: "recap",
+      t: sunday + 9,
+      letter: LETTERS.recap(r.you, {
+        elo: elo.elo,
+        up,
+        when: weekday === 6 ? "this week" : "last week",
+        sent: count2((k) => SENT.has(k)),
+        replies: count2((k) => k === "reply_earned"),
+        chats: count2((k) => k === "chat_done"),
+        next: elo.level.next,
+        people: top2.sort((a, b) => a.at - b.at).map((m) => people.get(m.id))
+      })
+    });
+  }
+  const joinedDay = r.clock.day(joined.getTime());
+  const days = elo.days;
+  for (let i = days.length - 1; i > 0 && i >= days.length - 4; i--) {
+    const d = days[i];
+    const level = eloLevelOf(d.elo);
+    if (d.day <= joinedDay || level.floor <= eloLevelOf(days[i - 1].elo).floor) continue;
+    if (level.name !== elo.level.name) break;
+    out.push({
+      id: `level:${level.name}`,
+      kind: "level",
+      t: dayHours(r, d.day) + 12,
+      letter: LETTERS.level(r.you, {
+        index: ELO_LEVELS.findIndex((l) => l.name === level.name),
+        name: level.name,
+        elo: d.elo,
+        next: level.next
+      })
+    });
+    break;
+  }
+  for (const m of s.medals) {
+    const say = MEDALS2[m.id];
+    const when = m.earned && m.earnedAt ? Date.parse(m.earnedAt) : Number.NaN;
+    const real = s.real(when);
+    if (!say || !(real > r.now.getTime() - 3 * DAY_MS) || real > r.now.getTime() || real < joined.getTime())
+      continue;
+    const who = [...f.completedChats, ...f.replies].find((x) => Math.abs(x.at - when) < HOUR3 / 60)?.personId;
+    const person2 = who && (await named(r, [who])).get(who);
+    if (!person2) continue;
+    out.push({
+      id: `medal:${m.id}:${m.tier ?? "bronze"}`,
+      kind: "medal",
+      t: r.clock.hours(real),
+      who: person2.id,
+      letter: LETTERS.medal(r.you, person2, ...say(person2.first, m.tier))
+    });
+  }
+  return out;
+}
+var MEDALS2 = {
+  first_coffee: (n) => ["Your first coffee chat", `That was with ${n}. The next one is easier.`],
+  cold_to_warm: (n) => ["A stranger wrote back", `You and ${n} had never talked before.`],
+  the_bump: (n) => ["Your follow-up worked", `${n} answered the second time.`],
+  heard_back: (n, tier) => {
+    const many = tier === "gold" ? 100 : tier === "silver" ? 25 : 5;
+    return [`${many} people wrote back`, `${n} was number ${many}.`];
+  },
+  rekindled: (n) => [`${n} wrote back after six months`, "Some people are only a message away."]
+};
+async function ideaOffers(r, o) {
+  const [written, joined, quiet, standing] = await Promise.all([
+    notes(r),
+    friendsIn(r),
+    goneQuiet(r, o.seen),
+    standingOf(r.db, r.userId, r.clock, r.now).catch(() => void 0)
+  ]);
+  const next = o.people.find((p) => p.kind === "reply")?.note?.who ?? written.find((w) => w.kind === "first")?.letter.shown.them;
+  const score2 = standing ? await scoreOffers(r, standing, o.joined, next) : [];
+  return [...written, ...joined, ...quiet, ...score2];
+}
+
+// supabase/functions/orbit-notify/letters/when.ts
+var DAY7 = 24;
+var WEEK = 168;
+var KINDS2 = {
+  // the worker mails a question at once; this is one still unanswered the next day, or that came on a day with an email
+  reply: { lane: "person", wait: 20 },
+  // two or more people in one
+  waiting: { lane: "person" },
+  help: { lane: "person" },
+  bounty: { lane: "person" },
+  ready: { lane: "person" },
+  tomorrow: { lane: "person", at: 18, by: 24 },
+  thanks: { lane: "person", wait: 2, by: 30 },
+  broken: { lane: "person", by: 96 },
+  // sent by its own run, once ever (friendsEmail.ts); here so it is counted
+  friends: { lane: "idea", worth: 88, keeps: 2, rest: 9999 },
+  first: { lane: "idea", worth: 85, keeps: 6, rest: 5 },
+  follow: { lane: "idea", worth: 75, keeps: 10, rest: 6 },
+  joined: { lane: "idea", worth: 72, keeps: 4, rest: 3 },
+  streak: { lane: "idea", worth: 70, keeps: 0.5, rest: 7, by: 14 },
+  recap: { lane: "idea", worth: 68, keeps: 1, rest: 6, by: 40 },
+  level: { lane: "idea", worth: 66, keeps: 3, rest: 0 },
+  medal: { lane: "idea", worth: 62, keeps: 3, rest: 10 },
+  cold: { lane: "idea", worth: 60, keeps: 14, rest: 14 },
+  quiet: { lane: "idea", worth: 60, keeps: 20, rest: 12 },
+  often: { lane: "idea", worth: 100, keeps: 99, rest: 60 }
+};
+var R = {
+  /** hours Orbit has been closed before any email goes */
+  away: 4,
+  /** no email outside these hours */
+  from: 9,
+  to: 21,
+  /** days between two ideas */
+  gap: 2,
+  /** an idea below this is not sent, and it goes up this much for each idea in the last 7 days */
+  bar: 45,
+  barStep: 12,
+  /** the same kind again is worth half, and that wears off by half every 15 days */
+  repeat: 0.5,
+  forget: 15,
+  /** ideas in a row that brought nobody back: half as many, then ask how often */
+  half: 2,
+  stop: 4,
+  /** no ideas in a week that already has this many emails */
+  most: 4,
+  /** this many person emails in 7 days takes two ideas off the two weeks */
+  busy: 3,
+  /** days between person emails for someone who gets many, or who has left */
+  slow: { busy: 2, away: 7 },
+  /** when they usually open Orbit, until we know */
+  hour: 17
+};
+var RHYTHM = { new: 6, daily: 2, some: 4, slipping: 3, away: 1, gone: 0 };
+var lastSeen = (s, now) => Math.max(s.joined, ...s.seen.filter((t) => t <= now));
+function rhythmOf(s, now) {
+  const idle = (now - lastSeen(s, now)) / DAY7;
+  if (idle >= 60) return "gone";
+  if (idle >= 21) return "away";
+  if (idle >= 7) return "slipping";
+  if (now - s.joined < 14 * DAY7) return "new";
+  const days = new Set(s.seen.filter((t) => t <= now && t > now - WEEK).map((t) => Math.floor(t / DAY7)));
+  return days.size >= 4 ? "daily" : "some";
+}
+function ignored(s, now) {
+  let n = 0;
+  for (const m of s.sent.filter((m2) => m2.lane === "idea" && m2.t <= now - 2 * DAY7).sort((a, b) => b.t - a.t)) {
+    if (s.seen.some((t) => t > m.t && t <= m.t + 2 * DAY7)) break;
+    n++;
+  }
+  return n;
+}
+function hourOf(s, now) {
+  const h = s.seen.filter((t) => t <= now && t > now - 28 * DAY7).map((t) => t % DAY7).sort((a, b) => a - b);
+  return h.length < 4 ? R.hour : Math.min(R.to - 1, Math.max(R.from, Math.floor(h[h.length >> 1]) - 1));
+}
+var latest = (s, of) => Math.max(-1e9, ...s.sent.filter(of).map((m) => m.t));
+function score(s, it, now) {
+  const k = KINDS2[it.kind];
+  const news = s.seen.some((t) => t > it.t && t <= now) ? 0.7 : 1;
+  const fresh = 0.5 ** ((now - it.t) / DAY7 / (k.keeps ?? 1));
+  const again = 1 - R.repeat * 0.5 ** ((now - latest(s, (m) => m.kind === it.kind)) / DAY7 / R.forget);
+  return Math.round((k.worth ?? 0) * news * fresh * again);
+}
+function decide(s, now) {
+  const hour = Math.floor(now % DAY7);
+  const held = [];
+  const hold = (items, why) => {
+    for (const i of items) held.push({ id: i.id, why });
+  };
+  const none = (why) => ({ send: null, why, held });
+  if (s.off === "all") return none("off");
+  if (s.quiet !== void 0 && now < s.quiet) return none("paused");
+  if (hour < R.from || hour >= R.to) return none("night");
+  const seenAt = lastSeen(s, now);
+  if (s.seen.length && now - seenAt < R.away) return none("app_open");
+  if (s.sent.some((m) => Math.floor(m.t / DAY7) === Math.floor(now / DAY7))) return none("mailed_today");
+  const open = s.items.filter((i) => i.t <= now && !s.sent.some((m) => m.ids.includes(i.id)));
+  const rhythm = rhythmOf(s, now);
+  const people = s.sent.filter((m) => m.lane === "person" && m.t > now - WEEK).length;
+  const due = open.filter((i) => {
+    const k = KINDS2[i.kind];
+    if (k.lane !== "person") return false;
+    const why = k.by && now > i.t + k.by ? "too_late" : k.wait && now < i.t + k.wait ? "a_moment_first" : k.at && hour < k.at ? "later_today" : (
+      // the same person again before the student came back: they already know
+      i.who && s.sent.some((m) => m.lane === "person" && m.who.includes(i.who) && m.t > seenAt) ? "told_already" : ""
+    );
+    if (why) hold([i], why);
+    return !why;
+  });
+  if (due.length) {
+    const timed = due.filter((i) => KINDS2[i.kind].by);
+    if (timed.length) return { send: [timed[0]], kind: timed[0].kind, lane: "person" };
+    const every = rhythm === "away" || rhythm === "gone" ? R.slow.away : people >= R.busy ? R.slow.busy : 1;
+    if (now - latest(s, (m) => m.lane === "person") >= every * DAY7 - 6)
+      return { send: due, kind: due.length > 1 ? "waiting" : due[0].kind, lane: "person" };
+    hold(due, "together_later");
+  }
+  if (s.off === "ideas") return none("people_only");
+  if (hour !== hourOf(s, now)) return none("not_their_hour");
+  if (s.sent.some((m) => m.kind === "often" && m.t >= seenAt)) return none("asked_how_often");
+  const last = latest(s, (m) => m.lane === "idea");
+  const spaced = now - last >= R.gap * DAY7 - 2;
+  if (!spaced) return none("too_soon");
+  const ig = ignored(s, now);
+  if (ig >= R.stop)
+    return { send: [{ id: `often:${Math.floor(now)}`, kind: "often", t: now }], kind: "often", lane: "idea" };
+  if (s.sent.filter((m) => m.t > now - WEEK).length >= R.most) return none("enough_this_week");
+  let budget = RHYTHM[rhythm];
+  if (ig >= R.half) budget = Math.floor(budget / 2);
+  if (people >= R.busy) budget = Math.max(0, budget - 2);
+  if (s.sent.filter((m) => m.lane === "idea" && m.t > now - 14 * DAY7).length >= budget)
+    return none("enough_ideas");
+  const bar = R.bar + R.barStep * s.sent.filter((m) => m.lane === "idea" && m.t > now - WEEK).length;
+  const ranked = open.filter((i) => {
+    const k = KINDS2[i.kind];
+    if (k.lane !== "idea") return false;
+    const why = k.by && now > i.t + k.by ? "too_late" : now - latest(s, (m) => m.kind === i.kind) < (k.rest ?? 0) * DAY7 ? "same_kind_lately" : "";
+    if (why) hold([i], why);
+    return !why;
+  }).map((i) => ({ i, n: score(s, i, now) })).sort((a, b) => b.n - a.n);
+  const best = ranked[0];
+  if (!best) return none("nothing");
+  if (best.n < bar) {
+    hold(
+      ranked.map((x) => x.i),
+      "not_worth_it"
+    );
+    return none("not_worth_it");
+  }
+  return { send: [best.i], kind: best.i.kind, lane: "idea" };
+}
+function ideaHour(s, now) {
+  const a = decide({ ...s, items: [] }, now);
+  return !!a.send || a.why === "nothing";
+}
+
+// supabase/functions/orbit-notify/letters/run.ts
+var EMAILS_SWEEP_MAX = 500;
+var RUN_MS = 1e5;
+var HOUR4 = 36e5;
+async function letterEmail(deps, l, foot) {
+  const shown = l.drawing === "often" ? void 0 : l.shown;
+  const picture = shown ? await drawnPicture(deps.pictures, l.drawing, shown) : { src: `${deps.appUrl}/email/base/often.gif`, height: DRAWINGS.often };
+  return renderPictureEmail({
+    subject: l.subject ?? [l.headline].flat().join(" "),
+    preheader: l.said,
+    headline: l.headline,
+    under: l.under,
+    picture: { ...picture, alt: l.alt },
+    said: l.said,
+    cta: { label: l.cta.label, url: `${deps.appUrl}${l.cta.path}` },
+    settingsUrl: `${deps.appUrl}/settings`,
+    ...foot
+  });
+}
+async function sentTo(db2, userId, now, hours) {
+  const rows = await db2.sql`
+    select at, lane, kind, item_ids as ids, people::text[] as who from orbit.emails_sent
+     where user_id = ${userId}::uuid
+    union all
+    select created_at, case when action = 'friends_email.mailed' then 'idea' else 'person' end,
+           case action when 'friends_email.mailed' then 'friends' when 'bounty.mailed' then 'bounty' else 'reply' end,
+           '{}'::text[], '{}'::text[]
+      from orbit.audit_log
+     where user_id = ${userId}::uuid and action in ('needs_you.mailed', 'bounty.mailed', 'friends_email.mailed')
+       and created_at > ${new Date(now.getTime() - 60 * DAY_MS)}::timestamptz
+    union all
+    select notified_at, 'person', 'ready', '{}'::text[], '{}'::text[] from orbit.user_notify
+     where user_id = ${userId}::uuid and 'email' = any(notified_via) and notified_at is not null`;
+  return rows.map((r) => ({ ...r, t: hours(new Date(r.at).getTime()) }));
+}
+async function one(deps, db2, u, now, dry) {
+  const no = (why) => ({ userId: u.id, sent: false, why });
+  const clock = clockIn(u.timezone);
+  const t = clock.hours(now.getTime());
+  const last = await lastSeenAt(db2, u.id);
+  if (last && last.getTime() > now.getTime() - 3 * HOUR4)
+    await db2.sql`
+      insert into orbit.seen_hours (user_id, hour) values (${u.id}::uuid, date_trunc('hour', ${last}::timestamptz))
+      on conflict do nothing`;
+  const seenRows = await db2.sql`
+    select hour from orbit.seen_hours where user_id = ${u.id}::uuid
+       and hour > ${new Date(now.getTime() - 70 * DAY_MS)}::timestamptz`;
+  const setting = u.settings?.emails;
+  const quiet = typeof u.settings?.quiet_until === "string" ? Date.parse(u.settings.quiet_until) : Number.NaN;
+  const joined = new Date(u.created_at);
+  const s = {
+    joined: clock.hours(joined.getTime()),
+    seen: [
+      ...seenRows.map((r2) => clock.hours(new Date(r2.hour).getTime())),
+      ...last ? [clock.hours(last.getTime())] : []
+    ],
+    sent: await sentTo(db2, u.id, now, clock.hours),
+    items: [],
+    ...setting === "none" ? { off: "all" } : setting === "people" ? { off: "ideas" } : {},
+    ...Number.isFinite(quiet) ? { quiet: clock.hours(quiet) } : {}
+  };
+  const idea = ideaHour(s, t);
+  if (!idea) {
+    const a2 = decide(s, t);
+    if (!a2.send && ["off", "paused", "night", "app_open", "mailed_today"].includes(a2.why)) return no(a2.why);
+  }
+  const r = {
+    db: db2,
+    userId: u.id,
+    you: { name: u.full_name, photoUrl: u.avatar_url },
+    clock,
+    now,
+    told: new Set(s.sent.flatMap((m) => m.ids))
+  };
+  const people = await peopleOffers(r);
+  const offers = [...people];
+  let a = decide({ ...s, items: offers }, t);
+  if (idea && !(a.send && a.lane === "person")) {
+    offers.push(...await ideaOffers(r, { joined, seen: Math.max(s.joined, ...s.seen), people }));
+    a = decide({ ...s, items: offers }, t);
+  }
+  if (!a.send) return no(a.why);
+  const chosen = a.send.map((i) => offers.find((o) => o.id === i.id)).filter((o) => !!o);
+  const waiting2 = chosen.flatMap((o) => o.note ?? []);
+  const letter = a.kind === "often" ? LETTERS.often() : a.kind === "waiting" ? LETTERS.waiting(r.you, waiting2) : chosen[0]?.letter;
+  if (!letter) return no("nothing");
+  if (dry) return { userId: u.id, sent: false, kind: a.kind, why: `would send: ${letter.drawing}` };
+  const [mine] = await db2.sql`
+    insert into orbit.emails_sent (user_id, day, lane, kind, item_ids, people, at)
+    values (${u.id}::uuid, ${clock.day(now.getTime())}::date, ${a.lane}, ${a.kind},
+            ${a.send.flatMap((i) => [i.id, ...offers.find((o) => o.id === i.id)?.also ?? []])}::text[],
+            ${a.send.flatMap((i) => i.who ?? [])}::uuid[], ${now}::timestamptz)
+    on conflict (user_id, day) do nothing returning id`;
+  if (!mine) return no("mailed_today");
+  const result = await (async () => {
+    const token = await stopToken(deps.sessionSecret, u.id, "emails");
+    const m = await letterEmail(deps, letter, {
+      stopUrl: `${deps.appUrl}/email/stop?t=${token}`,
+      postal: (await deps.secret("ORBIT_POSTAL_ADDRESS"))?.trim() || void 0
+    });
+    return deps.send(
+      u.email,
+      m,
+      deps.selfUrl ? {
+        "List-Unsubscribe": `<${deps.selfUrl}/notify/stop?t=${token}>`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"
+      } : {}
+    );
+  })().catch(() => ({ ok: false, error: "mailer" }));
+  if (!result.ok) {
+    await db2.sql`delete from orbit.emails_sent where id = ${mine.id}::uuid`;
+    return no("failed");
+  }
+  return { userId: u.id, sent: true, kind: a.kind };
+}
+async function emailsSweep(deps, db2, now, o = {}) {
+  const on = (await deps.secret("ORBIT_EMAILS"))?.trim().toLowerCase() ?? "off";
+  if (on !== "on" && on !== "owner" && !o.dry || !deps.sessionSecret) return { on: "off", results: [] };
+  const owner = isUuid(deps.ownerId?.trim()) ? deps.ownerId.trim() : null;
+  const users = await db2.sql`
+    select u.id, u.email, u.full_name, u.avatar_url, u.timezone, u.settings, u.created_at from orbit.users u
+      left join lateral (select max(e.at) as at from orbit.emails_sent e where e.user_id = u.id) l on true
+     where u.deleted_at is null and u.email is not null and u.onboarding ->> 'completed_at' is not null
+       and u.settings->>'emails' is distinct from 'none'
+       and (u.id = ${owner}::uuid
+            or (${on !== "owner"} and exists (select 1 from orbit.memberships ms
+                                               where ms.user_id = u.id and ms.revoked_at is null)))
+     order by l.at nulls first, u.created_at
+     limit ${EMAILS_SWEEP_MAX}`;
+  const results = [];
+  const began = Date.now();
+  for (let i = 0; i < users.length && Date.now() - began < RUN_MS; i += 4)
+    results.push(
+      ...await Promise.all(
+        users.slice(i, i + 4).map(
+          (u) => one(deps, db2, u, now, !!o.dry).catch((e) => ({
+            userId: u.id,
+            sent: false,
+            why: `error: ${e instanceof Error ? e.message.slice(0, 120) : "unknown"}`
+          }))
+        )
+      )
+    );
+  return { on, results };
+}
+async function tidyPictures(deps, db2, now) {
+  const { url, serviceKey } = deps.storage ?? {};
+  if (!url || !serviceKey) return 0;
+  const old = await db2.sql`
+    select name from storage.objects where bucket_id = 'email-pictures'
+       and created_at < ${new Date(now.getTime() - 90 * DAY_MS)}::timestamptz limit 500`;
+  if (!old.length) return 0;
+  const r = await deps.fetch(`${url}/storage/v1/object/email-pictures`, {
+    method: "DELETE",
+    headers: {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "content-type": "application/json"
+    },
+    body: JSON.stringify({ prefixes: old.map((o) => o.name) })
+  });
+  await r.body?.cancel().catch(() => void 0);
+  return r.ok ? old.length : 0;
+}
+
 // supabase/functions/orbit-notify/notify.ts
 var WAIT_DAYS = 7;
 var LATE_HOURS = 12;
 var SWEEP_MAX = 200;
 var CHECK_MIN_MS = 2 * 6e4;
 var CHECK_MAX_MS = 60 * 6e4;
-var DAY3 = 864e5;
+var DAY8 = 864e5;
 function checkPhone(phone, country) {
   if (phone === null || phone === "") return { ok: true, e164: null, country: null };
   if (typeof phone !== "string" || phone.length > 40)
@@ -3948,11 +9621,11 @@ async function noteCheck(db2, userId, key, now) {
   const [prev] = await db2.sql`
     select check_key, check_since from orbit.user_notify where user_id = ${userId}::uuid`;
   const same = !!prev && prev.check_key === key && !!prev.check_since;
-  const since = same ? new Date(prev.check_since) : now;
-  const next = same ? nextCheckAt(since, now) : null;
+  const since2 = same ? new Date(prev.check_since) : now;
+  const next = same ? nextCheckAt(since2, now) : null;
   await db2.sql`
     insert into orbit.user_notify (user_id, check_key, check_since, next_check_at)
-    values (${userId}::uuid, ${key}, ${since}, ${next})
+    values (${userId}::uuid, ${key}, ${since2}, ${next})
     on conflict (user_id) do update set check_key = excluded.check_key, check_since = excluded.check_since,
       next_check_at = excluded.next_check_at`;
 }
@@ -3968,11 +9641,11 @@ async function sweepOne(deps, db2, userId, now) {
   if (!row || row.notified_at) return { userId, state: r.state, sent: [] };
   const readyAt = new Date(row.ready_at ?? now);
   const late = now.getTime() - readyAt.getTime() > LATE_HOURS * 36e5;
-  const [u] = await db2.sql`select email, first_name, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
+  const [u] = await db2.sql`select email, first_name, full_name, avatar_url, settings->>'emails' as emails from orbit.users where id = ${userId}::uuid`;
   const sent = [];
   const errors = [];
   if (!late) {
-    if (row.email_on && u?.email) {
+    if (row.email_on && u?.email && u.emails !== "none") {
       const m = readyEmail({
         people: input.counts?.people ?? 0,
         appUrl: deps.appUrl,
@@ -4008,11 +9681,11 @@ async function sweepOne(deps, db2, userId, now) {
   return { userId, state: r.state, sent, errors };
 }
 async function sweep(deps, db2, now) {
-  const since = new Date(now.getTime() - WAIT_DAYS * DAY3);
+  const since2 = new Date(now.getTime() - WAIT_DAYS * DAY8);
   const owner = deps.ownerId && /^[0-9a-f-]{36}$/i.test(deps.ownerId.trim()) ? deps.ownerId.trim() : null;
   const users = await db2.sql`
     select u.id from orbit.users u
-     where u.deleted_at is null and u.created_at > ${since}
+     where u.deleted_at is null and u.created_at > ${since2}
        and u.onboarding ->> 'completed_at' is not null
        and not exists (select 1 from orbit.user_notify n
                         where n.user_id = u.id and (n.notified_at is not null or n.next_check_at > ${now}))
@@ -4046,26 +9719,33 @@ function makeNotifyHandler(deps) {
       if (!db2) throw new HttpError(503, "unconfigured", "no database");
       if (path === "/notify/stop") {
         if (!deps.sessionSecret) throw new HttpError(503, "unconfigured", "no session secret");
-        await stopFriendsEmails(db2, deps.sessionSecret, new URL(req.url).searchParams.get("t"));
-        return json(200, { ok: true }, h);
+        const what = await stopEmails(db2, deps.sessionSecret, new URL(req.url).searchParams.get("t"));
+        return json(200, { ok: true, what }, h);
       }
-      if (path === "/notify/sweep" || path === "/notify/friends") {
+      if (path === "/notify/sweep" || path === "/notify/friends" || path === "/notify/emails") {
         if (!deps.cronSecret || !await timingSafeEqual(req.headers.get("x-orbit-cron"), deps.cronSecret))
           throw new HttpError(401, "unauthorized", "cron only");
       }
+      const mail = {
+        secret: deps.secret,
+        sessionSecret: deps.sessionSecret,
+        ownerId: deps.ownerId,
+        appUrl: deps.appUrl,
+        selfUrl: deps.selfUrl,
+        send: (to, m, headers) => sendEmail(deps, to, m, headers)
+      };
+      if (path === "/notify/emails") {
+        const pictures = { fetch: deps.fetch ?? fetch, storage: deps.storage };
+        const dry = new URL(req.url).searchParams.get("dry") === "1";
+        const { on, results } = await emailsSweep({ ...mail, pictures }, db2, now(), { dry });
+        const sent = results.filter((r) => r.sent).length;
+        const tidied = dry ? 0 : await tidyPictures(pictures, db2, now()).catch(() => 0);
+        const why = results.map((r) => r.kind ?? r.why ?? "");
+        deps.log?.({ fn: "orbit-notify", route: path, on, looked: results.length, sent, tidied, why });
+        return json(200, { ok: true, on, looked: results.length, sent, ...dry ? { results } : {} }, h);
+      }
       if (path === "/notify/friends") {
-        const { on, results } = await friendsSweep(
-          {
-            secret: deps.secret,
-            sessionSecret: deps.sessionSecret,
-            ownerId: deps.ownerId,
-            appUrl: deps.appUrl,
-            selfUrl: deps.selfUrl,
-            send: (to, m, headers) => sendEmail(deps, to, m, headers)
-          },
-          db2,
-          now()
-        );
+        const { on, results } = await friendsSweep(mail, db2, now());
         const sent = results.filter((r) => r.sent).length;
         deps.log?.({ fn: "orbit-notify", route: path, on, looked: results.length, sent });
         return json(200, { ok: true, on, looked: results.length, sent }, h);

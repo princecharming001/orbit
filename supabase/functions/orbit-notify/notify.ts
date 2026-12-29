@@ -13,7 +13,8 @@
  *                                      saved), once. A student whose readiness has not moved is looked at again
  *                                      only after as long as it has stood still (2 minutes to 1 hour, next_check_at)
  *   POST /notify/friends  (pg_cron, x-orbit-cron)  "Bring your friends", once, after a first-week win (friendsEmail.ts)
- *   POST /notify/stop     (a signed link)  turns that email off: the Unsubscribe link, no sign-in
+ *   POST /notify/emails   (pg_cron, x-orbit-cron)  the emails Orbit writes itself, one a day at most (letters/run.ts)
+ *   POST /notify/stop     (a signed link)  turns that email, or every email, off: the Unsubscribe link, no sign-in
  *
  * Its own function, so the API and the worker are not redeployed for it. It reads the same rows /sync/status reads.
  * No message text, address or number is ever logged.
@@ -28,7 +29,8 @@ import { corsHeaders, errorResponse, HttpError, json, preflight, readJson } from
 import { isMember, MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
 import { type ContactRow, contactOf, notifyStatusOf, readinessInput } from '../_shared/notifyStatus.ts';
 import { checkSession, type SessionConfig, verifyBearer } from '../_shared/session.ts';
-import { friendsSweep, stopFriendsEmails } from './friendsEmail.ts';
+import { friendsSweep, stopEmails } from './friendsEmail.ts';
+import { emailsSweep, tidyPictures } from './letters/run.ts';
 
 export { backfillStopped, IMPORT_QUEUES, readinessInput, worstGoogle } from '../_shared/notifyStatus.ts';
 
@@ -304,11 +306,12 @@ export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Da
     first_name: string | null;
     full_name: string | null;
     avatar_url: string | null;
-  }>`select email, first_name, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
+    emails: string | null;
+  }>`select email, first_name, full_name, avatar_url, settings->>'emails' as emails from orbit.users where id = ${userId}::uuid`;
   const sent: string[] = [];
   const errors: string[] = [];
   if (!late) {
-    if (row.email_on && u?.email) {
+    if (row.email_on && u?.email && u.emails !== 'none') {
       const m = readyEmail({
         people: input.counts?.people ?? 0,
         appUrl: deps.appUrl,
@@ -389,27 +392,36 @@ export function makeNotifyHandler(deps: NotifyDeps): (req: Request) => Promise<R
 
       if (path === '/notify/stop') {
         if (!deps.sessionSecret) throw new HttpError(503, 'unconfigured', 'no session secret');
-        await stopFriendsEmails(db, deps.sessionSecret, new URL(req.url).searchParams.get('t'));
-        return json(200, { ok: true }, h);
+        const what = await stopEmails(db, deps.sessionSecret, new URL(req.url).searchParams.get('t'));
+        return json(200, { ok: true, what }, h);
       }
 
-      if (path === '/notify/sweep' || path === '/notify/friends') {
+      if (path === '/notify/sweep' || path === '/notify/friends' || path === '/notify/emails') {
         if (!deps.cronSecret || !(await timingSafeEqual(req.headers.get('x-orbit-cron'), deps.cronSecret)))
           throw new HttpError(401, 'unauthorized', 'cron only');
       }
+      const mail = {
+        secret: deps.secret,
+        sessionSecret: deps.sessionSecret,
+        ownerId: deps.ownerId,
+        appUrl: deps.appUrl,
+        selfUrl: deps.selfUrl,
+        send: (to: string, m: RenderedEmail, headers: Record<string, string>) =>
+          sendEmail(deps, to, m, headers),
+      };
+      if (path === '/notify/emails') {
+        const pictures = { fetch: deps.fetch ?? fetch, storage: deps.storage };
+        // ?dry=1 says what would go to whom and sends nothing
+        const dry = new URL(req.url).searchParams.get('dry') === '1';
+        const { on, results } = await emailsSweep({ ...mail, pictures }, db, now(), { dry });
+        const sent = results.filter((r) => r.sent).length;
+        const tidied = dry ? 0 : await tidyPictures(pictures, db, now()).catch(() => 0);
+        const why = results.map((r) => r.kind ?? r.why ?? '');
+        deps.log?.({ fn: 'orbit-notify', route: path, on, looked: results.length, sent, tidied, why });
+        return json(200, { ok: true, on, looked: results.length, sent, ...(dry ? { results } : {}) }, h);
+      }
       if (path === '/notify/friends') {
-        const { on, results } = await friendsSweep(
-          {
-            secret: deps.secret,
-            sessionSecret: deps.sessionSecret,
-            ownerId: deps.ownerId,
-            appUrl: deps.appUrl,
-            selfUrl: deps.selfUrl,
-            send: (to, m, headers) => sendEmail(deps, to, m, headers),
-          },
-          db,
-          now(),
-        );
+        const { on, results } = await friendsSweep(mail, db, now());
         const sent = results.filter((r) => r.sent).length;
         deps.log?.({ fn: 'orbit-notify', route: path, on, looked: results.length, sent });
         return json(200, { ok: true, on, looked: results.length, sent }, h);

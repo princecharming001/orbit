@@ -4,14 +4,14 @@
  * the email are sent by the Orbit account's server, so without an account the row is not shown: no number is taken
  * that nothing could be sent to.
  */
-import { countryForTimeZone, type User } from '@orbit/core';
+import { countryForTimeZone, type EmailChoice, type User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useState } from 'react';
 import { db } from '../../db/schema';
 import { type Contact, loadContact, saveContact } from '../../engine/notify';
-import { setBountyEmails, setFriendsEmails } from '../../engine/settings';
+import { setBountyEmails, setEmails, setFriendsEmails } from '../../engine/settings';
 import { useAccount } from '../../state/account';
-import { Label, Switch } from '../../ui';
+import { Label, Select, Switch } from '../../ui';
 import { PhoneField, type PhoneValue } from '../PhoneField';
 
 export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'timezone'> }) {
@@ -59,6 +59,15 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
     setState('error');
   };
 
+  const saveEmails = async (emails: EmailChoice) => {
+    setError(undefined);
+    const before = settings?.emails;
+    if (await setEmails(user.id, emails)) return setState('saved');
+    await db.settings.update(user.id, { emails: before });
+    setError('That did not save. Try again.');
+    setState('error');
+  };
+
   // a whole new number saves when the field is left; an emptied field removes the saved one
   const onLeave = (v: PhoneValue) => {
     if (!contact) return;
@@ -86,36 +95,53 @@ export function PhoneSetting({ user }: { user: Pick<User, 'id' | 'email' | 'time
               onBlur={onLeave}
             />
           </div>
+          <div className="mt-5" data-testid="settings-emails">
+            <Label htmlFor="profile-emails">Emails from Orbit</Label>
+            <Select
+              id="profile-emails"
+              value={settings?.emails ?? 'all'}
+              onChange={(e) => void saveEmails(e.target.value as EmailChoice)}
+              className="w-full"
+            >
+              <option value="all">When it’s worth it</option>
+              <option value="people">Only when a person is waiting</option>
+              <option value="none">Never</option>
+            </Select>
+          </div>
           <div className="mt-3 flex flex-col gap-2 text-[13px]">
-            <label className="flex items-center gap-2.5">
-              <Switch
-                checked={contact.emailOn}
-                label="Email me when Orbit is ready"
-                onChange={(on) => void save({ emailOn: on })}
-                data-testid="settings-phone-email-on"
-              />
-              <span className="text-ink-2">
-                Email me when Orbit is ready{contact.email ? ` at ${contact.email}` : ''}
-              </span>
-            </label>
-            <label className="flex items-center gap-2.5">
-              <Switch
-                checked={settings?.bountyEmails !== false}
-                label="Email me about bounty chats"
-                onChange={(on) => void saveBountyEmails(on)}
-                data-testid="settings-bounty-emails"
-              />
-              <span className="text-ink-2">Email me about bounty chats</span>
-            </label>
-            <label className="flex items-center gap-2.5">
-              <Switch
-                checked={settings?.friendsEmails !== false}
-                label="Email me about inviting friends"
-                onChange={(on) => void saveFriendsEmails(on)}
-                data-testid="settings-friends-emails"
-              />
-              <span className="text-ink-2">Email me about inviting friends</span>
-            </label>
+            {settings?.emails !== 'none' && (
+              <>
+                <label className="flex items-center gap-2.5">
+                  <Switch
+                    checked={contact.emailOn}
+                    label="Email me when Orbit is ready"
+                    onChange={(on) => void save({ emailOn: on })}
+                    data-testid="settings-phone-email-on"
+                  />
+                  <span className="text-ink-2">
+                    Email me when Orbit is ready{contact.email ? ` at ${contact.email}` : ''}
+                  </span>
+                </label>
+                <label className="flex items-center gap-2.5">
+                  <Switch
+                    checked={settings?.bountyEmails !== false}
+                    label="Email me about bounty chats"
+                    onChange={(on) => void saveBountyEmails(on)}
+                    data-testid="settings-bounty-emails"
+                  />
+                  <span className="text-ink-2">Email me about bounty chats</span>
+                </label>
+                <label className="flex items-center gap-2.5">
+                  <Switch
+                    checked={settings?.friendsEmails !== false}
+                    label="Email me about inviting friends"
+                    onChange={(on) => void saveFriendsEmails(on)}
+                    data-testid="settings-friends-emails"
+                  />
+                  <span className="text-ink-2">Email me about inviting friends</span>
+                </label>
+              </>
+            )}
             <label className="flex items-center gap-2.5">
               <Switch
                 checked={hasPhone && contact.smsOn}

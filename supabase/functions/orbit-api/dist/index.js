@@ -27300,6 +27300,7 @@ var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,A
 var PAGE = "#f6f5f3";
 var INK = "#0a0a0a";
 var QUIET = "#6b655e";
+var UP = "#1c652a";
 var TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
 function renderPictureEmail(m) {
   const src = m.picture.src ?? `${SITE_URL}/email/${m.picture.file}`;
@@ -27324,6 +27325,7 @@ function renderPictureEmail(m) {
 <style>
 @media (max-width:480px){
 .o-h1{font-size:36px!important;line-height:38px!important}
+.o-num{font-size:88px!important;line-height:88px!important}
 .o-side{padding-left:24px!important;padding-right:24px!important}
 }
 </style>
@@ -27335,7 +27337,7 @@ function renderPictureEmail(m) {
 <!--[if mso]><table ${TABLE} width="600" align="center"><tr><td><![endif]-->
 <table ${TABLE} width="100%" style="max-width:600px;margin:0 auto">
 <tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
-<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
+<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="${m.under ? "o-num" : "o-h1"}" style="margin:0;font:700 ${m.under ? "104px/100px" : "50px/52px"} ${FONT};letter-spacing:${m.under ? "-0.06em" : "-0.045em"};color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1>${m.under ? `<div style="padding-top:8px;font:500 19px/28px ${FONT};letter-spacing:-0.015em;color:${UP}">${escapeHtml(m.under)}</div>` : ""}</td></tr>
 <tr><td align="center"><img src="${escapeHtml(src)}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT};color:${QUIET}"></td></tr>
 <tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
 <tr><td align="center" style="padding:0 24px 48px"><table ${TABLE}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
@@ -27349,6 +27351,7 @@ ${under ? `<tr><td align="center" style="padding:0 24px 36px;${foot}">${under}</
 `;
   const text8 = [
     lines.join(" "),
+    m.under,
     m.said,
     `${m.cta.label}: ${m.cta.url}`,
     [m.why, m.stopUrl && `Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
@@ -27913,7 +27916,46 @@ var DRAWINGS = {
   reply: 340,
   invite: 340,
   claim: 505,
-  thanks: 404
+  thanks: 404,
+  first: 270,
+  "streak-0": 152,
+  "streak-1": 152,
+  "streak-2": 152,
+  "streak-3": 152,
+  "streak-4": 152,
+  "streak-5": 152,
+  "streak-6": 152,
+  "recap-0": 450,
+  "recap-1": 450,
+  "recap-2": 450,
+  "recap-3": 450,
+  chat: 296,
+  "level-1": 600,
+  "level-2": 600,
+  "level-3": 600,
+  "level-4": 600,
+  "level-5": 630,
+  quiet: 470,
+  "joined-1": 420,
+  "joined-2": 420,
+  "joined-3": 420,
+  "joined-4": 420,
+  help: 340,
+  "waiting-2": 462,
+  "waiting-3": 462,
+  "follow-1": 116,
+  "follow-2": 228,
+  "follow-3": 340,
+  "tomorrow-0": 330,
+  "tomorrow-1": 330,
+  "tomorrow-2": 330,
+  "tomorrow-3": 330,
+  "tomorrow-4": 330,
+  "tomorrow-5": 330,
+  "tomorrow-6": 330,
+  broken: 236,
+  cold: 420,
+  often: 348
 };
 async function drawnPicture(deps2, name, shown3) {
   const plain5 = { src: `${BASE_URL}/${name}.gif`, height: DRAWINGS[name] };
@@ -27949,6 +27991,7 @@ async function drawnPicture(deps2, name, shown3) {
 }
 
 // supabase/functions/_shared/replies/cards.ts
+var ONE_EMAIL_MS = 12 * 36e5;
 var CLOSED_AFTER_MS = 4 * 36e5;
 async function settleCard(db2, userId, dedupeKey, status4, now) {
   await db2.sql`
@@ -28073,7 +28116,7 @@ async function mailBounty(s, appUrl, now, n) {
     [n.claimId]
   );
   if (!u2?.email) return { sent: false, reason: "no_email" };
-  if (u2.settings?.bounty_emails === false) return { sent: false, reason: "off" };
+  if (u2.settings?.bounty_emails === false || u2.settings?.emails === "none") return { sent: false, reason: "off" };
   const quiet = typeof u2.settings?.quiet_until === "string" ? Date.parse(u2.settings.quiet_until) : Number.NaN;
   if (quiet > now.getTime()) return { sent: false, reason: "paused" };
   const seen = await lastSeenAt(s.db, u2.id);
@@ -45132,6 +45175,106 @@ var goalRoutes = {
   "/goals/infer": { method: "POST", auth: true, run: goalsInfer }
 };
 
+// supabase/functions/_shared/profileRecord.ts
+var PROFILE_TOUCHES = 6e4;
+var CODE2 = {
+  gmailin: 0,
+  gmailout: 1,
+  linkedinin: 2,
+  linkedinout: 3,
+  meeting: 4,
+  note: 5,
+  maybenote: 6
+};
+var MET = `e.status <> 'cancelled' and coalesce(e.end_at, e.start_at) < now()
+          and cardinality(e.attendee_person_ids) between 1 and 3
+          and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
+                           where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
+          and (jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) = 0
+               or exists (select 1 from jsonb_array_elements(e.attendees) a
+                           where coalesce(a->>'self', 'false') <> 'true'
+                             and coalesce(a->>'responseStatus', '') <> 'declined'))`;
+async function profileRecord(db2, userId, src) {
+  const self = await db2.sql`
+    select p.id from orbit.people p join orbit.users u on u.id = p.user_id
+     where p.user_id = ${userId}::uuid
+       and (p.is_self or lower(p.primary_email) = lower(u.email)
+            or (position(' ' in btrim(coalesce(u.full_name, ''))) > 0
+                and lower(btrim(p.display_name)) = lower(btrim(u.full_name))))`;
+  const selfIds = self.map((r) => r.id);
+  const rows = await db2.query(
+    `with m as (
+       select m.provider, m.direction,
+              m.provider = 'linkedin' and m.direction = 'out'
+                and row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens, m.from_person_id, m.to_person_ids, m.sent_at,
+              coalesce(t.is_networking, false) and coalesce(cardinality(t.participant_person_ids), 0) <= 3 as counts
+         from orbit.messages m join orbit.threads t on t.id = m.thread_id
+        where m.user_id = $1::uuid and not coalesce(m.is_automated, false) and m.sent_at is not null
+          and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
+     ), x as (
+       select from_person_id as pid, provider || 'in' as code, sent_at, counts, false as opens from m
+        where direction = 'in' and from_person_id is not null
+       union all
+       select unnest(to_person_ids), provider || 'out', sent_at, counts, opens from m where direction = 'out'
+       union all
+       select unnest(e.attendee_person_ids), 'meeting', e.start_at, true, false
+         from orbit.calendar_events e
+        where e.user_id = $1::uuid and ${MET}
+     )
+     select x.pid,
+            case when x.opens and p.linkedin_connected_on is null then 'maybenote'
+                 when x.opens and abs(extract(epoch from x.sent_at - p.linkedin_connected_on)) <= 120 then 'note'
+                 else x.code end as code,
+            extract(epoch from x.sent_at)::float8 as at, x.counts
+       from x join orbit.people p on p.id = x.pid
+      where p.user_id = $1::uuid and p.deleted_at is null and p.id <> all($2::uuid[])
+        and orbit.person_in_use(p.sources, p.source_account, $4::text[])
+      order by x.sent_at desc limit $5`,
+    [userId, selfIds, src.excluded.providers, src.hidden, PROFILE_TOUCHES]
+  );
+  const activity = await db2.query(
+    `with m as (
+       select m.provider, m.to_person_ids, m.sent_at, t.category,
+              row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens
+         from orbit.messages m join orbit.threads t on t.id = m.thread_id
+        where m.user_id = $1::uuid and m.direction = 'out' and not coalesce(m.is_automated, false)
+          and m.sent_at is not null and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
+     )
+     select false as meeting, extract(epoch from m.sent_at)::float8 as at from m
+      where m.sent_at > now() - interval '366 days' and coalesce(m.category, '') <> 'transactional'
+        and exists (select 1 from unnest(m.to_person_ids) x where x <> all($2::uuid[]))
+        and not (m.provider = 'linkedin' and m.opens and exists (
+              select 1 from orbit.people p where p.id = any(m.to_person_ids)
+                 and abs(extract(epoch from m.sent_at - p.linkedin_connected_on)) <= 120))
+     union all
+     select true, extract(epoch from e.start_at)::float8 from orbit.calendar_events e
+      where e.user_id = $1::uuid and e.start_at > now() - interval '366 days' and ${MET}
+        and exists (select 1 from unnest(e.attendee_person_ids) x where x <> all($2::uuid[]))
+      order by 2 desc limit $4`,
+    [userId, selfIds, src.excluded.providers, PROFILE_TOUCHES]
+  );
+  const index3 = /* @__PURE__ */ new Map();
+  const people = [];
+  const touches = [];
+  for (const r of rows) {
+    const at3 = Math.floor(Number(r.at));
+    let i = index3.get(r.pid);
+    if (i === void 0) {
+      i = people.length;
+      index3.set(r.pid, i);
+      people.push([r.pid, at3]);
+    }
+    if (r.code !== "meeting") people[i][1] = Math.min(people[i][1], at3);
+    if (r.counts) touches.push([i, CODE2[r.code], at3]);
+  }
+  return {
+    self: selfIds,
+    people,
+    touches,
+    activity: activity.map((a) => [a.meeting ? 1 : 0, Math.floor(Number(a.at))])
+  };
+}
+
 // supabase/functions/orbit-api/routes/history.ts
 var HISTORY_THREADS = 40;
 var HISTORY_MESSAGES = 400;
@@ -45172,105 +45315,9 @@ async function history(ctx) {
     events: shape2("calendar_events", events)
   });
 }
-var PROFILE_TOUCHES = 6e4;
-var CODE2 = {
-  gmailin: 0,
-  gmailout: 1,
-  linkedinin: 2,
-  linkedinout: 3,
-  meeting: 4,
-  note: 5,
-  maybenote: 6
-};
-var MET = `e.status <> 'cancelled' and coalesce(e.end_at, e.start_at) < now()
-          and cardinality(e.attendee_person_ids) between 1 and 3
-          and not exists (select 1 from jsonb_array_elements(coalesce(e.attendees, '[]'::jsonb)) a
-                           where a->>'self' = 'true' and a->>'responseStatus' = 'declined')
-          and (jsonb_array_length(coalesce(e.attendees, '[]'::jsonb)) = 0
-               or exists (select 1 from jsonb_array_elements(e.attendees) a
-                           where coalesce(a->>'self', 'false') <> 'true'
-                             and coalesce(a->>'responseStatus', '') <> 'declined'))`;
 async function profileHistory(ctx) {
-  const userId = ctx.userId;
-  const src = await sourcesFor(ctx.db, userId, ctx.offered);
-  const self = await ctx.db.sql`
-    select p.id from orbit.people p join orbit.users u on u.id = p.user_id
-     where p.user_id = ${userId}::uuid
-       and (p.is_self or lower(p.primary_email) = lower(u.email)
-            or (position(' ' in btrim(coalesce(u.full_name, ''))) > 0
-                and lower(btrim(p.display_name)) = lower(btrim(u.full_name))))`;
-  const selfIds = self.map((r) => r.id);
-  const rows = await ctx.db.query(
-    `with m as (
-       select m.provider, m.direction,
-              m.provider = 'linkedin' and m.direction = 'out'
-                and row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens, m.from_person_id, m.to_person_ids, m.sent_at,
-              coalesce(t.is_networking, false) and coalesce(cardinality(t.participant_person_ids), 0) <= 3 as counts
-         from orbit.messages m join orbit.threads t on t.id = m.thread_id
-        where m.user_id = $1::uuid and not coalesce(m.is_automated, false) and m.sent_at is not null
-          and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
-     ), x as (
-       select from_person_id as pid, provider || 'in' as code, sent_at, counts, false as opens from m
-        where direction = 'in' and from_person_id is not null
-       union all
-       select unnest(to_person_ids), provider || 'out', sent_at, counts, opens from m where direction = 'out'
-       union all
-       select unnest(e.attendee_person_ids), 'meeting', e.start_at, true, false
-         from orbit.calendar_events e
-        where e.user_id = $1::uuid and ${MET}
-     )
-     select x.pid,
-            case when x.opens and p.linkedin_connected_on is null then 'maybenote'
-                 when x.opens and abs(extract(epoch from x.sent_at - p.linkedin_connected_on)) <= 120 then 'note'
-                 else x.code end as code,
-            extract(epoch from x.sent_at)::float8 as at, x.counts
-       from x join orbit.people p on p.id = x.pid
-      where p.user_id = $1::uuid and p.deleted_at is null and p.id <> all($2::uuid[])
-        and orbit.person_in_use(p.sources, p.source_account, $4::text[])
-      order by x.sent_at desc limit $5`,
-    [userId, selfIds, src.excluded.providers, src.hidden, PROFILE_TOUCHES]
-  );
-  const activity = await ctx.db.query(
-    `with m as (
-       select m.provider, m.to_person_ids, m.sent_at, t.category,
-              row_number() over (partition by m.thread_id order by m.sent_at) = 1 as opens
-         from orbit.messages m join orbit.threads t on t.id = m.thread_id
-        where m.user_id = $1::uuid and m.direction = 'out' and not coalesce(m.is_automated, false)
-          and m.sent_at is not null and m.provider in ('gmail', 'linkedin') and m.provider <> all($3::text[])
-     )
-     select false as meeting, extract(epoch from m.sent_at)::float8 as at from m
-      where m.sent_at > now() - interval '366 days' and coalesce(m.category, '') <> 'transactional'
-        and exists (select 1 from unnest(m.to_person_ids) x where x <> all($2::uuid[]))
-        and not (m.provider = 'linkedin' and m.opens and exists (
-              select 1 from orbit.people p where p.id = any(m.to_person_ids)
-                 and abs(extract(epoch from m.sent_at - p.linkedin_connected_on)) <= 120))
-     union all
-     select true, extract(epoch from e.start_at)::float8 from orbit.calendar_events e
-      where e.user_id = $1::uuid and e.start_at > now() - interval '366 days' and ${MET}
-        and exists (select 1 from unnest(e.attendee_person_ids) x where x <> all($2::uuid[]))
-      order by 2 desc limit $4`,
-    [userId, selfIds, src.excluded.providers, PROFILE_TOUCHES]
-  );
-  const index3 = /* @__PURE__ */ new Map();
-  const people = [];
-  const touches = [];
-  for (const r of rows) {
-    const at3 = Math.floor(Number(r.at));
-    let i = index3.get(r.pid);
-    if (i === void 0) {
-      i = people.length;
-      index3.set(r.pid, i);
-      people.push([r.pid, at3]);
-    }
-    if (r.code !== "meeting") people[i][1] = Math.min(people[i][1], at3);
-    if (r.counts) touches.push([i, CODE2[r.code], at3]);
-  }
-  return json(200, {
-    self: selfIds,
-    people,
-    touches,
-    activity: activity.map((a) => [a.meeting ? 1 : 0, Math.floor(Number(a.at))])
-  });
+  const src = await sourcesFor(ctx.db, ctx.userId, ctx.offered);
+  return json(200, await profileRecord(ctx.db, ctx.userId, src));
 }
 var historyRoutes = {
   "/people/history": { method: "POST", auth: true, run: history },
@@ -64187,6 +64234,9 @@ async function profile2(ctx) {
   if (b.friendsEmails !== void 0 && typeof b.friendsEmails !== "boolean")
     throw badRequest("friendsEmails must be true or false");
   const friendsEmails = b.friendsEmails;
+  if (b.emails !== void 0 && !["all", "people", "none"].includes(String(b.emails)))
+    throw badRequest("emails is all, people or none");
+  const emails = b.emails;
   if (b.onlyActiveOnLinkedIn !== void 0 && typeof b.onlyActiveOnLinkedIn !== "boolean")
     throw badRequest("onlyActiveOnLinkedIn must be true or false");
   const onlyActive = b.onlyActiveOnLinkedIn;
@@ -64220,6 +64270,7 @@ async function profile2(ctx) {
   if (hideEmpty !== void 0) given.hide_empty_profiles = hideEmpty ? null : false;
   if (bountyEmails !== void 0) given.bounty_emails = bountyEmails ? null : false;
   if (friendsEmails !== void 0) given.friends_emails = friendsEmails ? null : false;
+  if (emails !== void 0) given.emails = emails === "all" ? null : emails;
   if (onlyActive !== void 0) given.only_active_linkedin = onlyActive ? true : null;
   if (warmUpAuto !== void 0) given.warmup_auto = warmUpAuto ? null : false;
   if (funnels !== void 0) given.reply_funnels = funnels.length ? funnels : null;
