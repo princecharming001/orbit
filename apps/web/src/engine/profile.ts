@@ -140,6 +140,7 @@ export async function loadProfileInput(
       org: (p.currentOrganizationId && orgName.get(p.currentOrganizationId)) || p.currentOrganizationRaw,
       school: p.school,
       isAlumni: p.isAlumni,
+      connectedOn: p.linkedinConnectedOn,
       firstSeenAt: p.firstSeenAt,
       firstContactAt: iso(firstContact.get(p.id)),
     })),

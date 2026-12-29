@@ -42,6 +42,8 @@ export interface ProfilePerson {
   industry?: string;
   school?: string;
   isAlumni?: boolean;
+  /** when they became a LinkedIn connection, if they are one */
+  connectedOn?: string;
   firstSeenAt?: string;
   /**
    * The first message ever either way, when something fuller than `touchpoints` knows it (the server's whole record,

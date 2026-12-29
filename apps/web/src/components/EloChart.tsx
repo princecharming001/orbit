@@ -130,9 +130,7 @@ export function EloChart({
           >
             <div className="text-[11.5px] text-ink-3">{dayLabel(day.day)}</div>
             <div className="flex items-baseline gap-1.5 mt-0.5">
-              <span className="text-[17px] font-medium tabular tracking-[-0.01em]">
-                {day.elo.toLocaleString()}
-              </span>
+              <span className="text-[17px] font-medium tabular tracking-[-0.01em]">{day.elo}</span>
               <span className="text-[11.5px] text-ink-3">ELO</span>
               <span
                 className={cx(
@@ -149,7 +147,14 @@ export function EloChart({
                   <li key={it.kind} className="flex items-center gap-2">
                     <span
                       className="w-[7px] h-[7px] rounded-full shrink-0"
-                      style={{ background: it.points > 0 ? ELO_SHADES[Math.min(k, 3)] : 'var(--color-bad)' }}
+                      style={{
+                        background:
+                          it.points > 0
+                            ? ELO_SHADES[Math.min(k, 3)]
+                            : it.points < 0
+                              ? 'var(--color-bad)'
+                              : 'var(--color-ink-3)',
+                      }}
                     />
                     <span className="text-ink-2 truncate">{eloItemLabel(it)}</span>
                     <span className="ml-auto font-medium tabular">{signed(it.points)}</span>

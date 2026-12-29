@@ -12,7 +12,6 @@ import { BigNumber } from './Growth';
 import { Section } from './Section';
 import { useWidth } from './useWidth';
 
-const fmt = new Intl.NumberFormat('en-US');
 /** the size a level is drawn at, before it is scaled into place */
 const DRAWN = 176;
 /** a full round moon fills its picture where the others have rings: a little smaller, it looks the same size */
@@ -52,7 +51,7 @@ export function Elo({ elo }: { elo: PersonalElo }) {
           className="rounded-md text-[15px] text-ink-3 hover:text-ink"
           data-testid="elo-levels"
         >
-          {next ? `${fmt.format(next.at - elo.elo)} to ${next.name}` : 'All levels'}
+          {next ? `${next.at - elo.elo} to ${next.name}` : 'All levels'}
         </button>
       }
     >
@@ -106,7 +105,7 @@ export function Elo({ elo }: { elo: PersonalElo }) {
             }}
           >
             {l.name}
-            <span className="block font-normal tabular-nums text-ink-3">{fmt.format(l.floor)}</span>
+            <span className="block font-normal tabular-nums text-ink-3">{l.floor}</span>
           </div>
         ))}
         <div
@@ -116,7 +115,7 @@ export function Elo({ elo }: { elo: PersonalElo }) {
             top: open ? top : phone ? 2 : GRAPH - 66,
           }}
         >
-          <BigNumber value={fmt.format(elo.elo)} gain={elo.elo - (elo.days[0]?.elo ?? elo.elo)} />
+          <BigNumber value={String(elo.elo)} gain={elo.elo - (elo.days[0]?.elo ?? elo.elo)} />
           <div className="mt-[5px] text-[16px] text-ink-2">{elo.level.name}</div>
         </div>
         <div className="pf-moves" style={{ left, top: top + under, width: W - left }}>

@@ -134,7 +134,7 @@ export function EloSlide({ elo }: { elo: PersonalElo }) {
           className="text-[60px] leading-none tracking-[-0.045em] tabular font-normal"
           data-testid="morning-elo-number"
         >
-          <span aria-hidden>{shown.toLocaleString()}</span>
+          <span aria-hidden>{shown}</span>
           <span className="sr-only">{elo.elo}</span>
         </span>
         <span className="text-[19px] font-medium text-ink-3 tracking-[-0.01em]">ELO</span>

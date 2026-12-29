@@ -207,7 +207,7 @@ function Card({ people, elo, onEdit }: { people: number; elo: PersonalElo; onEdi
             <span>Tier</span>
           </div>
           <div>
-            <b>{fmt.format(elo.elo)}</b>
+            <b>{elo.elo}</b>
             <span>ELO</span>
           </div>
           <div data-testid="stat-people">
