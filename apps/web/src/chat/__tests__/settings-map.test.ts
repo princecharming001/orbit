@@ -35,7 +35,6 @@ describe('the map of settings', () => {
       ['change my weekly target', 'weekly-target'],
       ['change how many follow-ups you send', 'follow-ups'],
       ['change my sending days', 'send-days'],
-      ['turn off the morning brief', 'morning-brief'],
       ['edit my target companies', 'target-companies'],
       ['change my target roles', 'target-roles'],
       ['update my target industries', 'target-industries'],

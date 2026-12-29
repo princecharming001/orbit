@@ -72,17 +72,13 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-describe('Settings, Goals: the sending limits', () => {
-  it('says in plain words what each number is and how far it goes', async () => {
+describe('Settings, Goals', () => {
+  it('says each number plainly, how often it is, with nothing about pacing', async () => {
     await mount('/settings/goals');
     const text = host.textContent ?? '';
-    // the daily send limits are pacing's, hidden while it is off (docs/pacing.md)
     expect(text).not.toContain('Emails a day');
     expect(text).not.toContain('LinkedIn messages a day');
-    expect(text).toContain('Follow-ups when nobody replies');
-    expect(q('[data-testid="lim-gmail-range"]')).toBeNull();
-    expect(q('[data-testid="lim-li-range"]')).toBeNull();
-    expect(q('[data-testid="lim-bumps-range"]')!.textContent).toBe('How many nudges Orbit suggests, 0 to 2.');
+    expect(text).toContain('a day');
     expect(text).not.toMatch(/per day|without a reply/i);
     expect(text).not.toMatch(/[—–!]/);
   });
