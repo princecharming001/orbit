@@ -227,7 +227,8 @@ export async function mailBounty(
     [n.claimId],
   );
   if (!u?.email) return { sent: false, reason: 'no_email' };
-  if (u.settings?.bounty_emails === false || u.settings?.emails === 'none') return { sent: false, reason: 'off' };
+  if (u.settings?.bounty_emails === false || u.settings?.emails === 'none')
+    return { sent: false, reason: 'off' };
   const quiet = typeof u.settings?.quiet_until === 'string' ? Date.parse(u.settings.quiet_until) : Number.NaN;
   if (quiet > now.getTime()) return { sent: false, reason: 'paused' };
   const seen = await lastSeenAt(s.db, u.id);

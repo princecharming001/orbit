@@ -28121,7 +28121,8 @@ async function mailBounty(s, appUrl, now, n) {
     [n.claimId]
   );
   if (!u2?.email) return { sent: false, reason: "no_email" };
-  if (u2.settings?.bounty_emails === false || u2.settings?.emails === "none") return { sent: false, reason: "off" };
+  if (u2.settings?.bounty_emails === false || u2.settings?.emails === "none")
+    return { sent: false, reason: "off" };
   const quiet = typeof u2.settings?.quiet_until === "string" ? Date.parse(u2.settings.quiet_until) : Number.NaN;
   if (quiet > now.getTime()) return { sent: false, reason: "paused" };
   const seen = await lastSeenAt(s.db, u2.id);
