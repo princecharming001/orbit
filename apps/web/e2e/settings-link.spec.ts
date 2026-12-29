@@ -14,8 +14,9 @@ test.describe('a setting, straight from the chat', () => {
       await page.goto(settingHref(s).replace(/^\//, ''));
       await expect(page, s.id).toHaveURL(new RegExp(`/settings/${s.section}#${s.id}$`));
       if (!s.target) continue;
-      // the phone row is only there with an Orbit account (nothing could be texted from a browser alone)
-      if (s.id === 'phone') continue;
+      // the phone and email rows are only there with an Orbit account (nothing could be sent from a browser alone);
+      // phone.spec.ts opens the email one with an account
+      if (s.id === 'phone' || s.id === 'emails') continue;
       // the Google row, and the reply-tone switch inside it, are only there when this copy has Google sign-in (this build has none)
       if (s.id === 'google' || s.id === 'reply-tone') continue;
       const spot = page.locator(`[data-setting-flash="${s.id}"]`);
