@@ -24,6 +24,8 @@ const HOUR = 3_600_000;
 
 export interface EmailsDeps extends FriendsDeps {
   pictures: PictureDeps;
+  /** writes to this one student in a call of its own (drawing takes a good part of what one call may use) */
+  pass?: (userId: string) => Promise<boolean>;
 }
 
 export interface Looked {
@@ -179,7 +181,7 @@ export async function emailsSweep(
   deps: EmailsDeps,
   db: Db,
   now: Date,
-  o: { dry?: boolean } = {},
+  o: { dry?: boolean; only?: string } = {},
 ): Promise<{ on: string; results: Looked[] }> {
   const on = (await deps.secret('ORBIT_EMAILS'))?.trim().toLowerCase() ?? 'off';
   if ((on !== 'on' && on !== 'owner' && !o.dry) || !deps.sessionSecret) return { on: 'off', results: [] };
@@ -189,11 +191,19 @@ export async function emailsSweep(
       left join lateral (select max(e.at) as at from orbit.emails_sent e where e.user_id = u.id) l on true
      where u.deleted_at is null and u.email is not null and u.onboarding ->> 'completed_at' is not null
        and u.settings->>'emails' is distinct from 'none'
+       and (${o.only ?? null}::uuid is null or u.id = ${o.only ?? null}::uuid)
        and (u.id = ${owner}::uuid
             or (${on !== 'owner'} and exists (select 1 from orbit.memberships ms
                                                where ms.user_id = u.id and ms.revoked_at is null)))
      order by l.at nulls first, u.created_at
      limit ${EMAILS_SWEEP_MAX}`;
+  // each email that is to go is written in its own call; without that (or in it), here
+  const pass = o.dry || o.only ? undefined : deps.pass;
+  const look = async (u: UserRow): Promise<Looked> => {
+    const r = await one(deps, db, u, now, !!o.dry || !!pass);
+    if (!pass || !r.kind) return r;
+    return (await pass(u.id)) ? { ...r, sent: true, why: undefined } : { ...r, why: 'failed' };
+  };
   const results: Looked[] = [];
   const began = Date.now();
   // a few at a time: most need only two or three small reads
@@ -201,7 +211,7 @@ export async function emailsSweep(
     results.push(
       ...(await Promise.all(
         users.slice(i, i + 4).map((u) =>
-          one(deps, db, u, now, !!o.dry).catch((e) => ({
+          look(u).catch((e) => ({
             userId: u.id,
             sent: false,
             why: `error: ${e instanceof Error ? e.message.slice(0, 120) : 'unknown'}`,

@@ -27620,34 +27620,70 @@ async function readPng(b) {
   }
   return { width, height, data };
 }
+function shares(from, step, size, most) {
+  const reach = Math.max(1, step);
+  return Array.from({ length: size }, (_, i) => {
+    const c = from + (i + 0.5) * step - 0.5;
+    const at3 = [];
+    const k = [];
+    let sum = 0;
+    for (let s = Math.ceil(c - reach); s <= c + reach; s++) {
+      const w = 1 - Math.abs(s - c) / reach;
+      if (w <= 0) continue;
+      at3.push(Math.min(most - 1, Math.max(0, s)));
+      k.push(w);
+      sum += w;
+    }
+    return { at: Int32Array.from(at3), k: Float32Array.from(k, (w) => w / sum) };
+  });
+}
 function squareOf(m, size) {
   const side = Math.min(m.width, m.height);
-  const [x0, y0] = [(m.width - side) / 2, (m.height - side) / 2];
   const step = side / size;
-  const out = new Float32Array(size * size * 4);
-  const reach = Math.max(1, step);
-  for (let y = 0; y < size; y++)
+  const across = shares((m.width - side) / 2, step, size, m.width);
+  const down = shares((m.height - side) / 2, step, size, m.height);
+  const { data } = m;
+  const lines = /* @__PURE__ */ new Map();
+  const lineAt = (y) => {
+    const had = lines.get(y);
+    if (had) return had;
+    const line = new Float32Array(size * 3);
     for (let x = 0; x < size; x++) {
-      const cx = x0 + (x + 0.5) * step - 0.5;
-      const cy = y0 + (y + 0.5) * step - 0.5;
-      let [r, g, b, a, w] = [0, 0, 0, 0, 0];
-      for (let sy = Math.ceil(cy - reach); sy <= cy + reach; sy++)
-        for (let sx = Math.ceil(cx - reach); sx <= cx + reach; sx++) {
-          const k = (1 - Math.abs(sx - cx) / reach) * (1 - Math.abs(sy - cy) / reach);
-          if (k <= 0) continue;
-          const at3 = (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
-          const alpha = m.data[at3 + 3] / 255 * k;
-          r += m.data[at3] * alpha;
-          g += m.data[at3 + 1] * alpha;
-          b += m.data[at3 + 2] * alpha;
-          a += alpha;
-          w += k;
-        }
-      out.set(
-        [r + 255 * (w - a), g + 255 * (w - a), b + 255 * (w - a), w].map((n) => n / w),
-        (y * size + x) * 4
-      );
+      const { at: at3, k } = across[x];
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = 0; i < at3.length; i++) {
+        const p = (y * m.width + at3[i]) * 4;
+        const alpha = data[p + 3] / 255;
+        const w = k[i];
+        const white = 255 * (1 - alpha);
+        r += (data[p] * alpha + white) * w;
+        g += (data[p + 1] * alpha + white) * w;
+        b += (data[p + 2] * alpha + white) * w;
+      }
+      line[x * 3] = r;
+      line[x * 3 + 1] = g;
+      line[x * 3 + 2] = b;
     }
+    lines.set(y, line);
+    return line;
+  };
+  const out = new Float32Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const { at: at3, k } = down[y];
+    for (let i = 0; i < at3.length; i++) {
+      const line = lineAt(at3[i]);
+      const w = k[i];
+      for (let x = 0; x < size; x++) {
+        const o = (y * size + x) * 4;
+        out[o] = out[o] + line[x * 3] * w;
+        out[o + 1] = out[o + 1] + line[x * 3 + 1] * w;
+        out[o + 2] = out[o + 2] + line[x * 3 + 2] * w;
+      }
+    }
+    for (let x = 0; x < size; x++) out[(y * size + x) * 4 + 3] = 1;
+  }
   return out;
 }
 var GROUNDS = [
@@ -27865,6 +27901,7 @@ var PICTURE_BUCKET = "email-pictures";
 var BASE_URL = `${SITE_URL}/email/base`;
 var PHOTO_MS = 6e3;
 var PHOTO_BYTES = 7e5;
+var OPEN_MS = 400;
 var kept = /* @__PURE__ */ new Map();
 async function read(deps2, url, max = 4e6) {
   const r = await deps2.fetch(url, { signal: AbortSignal.timeout(PHOTO_MS), redirect: "error" });
@@ -27904,14 +27941,30 @@ function initialsFor(name) {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   return `${parts[0]?.[0] ?? ""}${parts.length > 1 ? parts[parts.length - 1][0] : ""}`.toUpperCase();
 }
-async function fillFor(deps2, s) {
-  if (!s) return void 0;
-  if (photoAllowed(s.photoUrl, deps2.storage?.url)) {
-    const image = await read(deps2, larger(s.photoUrl), PHOTO_BYTES).then(readImage).catch(() => void 0);
-    if (image) return { image };
+async function fillsFor(deps2, who) {
+  const urls = who.map(
+    (s) => s && photoAllowed(s.photoUrl, deps2.storage?.url) ? larger(s.photoUrl) : void 0
+  );
+  const files = /* @__PURE__ */ new Map();
+  await Promise.all(
+    [...new Set(urls)].map(async (u2) => {
+      if (u2) files.set(u2, await read(deps2, u2, PHOTO_BYTES).catch(() => void 0));
+    })
+  );
+  const images = /* @__PURE__ */ new Map();
+  let spent = 0;
+  for (const [u2, file] of files) {
+    if (!file || spent > OPEN_MS) continue;
+    const began = performance.now();
+    images.set(u2, await readImage(file));
+    spent += performance.now() - began;
   }
-  const initials = initialsFor(s.name);
-  return initials ? { initials, who: s.name ?? void 0 } : void 0;
+  return who.map((s, i) => {
+    const image = urls[i] && images.get(urls[i]);
+    if (image) return { image };
+    const initials = initialsFor(s?.name);
+    return initials ? { initials, who: s?.name ?? void 0 } : void 0;
+  });
 }
 var DRAWINGS = {
   "ready-16": 600,
@@ -27974,7 +28027,7 @@ async function drawnPicture(deps2, name, shown3) {
     const [base2, sheet, fills] = await Promise.all([
       shared(deps2, `${name}.gif`),
       shared(deps2, "letters.png").then(readImage),
-      Promise.all(who.map((w) => fillFor(deps2, w)))
+      fillsFor(deps2, who)
     ]);
     const gif = drawPeople(base2, plan2.spots, fills, sheet && { sheet, ...plans.letters });
     const file = `${crypto.randomUUID()}.gif`;
@@ -32328,13 +32381,13 @@ async function personKeys(db2, viewerId, personId) {
   if (name) keys.names.push(name);
   return keys;
 }
-async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
+async function matchShares(db2, viewerId, shares3, hidden = NO_SOURCES.hidden) {
   const out = /* @__PURE__ */ new Map();
-  if (!shares2.length) return out;
+  if (!shares3.length) return out;
   const uniq = (xs) => [...new Set(xs.filter((x) => !!x))];
-  const members2 = uniq(shares2.map((s) => s.linkedin_member_id));
-  const slugs = uniq(shares2.map((s) => s.linkedin_slug?.toLowerCase()));
-  const names = uniq(shares2.map((s) => s.company ? s.display_name.trim().toLowerCase() : null));
+  const members2 = uniq(shares3.map((s) => s.linkedin_member_id));
+  const slugs = uniq(shares3.map((s) => s.linkedin_slug?.toLowerCase()));
+  const names = uniq(shares3.map((s) => s.company ? s.display_name.trim().toLowerCase() : null));
   const off = [...hidden];
   const people = await db2.sql`
     select p.id, p.display_name, p.org_raw, o.name as org_name, p.linkedin_member_id, p.linkedin_slug
@@ -32365,7 +32418,7 @@ async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
       bySlug.set(i.value_norm.toLowerCase(), i.person_id);
   }
   const strong = (s) => s.linkedin_member_id && byMember.get(s.linkedin_member_id) || s.linkedin_slug && bySlug.get(s.linkedin_slug.toLowerCase()) || void 0;
-  const wanted = new Set(shares2.filter((s) => !strong(s) && s.email_hash).map((s) => s.email_hash));
+  const wanted = new Set(shares3.filter((s) => !strong(s) && s.email_hash).map((s) => s.email_hash));
   const byHash = /* @__PURE__ */ new Map();
   if (wanted.size) {
     const emails = await db2.sql`
@@ -32387,7 +32440,7 @@ async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
       if (wanted.has(h) && !byHash.has(h)) byHash.set(h, id);
     }
   }
-  for (const s of shares2) {
+  for (const s of shares3) {
     const hit = strong(s) || s.email_hash && byHash.get(s.email_hash) || (() => {
       if (!s.company) return void 0;
       const ids2 = byName.get(`${s.display_name.trim().toLowerCase()}|${normalizeCompany(s.company)}`);
@@ -32397,7 +32450,7 @@ async function matchShares(db2, viewerId, shares2, hidden = NO_SOURCES.hidden) {
   }
   return out;
 }
-function samePeople(shares2) {
+function samePeople(shares3) {
   const parent = /* @__PURE__ */ new Map();
   const find3 = (x) => {
     let r = x;
@@ -32412,7 +32465,7 @@ function samePeople(shares2) {
     else parent.set(x, y);
   };
   const seen = /* @__PURE__ */ new Map();
-  for (const s of shares2) {
+  for (const s of shares3) {
     if (!parent.has(s.person_id)) parent.set(s.person_id, s.person_id);
     const keys = [
       s.linkedin_member_id ? `m:${s.linkedin_member_id}` : null,
@@ -32426,7 +32479,7 @@ function samePeople(shares2) {
     }
   }
   const out = /* @__PURE__ */ new Map();
-  for (const s of shares2) out.set(s.person_id, find3(s.person_id));
+  for (const s of shares3) out.set(s.person_id, find3(s.person_id));
   return out;
 }
 var CLOSENESS_P = { 1: 0.35, 2: 0.6, 3: 0.85 };
@@ -34664,8 +34717,8 @@ async function friendLayerForPerson(db2, userId, personId, hidden = NO_SOURCES.h
   const friends = await sharingFriends(db2, userId);
   if (!friends.length) return { friends, shares: [] };
   const rows = await sharesByKeys(db2, friends, await personKeys(db2, userId, personId));
-  const shares2 = (await joinedLayer(db2, userId, rows, hidden)).filter((x) => x.matchesPersonId === personId);
-  return { friends, shares: shares2 };
+  const shares3 = (await joinedLayer(db2, userId, rows, hidden)).filter((x) => x.matchesPersonId === personId);
+  return { friends, shares: shares3 };
 }
 async function friendLayerForProfile(db2, userId, keys, node, hidden = NO_SOURCES.hidden) {
   const friends = await sharingFriends(db2, userId);
@@ -34718,9 +34771,9 @@ function friendAddsRoute(ownScore, closeness) {
 }
 var FRIEND_ASK_P = 0.9;
 var CLASSMATE_ASK_P = 0.6;
-function applyFriendLayer(g, shares2) {
-  if (!shares2.length) return;
-  for (const x of shares2) {
+function applyFriendLayer(g, shares3) {
+  if (!shares3.length) return;
+  for (const x of shares3) {
     const fid = friendNode(x.friend.userId);
     const target = shareNode(x);
     const own3 = x.matchesPersonId ? g.people.get(x.matchesPersonId) : void 0;
@@ -40888,7 +40941,7 @@ async function friendFor(db2, me2, friendUserId) {
   if (!f3) throw forbidden();
   return f3;
 }
-async function shares(ctx, friendUserId, b = {}) {
+async function shares2(ctx, friendUserId, b = {}) {
   const db2 = ctx.db;
   const me2 = ctx.userId;
   const param = (name) => (ctx.url.searchParams.get(name) ?? (typeof b[name] === "string" ? b[name] : "")).trim();
@@ -40929,7 +40982,7 @@ async function shares(ctx, friendUserId, b = {}) {
 }
 async function sharesFlat(ctx) {
   const b = await body(ctx);
-  return shares(ctx, uuid(b, "friendUserId"), b);
+  return shares2(ctx, uuid(b, "friendUserId"), b);
 }
 async function network(ctx) {
   const b = await body(ctx);
@@ -41346,7 +41399,7 @@ function friendPatternRoute(path) {
     return {
       method: "GET|POST",
       auth: true,
-      run: async (ctx) => shares(ctx, shareM[1].toLowerCase(), ctx.req.method === "POST" ? await body(ctx, true) : {})
+      run: async (ctx) => shares2(ctx, shareM[1].toLowerCase(), ctx.req.method === "POST" ? await body(ctx, true) : {})
     };
   const respondM = /^\/friends\/asks\/([0-9a-f-]{36})\/respond$/i.exec(path);
   if (respondM)
