@@ -102,12 +102,15 @@ export const LETTERS = {
     said: 'New replies won’t show up until you sign in again.',
     cta: { label: 'Reconnect Gmail', path: '/settings' },
   }),
-  help: (asker: Who, target: Who): Letter => ({
+  help: (asker: Who, wanted: Who[]): Letter => ({
     drawing: 'help',
-    shown: { them: asker, p: [target] },
-    alt: `${asker.first} and ${target.first}, with a gap between their lines`,
+    shown: { them: asker, p: wanted.slice(0, 1) },
+    alt: `${asker.first} and ${wanted[0]!.first}, with a gap between their lines`,
     headline: `Can you help ${asker.first}?`,
-    said: `${asker.first} wants to meet ${target.first}, who you know.`,
+    said:
+      wanted.length > 1
+        ? `${asker.first} wants to meet ${listed(wanted.slice(0, 3).map((w) => w.first))}. You know them.`
+        : `${asker.first} wants to meet ${wanted[0]!.first}, who you know.`,
     cta: { label: 'Introduce them', path: '/friends' },
   }),
   reply: (you: Shown, them: Who): Letter => ({

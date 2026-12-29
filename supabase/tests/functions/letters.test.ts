@@ -229,7 +229,17 @@ describe('each email', () => {
       insert into orbit.friend_intro_asks (friendship_id, asker_user_id, friend_user_id, target_person_id, note, status, created_at)
       values (${fid}::uuid, ${f.userId}::uuid, ${u.userId}::uuid, ${sam}::uuid, 'n', 'asked', ${ago(10)}::timestamptz)`;
     const w = world();
+    // two requests from one friend are one friend waiting, said once
+    const two = await person(u, 'Ivy Cole');
+    await t.db.sql`
+      insert into orbit.friend_intro_asks (friendship_id, asker_user_id, friend_user_id, target_person_id, note, status, created_at)
+      values (${fid}::uuid, ${f.userId}::uuid, ${u.userId}::uuid, ${two}::uuid, 'n', 'asked', ${ago(9)}::timestamptz)`;
     expect(await w.subject()).toBe('Can you help Noor?');
+    expect(w.mails()[0]!.text).toContain('Noor wants to meet Olu and Ivy. You know them.');
+    w.at(new Date(NOW.getTime() + 2 * DAY));
+    await w.run();
+    expect(w.mails()).toHaveLength(1);
+    w.at(NOW);
 
     await t.db.sql`update orbit.users set deleted_at = now() where id = ${u.userId}::uuid`;
     const v = await student();
@@ -413,7 +423,13 @@ describe('when it holds back', () => {
         db,
         env: {},
         fetch: fakeNet().fetch,
-        mailer: { configured: true, send: async (m: unknown) => (sent.push(m), { ok: true, id: 'x' }) },
+        mailer: {
+          configured: true,
+          send: async (m: unknown) => {
+            sent.push(m);
+            return { ok: true, id: 'x' };
+          },
+        },
       }) as unknown as Services;
     const u = await ready();
     const w = world();

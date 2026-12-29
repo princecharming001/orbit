@@ -7890,12 +7890,12 @@ var LETTERS = {
     said: "New replies won’t show up until you sign in again.",
     cta: { label: "Reconnect Gmail", path: "/settings" }
   }),
-  help: (asker, target) => ({
+  help: (asker, wanted) => ({
     drawing: "help",
-    shown: { them: asker, p: [target] },
-    alt: `${asker.first} and ${target.first}, with a gap between their lines`,
+    shown: { them: asker, p: wanted.slice(0, 1) },
+    alt: `${asker.first} and ${wanted[0].first}, with a gap between their lines`,
     headline: `Can you help ${asker.first}?`,
-    said: `${asker.first} wants to meet ${target.first}, who you know.`,
+    said: wanted.length > 1 ? `${asker.first} wants to meet ${listed(wanted.slice(0, 3).map((w) => w.first))}. You know them.` : `${asker.first} wants to meet ${wanted[0].first}, who you know.`,
     cta: { label: "Introduce them", path: "/friends" }
   }),
   reply: (you, them) => ({
@@ -8727,46 +8727,63 @@ async function waiting(r) {
                            where a.user_id = s.user_id and a.action = 'needs_you.mailed'
                              and a.created_at between s.created_at - interval '2 minutes'
                                                   and s.created_at + interval '10 minutes')
-        order by s.created_at limit 6`,
+        order by s.created_at limit 12`,
       [r.userId, since(r.now, 5), r.now]
     ),
     r.db.query(
-      `select a.id as ask, a.created_at, coalesce(nullif(btrim(u.full_name), ''), u.first_name) as asker,
+      `select a.id as ask, a.created_at, u.id as asker_id, coalesce(nullif(btrim(u.full_name), ''), u.first_name) as asker,
               u.avatar_url as asker_photo, ${PERSON}
          from orbit.friend_intro_asks a join orbit.users u on u.id = a.asker_user_id and u.deleted_at is null
          join orbit.people p on p.id = a.target_person_id and p.user_id = a.friend_user_id
          join orbit.friendships f on f.id = a.friendship_id and f.status = 'active'
         where a.friend_user_id = $1::uuid and a.status = 'asked' and a.created_at > $2::timestamptz and ${SHOWABLE}
-        order by a.created_at limit 4`,
+        order by a.created_at limit 12`,
       [r.userId, since(r.now, 7)]
     )
   ]);
+  const by = (rows, id, who) => {
+    const groups = /* @__PURE__ */ new Map();
+    for (const x of rows) if (!r.told.has(id(x))) groups.set(who(x), [...groups.get(who(x)) ?? [], x]);
+    return [...groups.values()];
+  };
+  const reply = (c) => `reply:${c.card}`;
+  const help = (a) => `help:${a.ask}`;
   return [
-    ...cards.map((c) => {
-      const who = whoOf(c);
+    ...by(cards, reply, (c) => c.id).map((same) => {
+      const who = whoOf(same[0]);
       return {
-        id: `reply:${c.card}`,
+        id: reply(same[0]),
+        also: same.slice(1).map(reply),
         kind: "reply",
-        t: r.clock.hours(at(c.created_at)),
+        t: r.clock.hours(at(same[0].created_at)),
         who: who.id,
         letter: LETTERS.reply(r.you, who),
         note: { who, note: `${who.first} wrote back` }
       };
     }),
-    ...asks2.filter((a) => a.asker).map((a) => {
-      const target = whoOf(a);
+    ...by(
+      asks2.filter((a) => a.asker),
+      help,
+      (a) => a.asker_id
+    ).map((same) => {
+      const a = same[0];
+      const wanted = same.map(whoOf);
       const asker = {
-        id: a.ask,
+        id: a.asker_id,
         first: a.asker.trim().split(/\s+/)[0],
         name: a.asker,
         photoUrl: a.asker_photo
       };
       return {
-        id: `help:${a.ask}`,
+        id: help(a),
+        also: same.slice(1).map(help),
         kind: "help",
         t: r.clock.hours(at(a.created_at)),
-        letter: LETTERS.help(asker, target),
-        note: { who: asker, note: `${asker.first} wants to meet ${target.first}` }
+        letter: LETTERS.help(asker, wanted),
+        note: {
+          who: asker,
+          note: `${asker.first} wants to meet ${listed(wanted.slice(0, 3).map((w) => w.first))}`
+        }
       };
     })
   ];
