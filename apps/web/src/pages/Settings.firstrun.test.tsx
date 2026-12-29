@@ -131,7 +131,7 @@ describe('Settings, Profile page', () => {
     await settle(20);
     expect(q('[data-testid="profile-page"]')).not.toBeNull();
     expect(q('[data-testid="profile-name-heading"]')?.textContent).toBe('Alex Rivera');
-    expect(q('[data-testid="profile-level"]')?.textContent).toBe('PlanetTier');
+    expect(q('[data-testid="profile-level"]')?.textContent).toBe('MoonTier');
     expect(q('[data-testid="stat-people"]')?.textContent).toBe('0Connections');
     // nothing earned yet, and the hidden medals say so
     expect(host.querySelectorAll('[data-earned="true"]')).toHaveLength(0);
