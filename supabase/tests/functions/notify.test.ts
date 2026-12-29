@@ -163,6 +163,7 @@ describe('orbit-notify: "Orbit is ready", once', () => {
       RESEND_FROM: 'Sam Rivera <sam@tryorbit.today>',
       RESEND_REPLY_TO: 'sam@founder.example',
       NOTIFY_SIGN_NAME: 'Sam',
+      ORBIT_POSTAL_ADDRESS: 'Street 1',
     });
     const u = await signedInUser(t, { firstName: 'Lena' });
     await w.call(
@@ -193,21 +194,17 @@ describe('orbit-notify: "Orbit is ready", once', () => {
     const sent = mine();
     expect(sent.map((c) => new URL(c.url).hostname).sort()).toEqual(['api.resend.com', 'api.twilio.com']);
     const email = sent.find((c) => c.url.includes('resend'))!.body as Record<string, any>;
-    // a note from a person: their name on it, replies to their inbox, the typed note as the plain part and the same
-    // words in Orbit's layout as the HTML part
     expect(email).toMatchObject({
       to: [u.email],
-      subject: 'Lena, your Orbit is ready',
+      subject: 'Your Orbit is ready',
       from: 'Sam Rivera <sam@tryorbit.today>',
       reply_to: 'sam@founder.example',
     });
     expect(email.html).toMatch(/^<!doctype html>/);
-    expect(email.html).toContain('Lena, your Orbit is ready');
-    expect(email.html).toContain('Sam here. I&#39;m building Orbit');
     expect(email.html).toContain('href="https://tryorbit.today"');
-    expect(email.text).toMatch(/^Hey Lena,\n\nSam here\. I'm building Orbit/);
-    expect(email.text).toContain('just reply to this email. It comes straight to me.');
-    expect(email.text).toMatch(/\n\nSam\n\nP\.S\./);
+    // nothing could be drawn here, so it shows the shared drawing rather than fail
+    expect(email.html).toContain('src="https://tryorbit.today/email/base/ready-');
+    expect(email.html).toContain('Street 1');
     expect(email.text).not.toMatch(/[—–!]/);
     const sms = sent.find((c) => c.url.includes('twilio'))!;
     expect(String(sms.body)).toContain('To=%2B14155550199');
@@ -253,47 +250,27 @@ describe('orbit-notify: "Orbit is ready", once', () => {
     expect(w.net.calls.filter((c) => JSON.stringify(c.body).includes(u.email))).toHaveLength(0);
   });
 
-  it('the words: a short note someone typed, what was read, the link, no em dashes or exclamation marks', () => {
-    const ana = { firstName: 'Ana', people: 1240, messages: 18_400, appUrl: 'https://tryorbit.today' };
-    // from a person whose inbox a reply reaches
-    const m = readyEmail(ana, { name: 'Sam', replies: true });
-    expect(m.subject).toBe('Ana, your Orbit is ready');
+  it('the words: how many people, one button, no em dashes or exclamation marks', () => {
+    const picture = {
+      src: 'https://ref.supabase.co/storage/v1/object/public/email-pictures/a.gif',
+      height: 600,
+    };
+    const m = readyEmail({ people: 1240, appUrl: 'https://tryorbit.today', picture, shown: 16 });
+    expect(m.subject).toBe('Your Orbit is ready');
     expect(m.text).toBe(
-      [
-        'Hey Ana,',
-        "Sam here. I'm building Orbit, and yours just finished setting up: 1,240 people and 18,400 messages are in and your network is mapped. Your first suggestions of who to reach out to are waiting.",
-        'https://tryorbit.today',
-        'If anything looks off or confusing, just reply to this email. It comes straight to me.',
-        'Sam',
-        'P.S. This is the one note you get about setup.',
-      ].join('\n\n'),
+      'Your Orbit is ready\n\nYou know 1,240 people. The closest are in the middle.\n\nOpen Orbit: https://tryorbit.today',
     );
-    // the HTML part says the same in Orbit's layout: the counts as numbers, one button to the app, the sign-off
-    expect(m.html).toContain('>1,240</p>');
-    expect(m.html).toContain('>18,400</p>');
-    expect(m.html).toContain('>Open Orbit</span>');
-    expect(m.html).toContain('just reply to this email. It comes straight to me.');
-    expect(m.html).toContain('>Sam</p>');
-    expect(m.html).toContain('This is the one note you get about setup.');
-    // a name with markup in it stays text in both parts
-    const odd = readyEmail({ ...ana, firstName: '<b>Ana</b>' }, { name: 'Sam & "Co"' });
-    expect(odd.html).not.toContain('<b>Ana</b>');
-    expect(odd.html).toContain('&lt;b&gt;Ana&lt;/b&gt;, your Orbit is ready');
-    expect(odd.html).toContain('Sam &amp; &quot;Co&quot; here.');
-    expect(odd.text).toContain('Hey <b>Ana</b>,');
-    // nobody's name set and no inbox for replies: signed Orbit, and it never invites a reply that would bounce
-    const plain = readyEmail({ firstName: null, people: 0, messages: 0, appUrl: 'https://x' });
-    expect(plain.subject).toBe('Your Orbit is ready');
-    expect(plain.text).toMatch(/^Hey,\n\nYour Orbit just finished setting up: your accounts are read/);
-    expect(plain.text).not.toContain('reply');
-    expect(plain.text).toContain('\n\nOrbit\n\n');
-    // a name with no inbox behind it still never says "it comes straight to me"
-    expect(readyEmail(ana, { name: 'Sam' }).text).not.toContain('reply');
-    expect(readyEmail(ana, { name: 'Sam' }).html).not.toContain('reply');
-    expect(plain.html).not.toContain('reply');
-    // nothing was counted: no empty numbers, the sentence says what was read instead
-    expect(plain.html).toContain('your accounts are read and your network is mapped');
-    expect(plain.html).not.toContain('>people</p>');
+    expect(m.html).toContain(`src="${picture.src}"`);
+    expect(m.html).toContain('>Open Orbit</a>');
+    expect(m.html).toContain('href="https://tryorbit.today/settings"');
+    // it answers something they did, once: nothing to unsubscribe from
+    expect(m.html).not.toContain('Unsubscribe');
+    expect(readyEmail({ people: 1, appUrl: 'https://x', picture, shown: 0 }).text).toContain(
+      'You know 1 person.',
+    );
+    expect(readyEmail({ people: 0, appUrl: 'https://x', picture, shown: 0 }).text).toContain(
+      'The people you know are on your map.',
+    );
     const sms = readySms({ firstName: 'Ana', appUrl: 'https://tryorbit.today' }, { name: 'Sam' });
     expect(sms).toBe(
       "Hey Ana, it's Sam from Orbit. Your network is in and your first suggestions are waiting: https://tryorbit.today",
@@ -302,7 +279,7 @@ describe('orbit-notify: "Orbit is ready", once', () => {
       'Your network is in and your first suggestions are waiting: https://x',
     );
     expect(sms.length).toBeLessThanOrEqual(160);
-    expect(`${m.text}${plain.text}${sms}`).not.toMatch(/[—–!]/);
+    expect(`${m.text}${sms}`).not.toMatch(/[—–!]/);
   });
 });
 

@@ -21,7 +21,9 @@
 import { type ReadinessInput, readiness } from '@orbit/core/sync/readiness';
 import { timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
-import { type RenderedEmail, renderEmail } from '../_shared/email/layout.ts';
+import type { RenderedEmail } from '../_shared/email/layout.ts';
+import { renderPictureEmail } from '../_shared/email/picture.ts';
+import { BASE_URL, drawnPicture, type Picture, type Shown } from '../_shared/email/pictures.ts';
 import { corsHeaders, errorResponse, HttpError, json, preflight, readJson } from '../_shared/http.ts';
 import { isMember, MEMBERSHIP_REQUIRED } from '../_shared/membership.ts';
 import { type ContactRow, contactOf, notifyStatusOf, readinessInput } from '../_shared/notifyStatus.ts';
@@ -42,6 +44,8 @@ export interface NotifyDeps {
   appUrl: string;
   /** this function's own public address (…/functions/v1/orbit-notify) */
   selfUrl?: string;
+  /** where the pictures drawn for each email are kept */
+  storage?: { url?: string; serviceKey?: string };
   fetch?: typeof fetch;
   now?: () => Date;
   log?: (line: Record<string, unknown>) => void;
@@ -108,77 +112,66 @@ async function saveContact(db: Db, userId: string, b: Record<string, unknown>, n
 
 // ---- the message ------------------------------------------------------------------------------------------------
 
-/** Who the note is from: the person's first name it is signed with, and whether a reply reaches them. */
+/** Who the text is from: the first name it is signed with. */
 export interface Sender {
-  /** "Anish": the note is written in their voice and signed with this name; without it, it is signed "Orbit" */
+  /** "Anish": the text is written in their voice; without it, it comes from Orbit */
   name?: string;
-  /** a reply goes to a real inbox (a reply-to address is set), so the note may say so */
-  replies?: boolean;
 }
 
 /**
- * "Your Orbit is ready". The plain part is a short note a person would type: what was read, the link on its own line,
- * and, when a reply reaches someone, an invitation to reply. With a sender's name it is in their voice ("Anish
- * here"). The HTML part says the same in Orbit's layout (email/layout.ts): the counts as two numbers, one button to
- * the app, the same sign-off. No em dashes or exclamation marks in either.
+ * "Your Orbit is ready": the student in the middle of everyone they know, the closest nearest. One sentence and one
+ * button, in the picture layout (email/picture.ts).
  */
-export function readyEmail(
-  o: { firstName: string | null; people: number; messages: number; appUrl: string },
-  from: Sender = {},
-): RenderedEmail {
-  const who = from.name?.trim();
-  const hi = o.firstName ? `Hey ${o.firstName},` : 'Hey,';
-  const what = [
-    o.people ? `${o.people.toLocaleString('en-US')} people` : '',
-    o.messages ? `${o.messages.toLocaleString('en-US')} messages` : '',
-  ].filter(Boolean);
-  const read = what.length
-    ? `${what.join(' and ')} are in and your network is mapped`
-    : 'your accounts are read and your network is mapped';
-  const lead = who
-    ? `${who} here. I'm building Orbit, and yours just finished setting up: ${read}.`
-    : `Your Orbit just finished setting up: ${read}.`;
-  const next = 'Your first suggestions of who to reach out to are waiting.';
-  const reply = from.replies
-    ? who
-      ? 'If anything looks off or confusing, just reply to this email. It comes straight to me.'
-      : 'If anything looks off or confusing, just reply to this email.'
-    : '';
-  const subject = o.firstName ? `${o.firstName}, your Orbit is ready` : 'Your Orbit is ready';
-  const text = [
-    hi,
-    `${lead} ${next}`,
-    o.appUrl,
-    reply,
-    who ?? 'Orbit',
-    'P.S. This is the one note you get about setup.',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-  const stats = [
-    ...(o.people ? [{ value: o.people.toLocaleString('en-US'), label: 'people' }] : []),
-    ...(o.messages ? [{ value: o.messages.toLocaleString('en-US'), label: 'messages' }] : []),
-  ];
-  // with the counts shown as numbers, the paragraph does not repeat them
-  const done = who
-    ? `${who} here. I'm building Orbit, and yours just finished setting up.`
-    : 'Your Orbit just finished setting up.';
-  return renderEmail({
-    subject,
-    preheader: stats.length ? `${what.join(' and ')} are in. ${next}` : `Your network is mapped. ${next}`,
-    headline: subject,
-    paragraphs: [
-      stats.length
-        ? `${done} Your network is mapped and your first suggestions of who to reach out to are waiting.`
-        : `${lead} ${next}`,
-    ],
-    stats,
+export function readyEmail(o: {
+  people: number;
+  appUrl: string;
+  picture: Picture;
+  /** how many people the picture shows */
+  shown: number;
+  postal?: string;
+}): RenderedEmail {
+  const said = o.people
+    ? `You know ${o.people.toLocaleString('en-US')} ${o.people === 1 ? 'person' : 'people'}.${o.shown ? ' The closest are in the middle.' : ''}`
+    : 'The people you know are on your map.';
+  return renderPictureEmail({
+    subject: 'Your Orbit is ready',
+    preheader: said,
+    headline: 'Your Orbit is ready',
+    picture: { ...o.picture, alt: 'You in the middle of the people you know' },
+    said,
     cta: { label: 'Open Orbit', url: o.appUrl },
-    closing: [reply],
-    signoff: who,
-    footer: 'This is the one note you get about setup.',
-    text,
+    settingsUrl: `${o.appUrl}/settings`,
+    postal: o.postal,
   });
+}
+
+/** The people "Orbit is ready" shows: the closest first, the ones with a photo before the ones without. */
+export async function closestPeople(db: Db, userId: string, n: number): Promise<Shown[]> {
+  const rows = await db.sql<{ display_name: string; photo_url: string | null }>`
+    select p.display_name, p.photo_url
+      from orbit.people p left join orbit.tie_scores t on t.user_id = p.user_id and t.person_id = p.id
+     where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.hidden_at is null
+       and p.merged_into is null and not p.private and p.first_name is not null and p.last_name is not null
+     order by (coalesce(p.photo_url, '') = ''), t.score desc nulls last, p.strength desc nulls last, p.id
+     limit ${n}`;
+  return rows.map((r) => ({ name: r.display_name, photoUrl: r.photo_url }));
+}
+
+/** The largest drawing the student has the people for. */
+export const RING_SIZES = [16, 8, 3] as const;
+
+async function readyPicture(deps: NotifyDeps, db: Db, userId: string, you: Shown) {
+  const people = await closestPeople(db, userId, RING_SIZES[0]).catch(() => []);
+  const shown = RING_SIZES.find((n) => people.length >= n) ?? 0;
+  const picture = await drawnPicture(
+    { fetch: deps.fetch ?? fetch, storage: deps.storage },
+    `ready-${shown}`,
+    {
+      you,
+      p: people.slice(0, shown),
+    },
+  ).catch((): Picture => ({ src: `${BASE_URL}/ready-0.gif`, height: 600 }));
+  return { picture, shown };
 }
 
 export function readySms(o: { firstName: string | null; appUrl: string }, from: Sender = {}): string {
@@ -189,16 +182,9 @@ export function readySms(o: { firstName: string | null; appUrl: string }, from: 
   return `${start} network is in and your first suggestions are waiting: ${o.appUrl}`;
 }
 
-/** Who "Orbit is ready" comes from (NOTIFY_SIGN_NAME, RESEND_REPLY_TO): read on each send, like the keys. */
+/** Who the text comes from (NOTIFY_SIGN_NAME): read on each send, like the keys. */
 async function senderOf(deps: NotifyDeps): Promise<Sender> {
-  const [name, replyTo] = await Promise.all([
-    deps.secret('NOTIFY_SIGN_NAME'),
-    deps.secret('RESEND_REPLY_TO'),
-  ]);
-  return {
-    name: name?.trim() || undefined,
-    replies: !!replyTo?.trim(),
-  };
+  return { name: (await deps.secret('NOTIFY_SIGN_NAME'))?.trim() || undefined };
 }
 
 async function sendEmail(
@@ -217,7 +203,7 @@ async function sendEmail(
   const res = await (deps.fetch ?? fetch)('https://api.resend.com/emails', {
     method: 'POST',
     headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    // both parts: the typed note as text, its designed twin as HTML; a reply goes to a real inbox when one is set
+    // both parts: the words as text, the designed email as HTML; a reply goes to a real inbox when one is set
     body: JSON.stringify({
       from,
       to: [to],
@@ -313,22 +299,25 @@ export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Da
   if (!row || row.notified_at) return { userId, state: r.state, sent: [] as string[] };
   const readyAt = new Date(row.ready_at ?? now);
   const late = now.getTime() - readyAt.getTime() > LATE_HOURS * 3_600_000;
-  const [u] = await db.sql<{ email: string | null; first_name: string | null }>`
-    select email, first_name from orbit.users where id = ${userId}::uuid`;
+  const [u] = await db.sql<{
+    email: string | null;
+    first_name: string | null;
+    full_name: string | null;
+    avatar_url: string | null;
+  }>`select email, first_name, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
   const sent: string[] = [];
   const errors: string[] = [];
   if (!late) {
-    const sender = await senderOf(deps);
     if (row.email_on && u?.email) {
-      const m = readyEmail(
-        {
-          firstName: u.first_name,
-          people: input.counts?.people ?? 0,
-          messages: input.counts?.messages ?? 0,
-          appUrl: deps.appUrl,
-        },
-        sender,
-      );
+      const m = readyEmail({
+        people: input.counts?.people ?? 0,
+        appUrl: deps.appUrl,
+        postal: (await deps.secret('ORBIT_POSTAL_ADDRESS'))?.trim() || undefined,
+        ...(await readyPicture(deps, db, userId, {
+          name: u.full_name ?? u.first_name,
+          photoUrl: u.avatar_url,
+        })),
+      });
       const e = await sendEmail(deps, u.email, m);
       if (e.ok) sent.push('email');
       else errors.push(e.error);
@@ -337,7 +326,7 @@ export async function sweepOne(deps: NotifyDeps, db: Db, userId: string, now: Da
       const s = await sendSms(
         deps,
         row.phone_e164,
-        readySms({ firstName: u?.first_name ?? null, appUrl: deps.appUrl }, sender),
+        readySms({ firstName: u?.first_name ?? null, appUrl: deps.appUrl }, await senderOf(deps)),
       );
       if (s.ok) sent.push('sms');
       else errors.push(s.error);

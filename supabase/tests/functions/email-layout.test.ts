@@ -15,7 +15,6 @@ import {
 } from '../../functions/_shared/email/messages.ts';
 import { buildMime, rawMessage } from '../../functions/_shared/sending/mime.ts';
 import { makeMailer, RESEND_URL } from '../../functions/_shared/services.ts';
-import { readyEmail } from '../../functions/orbit-notify/notify.ts';
 import {
   type CostDigest,
   costDigestEmail,
@@ -62,11 +61,6 @@ const digest: CostDigest = {
 /** every product email, with ordinary data */
 const all = () => ({
   invite: friendInviteEmail({ name: 'Anish Polakala', firstName: 'Anish', link: LINK, days: 14 }),
-  ready: readyEmail(
-    { firstName: 'Lena', people: 1204, messages: 18_340, appUrl: SITE_URL },
-    { name: 'Anish', replies: true },
-  ),
-  readyPlain: readyEmail({ firstName: null, people: 0, messages: 0, appUrl: SITE_URL }),
   needsYou: needsYouEmail({ personFirstName: 'Omar' }),
   bounty: bountyEmail({ what: 'message', firstName: 'Maya', link: `${SITE_URL}/friends?chat=1` }),
   digest: costDigestEmail(digest),
@@ -329,23 +323,6 @@ describe('every product email is built on the layout', () => {
     expect(odd.html.split('&lt;script&gt;alert(1)&lt;/script&gt; &amp; Co').length - 1).toBe(2);
     expect(odd.html).toContain('<title>&lt;script&gt; wants to pool networks with you on Orbit</title>');
     expect(odd.text).toContain('<script>alert(1)</script> & Co invited you to be friends on Orbit.');
-  });
-
-  it('"your Orbit is ready": the counts, one button to the app, the sender’s voice when there is one', () => {
-    const { ready, readyPlain } = all();
-    const seen = visible(ready.html);
-    expect(seen).toContain('Lena, your Orbit is ready');
-    expect(seen).toMatch(/1,204\s+people/);
-    expect(seen).toMatch(/18,340\s+messages/);
-    expect(seen).toContain("Anish here. I'm building Orbit, and yours just finished setting up.");
-    expect(ready.html.split(`href="${SITE_URL}"`).length - 1).toBe(3);
-    expect(ready.text).toContain(`\n\n${SITE_URL}\n\n`);
-    expect(seen.startsWith('1,204 people and 18,340 messages are in.')).toBe(true);
-    const bare = visible(readyPlain.html);
-    expect(bare).toContain(
-      'Your Orbit just finished setting up: your accounts are read and your network is mapped.',
-    );
-    expect(bare.startsWith('Your network is mapped.')).toBe(true);
   });
 
   it('the Needs you nudge: the name, the inbox, nothing else', () => {

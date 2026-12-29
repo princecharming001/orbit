@@ -1,0 +1,139 @@
+/**
+ * The picture in an email, drawn for the student who gets it: reads the photos, puts them into one of the shared line
+ * drawings (draw.ts) and keeps the result in the public bucket email-pictures under a name nobody can guess.
+ *
+ * An email never waits on a picture for long and never fails because of one: a photo that does not load becomes
+ * initials, and when nothing can be drawn or kept the email shows the shared drawing itself, with quiet empty places.
+ */
+import { drawPeople, type Fill, type Letters, readImage, type Spot } from './draw.ts';
+import { SITE_URL } from './layout.ts';
+
+export interface PictureDeps {
+  fetch: typeof fetch;
+  storage?: { url?: string; serviceKey?: string };
+}
+
+/** Someone or something in a picture. */
+export interface Shown {
+  name?: string | null;
+  photoUrl?: string | null;
+}
+
+export interface Picture {
+  src: string;
+  height: number;
+}
+
+export const PICTURE_BUCKET = 'email-pictures';
+export const BASE_URL = `${SITE_URL}/email/base`;
+const PHOTO_MS = 6_000;
+const PHOTO_BYTES = 700_000;
+
+type Plans = Record<string, { h: number; spots: Spot[] }> & {
+  letters: { size: number; glyphs: Letters['glyphs'] };
+};
+/** the shared drawings, read once per instance */
+const kept = new Map<string, Promise<Uint8Array>>();
+
+async function read(deps: PictureDeps, url: string, max = 4_000_000): Promise<Uint8Array> {
+  const r = await deps.fetch(url, { signal: AbortSignal.timeout(PHOTO_MS), redirect: 'error' });
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => undefined);
+    throw new Error(`${r.status}`);
+  }
+  if (Number(r.headers.get('content-length') ?? 0) > max) {
+    await r.body?.cancel().catch(() => undefined);
+    throw new Error('too big');
+  }
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length > max) throw new Error('too big');
+  return b;
+}
+
+function shared(deps: PictureDeps, file: string): Promise<Uint8Array> {
+  const had = kept.get(file);
+  if (had) return had;
+  const got = read(deps, `${BASE_URL}/${file}`);
+  kept.set(file, got);
+  got.catch(() => kept.delete(file));
+  return got;
+}
+/** for tests, whose sites differ */
+export const forgetDrawings = () => kept.clear();
+
+/** Photos come from LinkedIn, Google and our own store; nothing else is ever opened. */
+export function photoAllowed(url: string | null | undefined, storeUrl?: string): url is string {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'https:') return false;
+    if (u.hostname.endsWith('.licdn.com') || u.hostname.endsWith('.googleusercontent.com')) return true;
+    return (
+      !!storeUrl &&
+      u.hostname === new URL(storeUrl).hostname &&
+      u.pathname.startsWith('/storage/v1/object/public/')
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** Google hands out a 96 pixel photo unless asked for more. */
+const larger = (url: string) =>
+  /\.googleusercontent\.com\//.test(url) ? url.replace(/=s\d+(-c)?$/, '=s256-c') : url;
+
+export function initialsFor(name: string | null | undefined): string {
+  const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  return `${parts[0]?.[0] ?? ''}${parts.length > 1 ? parts[parts.length - 1]![0] : ''}`.toUpperCase();
+}
+
+async function fillFor(deps: PictureDeps, s: Shown | undefined): Promise<Fill | undefined> {
+  if (!s) return undefined;
+  if (photoAllowed(s.photoUrl, deps.storage?.url)) {
+    const image = await read(deps, larger(s.photoUrl), PHOTO_BYTES)
+      .then(readImage)
+      .catch(() => undefined);
+    if (image) return { image };
+  }
+  const initials = initialsFor(s.name);
+  return initials ? { initials } : undefined;
+}
+
+/** `shown` is keyed by the places' names (you, them, logo); `p` places are filled in order from a list. */
+export async function drawnPicture(
+  deps: PictureDeps,
+  name: string,
+  shown: { you?: Shown; them?: Shown; logo?: Shown; p?: Shown[] },
+): Promise<Picture> {
+  const plans = JSON.parse(new TextDecoder().decode(await shared(deps, 'pictures.json'))) as Plans;
+  const plan = plans[name];
+  if (!plan) throw new Error(`no drawing called ${name}`);
+  const plain: Picture = { src: `${BASE_URL}/${name}.gif`, height: plan.h };
+  const { url, serviceKey } = deps.storage ?? {};
+  if (!url || !serviceKey) return plain;
+  try {
+    let n = 0;
+    const who = plan.spots.map((s) => (s.k === 'p' ? shown.p?.[n++] : shown[s.k as 'you' | 'them' | 'logo']));
+    const [base, sheet, fills] = await Promise.all([
+      shared(deps, `${name}.gif`),
+      shared(deps, 'letters.png').then(readImage),
+      Promise.all(who.map((w) => fillFor(deps, w))),
+    ]);
+    const gif = drawPeople(base, plan.spots, fills, sheet && { sheet, ...plans.letters });
+    const file = `${crypto.randomUUID()}.gif`;
+    const r = await deps.fetch(`${url}/storage/v1/object/${PICTURE_BUCKET}/${file}`, {
+      method: 'POST',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'content-type': 'image/gif',
+        'cache-control': 'max-age=31536000',
+      },
+      body: gif as BodyInit,
+    });
+    await r.body?.cancel().catch(() => undefined);
+    return r.ok ? { ...plain, src: `${url}/storage/v1/object/public/${PICTURE_BUCKET}/${file}` } : plain;
+  } catch {
+    return plain;
+  }
+}

@@ -30,6 +30,7 @@ Deno.serve(
     secret: (name) => providerSecret(env, db, name),
     appUrl,
     selfUrl: env('SUPABASE_URL') ? `${env('SUPABASE_URL')}/functions/v1/orbit-notify` : undefined,
+    storage: { url: env('SUPABASE_URL'), serviceKey: env('SUPABASE_SERVICE_ROLE_KEY') },
     log: (line) => console.log(JSON.stringify({ ts: new Date().toISOString(), ...line })),
   }),
 );

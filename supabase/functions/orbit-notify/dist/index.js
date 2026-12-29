@@ -91,7 +91,7 @@ var PG_ARRAYS = {
 };
 function parseArray(text, item) {
   let i = 0;
-  const read = () => {
+  const read2 = () => {
     const out = [];
     i++;
     while (i < text.length) {
@@ -101,7 +101,7 @@ function parseArray(text, item) {
         return out;
       }
       if (c === ",") i++;
-      else if (c === "{") out.push(read());
+      else if (c === "{") out.push(read2());
       else if (c === '"') {
         let s = "";
         for (i++; text[i] !== '"'; i++) {
@@ -120,7 +120,7 @@ function parseArray(text, item) {
     return out;
   };
   i = Math.max(0, text.indexOf("{"));
-  return text.includes("{") ? read() : [];
+  return text.includes("{") ? read2() : [];
 }
 var arrayTypes = Object.fromEntries(
   Object.entries(PG_ARRAYS).map(([oid, item]) => [
@@ -291,8 +291,8 @@ function preflight(req, h, methods = "GET, POST, OPTIONS") {
     }
   });
 }
-function json(status, body2, headers = {}) {
-  return new Response(JSON.stringify(body2), {
+function json(status, body, headers = {}) {
+  return new Response(JSON.stringify(body), {
     status,
     headers: { "content-type": "application/json", "cache-control": "no-store", ...headers }
   });
@@ -311,15 +311,15 @@ async function readJson(req, { optional = false, maxBytes = 1e6 } = {}) {
     if (optional) return {};
     throw badRequest("a JSON body is required");
   }
-  let body2;
+  let body;
   try {
-    body2 = JSON.parse(raw);
+    body = JSON.parse(raw);
   } catch {
     throw badRequest("the body is not valid JSON");
   }
-  if (!body2 || typeof body2 !== "object" || Array.isArray(body2))
+  if (!body || typeof body !== "object" || Array.isArray(body))
     throw badRequest("the body must be a JSON object");
-  return body2;
+  return body;
 }
 
 // supabase/functions/_shared/secrets.ts
@@ -347,7 +347,7 @@ function readSecret(db2, kind, name) {
 }
 async function readNames(db2, kind, names) {
   const fn = kind === "vault" ? "orbit.secret" : "public.orbit_secret";
-  const read = async (some) => {
+  const read2 = async (some) => {
     const rows = await db2.query(
       `select n, ${fn}(n) as v from unnest($1::text[]) as n`,
       [some]
@@ -355,10 +355,10 @@ async function readNames(db2, kind, names) {
     return rows.flatMap((r) => r.v ? [[r.n, r.v]] : []);
   };
   try {
-    return new Map(await read(names));
+    return new Map(await read2(names));
   } catch {
     if (names.length === 1) return /* @__PURE__ */ new Map();
-    const each = await Promise.all(names.map((n) => read([n]).catch(() => [])));
+    const each = await Promise.all(names.map((n) => read2([n]).catch(() => [])));
     return new Map(each.flat());
   }
 }
@@ -452,178 +452,55 @@ function readiness(i) {
 // supabase/functions/_shared/email/layout.ts
 var SITE_URL = "https://tryorbit.today";
 var MARK_URL = `${SITE_URL}/icon-192.png`;
-var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-var C = {
-  page: "#fdfcfc",
-  ink: "#1c1a17",
-  ink2: "#4f4b45",
-  ink3: "#777169",
-  line: "#e8e6e2",
-  accent: "#0f3d2e",
-  soft: "#e9f2ee",
-  dash: "#cfccc6"
-};
 function escapeHtml(s) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
-var httpUrl = (u) => /^https?:\/\/[^\s<>"']+$/i.test(u.trim()) ? u.trim() : void 0;
-var preheaderHtml = (s) => `<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${C.page}">${escapeHtml(s)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>`;
+
+// supabase/functions/_shared/email/picture.ts
+var FONT = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+var PAGE = "#f6f5f3";
+var INK = "#0a0a0a";
+var QUIET = "#6b655e";
 var TABLE = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
-var p = (s, cls, style, margin = "0") => `<p class="${cls}" style="margin:${margin};${style}">${escapeHtml(s)}</p>`;
-var body = (s, last) => p(s, "o-ink2", `font:400 15px/24px ${FONT};color:${C.ink2}`, last ? "0" : "0 0 14px");
-function box(cells, pad) {
-  const w = Math.floor(100 / cells.length);
-  const tds = cells.map(
-    (c, i) => `<td class="o-line" width="${w}%" valign="top" style="padding:${pad};${i ? `border-left:1px solid ${C.line};` : ""}">${c}</td>`
-  ).join("\n");
-  return `<table ${TABLE} width="100%" class="o-line" style="border:1px solid ${C.line};border-radius:10px;border-collapse:separate">
-<tr>
-${tds}
-</tr>
-</table>`;
-}
-var label = (s, tone) => p(
-  s,
-  tone === "yes" ? "o-accent" : "o-ink3",
-  `font:600 11px/16px ${FONT};letter-spacing:0.06em;text-transform:uppercase;color:${tone === "yes" ? C.accent : C.ink3}`,
-  "0 0 8px"
-);
-function column(c) {
-  const mark = c.tone === "yes" ? `<span class="o-accent" style="color:${C.accent};font-weight:700">&#10003;</span>` : `<span class="o-ink3" style="color:${C.ink3}">&#215;</span>`;
-  const items = c.items.map(
-    (it) => `<tr><td width="18" valign="top" style="font:400 14px/22px ${FONT}">${mark}</td><td class="o-ink" valign="top" style="font:400 14px/22px ${FONT};color:${C.ink}">${escapeHtml(it)}</td></tr>`
-  ).join("\n");
-  return `${label(c.title, c.tone)}
-<table ${TABLE}>
-${items}
-</table>`;
-}
-var stat = (s) => `${p(s.value, "o-ink", `font:600 24px/30px ${FONT};letter-spacing:-0.02em;color:${C.ink}`)}
-${p(s.label, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`)}`;
-function rowsTable(rows) {
-  const trs = rows.map((r, i) => {
-    const edge = i ? `border-top:1px solid ${C.line};` : "";
-    return `<tr><td class="o-ink o-line" valign="top" style="padding:11px 16px 11px 0;${edge}font:400 14px/20px ${FONT};color:${C.ink}">${escapeHtml(r.label)}</td><td class="o-ink o-line" valign="top" align="right" style="padding:11px 0;${edge}font:600 14px/20px ${FONT};color:${C.ink};white-space:nowrap">${escapeHtml(r.value)}</td></tr>`;
-  }).join("\n");
-  return `<table ${TABLE} width="100%" class="o-line" style="border-top:1px solid ${C.line};border-bottom:1px solid ${C.line}">
-${trs}
-</table>`;
-}
-function smallPrint(lines) {
-  return lines.filter((l) => l.trim()).map((l) => {
-    if (/:$/.test(l.trim()))
-      return p(l.trim(), "o-ink", `font:600 13px/20px ${FONT};color:${C.ink}`, "14px 0 4px");
-    if (l.startsWith("- "))
-      return `<table ${TABLE} width="100%"><tr><td class="o-ink3" width="14" valign="top" style="font:400 13px/20px ${FONT};color:${C.ink3}">&#8226;</td><td class="o-ink2" valign="top" style="padding:0 0 4px;font:400 13px/20px ${FONT};color:${C.ink2}">${escapeHtml(l.slice(2))}</td></tr></table>`;
-    return p(l, "o-ink2", `font:400 13px/20px ${FONT};color:${C.ink2}`, "0 0 4px");
-  }).join("\n");
-}
-function button(cta) {
-  const href = escapeHtml(cta.url);
-  return `<table ${TABLE}>
-<tr><td class="o-btn" align="center" bgcolor="${C.accent}" style="background-color:${C.accent};border-radius:8px">
-<a href="${href}" target="_blank" style="display:inline-block;padding:12px 22px;font:600 15px/20px ${FONT};color:#ffffff;text-decoration:none;border-radius:8px;mso-padding-alt:0"><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%;mso-text-raise:24pt">&nbsp;</i><![endif]--><span style="color:#ffffff;mso-text-raise:12pt">${escapeHtml(cta.label)}</span><!--[if mso]><i style="letter-spacing:22px;mso-font-width:-100%">&nbsp;</i><![endif]--></a>
-</td></tr>
-</table>`;
-}
-var gap = (px) => `<div style="height:${px}px;line-height:${px}px;font-size:${px}px;mso-line-height-rule:exactly">&nbsp;</div>`;
-var STYLE = `<style>
-@media (prefers-color-scheme:dark){
-.o-page{background-color:#151412!important}
-.o-ink{color:#f4f2ef!important}
-.o-ink2{color:#c2bdb5!important}
-.o-ink3{color:#928c82!important}
-.o-line{border-color:#302e2a!important}
-.o-accent{color:#8fcdb2!important}
-.o-soft{background-color:#1b352b!important;color:#bfe3d2!important}
-.o-btn{background-color:#1f5a45!important}
-.o-mark{border-color:#ffffff!important}
-.o-dash{border-color:#57534c!important}
-}
-@media (max-width:480px){
-.o-pad{padding:28px 20px 36px!important}
-.o-h1{font-size:23px!important;line-height:30px!important}
-}
-</style>`;
-function renderEmail(spec) {
-  const url = spec.cta ? httpUrl(spec.cta.url) : void 0;
-  const cta = spec.cta && url ? { label: spec.cta.label, url } : void 0;
-  const paragraphs = (spec.paragraphs ?? []).filter((s) => s.trim());
-  const closing = (spec.closing ?? []).filter((s) => s.trim());
-  const footer = [spec.footer].flat().filter((s) => s.trim());
-  const blocks = [];
-  blocks.push(`<table ${TABLE}>
-<tr>
-<td valign="middle" style="padding:0 9px 0 0"><img class="o-mark" src="${MARK_URL}" width="26" height="26" alt="" style="display:block;width:26px;height:26px;border:1px solid ${C.line};border-radius:7px;outline:none"></td>
-<td class="o-ink" valign="middle" style="font:600 16px/28px ${FONT};letter-spacing:-0.01em;color:${C.ink}">Orbit</td>
-</tr>
-</table>`);
-  blocks.push(gap(36));
-  const initials = spec.initials?.trim();
-  if (initials) {
-    const pair = spec.pairedWith?.trim();
-    const second = pair ? `
-<td class="o-ink3" width="28" align="center" valign="middle" style="width:28px;font:400 16px/46px ${FONT};color:${C.ink3}">+</td>
-<td class="o-ink3 o-dash" width="46" height="46" align="center" valign="middle" style="width:46px;height:46px;border:1px dashed ${C.dash};border-radius:24px;font:500 13px/46px ${FONT};color:${C.ink3}">${escapeHtml(pair)}</td>` : "";
-    blocks.push(`<table ${TABLE}>
-<tr>
-<td class="o-soft" width="48" height="48" align="center" valign="middle" bgcolor="${C.soft}" style="width:48px;height:48px;background-color:${C.soft};border-radius:24px;font:600 16px/48px ${FONT};letter-spacing:0.02em;color:${C.accent}">${escapeHtml(initials)}</td>${second}
-</tr>
-</table>`);
-    blocks.push(gap(20));
-  }
-  blocks.push(
-    `<h1 class="o-ink o-h1" style="margin:0;padding:0;font:600 26px/33px ${FONT};letter-spacing:-0.02em;color:${C.ink}">${escapeHtml(spec.headline)}</h1>`
-  );
-  if (paragraphs.length) {
-    blocks.push(gap(12));
-    blocks.push(paragraphs.map((s, i) => body(s, i === paragraphs.length - 1)).join("\n"));
-  }
-  if (spec.stats?.length) blocks.push(gap(24), box(spec.stats.map(stat), "16px 20px"));
-  if (spec.columns?.length) blocks.push(gap(24), box(spec.columns.map(column), "16px 16px 14px"));
-  if (spec.rows?.length) blocks.push(gap(24), rowsTable(spec.rows));
-  if (spec.lines?.some((l) => l.trim())) blocks.push(gap(16), smallPrint(spec.lines));
-  if (cta) {
-    blocks.push(gap(28), button(cta), gap(16));
-    blocks.push(
-      `<p class="o-ink3" style="margin:0;font:400 13px/20px ${FONT};color:${C.ink3}">Or paste this link into your browser:<br><a class="o-ink2" href="${escapeHtml(cta.url)}" target="_blank" style="color:${C.ink2};text-decoration:underline;word-wrap:break-word;overflow-wrap:anywhere">${escapeHtml(cta.url)}</a></p>`
-    );
-  }
-  if (spec.note?.trim())
-    blocks.push(gap(10), p(spec.note, "o-ink3", `font:400 13px/20px ${FONT};color:${C.ink3}`));
-  if (closing.length)
-    blocks.push(gap(24), closing.map((s, i) => body(s, i === closing.length - 1)).join("\n"));
-  if (spec.signoff?.trim())
-    blocks.push(gap(14), p(spec.signoff, "o-ink", `font:500 15px/24px ${FONT};color:${C.ink}`));
-  blocks.push(gap(36));
-  blocks.push(`<table ${TABLE} width="100%">
-<tr><td class="o-line" style="border-top:1px solid ${C.line};padding:18px 0 0">
-${footer.map((l) => p(l, "o-ink3", `font:400 12px/18px ${FONT};color:${C.ink3}`)).join("\n")}
-<p class="o-ink3" style="margin:8px 0 0;font:400 12px/18px ${FONT};color:${C.ink3}">Orbit &#183; <a class="o-ink3" href="${SITE_URL}" target="_blank" style="color:${C.ink3};text-decoration:underline">tryorbit.today</a></p>
-</td></tr>
-</table>`);
+function renderPictureEmail(m) {
+  const src = m.picture.src ?? `${SITE_URL}/email/${m.picture.file}`;
+  const lines = [m.headline].flat();
+  const foot = `font:400 14px/22px ${FONT};color:${QUIET}`;
+  const link = (label, url) => `<a href="${escapeHtml(url)}" target="_blank" style="${foot};text-decoration:none">${label}</a>`;
+  const links = [
+    m.settingsUrl ? link("Email settings", m.settingsUrl) : "",
+    m.stopUrl ? link("Unsubscribe", m.stopUrl) : ""
+  ].filter(Boolean).join('<span style="padding:0 9px">&nbsp;</span>');
+  const under = [m.why && escapeHtml(m.why), links, m.postal && escapeHtml(m.postal)].filter(Boolean).join("<br>");
   const html = `<!doctype html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="x-apple-disable-message-reformatting">
 <meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
-<title>${escapeHtml(spec.subject)}</title>
-<!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
-${STYLE}
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
+<title>${escapeHtml(m.subject)}</title>
+<style>
+@media (max-width:480px){
+.o-h1{font-size:36px!important;line-height:38px!important}
+.o-side{padding-left:24px!important;padding-right:24px!important}
+}
+</style>
 </head>
-<body class="o-page" style="margin:0;padding:0;background-color:${C.page};-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%">
-${preheaderHtml(spec.preheader)}
-<table ${TABLE} width="100%" class="o-page" bgcolor="${C.page}" style="background-color:${C.page}">
-<tr><td align="center" style="padding:0">
-<!--[if mso]><table ${TABLE} width="560" align="center"><tr><td><![endif]-->
-<table ${TABLE} width="100%" style="max-width:560px;margin:0 auto">
-<tr><td class="o-pad" align="left" style="padding:40px 24px 48px">
-${blocks.join("\n")}
-</td></tr>
+<body style="margin:0;padding:0;background-color:${PAGE};-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${PAGE}">${escapeHtml(m.preheader)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>
+<table ${TABLE} width="100%" bgcolor="${PAGE}" style="background-color:${PAGE}">
+<tr><td align="center">
+<!--[if mso]><table ${TABLE} width="600" align="center"><tr><td><![endif]-->
+<table ${TABLE} width="100%" style="max-width:600px;margin:0 auto">
+<tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
+<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
+<tr><td align="center"><img src="${escapeHtml(src)}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT};color:${QUIET}"></td></tr>
+<tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
+<tr><td align="center" style="padding:0 24px 48px"><table ${TABLE}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
+${under ? `<tr><td align="center" style="padding:0 24px 36px;${foot}">${under}</td></tr>` : ""}
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
@@ -631,10 +508,552 @@ ${blocks.join("\n")}
 </body>
 </html>
 `;
-  const text = cta && !spec.text.includes(cta.url) ? `${spec.text.trimEnd()}
+  const text = [
+    lines.join(" "),
+    m.said,
+    `${m.cta.label}: ${m.cta.url}`,
+    [m.why, m.stopUrl && `Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
+  ].filter(Boolean).join("\n\n");
+  return { subject: m.subject, html, text };
+}
 
-${cta.url}` : spec.text;
-  return { subject: spec.subject, html, text };
+// supabase/functions/_shared/email/draw.ts
+import jpeg from "npm:jpeg-js@0.4.4";
+var u16 = (b, i) => b[i] | b[i + 1] << 8;
+function openGif(b) {
+  if (String.fromCharCode(...b.subarray(0, 3)) !== "GIF") throw new Error("not a gif");
+  const width = u16(b, 6);
+  const height = u16(b, 8);
+  const table = b[10] & 128 ? 3 * 2 ** ((b[10] & 7) + 1) : 0;
+  let palette = b.subarray(13, 13 + table);
+  let i = 13 + table;
+  const skipBlocks = () => {
+    while (b[i]) i += b[i] + 1;
+    i++;
+  };
+  while (b[i] === 33) {
+    i += 2;
+    skipBlocks();
+  }
+  if (b[i] !== 44) throw new Error("gif has no picture");
+  const at = i;
+  if (u16(b, i + 1) || u16(b, i + 3) || u16(b, i + 5) !== width || u16(b, i + 7) !== height || b[i + 9] & 64)
+    throw new Error("the first frame is not the whole picture");
+  const own = b[i + 9] & 128 ? 3 * 2 ** ((b[i + 9] & 7) + 1) : 0;
+  if (own) palette = b.subarray(i + 10, i + 10 + own);
+  i += 10 + own;
+  const min = b[i++];
+  const from = i;
+  skipBlocks();
+  const first = unpack(b, from, min, width * height);
+  return { width, height, palette, first, head: b.subarray(0, at), tail: b.subarray(i) };
+}
+function unpack(b, from, min, size) {
+  const out = new Uint8Array(size);
+  const prefix = new Int16Array(4096);
+  const suffix = new Uint8Array(4096);
+  const length = new Uint16Array(4096);
+  const clear = 1 << min;
+  for (let c = 0; c < clear; c++) {
+    suffix[c] = c;
+    length[c] = 1;
+    prefix[c] = -1;
+  }
+  let next = clear + 2;
+  let bits = min + 1;
+  let prev = -1;
+  let hold = 0;
+  let held = 0;
+  let o = 0;
+  let i = from;
+  let left = b[i++];
+  while (o < size) {
+    while (held < bits) {
+      if (!left) {
+        left = b[i++] ?? 0;
+        if (!left) return out;
+      }
+      hold |= b[i++] << held;
+      held += 8;
+      left--;
+    }
+    const code = hold & (1 << bits) - 1;
+    hold >>>= bits;
+    held -= bits;
+    if (code === clear) {
+      next = clear + 2;
+      bits = min + 1;
+      prev = -1;
+      continue;
+    }
+    if (code === clear + 1) break;
+    const known = code < next;
+    let c = known ? code : prev;
+    if (c < 0) throw new Error("bad gif");
+    const n = length[c] + (known ? 0 : 1);
+    let p = o + n - 1;
+    if (!known) p--;
+    for (; c >= 0; c = prefix[c]) out[p--] = suffix[c];
+    if (!known) out[o + n - 1] = out[o];
+    if (prev >= 0 && next < 4096) {
+      prefix[next] = prev;
+      suffix[next] = out[o];
+      length[next] = length[prev] + 1;
+      next++;
+      if (next === 1 << bits && bits < 12) bits++;
+    }
+    prev = code;
+    o += n;
+  }
+  return out;
+}
+function pack(pixels) {
+  const out = new Uint8Array(pixels.length + (pixels.length >> 2) + 1024);
+  let o = 0;
+  let blockAt = 0;
+  out[o++] = 8;
+  blockAt = o++;
+  let hold = 0;
+  let held = 0;
+  const byte = (v) => {
+    out[o++] = v;
+    if (o - blockAt === 256) {
+      out[blockAt] = 255;
+      blockAt = o++;
+    }
+  };
+  let bits = 9;
+  const put = (code) => {
+    hold |= code << held;
+    held += bits;
+    while (held >= 8) {
+      byte(hold & 255);
+      hold >>>= 8;
+      held -= 8;
+    }
+  };
+  const SLOTS = 1 << 14;
+  const keys = new Int32Array(SLOTS).fill(-1);
+  const codes = new Uint16Array(SLOTS);
+  let next = 258;
+  put(256);
+  let cur = pixels[0];
+  for (let i = 1; i < pixels.length; i++) {
+    const p = pixels[i];
+    const key = cur << 8 | p;
+    let s = key * 2654435 & SLOTS - 1;
+    while (keys[s] !== -1 && keys[s] !== key) s = s + 1 & SLOTS - 1;
+    if (keys[s] === key) {
+      cur = codes[s];
+      continue;
+    }
+    put(cur);
+    cur = p;
+    if (next === 4096) {
+      put(256);
+      keys.fill(-1);
+      next = 258;
+      bits = 9;
+    } else {
+      if (next === 1 << bits) bits++;
+      keys[s] = key;
+      codes[s] = next++;
+    }
+  }
+  put(cur);
+  if (next === 1 << bits && bits < 12) bits++;
+  put(257);
+  if (held) byte(hold & 255);
+  out[blockAt] = o - blockAt - 1;
+  if (o - blockAt > 1) out[o++] = 0;
+  return out.slice(0, o);
+}
+async function readImage(bytes) {
+  try {
+    if (bytes[0] === 255 && bytes[1] === 216) {
+      const j = jpeg.decode(bytes, { useTArray: true, maxResolutionInMP: 3, maxMemoryUsageInMB: 64 });
+      return { width: j.width, height: j.height, data: j.data };
+    }
+    if (bytes[0] === 137 && bytes[1] === 80) return await readPng(bytes);
+  } catch {
+  }
+  return void 0;
+}
+async function readPng(b) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const width = v.getUint32(16);
+  const height = v.getUint32(20);
+  const kind = b[25];
+  const channels2 = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[kind];
+  if (b[24] !== 8 || b[28] || !channels2 || width * height > 3e6) return void 0;
+  const parts = [];
+  let colours;
+  let clear;
+  for (let i = 8; i < b.length; ) {
+    const n = v.getUint32(i);
+    const type = String.fromCharCode(...b.subarray(i + 4, i + 8));
+    const body = b.subarray(i + 8, i + 8 + n);
+    if (type === "IDAT") parts.push(body);
+    if (type === "PLTE") colours = body;
+    if (type === "tRNS") clear = body;
+    if (type === "IEND") break;
+    i += n + 12;
+  }
+  const stream = new Blob(parts).stream().pipeThrough(new DecompressionStream("deflate"));
+  const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+  const row = width * channels2;
+  const flat = new Uint8Array(row * height);
+  for (let y = 0; y < height; y++) {
+    const f = raw[y * (row + 1)];
+    for (let x = 0; x < row; x++) {
+      const at = y * row + x;
+      const l = x >= channels2 ? flat[at - channels2] : 0;
+      const u = y ? flat[at - row] : 0;
+      const c = x >= channels2 && y ? flat[at - row - channels2] : 0;
+      let add2 = 0;
+      if (f === 1) add2 = l;
+      else if (f === 2) add2 = u;
+      else if (f === 3) add2 = l + u >> 1;
+      else if (f === 4) {
+        const p = l + u - c;
+        const [pl, pu, pc] = [Math.abs(p - l), Math.abs(p - u), Math.abs(p - c)];
+        add2 = pl <= pu && pl <= pc ? l : pu <= pc ? u : c;
+      }
+      flat[at] = raw[y * (row + 1) + 1 + x] + add2;
+    }
+  }
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    const s = i * channels2;
+    const d = i * 4;
+    if (kind === 3) {
+      const c = flat[s];
+      data.set([colours[c * 3], colours[c * 3 + 1], colours[c * 3 + 2], clear?.[c] ?? 255], d);
+    } else if (channels2 < 3) data.set([flat[s], flat[s], flat[s], channels2 === 2 ? flat[s + 1] : 255], d);
+    else data.set([flat[s], flat[s + 1], flat[s + 2], channels2 === 4 ? flat[s + 3] : 255], d);
+  }
+  return { width, height, data };
+}
+function squareOf(m, size) {
+  const side = Math.min(m.width, m.height);
+  const [x0, y0] = [(m.width - side) / 2, (m.height - side) / 2];
+  const step = side / size;
+  const out = new Float32Array(size * size * 4);
+  const reach = Math.max(1, step);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      const cx = x0 + (x + 0.5) * step - 0.5;
+      const cy = y0 + (y + 0.5) * step - 0.5;
+      let [r, g, b, a, w] = [0, 0, 0, 0, 0];
+      for (let sy = Math.ceil(cy - reach); sy <= cy + reach; sy++)
+        for (let sx = Math.ceil(cx - reach); sx <= cx + reach; sx++) {
+          const k = (1 - Math.abs(sx - cx) / reach) * (1 - Math.abs(sy - cy) / reach);
+          if (k <= 0) continue;
+          const at = (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
+          const alpha = m.data[at + 3] / 255 * k;
+          r += m.data[at] * alpha;
+          g += m.data[at + 1] * alpha;
+          b += m.data[at + 2] * alpha;
+          a += alpha;
+          w += k;
+        }
+      out.set(
+        [r + 255 * (w - a), g + 255 * (w - a), b + 255 * (w - a), w].map((n) => n / w),
+        (y * size + x) * 4
+      );
+    }
+  return out;
+}
+var GROUNDS = [
+  [47, 104, 173],
+  [122, 47, 158],
+  [38, 126, 55],
+  [178, 44, 103],
+  [150, 105, 20]
+];
+function drawPeople(base, spots, fills, letters) {
+  const gif = openGif(base);
+  const scale = gif.width / 600;
+  const { width, height, palette, first } = gif;
+  const over = new Uint8Array(width * height * 3);
+  const touched = new Uint8Array(width * height);
+  spots.forEach((s, n) => {
+    const f = fills[n];
+    if (!f?.image && !(f?.initials && letters)) return;
+    const side = (s.d ?? s.w) * scale;
+    const left = (s.d ? s.x - s.d / 2 : s.x) * scale;
+    const top = (s.d ? s.y - s.d / 2 : s.y) * scale;
+    const px = Math.max(1, Math.round(side));
+    const photo = f.image ? squareOf(f.image, px) : drawInitials(f.initials, px, letters, n);
+    const radius = s.d ? side / 2 : s.r * scale;
+    for (let y = Math.max(0, Math.floor(top)); y < Math.min(height, top + side); y++)
+      for (let x = Math.max(0, Math.floor(left)); x < Math.min(width, left + side); x++) {
+        const dx = Math.max(left + radius - (x + 0.5), x + 0.5 - (left + side - radius), 0);
+        const dy = Math.max(top + radius - (y + 0.5), y + 0.5 - (top + side - radius), 0);
+        const cover = Math.min(1, Math.max(0, radius - Math.hypot(dx, dy) + 0.5));
+        if (!cover) continue;
+        const at = y * width + x;
+        const from = (Math.min(px - 1, Math.max(0, Math.round(y - top))) * px + Math.min(px - 1, Math.max(0, Math.round(x - left)))) * 4;
+        const under = touched[at] ? over.subarray(at * 3, at * 3 + 3) : PAGE2;
+        for (let c = 0; c < 3; c++)
+          over[at * 3 + c] = Math.round(photo[from + c] * cover + under[c] * (1 - cover));
+        touched[at] = 1;
+      }
+  });
+  const { colours, pixels } = recolour(first, palette, over, touched, width, height);
+  const packed = pack(pixels);
+  const out = new Uint8Array(gif.head.length + 10 + 768 + packed.length + gif.tail.length);
+  out.set(gif.head, 0);
+  let o = gif.head.length;
+  out.set([44, 0, 0, 0, 0, width & 255, width >> 8, height & 255, height >> 8, 135], o);
+  o += 10;
+  out.set(colours, o);
+  o += 768;
+  out.set(packed, o);
+  out.set(gif.tail, o + packed.length);
+  const control = gif.head.length - 8;
+  if (out[control] === 33 && out[control + 1] === 249) out[control + 3] &= 254;
+  return out;
+}
+var PAGE2 = [246, 245, 243];
+function drawInitials(text, size, l, n) {
+  const [r, g, b] = GROUNDS[n % GROUNDS.length];
+  const out = new Float32Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) out.set([r, g, b, 1], i * 4);
+  const chars = [
+    ...text.normalize("NFD").replace(/[^A-Za-z]/g, "").toUpperCase()
+  ].slice(0, 2);
+  const k = size * 0.4 / l.size;
+  const wide = chars.reduce((a, c) => a + (l.glyphs[c]?.[1] ?? 0), 0) * k;
+  let x0 = (size - wide) / 2;
+  const h = l.sheet.height * k;
+  const y0 = (size - h) / 2;
+  const reach = Math.max(1, 1 / k);
+  for (const c of chars) {
+    const g0 = l.glyphs[c];
+    if (!g0) continue;
+    const w = g0[1] * k;
+    for (let y = Math.max(0, Math.floor(y0)); y < Math.min(size, y0 + h); y++)
+      for (let x = Math.max(0, Math.floor(x0)); x < Math.min(size, x0 + w); x++) {
+        const sx = g0[0] + (x + 0.5 - x0) / k - 0.5;
+        const sy = (y + 0.5 - y0) / k - 0.5;
+        let [a, t] = [0, 0];
+        for (let v = Math.ceil(sy - reach); v <= sy + reach; v++)
+          for (let u = Math.ceil(sx - reach); u <= sx + reach; u++) {
+            const q = (1 - Math.abs(u - sx) / reach) * (1 - Math.abs(v - sy) / reach);
+            if (q <= 0) continue;
+            t += q;
+            if (u >= g0[0] && u < g0[0] + g0[1] && v >= 0 && v < l.sheet.height)
+              a += q * l.sheet.data[(v * l.sheet.width + u) * 4 + 3];
+          }
+        const on = t ? a / t / 255 : 0;
+        const at = (y * size + x) * 4;
+        for (let i = 0; i < 3; i++) out[at + i] = out[at + i] + (255 - out[at + i]) * on;
+      }
+    x0 += w;
+  }
+  return out;
+}
+function recolour(first, palette, over, touched, width, height) {
+  const colours = new Uint8Array(768);
+  const moved = new Int16Array(256).fill(-1);
+  const pixels = new Uint8Array(first.length);
+  let n = 0;
+  for (let i = 0; i < first.length; i++) {
+    if (touched[i]) continue;
+    const c = first[i];
+    if (moved[c] < 0) {
+      colours.set(palette.subarray(c * 3, c * 3 + 3), n * 3);
+      moved[c] = n++;
+    }
+    pixels[i] = moved[c];
+  }
+  const count = new Uint32Array(32768);
+  for (let i = 0; i < touched.length; i++)
+    if (touched[i])
+      count[over[i * 3] >> 3 << 10 | over[i * 3 + 1] >> 3 << 5 | over[i * 3 + 2] >> 3]++;
+  const seen = [];
+  for (let k = 0; k < 32768; k++) if (count[k]) seen.push(k);
+  if (!seen.length) return { colours, pixels };
+  const part = (k, c) => k >> 10 - c * 5 & 31;
+  const boxOf = (keys) => {
+    let [score, axis] = [-1, 0];
+    let total = 0;
+    for (const k of keys) total += count[k];
+    for (let c = 0; c < 3; c++) {
+      let [sum, sq] = [0, 0];
+      for (const k of keys) {
+        const v = part(k, c);
+        sum += v * count[k];
+        sq += v * v * count[k];
+      }
+      const spread = (sq - sum * sum / total) * [0.9, 1.2, 0.7][c];
+      if (spread > score) [score, axis] = [spread, c];
+    }
+    return { keys, score: keys.length > 1 ? score : -1, axis };
+  };
+  const boxes = [boxOf(seen)];
+  while (boxes.length < 256 - n) {
+    let best = 0;
+    boxes.forEach((b2, i) => {
+      if (b2.score > boxes[best].score) best = i;
+    });
+    const b = boxes[best];
+    if (b.score <= 0) break;
+    b.keys.sort((p, q) => part(p, b.axis) - part(q, b.axis));
+    let [sum, total] = [0, 0];
+    for (const k of b.keys) {
+      sum += part(k, b.axis) * count[k];
+      total += count[k];
+    }
+    const mean = sum / total;
+    const cut = Math.min(
+      b.keys.length - 1,
+      Math.max(
+        1,
+        b.keys.findIndex((k) => part(k, b.axis) > mean)
+      )
+    );
+    boxes[best] = boxOf(b.keys.slice(0, cut));
+    boxes.push(boxOf(b.keys.slice(cut)));
+  }
+  const start = n;
+  for (const b of boxes) {
+    let [r, g, bl, t] = [0, 0, 0, 0];
+    for (const k of b.keys) {
+      r += part(k, 0) * count[k];
+      g += part(k, 1) * count[k];
+      bl += part(k, 2) * count[k];
+      t += count[k];
+    }
+    colours.set(
+      [r, g, bl].map((v) => Math.min(255, Math.round(v / t * 8 + 4))),
+      n++ * 3
+    );
+  }
+  const near = new Int16Array(32768).fill(-1);
+  const nearest = (r, g, b) => {
+    const k = r >> 3 << 10 | g >> 3 << 5 | b >> 3;
+    if (near[k] >= 0) return near[k];
+    let [best, at] = [1e9, start];
+    for (let i = 0; i < n; i++) {
+      const [dr, dg, db2] = [colours[i * 3] - r, colours[i * 3 + 1] - g, colours[i * 3 + 2] - b];
+      const d = dr * dr * 2 + dg * dg * 4 + db2 * db2 * 3;
+      if (d < best) [best, at] = [d, i];
+    }
+    near[k] = at;
+    return at;
+  };
+  let now = new Float32Array((width + 2) * 3);
+  let after = new Float32Array((width + 2) * 3);
+  const clamp = (v) => v < 0 ? 0 : v > 255 ? 255 : v | 0;
+  for (let y = 0; y < height; y++) {
+    after.fill(0);
+    for (let x = 0; x < width; x++) {
+      const at = y * width + x;
+      if (!touched[at]) continue;
+      const e = (x + 1) * 3;
+      const want = [0, 1, 2].map((c) => clamp(over[at * 3 + c] + now[e + c] * 0.8));
+      const i = nearest(want[0], want[1], want[2]);
+      pixels[at] = i;
+      for (let c = 0; c < 3; c++) {
+        const off = want[c] - colours[i * 3 + c];
+        now[e + 3 + c] += off * 7 / 16;
+        after[e - 3 + c] += off * 3 / 16;
+        after[e + c] += off * 5 / 16;
+        after[e + 3 + c] += off / 16;
+      }
+    }
+    [now, after] = [after, now];
+  }
+  return { colours, pixels };
+}
+
+// supabase/functions/_shared/email/pictures.ts
+var PICTURE_BUCKET = "email-pictures";
+var BASE_URL = `${SITE_URL}/email/base`;
+var PHOTO_MS = 6e3;
+var PHOTO_BYTES = 7e5;
+var kept = /* @__PURE__ */ new Map();
+async function read(deps, url, max = 4e6) {
+  const r = await deps.fetch(url, { signal: AbortSignal.timeout(PHOTO_MS), redirect: "error" });
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => void 0);
+    throw new Error(`${r.status}`);
+  }
+  if (Number(r.headers.get("content-length") ?? 0) > max) {
+    await r.body?.cancel().catch(() => void 0);
+    throw new Error("too big");
+  }
+  const b = new Uint8Array(await r.arrayBuffer());
+  if (b.length > max) throw new Error("too big");
+  return b;
+}
+function shared(deps, file) {
+  const had = kept.get(file);
+  if (had) return had;
+  const got = read(deps, `${BASE_URL}/${file}`);
+  kept.set(file, got);
+  got.catch(() => kept.delete(file));
+  return got;
+}
+function photoAllowed(url, storeUrl) {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    if (u.hostname.endsWith(".licdn.com") || u.hostname.endsWith(".googleusercontent.com")) return true;
+    return !!storeUrl && u.hostname === new URL(storeUrl).hostname && u.pathname.startsWith("/storage/v1/object/public/");
+  } catch {
+    return false;
+  }
+}
+var larger = (url) => /\.googleusercontent\.com\//.test(url) ? url.replace(/=s\d+(-c)?$/, "=s256-c") : url;
+function initialsFor(name) {
+  const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
+  return `${parts[0]?.[0] ?? ""}${parts.length > 1 ? parts[parts.length - 1][0] : ""}`.toUpperCase();
+}
+async function fillFor(deps, s) {
+  if (!s) return void 0;
+  if (photoAllowed(s.photoUrl, deps.storage?.url)) {
+    const image = await read(deps, larger(s.photoUrl), PHOTO_BYTES).then(readImage).catch(() => void 0);
+    if (image) return { image };
+  }
+  const initials = initialsFor(s.name);
+  return initials ? { initials } : void 0;
+}
+async function drawnPicture(deps, name, shown) {
+  const plans = JSON.parse(new TextDecoder().decode(await shared(deps, "pictures.json")));
+  const plan = plans[name];
+  if (!plan) throw new Error(`no drawing called ${name}`);
+  const plain = { src: `${BASE_URL}/${name}.gif`, height: plan.h };
+  const { url, serviceKey } = deps.storage ?? {};
+  if (!url || !serviceKey) return plain;
+  try {
+    let n = 0;
+    const who = plan.spots.map((s) => s.k === "p" ? shown.p?.[n++] : shown[s.k]);
+    const [base, sheet, fills] = await Promise.all([
+      shared(deps, `${name}.gif`),
+      shared(deps, "letters.png").then(readImage),
+      Promise.all(who.map((w) => fillFor(deps, w)))
+    ]);
+    const gif = drawPeople(base, plan.spots, fills, sheet && { sheet, ...plans.letters });
+    const file = `${crypto.randomUUID()}.gif`;
+    const r = await deps.fetch(`${url}/storage/v1/object/${PICTURE_BUCKET}/${file}`, {
+      method: "POST",
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        "content-type": "image/gif",
+        "cache-control": "max-age=31536000"
+      },
+      body: gif
+    });
+    await r.body?.cancel().catch(() => void 0);
+    return r.ok ? { ...plain, src: `${url}/storage/v1/object/public/${PICTURE_BUCKET}/${file}` } : plain;
+  } catch {
+    return plain;
+  }
 }
 
 // supabase/functions/_shared/membership.ts
@@ -3025,7 +3444,7 @@ function worstGoogle(rows) {
   };
   return pool.reduce((w, r) => !w || rank(r) < rank(w) ? r : w, void 0);
 }
-async function readinessInput(db2, userId, { kept = false } = {}) {
+async function readinessInput(db2, userId, { kept: kept2 = false } = {}) {
   const [accounts, counts, pending] = await Promise.all([
     db2.sql`
       select provider, status, sync_state from orbit.integration_accounts
@@ -3036,7 +3455,7 @@ async function readinessInput(db2, userId, { kept = false } = {}) {
     db2.sql`
       with kept as (
         select m.counts from orbit.user_marks m join orbit.users u on u.id = m.user_id
-         where ${kept}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
+         where ${kept2}::boolean and m.user_id = ${userId}::uuid and m.counts is not null
            and (m.counts_at >= m.changed_at
                 or (coalesce(u.onboarding->>'completed_at', '') <> '' and m.counts_at > now() - interval '1 day')))
       select
@@ -3160,61 +3579,6 @@ async function checkSession(db2, cfg, claims) {
   if (!rows.length) throw unauthorized("the session has ended");
 }
 
-// supabase/functions/_shared/email/picture.ts
-var FONT2 = "Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-var PAGE = "#f6f5f3";
-var INK = "#0a0a0a";
-var QUIET = "#6b655e";
-var TABLE2 = 'role="presentation" cellpadding="0" cellspacing="0" border="0"';
-function renderPictureEmail(m) {
-  const src = `${SITE_URL}/email/${m.picture.file}`;
-  const lines = [m.headline].flat();
-  const foot = `font:400 14px/22px ${FONT2};color:${QUIET}`;
-  const html = `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="x-apple-disable-message-reformatting">
-<meta name="format-detection" content="telephone=no,date=no,address=no,email=no">
-<meta name="color-scheme" content="light only">
-<meta name="supported-color-schemes" content="light only">
-<title>${escapeHtml(m.subject)}</title>
-<style>
-@media (max-width:480px){
-.o-h1{font-size:36px!important;line-height:38px!important}
-.o-side{padding-left:24px!important;padding-right:24px!important}
-}
-</style>
-</head>
-<body style="margin:0;padding:0;background-color:${PAGE};-webkit-text-size-adjust:100%">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all;font-size:1px;line-height:1px;color:${PAGE}">${escapeHtml(m.preheader)}${"&#847;&zwnj;&nbsp;".repeat(60)}</div>
-<table ${TABLE2} width="100%" bgcolor="${PAGE}" style="background-color:${PAGE}">
-<tr><td align="center">
-<!--[if mso]><table ${TABLE2} width="600" align="center"><tr><td><![endif]-->
-<table ${TABLE2} width="100%" style="max-width:600px;margin:0 auto">
-<tr><td align="center" style="padding:28px 24px 40px;font:700 18px/22px ${FONT2};letter-spacing:-0.02em;color:${INK}">ORBIT</td></tr>
-<tr><td class="o-side" align="center" style="padding:0 40px 40px"><h1 class="o-h1" style="margin:0;font:700 50px/52px ${FONT2};letter-spacing:-0.045em;color:${INK};text-wrap:balance">${lines.map(escapeHtml).join("<br>")}</h1></td></tr>
-<tr><td align="center"><img src="${src}" width="600" height="${m.picture.height}" alt="${escapeHtml(m.picture.alt)}" style="display:block;width:100%;max-width:600px;height:auto;border:0;font:400 16px/24px ${FONT2};color:${QUIET}"></td></tr>
-<tr><td class="o-side" align="center" style="padding:34px 60px 26px;font:400 19px/29px ${FONT2};letter-spacing:-0.015em;color:${INK};text-wrap:balance">${escapeHtml(m.said)}</td></tr>
-<tr><td align="center" style="padding:0 24px 48px"><table ${TABLE2}><tr><td align="center" bgcolor="${INK}" style="background-color:${INK};border-radius:24px"><a href="${escapeHtml(m.cta.url)}" target="_blank" style="display:inline-block;padding:13px 24px;font:500 16px/20px ${FONT2};letter-spacing:-0.01em;color:#ffffff;text-decoration:none;border-radius:24px">${escapeHtml(m.cta.label)}</a></td></tr></table></td></tr>
-<tr><td align="center" style="padding:0 24px 36px;${foot}"><a href="${escapeHtml(m.settingsUrl)}" target="_blank" style="${foot};text-decoration:none">Email settings</a><span style="padding:0 9px">&nbsp;</span><a href="${escapeHtml(m.stopUrl)}" target="_blank" style="${foot};text-decoration:none">Unsubscribe</a>${m.postal ? `<br>${escapeHtml(m.postal)}` : ""}</td></tr>
-</table>
-<!--[if mso]></td></tr></table><![endif]-->
-</td></tr>
-</table>
-</body>
-</html>
-`;
-  const text = [
-    lines.join(" "),
-    m.said,
-    `${m.cta.label}: ${m.cta.url}`,
-    [`Unsubscribe: ${m.stopUrl}`, m.postal].filter(Boolean).join("\n")
-  ].join("\n\n");
-  return { subject: m.subject, html, text };
-}
-
 // supabase/functions/_shared/replies/cards.ts
 var CLOSED_AFTER_MS = 4 * 36e5;
 async function lastSeenAt(db2, userId) {
@@ -3334,11 +3698,11 @@ async function stopFriendsEmails(db2, secret, token) {
      where id = ${userId}::uuid`;
 }
 function hourIn(timeZone, now) {
-  const read = (tz) => Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(now));
+  const read2 = (tz) => Number(new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", hourCycle: "h23" }).format(now));
   try {
-    return read(timeZone || "America/New_York");
+    return read2(timeZone || "America/New_York");
   } catch {
-    return read("America/New_York");
+    return read2("America/New_York");
   }
 }
 async function friendsOne(deps, db2, u, now) {
@@ -3445,10 +3809,10 @@ async function saveContact(db2, userId, b, now) {
   let phone = cur?.phone_e164 ?? null;
   let country = cur?.phone_country ?? null;
   if ("phone" in b) {
-    const p2 = checkPhone(b.phone, b.country);
-    if (!p2.ok) throw new HttpError(400, "bad_phone", p2.message);
-    phone = p2.e164;
-    country = p2.country;
+    const p = checkPhone(b.phone, b.country);
+    if (!p.ok) throw new HttpError(400, "bad_phone", p.message);
+    phone = p.e164;
+    country = p.country;
   }
   const bool = (v, d) => typeof v === "boolean" ? v : d;
   const emailOn = bool(b.emailOn, cur?.email_on ?? true);
@@ -3459,45 +3823,42 @@ async function saveContact(db2, userId, b, now) {
     on conflict (user_id) do update set phone_e164 = excluded.phone_e164, phone_country = excluded.phone_country,
       email_on = excluded.email_on, sms_on = excluded.sms_on, updated_at = excluded.updated_at`;
 }
-function readyEmail(o, from = {}) {
-  const who = from.name?.trim();
-  const hi = o.firstName ? `Hey ${o.firstName},` : "Hey,";
-  const what = [
-    o.people ? `${o.people.toLocaleString("en-US")} people` : "",
-    o.messages ? `${o.messages.toLocaleString("en-US")} messages` : ""
-  ].filter(Boolean);
-  const read = what.length ? `${what.join(" and ")} are in and your network is mapped` : "your accounts are read and your network is mapped";
-  const lead = who ? `${who} here. I'm building Orbit, and yours just finished setting up: ${read}.` : `Your Orbit just finished setting up: ${read}.`;
-  const next = "Your first suggestions of who to reach out to are waiting.";
-  const reply = from.replies ? who ? "If anything looks off or confusing, just reply to this email. It comes straight to me." : "If anything looks off or confusing, just reply to this email." : "";
-  const subject = o.firstName ? `${o.firstName}, your Orbit is ready` : "Your Orbit is ready";
-  const text = [
-    hi,
-    `${lead} ${next}`,
-    o.appUrl,
-    reply,
-    who ?? "Orbit",
-    "P.S. This is the one note you get about setup."
-  ].filter(Boolean).join("\n\n");
-  const stats = [
-    ...o.people ? [{ value: o.people.toLocaleString("en-US"), label: "people" }] : [],
-    ...o.messages ? [{ value: o.messages.toLocaleString("en-US"), label: "messages" }] : []
-  ];
-  const done = who ? `${who} here. I'm building Orbit, and yours just finished setting up.` : "Your Orbit just finished setting up.";
-  return renderEmail({
-    subject,
-    preheader: stats.length ? `${what.join(" and ")} are in. ${next}` : `Your network is mapped. ${next}`,
-    headline: subject,
-    paragraphs: [
-      stats.length ? `${done} Your network is mapped and your first suggestions of who to reach out to are waiting.` : `${lead} ${next}`
-    ],
-    stats,
+function readyEmail(o) {
+  const said = o.people ? `You know ${o.people.toLocaleString("en-US")} ${o.people === 1 ? "person" : "people"}.${o.shown ? " The closest are in the middle." : ""}` : "The people you know are on your map.";
+  return renderPictureEmail({
+    subject: "Your Orbit is ready",
+    preheader: said,
+    headline: "Your Orbit is ready",
+    picture: { ...o.picture, alt: "You in the middle of the people you know" },
+    said,
     cta: { label: "Open Orbit", url: o.appUrl },
-    closing: [reply],
-    signoff: who,
-    footer: "This is the one note you get about setup.",
-    text
+    settingsUrl: `${o.appUrl}/settings`,
+    postal: o.postal
   });
+}
+async function closestPeople(db2, userId, n) {
+  const rows = await db2.sql`
+    select p.display_name, p.photo_url
+      from orbit.people p left join orbit.tie_scores t on t.user_id = p.user_id and t.person_id = p.id
+     where p.user_id = ${userId}::uuid and not p.is_self and p.deleted_at is null and p.hidden_at is null
+       and p.merged_into is null and not p.private and p.first_name is not null and p.last_name is not null
+     order by (coalesce(p.photo_url, '') = ''), t.score desc nulls last, p.strength desc nulls last, p.id
+     limit ${n}`;
+  return rows.map((r) => ({ name: r.display_name, photoUrl: r.photo_url }));
+}
+var RING_SIZES = [16, 8, 3];
+async function readyPicture(deps, db2, userId, you) {
+  const people = await closestPeople(db2, userId, RING_SIZES[0]).catch(() => []);
+  const shown = RING_SIZES.find((n) => people.length >= n) ?? 0;
+  const picture = await drawnPicture(
+    { fetch: deps.fetch ?? fetch, storage: deps.storage },
+    `ready-${shown}`,
+    {
+      you,
+      p: people.slice(0, shown)
+    }
+  ).catch(() => ({ src: `${BASE_URL}/ready-0.gif`, height: 600 }));
+  return { picture, shown };
 }
 function readySms(o, from = {}) {
   const who = from.name?.trim();
@@ -3507,14 +3868,7 @@ function readySms(o, from = {}) {
   return `${start} network is in and your first suggestions are waiting: ${o.appUrl}`;
 }
 async function senderOf(deps) {
-  const [name, replyTo] = await Promise.all([
-    deps.secret("NOTIFY_SIGN_NAME"),
-    deps.secret("RESEND_REPLY_TO")
-  ]);
-  return {
-    name: name?.trim() || void 0,
-    replies: !!replyTo?.trim()
-  };
+  return { name: (await deps.secret("NOTIFY_SIGN_NAME"))?.trim() || void 0 };
 }
 async function sendEmail(deps, to, m, headers) {
   const key = await deps.secret("RESEND_API_KEY");
@@ -3527,7 +3881,7 @@ async function sendEmail(deps, to, m, headers) {
   const res = await (deps.fetch ?? fetch)("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    // both parts: the typed note as text, its designed twin as HTML; a reply goes to a real inbox when one is set
+    // both parts: the words as text, the designed email as HTML; a reply goes to a real inbox when one is set
     body: JSON.stringify({
       from,
       to: [to],
@@ -3541,14 +3895,14 @@ async function sendEmail(deps, to, m, headers) {
   await res.body?.cancel().catch(() => void 0);
   return res.ok ? { ok: true } : { ok: false, error: `resend ${res.status}` };
 }
-async function sendSms(deps, to, body2) {
+async function sendSms(deps, to, body) {
   const [sid, token, from] = await Promise.all([
     deps.secret("TWILIO_ACCOUNT_SID"),
     deps.secret("TWILIO_AUTH_TOKEN"),
     deps.secret("TWILIO_FROM")
   ]);
   if (!sid || !token || !from) return { ok: false, error: "unconfigured" };
-  const form = new URLSearchParams({ To: to, Body: body2 });
+  const form = new URLSearchParams({ To: to, Body: body });
   form.set(from.startsWith("MG") ? "MessagingServiceSid" : "From", from);
   const res = await (deps.fetch ?? fetch)(
     `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(sid)}/Messages.json`,
@@ -3602,22 +3956,20 @@ async function sweepOne(deps, db2, userId, now) {
   if (!row || row.notified_at) return { userId, state: r.state, sent: [] };
   const readyAt = new Date(row.ready_at ?? now);
   const late = now.getTime() - readyAt.getTime() > LATE_HOURS * 36e5;
-  const [u] = await db2.sql`
-    select email, first_name from orbit.users where id = ${userId}::uuid`;
+  const [u] = await db2.sql`select email, first_name, full_name, avatar_url from orbit.users where id = ${userId}::uuid`;
   const sent = [];
   const errors = [];
   if (!late) {
-    const sender = await senderOf(deps);
     if (row.email_on && u?.email) {
-      const m = readyEmail(
-        {
-          firstName: u.first_name,
-          people: input.counts?.people ?? 0,
-          messages: input.counts?.messages ?? 0,
-          appUrl: deps.appUrl
-        },
-        sender
-      );
+      const m = readyEmail({
+        people: input.counts?.people ?? 0,
+        appUrl: deps.appUrl,
+        postal: (await deps.secret("ORBIT_POSTAL_ADDRESS"))?.trim() || void 0,
+        ...await readyPicture(deps, db2, userId, {
+          name: u.full_name ?? u.first_name,
+          photoUrl: u.avatar_url
+        })
+      });
       const e = await sendEmail(deps, u.email, m);
       if (e.ok) sent.push("email");
       else errors.push(e.error);
@@ -3626,7 +3978,7 @@ async function sweepOne(deps, db2, userId, now) {
       const s = await sendSms(
         deps,
         row.phone_e164,
-        readySms({ firstName: u?.first_name ?? null, appUrl: deps.appUrl }, sender)
+        readySms({ firstName: u?.first_name ?? null, appUrl: deps.appUrl }, await senderOf(deps))
       );
       if (s.ok) sent.push("sms");
       else errors.push(s.error);
@@ -3752,6 +4104,7 @@ Deno.serve(
     secret: (name) => providerSecret(env, db, name),
     appUrl,
     selfUrl: env("SUPABASE_URL") ? `${env("SUPABASE_URL")}/functions/v1/orbit-notify` : void 0,
+    storage: { url: env("SUPABASE_URL"), serviceKey: env("SUPABASE_SERVICE_ROLE_KEY") },
     log: (line) => console.log(JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...line }))
   })
 );
