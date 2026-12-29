@@ -1,21 +1,5 @@
-import type {
-  GoalKind,
-  OwnWordsKey,
-  Resume,
-  TargetCompany,
-  User,
-  RecruitingGoals as UserGoals,
-} from '@orbit/core';
-import {
-  AUTO_WARMUP_ENABLED,
-  currentJobInput,
-  GOAL_KINDS,
-  OWN_WORDS_MAX,
-  OWN_WORDS_QUESTIONS,
-  ownWordsOf,
-  PACING_ENABLED,
-  parseCurrentJob,
-} from '@orbit/core';
+import type { Resume, User, RecruitingGoals as UserGoals } from '@orbit/core';
+import { AUTO_WARMUP_ENABLED } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Blocks,
@@ -30,22 +14,18 @@ import {
   Target,
   Upload,
   UserRound,
-  X,
   ZoomIn,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { settingById } from '../chat/settingsMap';
 import { AccountSection, ResumeProfileOffer } from '../components/account/AccountSettings';
 import { SettingsBackLink } from '../components/BackLink';
 import { MeetingLinkRow, MeetRow, ZoomRow } from '../components/CallAppRows';
-import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/CompanyChooser';
-import { CompanyLogo } from '../components/CompanyLogo';
 import { LinkedInLiveCard } from '../components/ConnectorCards';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { GoogleAccounts, useGoogleReturn } from '../components/GoogleAccounts';
 import { AppMark, IntegrationRow, RowStatus } from '../components/IntegrationRow';
-import { openMorningBrief } from '../components/morningAsk';
 import { BookingLinkRow, CalcomRow, CalendlyRow, FathomRow, MeetingAppRow } from '../components/NotesAppRows';
 import { ResumeFacetList } from '../components/ResumeFacets';
 import { ConnectedApps } from '../components/settings/ConnectedApps';
@@ -62,46 +42,22 @@ import {
 import { claudeRowState, claudeSentence, claudeState } from '../components/settings/claudeAvailability';
 import { DataActions } from '../components/settings/DataActions';
 import { ExtensionRow } from '../components/settings/ExtensionRow';
-import {
-  activeKinds,
-  DEFAULT_KINDS,
-  KEEP_ONE_KIND,
-  syncGoalKinds,
-  toggleKind,
-  visibleKinds,
-} from '../components/settings/goalKinds';
-import {
-  CardFields,
-  FLAT_ROWS,
-  SettingsCard,
-  SettingsHeader,
-  SettingsRow,
-  SettingsStack,
-} from '../components/settings/kit';
-import { LimitRow } from '../components/settings/LimitRow';
+import { CardFields, SettingsCard, SettingsHeader, SettingsStack } from '../components/settings/kit';
 import { OutreachCoach } from '../components/settings/OutreachCoach';
 import { PhoneSetting } from '../components/settings/PhoneSetting';
 import { isUnsetZone, ZonePicker, zoneForProfile } from '../components/settings/ZonePicker';
-import { WeeklyTargetSlider } from '../components/WeeklyTargetSlider';
-import { suggestCompanies } from '../data/companies';
-import { companyNote, splitCompanyInput, unknownCompanies } from '../data/companyInput';
 import {
-  cycleOptions,
-  cycleProblem,
   gradYearChoices,
   INDUSTRY_OPTIONS,
   LOCATION_OPTIONS,
   listField,
   MAJOR_OPTIONS,
   ROLE_OPTIONS,
-  suggestFrom,
   yearChoiceLabel,
 } from '../data/options';
 import {
   cleanLinkedInUrl,
-  companyNameProblem,
   emailProblem,
-  goalTextProblem,
   linkedInLinkProblem,
   NAME_MAX,
   nameProblem,
@@ -111,12 +67,9 @@ import { db, type IntegrationAccount } from '../db/schema';
 import { type Allowance, readAllowance, researchMode, researchSpend } from '../engine/deepResearch';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
-import { GOAL_KIND_LABELS, GOAL_KIND_TITLES, listGoals } from '../engine/goals';
 import { COMPOSIO_LINE, useGoogleConnect } from '../engine/googleConnect';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
-import { setMorningBrief } from '../engine/morning';
 import { isBrowserOnly } from '../engine/ownProfile';
-import { saveOwnWords } from '../engine/ownWords';
 import { saveResume } from '../engine/resume';
 import {
   googleSignedOut,
@@ -127,10 +80,6 @@ import {
   syncStatusNow,
 } from '../engine/serverSync';
 import {
-  LIMIT_RANGES,
-  removeTargetCompany,
-  restoreTargetCompany,
-  saveGoals,
   setHideEmptyProfiles,
   setOnlyActiveOnLinkedIn,
   setReadReplyTone,
@@ -139,7 +88,6 @@ import {
   updateLimits,
   updateProfile,
 } from '../engine/settings';
-import { addTargetCompanies } from '../engine/targets';
 import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
@@ -158,17 +106,14 @@ import {
   Button,
   cx,
   Drawer,
-  FunctionPicker,
   Input,
   Label,
   PageHeader,
   relDate,
   Select,
   Skeleton,
-  SkeletonRows,
   Spinner,
   Switch,
-  Textarea,
   useToast,
   Working,
 } from '../ui';
@@ -177,6 +122,7 @@ import { Suggest } from '../ui/Suggest';
 import { ProfilePage } from './profile/ProfilePage';
 import { AdminSection } from './settings/Admin';
 import { AiPanel } from './settings/AiSettings';
+import { GoalsPage } from './settings/GoalsPage';
 import { useIsOwner } from './settings/Launch';
 import { useAutosave } from './settings/useAutosave';
 
@@ -800,418 +746,29 @@ function ResumeSection({ user }: { user: User }) {
   );
 }
 
-const roles = listField(ROLE_OPTIONS);
-const industries = listField(INDUSTRY_OPTIONS);
-const locations = listField(LOCATION_OPTIONS);
+const _roles = listField(ROLE_OPTIONS);
+const _industries = listField(INDUSTRY_OPTIONS);
+const _locations = listField(LOCATION_OPTIONS);
 function Goals() {
   const user = useSession().user!;
-  // null: no goals saved (nothing to edit); undefined: still reading
+  // null: no goals saved yet (the first tap saves them); undefined: still reading
   const goals = useLiveQuery(async () => (await db.goals.get(user.id)) ?? null, [user.id]);
   const tcs =
     useLiveQuery(() => db.targetCompanies.where('userId').equals(user.id).toArray(), [user.id]) ?? [];
   if (goals === undefined) return <FormLoading fields={5} />;
-  if (!goals)
-    return (
-      <>
-        <SettingsHeader title="Goals" />
-        <SettingsStack>
-          <SendingLimits />
-          <MorningBrief />
-        </SettingsStack>
-      </>
-    );
-  return <GoalsForm goals={goals} tcs={tcs} />;
+  return <GoalsPage goals={goals ?? noGoals(user.id)} tcs={tcs} />;
 }
 
-function GoalsForm({ goals, tcs }: { goals: UserGoals; tcs: TargetCompany[] }) {
-  const user = useSession().user!;
-  // filled once from what is stored; saving as the student types never resets what they are typing
-  const [f, setF] = useState(() => ({
-    cycleLabel: goals.cycleLabel,
-    targetRoles: goals.targetRoles.join(', '),
-    targetFunctions: goals.targetFunctions,
-    targetIndustries: goals.targetIndustries.join(', '),
-    targetLocations: goals.targetLocations.join(', '),
-  }));
-  const [company, setCompany] = useState('');
-  const companyProblem = companyNameProblem(company);
-  // what they are working toward (Recruiting, Fundraising, ...), the same goals setup made; recruiting while none exist
-  const goalRows = useLiveQuery(() => listGoals(user.id), [user.id]);
-  const kinds = goalRows ? activeKinds(goalRows) : undefined;
-  const [kindNote, setKindNote] = useState<string>();
-  const [kindBusy, setKindBusy] = useState(false);
-  const toggleGoalKind = async (kind: GoalKind) => {
-    if (!kinds || kindBusy) return;
-    const { next, blocked } = toggleKind(kinds, kind);
-    setKindNote(blocked ? KEEP_ONE_KIND : undefined);
-    if (blocked) return;
-    setKindBusy(true);
-    try {
-      await syncGoalKinds(user, next);
-    } catch (e) {
-      setKindNote(e instanceof Error ? e.message : 'That did not save. Try again.');
-    } finally {
-      setKindBusy(false);
-    }
-  };
-  // the cycle and the kinds of work are for recruiting; they show whenever it is on (and while this is still loading)
-  const recruiting = !kinds || kinds.includes('recruiting');
-  const [moreKinds, setMoreKinds] = useState(false);
-  const shownKinds = visibleKinds(kinds ?? DEFAULT_KINDS, moreKinds);
-  const hasMoreKinds = shownKinds.length < GOAL_KINDS.length || moreKinds;
-  const [workNote, setWorkNote] = useState<string>();
-  // the cycles to offer fit the date and the student's year (a senior is shown full-time first)
-  const cycles = useMemo(() => cycleOptions(new Date(), user.graduationYear), [user.graduationYear]);
-  // a gentle word about a cycle that reads like nothing ("banana"), once they leave the box; it never blocks saving
-  const [cycleTouched, setCycleTouched] = useState(false);
-  const cycleNote = cycleTouched ? cycleProblem(f.cycleLabel) : undefined;
-  const toast = useToast();
-  // "Evercore, Lazard" adds two companies
-  const addCompany = async (picked?: string) => {
-    // take the text now and clear the box at once, so a company typed while this one saves is kept
-    const value = picked ?? company;
-    // a link or an email address is not a company: it stays in the box, with the line saying why under it
-    if (!picked && companyNameProblem(value)) return;
-    setCompany('');
-    // a name longer than a company's is not added (a pasted paragraph is not a company)
-    const { ok, tooLong } = splitCompanyInput(value);
-    let r: Awaited<ReturnType<typeof addTargetCompanies>>;
-    try {
-      r = await addTargetCompanies(user.id, ok.join('\n'));
-    } catch (e) {
-      setCompany((current) => current || value);
-      throw e;
-    }
-    // one that Orbit has never heard of is added as typed, with a word to check the spelling (a pick is a known one)
-    const unknown = picked ? [] : await unknownCompanies(r.added);
-    const text = companyNote({ duplicates: r.duplicates, tooLong, unknown });
-    if (text) toast.push({ text, ttl: 6000 });
-  };
-  const split = splitList;
-  // the ambition lives on the same row and may have changed elsewhere: saveGoals keeps the stored one
-  const state = useAutosave(f, (v) =>
-    saveGoals(user.id, {
-      cycleLabel: v.cycleLabel,
-      targetRoles: split(v.targetRoles),
-      targetFunctions: v.targetFunctions,
-      targetIndustries: split(v.targetIndustries),
-      targetLocations: split(v.targetLocations),
-    }),
-  );
-  return (
-    <>
-      <SettingsHeader title="Goals" aside={<SaveState state={state} />} />
-      <SettingsStack>
-        <SettingsCard title="What you're going for">
-          <CardFields>
-            <div className="@[40rem]:col-span-2">
-              <Label>What you're working toward</Label>
-              <div className="flex flex-wrap gap-2" role="group" aria-label="Goals" data-testid="goals-kinds">
-                {shownKinds.map((k) => {
-                  const on = !!kinds?.includes(k);
-                  return (
-                    <button
-                      key={k}
-                      type="button"
-                      aria-pressed={on}
-                      disabled={!kinds || kindBusy}
-                      title={GOAL_KIND_TITLES[k]}
-                      onClick={() => void toggleGoalKind(k)}
-                      className={cx(
-                        'h-9 px-3.5 rounded-[6px] border text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25 disabled:opacity-60',
-                        on
-                          ? 'bg-ink text-white border-ink'
-                          : 'bg-canvas border-line text-ink-2 hover:bg-canvas-2 hover:text-ink',
-                      )}
-                      data-testid={`settings-goal-${k}`}
-                    >
-                      {GOAL_KIND_LABELS[k]}
-                    </button>
-                  );
-                })}
-                {/* the goals a student rarely has (a startup's, a hiring manager's) wait behind one button */}
-                {hasMoreKinds && (
-                  <button
-                    type="button"
-                    aria-expanded={moreKinds}
-                    onClick={() => setMoreKinds((v) => !v)}
-                    className="h-9 px-3 rounded-[6px] text-[13px] text-ink-3 underline-offset-2 hover:text-ink hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink/25"
-                    data-testid="goals-more"
-                  >
-                    {moreKinds ? 'Fewer goals' : 'More goals'}
-                  </button>
-                )}
-              </div>
-              {kindNote ? (
-                <p className="mt-1.5 text-[12.5px] text-ink-3" role="status" data-testid="goals-kinds-note">
-                  {kindNote}
-                </p>
-              ) : null}
-            </div>
-            {recruiting && (
-              <>
-                <div className="@[40rem]:col-span-2">
-                  <Label htmlFor="goals-cycle">Recruiting cycle</Label>
-                  {/* focusout bubbles: leaving the box says the cycle is done */}
-                  <div onBlur={() => setCycleTouched(true)}>
-                    <Suggest
-                      id="goals-cycle"
-                      value={f.cycleLabel}
-                      onChange={(cycleLabel) => setF({ ...f, cycleLabel })}
-                      suggest={(q) =>
-                        suggestFrom(
-                          cycles.map((c) => c.value),
-                          q,
-                        ).map((s) => cycles.find((c) => c.value === s.value) ?? s)
-                      }
-                      initial={cycles}
-                      minChars={0}
-                      data-testid="goals-cycle"
-                    />
-                  </div>
-                  {cycleNote ? (
-                    <p className="mt-1.5 text-[12.5px] text-ink-3" data-testid="goals-cycle-note">
-                      {cycleNote}
-                    </p>
-                  ) : null}
-                </div>
-                <div className="@[40rem]:col-span-2">
-                  <Label>What kind of work</Label>
-                  <FunctionPicker
-                    value={f.targetFunctions}
-                    onChange={(targetFunctions) => {
-                      // setup asks for one, so the last one cannot be switched off here either
-                      if (!targetFunctions.length) {
-                        setWorkNote('Keep at least one kind of work on.');
-                        return;
-                      }
-                      setWorkNote(undefined);
-                      setF({ ...f, targetFunctions });
-                    }}
-                    testIdPrefix="settings-fn"
-                  />
-                  {workNote ? (
-                    <p
-                      className="mt-1.5 text-[12.5px] text-ink-3"
-                      role="status"
-                      data-testid="goals-work-note"
-                    >
-                      {workNote}
-                    </p>
-                  ) : null}
-                </div>
-              </>
-            )}
-            <div className="@[40rem]:col-span-2">
-              <Label htmlFor="goals-roles">Target roles</Label>
-              <ChipsField
-                id="goals-roles"
-                values={split(f.targetRoles)}
-                onChange={(v) => setF((cur) => ({ ...cur, targetRoles: v.join(', ') }))}
-                suggest={(q) => roles.suggest(q)}
-                placeholder="e.g. Product Manager, Software Engineer"
-                testId="goals-roles"
-              />
-            </div>
-            <div>
-              <Label htmlFor="goals-industries">Industries</Label>
-              <ChipsField
-                id="goals-industries"
-                values={split(f.targetIndustries)}
-                onChange={(v) => setF((cur) => ({ ...cur, targetIndustries: v.join(', ') }))}
-                suggest={(q) => industries.suggest(q)}
-                placeholder="e.g. Fintech, Consumer"
-                testId="goals-industries"
-              />
-            </div>
-            <div>
-              <Label htmlFor="goals-locations">Locations</Label>
-              <ChipsField
-                id="goals-locations"
-                values={split(f.targetLocations)}
-                onChange={(v) => setF((cur) => ({ ...cur, targetLocations: v.join(', ') }))}
-                suggest={(q) => locations.suggest(q)}
-                placeholder="e.g. New York City, Remote"
-                testId="goals-locations"
-              />
-            </div>
-          </CardFields>
-        </SettingsCard>
-        <SendingLimits />
-        <SettingsCard
-          id="target-companies"
-          title="Target companies"
-          description={tcs.length ? `${tcs.length} ${tcs.length === 1 ? 'company' : 'companies'}` : undefined}
-        >
-          <div className="flex items-end gap-3 py-2">
-            <Suggest
-              className="flex-1 min-w-0"
-              value={company}
-              onChange={setCompany}
-              suggest={(q) =>
-                suggestCompanies(
-                  q,
-                  tcs.map((t) => t.nameRaw),
-                )
-              }
-              more={(q, current) => linkedInCompanySuggestions(user, q, current)}
-              onPick={(sg) => void addCompany(sg.value).then(() => keepLinkedInPick(user, sg))}
-              minChars={1}
-              placeholder="Add a company, like Stripe"
-              aria-label="Add a target company"
-              onKeyDown={(e) => {
-                if (
-                  e.key === 'Enter' &&
-                  !(e.target as HTMLInputElement).getAttribute('aria-activedescendant')
-                )
-                  addCompany();
-              }}
-            />
-            <TextAction onClick={() => void addCompany()} disabled={!company.trim() || !!companyProblem}>
-              Add
-            </TextAction>
-          </div>
-          {companyProblem ? (
-            <p className="pb-2 text-[12.5px] text-bad" role="alert" data-testid="goals-company-error">
-              {companyProblem}
-            </p>
-          ) : null}
-          {/* a plain list: priority, application status and deadline are kept, and set from the chat if ever */}
-          {tcs.map((t) => (
-            <div
-              key={t.id}
-              className="flex items-center gap-3 py-2.5 text-[14px]"
-              data-testid="settings-target-row"
-            >
-              <CompanyLogo name={t.nameRaw} size={22} decorative />
-              <span className="min-w-0 flex-1 truncate">{t.nameRaw}</span>
-              <button
-                type="button"
-                className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-lg text-ink-3 transition-colors hover:bg-bad-soft hover:text-bad focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-                onClick={async () => {
-                  const removed = await removeTargetCompany(t.id);
-                  toast.push({
-                    text: `Removed ${t.nameRaw} from your targets.`,
-                    action: {
-                      label: 'Undo',
-                      onClick: () => restoreTargetCompany(removed ?? t),
-                    },
-                    ttl: 7000,
-                  });
-                }}
-                aria-label={`Remove ${t.nameRaw}`}
-                title={`Remove ${t.nameRaw} from your targets`}
-              >
-                <X size={14} />
-              </button>
-            </div>
-          ))}
-        </SettingsCard>
-        <MorningBrief />
-        <OwnWordsSection goals={goals} />
-      </SettingsStack>
-    </>
-  );
-}
+const noGoals = (userId: string): UserGoals => ({
+  userId,
+  cycleLabel: '',
+  targetRoles: [],
+  targetFunctions: [],
+  targetIndustries: [],
+  targetLocations: [],
+  ambition: 2,
+});
 
-/** The order the written answers are shown in Settings: the same questions as setup (plan 24); the first three show. */
-const OWN_WORDS_ORDER: OwnWordsKey[] = [
-  'aim',
-  'success',
-  'story',
-  'proudOf',
-  'wantToMeet',
-  'networkingHard',
-  'neverDo',
-];
-const OWN_WORDS_SHOWN = 3;
-
-/**
- * Your goals, in your own words (plan 24): every written answer from setup, editable here, saved as it is typed. In
- * account mode a change also goes to the server, like the profile.
- */
-function OwnWordsSection({ goals }: { goals: UserGoals }) {
-  const user = useSession().user!;
-  const [f, setF] = useState(() => {
-    const w = ownWordsOf(goals);
-    return {
-      ...Object.fromEntries(OWN_WORDS_ORDER.map((k) => [k, w[k] ?? ''])),
-      currentJob: currentJobInput(w.currentJob),
-    } as Record<OwnWordsKey | 'currentJob', string>;
-  });
-  // what you want is words: a link (a LinkedIn profile, a job page) is not saved there, and the field says where it goes
-  const aimMessage = goalTextProblem(f.aim);
-  const state = useAutosave(
-    f,
-    (v) =>
-      saveOwnWords(user, {
-        ...Object.fromEntries(OWN_WORDS_ORDER.map((k) => [k, v[k]])),
-        currentJob: parseCurrentJob(v.currentJob),
-      }),
-    !aimMessage,
-  );
-  const ownWord = (k: OwnWordsKey) => {
-    const q = OWN_WORDS_QUESTIONS[k];
-    return (
-      <div key={k}>
-        <Label htmlFor={`goals-${k}`}>{q.label}</Label>
-        <Textarea
-          id={`goals-${k}`}
-          rows={2}
-          value={f[k]}
-          maxLength={OWN_WORDS_MAX}
-          placeholder={q.placeholder}
-          onChange={(e) => setF((cur) => ({ ...cur, [k]: e.target.value }))}
-          aria-invalid={k === 'aim' && !!aimMessage}
-          aria-describedby={k === 'aim' && aimMessage ? 'goals-aim-error' : undefined}
-          data-testid={`goals-${k}`}
-        />
-        {k === 'aim' && aimMessage && (
-          <p id="goals-aim-error" className="mt-1 text-[12px] text-bad" data-testid="goals-aim-error">
-            {aimMessage} Your last good one stays saved.
-          </p>
-        )}
-      </div>
-    );
-  };
-  return (
-    <SettingsCard
-      title="In your own words"
-      aside={<SaveState state={state} held="Take the link out of your goal to save." quiet />}
-      data-testid="settings-own-words"
-    >
-      <div className="space-y-5 py-4">
-        {OWN_WORDS_ORDER.slice(0, OWN_WORDS_SHOWN).map((k) => ownWord(k))}
-        {/* the rest are answered less often: one quiet fold, opened by a link to any of them */}
-        <details className="group/words" data-testid="settings-own-words-more">
-          <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[13.5px] text-ink-3 hover:text-ink [&::-webkit-details-marker]:hidden">
-            More questions
-            <ChevronDown size={14} className="transition-transform group-open/words:rotate-180" aria-hidden />
-          </summary>
-          <div className="mt-4 space-y-5">
-            {OWN_WORDS_ORDER.slice(OWN_WORDS_SHOWN).map((k) => ownWord(k))}
-            <div>
-              <Label htmlFor="goals-currentJob">A job you're going for now</Label>
-              <Input
-                id="goals-currentJob"
-                value={f.currentJob}
-                placeholder="https://jobs.lever.co/acme/123, or Stripe, PM intern"
-                onChange={(e) => setF((cur) => ({ ...cur, currentJob: e.target.value }))}
-                data-testid="goals-currentJob"
-              />
-            </div>
-          </div>
-        </details>
-      </div>
-    </SettingsCard>
-  );
-}
-
-/**
- * Google for an Orbit account: the server holds the connection, so the row says what the server says (asked again when
- * Settings opens): connected, or signed out by Google; its panel has the address, the last sync and Sign in again,
- * which signs in with Google once more and puts the server's access back.
- */
 function GoogleAccountRow() {
   const { user } = useSession();
   const connects = useFeature('google_via_composio', user?.id);
@@ -1974,101 +1531,6 @@ function LinkedInProfiles() {
         )}
       </div>
     </PanelSection>
-  );
-}
-
-/** The morning brief: what to decide today, once a day when the student first opens Orbit. A summary, never an action. */
-function MorningBrief() {
-  const { user, settings } = useLimitSettings();
-  if (!settings) return null;
-  return (
-    <SettingsCard title="Morning brief" data-testid="settings-morning">
-      <SettingsRow
-        label="Show it once a day"
-        control={
-          <Switch
-            checked={settings.morningBrief !== false}
-            onChange={(on) => void setMorningBrief(user.id, on)}
-            label="Show the morning brief once a day"
-            data-testid="settings-morning-on"
-          />
-        }
-      />
-      <SettingsRow
-        label="Today's brief"
-        control={
-          <TextAction onClick={openMorningBrief} testId="settings-morning-show">
-            Show it now
-          </TextAction>
-        }
-      />
-    </SettingsCard>
-  );
-}
-
-/**
- * The three number fields, one size: the Input's own w-full and h-10 come later in the stylesheet than a w-24 or h-9
- * passed beside them, so without the `!` each field filled its row's control and the three came out different widths.
- */
-const LIMIT_FIELD = 'w-24! h-9! text-right tabular-nums';
-
-/** What a number means and how far it goes, in one line: "The most Orbit lines up in a day, 1 to 15." */
-const limitHelp = (what: string, [lo, hi]: readonly [number, number]) => `${what}, ${lo} to ${hi}.`;
-
-/**
- * Sending limits, a card in Goals: first messages a week on the slider (one line only when it runs past the daily
- * limits), then follow-ups. They have sensible defaults; most students never change them. Orbit lines messages up and
- * the student sends each one, so these are how much it lines up, never how much goes out by itself.
- */
-function SendingLimits() {
-  const { settings, upd } = useLimitSettings();
-  if (!settings) return null;
-  return (
-    <SettingsCard id="pace" title="Sending limits" data-testid="limits-advanced">
-      <SettingsRow stack label="First messages a week">
-        <WeeklyTargetSlider
-          id="lim-week"
-          value={settings.weeklyOutreachTarget}
-          onChange={(v) => upd({ weeklyOutreachTarget: v })}
-          testId="settings-weekly"
-          plain
-        />
-      </SettingsRow>
-      {/* each number says what it may be, and says so when what was typed was not (it is never changed silently) */}
-      {/* the daily caps fed pacing's plans; with pacing off (PACING_ENABLED in core) Gmail's and LinkedIn's own
-          limits hold and these stay stored but unshown */}
-      {PACING_ENABLED && (
-        <LimitRow
-          id="lim-gmail"
-          label="Emails a day"
-          range={LIMIT_RANGES.dailySendCapGmail}
-          help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapGmail)}
-          value={settings.dailySendCapGmail}
-          onChange={(v) => upd({ dailySendCapGmail: v })}
-          className={LIMIT_FIELD}
-        />
-      )}
-      {PACING_ENABLED && (
-        <LimitRow
-          id="lim-li"
-          label="LinkedIn messages a day"
-          range={LIMIT_RANGES.dailySendCapLinkedin}
-          help={limitHelp('The most Orbit lines up in a day', LIMIT_RANGES.dailySendCapLinkedin)}
-          value={settings.dailySendCapLinkedin}
-          onChange={(v) => upd({ dailySendCapLinkedin: v })}
-          className={LIMIT_FIELD}
-        />
-      )}
-      <LimitRow
-        id="lim-bumps"
-        label="Follow-ups when nobody replies"
-        range={LIMIT_RANGES.maxBumps}
-        help={limitHelp('How many nudges Orbit suggests', LIMIT_RANGES.maxBumps)}
-        value={settings.maxBumps}
-        onChange={(v) => upd({ maxBumps: v })}
-        className={LIMIT_FIELD}
-      />
-    </SettingsCard>
   );
 }
 

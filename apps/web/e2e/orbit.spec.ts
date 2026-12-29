@@ -923,11 +923,9 @@ test.describe('Manual onboarding', () => {
     ).toBeVisible();
     await page.goto('discover');
     await expect(page.getByTestId('rec-card').first()).toBeVisible();
-    // Settings, under Goals, has the questions setup no longer asks, to fill in later (setup has no own-words box)
+    // Settings, under Goals: the numbers to hit, as rings
     await page.goto('settings/goals');
-    await expect(page.getByTestId('goals-aim')).toHaveValue('');
-    await expect(page.getByTestId('goals-story')).toHaveValue('');
-    await expect(page.getByTestId('goals-currentJob')).toHaveValue('');
+    await expect(page.getByTestId('goal-rings')).toBeVisible();
     // Coming back to the landing page never offers to wipe this profile, not even while it is being read.
     for (const state of await landingHeaderStates(page)) expect(state).toBe('Open Orbit');
     // signed in, the home route is the chat, not the landing page
@@ -2110,22 +2108,25 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await openProfileForm(page);
     await expect(page.locator('#profile-city')).toHaveValue('Ann Arbor, MI');
     await page.goto('settings/goals');
-    await expect(page.getByText('What kind of work')).toBeVisible();
-    // locations are chips: typed, then Enter adds one
-    await page.locator('#goals-locations').fill('Chicago');
-    await page.locator('#goals-locations').press('Enter');
-    await expect(page.getByTestId('goals-locations-chip').filter({ hasText: 'Chicago' })).toHaveCount(1);
-    await expect(page.getByTestId('autosave').first()).toContainText(/save as you make them/i);
-    // the demo student's own words from setup are there to edit, and save the same way
-    await expect(page.getByTestId('goals-neverDo')).toHaveValue(/Never mention my GPA/);
-    await page.getByTestId('goals-success').fill('Three chats at Stripe by November.');
-    await expect(page.getByTestId('settings-own-words').getByTestId('autosave')).toHaveAttribute(
-      'data-state',
-      'saved',
+    await expect(page.getByTestId('goal-work')).toBeVisible();
+    // a place is a pill: Add, type it, Enter
+    const places = page.getByTestId('goal-places');
+    await places.getByRole('button', { name: 'Add' }).click();
+    await places.getByRole('combobox').fill('Chicago');
+    await places.getByRole('combobox').press('Enter');
+    await expect(places.getByRole('button', { name: 'Chicago', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
     );
+    // a number saves the moment it is pressed, and is there after a reload
+    await page.getByTestId('goal-number-more').first().click();
+    await expect(page.getByTestId('goal-number-value').first()).toHaveText('6');
     await page.reload();
-    await expect(page.getByTestId('goals-locations-chip').filter({ hasText: 'Chicago' })).toHaveCount(1);
-    await expect(page.getByTestId('goals-success')).toHaveValue('Three chats at Stripe by November.');
+    await expect(places.getByRole('button', { name: 'Chicago', exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await expect(page.getByTestId('goal-number-value').first()).toHaveText('6');
     // without Google, nothing here talks about reading email
     await page.goto('settings/privacy');
     await expect(page.getByRole('main')).not.toContainText(/Google/);
@@ -3016,10 +3017,15 @@ async function putBriefAway(page: Page) {
   await expect(page.getByTestId('morning-brief')).toBeHidden();
 }
 
-/** Settings' "show it again": a fresh deck. */
+/** The command palette's "Open this morning's summary": a fresh deck. */
 async function showBrief(page: Page) {
-  await page.goto('settings/goals');
-  await page.getByTestId('settings-morning-show').click();
+  await page.goto('people');
+  await page.getByTestId('search-button').first().click();
+  await page.getByRole('dialog').getByLabel('Search people and actions').fill('morning');
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /Open this morning's summary/ })
+    .click();
   await expect(page.getByTestId('morning-brief')).toBeVisible();
 }
 
@@ -3072,10 +3078,8 @@ test.describe('Morning brief', () => {
     await openDrafts(page);
     await page.waitForTimeout(1500);
     await expect(page.getByTestId('morning-brief')).toBeHidden();
-    // Settings brings it back on request
-    await page.goto('settings/goals');
-    await page.getByTestId('settings-morning-show').click();
-    await expect(page.getByTestId('morning-brief')).toBeVisible();
+    // the command palette brings it back on request
+    await showBrief(page);
   });
 
   test('a laptop gets a centered dialog over a dimmed page; a phone gets a sheet from the bottom', async ({
@@ -3342,9 +3346,9 @@ test.describe('Chat memory (plan 17 §G)', () => {
       .poll(remembered)
       .toEqual(['goal_detail: Targeting product manager internships at fintech startups in New York']);
     await page.goto('settings/goals');
-    await expect(page.getByTestId('goals-industries')).toContainText(/Fintech/);
-    await expect(page.getByTestId('goals-locations')).toContainText(/New York City/);
-    await expect(page.getByTestId('goals-roles')).toContainText(/Product Manager/);
+    await expect(
+      page.getByTestId('goal-places').getByRole('button', { name: 'New York City', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('Settings, Profile offers the school and year from a two-column resume, never the employer', async ({

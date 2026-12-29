@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { createLocalUser } from '../engine/account';
-import { saveOwnWords } from '../engine/ownWords';
 import { SessionProvider, useSession } from '../state/session';
 import { ToastProvider } from '../ui';
 import { SettingsPage } from './Settings';
@@ -184,24 +183,6 @@ describe('Settings, Profile page', () => {
     await act(async () => q('[data-testid="moment-clear"]')!.click());
     await settle(10);
     expect(q('[data-testid="medal-got_referral"] [data-earned]')?.getAttribute('data-earned')).toBe('false');
-  });
-});
-
-describe('Settings, Goals: what you want is words', () => {
-  it('says where a LinkedIn link goes and does not save it as the goal', async () => {
-    // a goal written in setup, so the page has words to edit
-    await saveOwnWords({ id: userId }, { aim: 'Product management' });
-    await mount('/settings/goals');
-    const aim = q('[data-testid="goals-aim"]') as HTMLTextAreaElement;
-    expect(aim).not.toBeNull();
-    await type(aim, 'https://www.linkedin.com/in/someone');
-    expect(q('[data-testid="goals-aim-error"]')?.textContent).toBe(
-      'That looks like a LinkedIn link. Add it in Settings, Profile instead. Your last good one stays saved.',
-    );
-    await settle(60);
-    expect((await db.goals.get(userId))?.aim ?? '').not.toMatch(/linkedin/);
-    await type(aim, 'A product management internship');
-    expect(q('[data-testid="goals-aim-error"]')).toBeNull();
   });
 });
 

@@ -50,9 +50,9 @@ test('the old Settings addresses land on the sending limits in Goals; warm-ups s
     await expect(page, old).toHaveURL(/\/settings\/goals#weekly-target$/);
     await expect(page.getByTestId('limits-advanced'), old).toBeInViewport();
   }
-  // Goals holds the limits, once, and the morning brief
+  // Goals holds the numbers to hit, once, as rings
   await page.goto('settings/goals');
-  await expect(page.getByTestId('settings-morning')).toBeVisible();
+  await expect(page.getByTestId('goal-rings')).toBeVisible();
   await expect(page.getByTestId('limits-advanced')).toHaveCount(1);
   // no section is called Autopilot, on a wide screen or in the phone's menu
   await expect(page.getByRole('navigation', { name: 'Settings sections' })).not.toContainText(/autopilot/i);

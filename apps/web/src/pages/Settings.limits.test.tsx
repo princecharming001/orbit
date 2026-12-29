@@ -1,6 +1,6 @@
 /**
- * The pace and the follow-ups are a card in Goals, "Sending limits", with every old address for them landing on it;
- * the goals show a short row of chips with the rarer kinds behind "More goals".
+ * Goals as rings: the numbers to hit, the days and the pills, every old address for the pace and the limits landing
+ * on the numbers.
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -81,16 +81,40 @@ afterEach(() => {
 });
 
 describe('Settings, Goals: the sending limits', () => {
-  it('has the weekly number and the follow-ups, before any goal is saved; the daily send limits are hidden with pacing off', async () => {
+  it('shows the numbers Orbi would suggest, in rings, before any goal is saved', async () => {
     await mount('/settings/goals');
     expect(q('[data-testid="limits-advanced"]')).not.toBeNull();
-    // Emails a day and LinkedIn messages a day only fed pacing (PACING_ENABLED, docs/pacing.md)
-    expect(q('#lim-gmail')).toBeNull();
-    expect(q('#lim-li')).toBeNull();
-    expect(q('#lim-bumps')).not.toBeNull();
-    expect(q('[data-testid="settings-weekly"]')).not.toBeNull();
-    expect(host.textContent).toContain('Sending limits');
+    expect(q('[data-testid="goal-rings"]')).not.toBeNull();
+    const rows = [...host.querySelectorAll('[data-testid="goal-number"]')].map((r) => r.textContent);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatch(/^Connection requestsa day5/);
+    // the old sliders and fields are gone
+    expect(q('#lim-bumps')).toBeNull();
+    expect(q('[data-testid="settings-weekly"]')).toBeNull();
     expect(host.textContent).not.toMatch(/[—–!]/);
+  });
+
+  it('saves a number, a day and a reason the moment they are pressed', async () => {
+    await mount('/settings/goals');
+    await act(async () => q('[data-testid="goal-number-more"]')!.click());
+    await settle();
+    expect(q('[data-testid="goal-number-value"]')!.textContent).toBe('6');
+    await act(async () => q('[data-testid="goal-day-6"]')!.click());
+    await act(async () => q('[data-testid="goal-reason-explore"]')!.click());
+    await settle();
+    const kept = JSON.parse(localStorage.getItem(`orbit:goal:${userId}`) ?? '{}');
+    expect(kept.acts[0]).toMatchObject({ k: 'connect', n: 6 });
+    expect(kept.days).toEqual([0, 1, 2, 3, 4, 6]);
+    expect(kept.reasons).toEqual(['work', 'explore']);
+    // the rest of Orbit plans by first messages a week, worked out from the numbers
+    expect((await db.settings.get(userId))?.weeklyOutreachTarget).toBe(18);
+  });
+
+  it('keeps at least one day', async () => {
+    await mount('/settings/goals');
+    for (const d of [0, 1, 2, 3, 4]) await act(async () => q(`[data-testid="goal-day-${d}"]`)!.click());
+    await settle();
+    expect(q('[data-testid="goal-day-4"]')!.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('is one entry in the list of sections, Goals', async () => {
@@ -114,25 +138,20 @@ describe('Settings, Goals: the sending limits', () => {
   });
 });
 
-describe('Settings, Goals: the chips', () => {
-  it('shows the four first goals, with the rarer ones behind More goals', async () => {
-    // a goal written in setup, so the page has words to edit
+describe('Settings, Goals: the pills', () => {
+  it('shows what they are here for, and the work and by when for a job', async () => {
     await saveOwnWords({ id: userId }, { aim: 'Product management' });
     await mount('/settings/goals');
-    const shown = () =>
-      [...host.querySelectorAll('[data-testid^="settings-goal-"]')].map((b) =>
-        b.getAttribute('data-testid')!.replace('settings-goal-', ''),
-      );
-    expect(shown()).toEqual(['recruiting', 'advice', 'community', 'collaboration']);
-    // the limits sit right under what they are going for, once
+    const reasons = [...host.querySelectorAll('[data-testid^="goal-reason-"]')].map((b) => b.textContent);
+    expect(reasons).toEqual([
+      'Internship or job',
+      'Exploring',
+      'Building something',
+      'Research',
+      'Keeping up',
+    ]);
+    expect(q('[data-testid="goal-work"]')).not.toBeNull();
+    expect(q('[data-testid="goal-by"]')).not.toBeNull();
     expect(host.querySelectorAll('[data-testid="limits-advanced"]')).toHaveLength(1);
-    expect(q('#lim-gmail')).toBeNull();
-    const more = q('[data-testid="goals-more"]')!;
-    expect(more.textContent).toBe('More goals');
-    await act(async () => more.click());
-    expect(shown()).toHaveLength(8);
-    expect(q('[data-testid="goals-more"]')?.textContent).toBe('Fewer goals');
-    await act(async () => q('[data-testid="goals-more"]')!.click());
-    expect(shown()).toHaveLength(4);
   });
 });
