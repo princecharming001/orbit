@@ -52048,34 +52048,70 @@ async function readPng(b) {
   }
   return { width, height, data };
 }
+function shares(from, step, size, most) {
+  const reach = Math.max(1, step);
+  return Array.from({ length: size }, (_, i) => {
+    const c = from + (i + 0.5) * step - 0.5;
+    const at2 = [];
+    const k = [];
+    let sum = 0;
+    for (let s = Math.ceil(c - reach); s <= c + reach; s++) {
+      const w = 1 - Math.abs(s - c) / reach;
+      if (w <= 0) continue;
+      at2.push(Math.min(most - 1, Math.max(0, s)));
+      k.push(w);
+      sum += w;
+    }
+    return { at: Int32Array.from(at2), k: Float32Array.from(k, (w) => w / sum) };
+  });
+}
 function squareOf(m, size) {
   const side = Math.min(m.width, m.height);
-  const [x0, y0] = [(m.width - side) / 2, (m.height - side) / 2];
   const step = side / size;
-  const out2 = new Float32Array(size * size * 4);
-  const reach = Math.max(1, step);
-  for (let y = 0; y < size; y++)
+  const across = shares((m.width - side) / 2, step, size, m.width);
+  const down = shares((m.height - side) / 2, step, size, m.height);
+  const { data } = m;
+  const lines = /* @__PURE__ */ new Map();
+  const lineAt = (y) => {
+    const had = lines.get(y);
+    if (had) return had;
+    const line = new Float32Array(size * 3);
     for (let x = 0; x < size; x++) {
-      const cx = x0 + (x + 0.5) * step - 0.5;
-      const cy = y0 + (y + 0.5) * step - 0.5;
-      let [r, g, b, a, w] = [0, 0, 0, 0, 0];
-      for (let sy = Math.ceil(cy - reach); sy <= cy + reach; sy++)
-        for (let sx = Math.ceil(cx - reach); sx <= cx + reach; sx++) {
-          const k = (1 - Math.abs(sx - cx) / reach) * (1 - Math.abs(sy - cy) / reach);
-          if (k <= 0) continue;
-          const at2 = (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
-          const alpha = m.data[at2 + 3] / 255 * k;
-          r += m.data[at2] * alpha;
-          g += m.data[at2 + 1] * alpha;
-          b += m.data[at2 + 2] * alpha;
-          a += alpha;
-          w += k;
-        }
-      out2.set(
-        [r + 255 * (w - a), g + 255 * (w - a), b + 255 * (w - a), w].map((n) => n / w),
-        (y * size + x) * 4
-      );
+      const { at: at2, k } = across[x];
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = 0; i < at2.length; i++) {
+        const p2 = (y * m.width + at2[i]) * 4;
+        const alpha = data[p2 + 3] / 255;
+        const w = k[i];
+        const white = 255 * (1 - alpha);
+        r += (data[p2] * alpha + white) * w;
+        g += (data[p2 + 1] * alpha + white) * w;
+        b += (data[p2 + 2] * alpha + white) * w;
+      }
+      line[x * 3] = r;
+      line[x * 3 + 1] = g;
+      line[x * 3 + 2] = b;
     }
+    lines.set(y, line);
+    return line;
+  };
+  const out2 = new Float32Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const { at: at2, k } = down[y];
+    for (let i = 0; i < at2.length; i++) {
+      const line = lineAt(at2[i]);
+      const w = k[i];
+      for (let x = 0; x < size; x++) {
+        const o = (y * size + x) * 4;
+        out2[o] = out2[o] + line[x * 3] * w;
+        out2[o + 1] = out2[o + 1] + line[x * 3 + 1] * w;
+        out2[o + 2] = out2[o + 2] + line[x * 3 + 2] * w;
+      }
+    }
+    for (let x = 0; x < size; x++) out2[(y * size + x) * 4 + 3] = 1;
+  }
   return out2;
 }
 var GROUNDS = [
@@ -52293,6 +52329,7 @@ var PICTURE_BUCKET = "email-pictures";
 var BASE_URL = `${SITE_URL}/email/base`;
 var PHOTO_MS = 6e3;
 var PHOTO_BYTES = 7e5;
+var OPEN_MS = 400;
 var kept = /* @__PURE__ */ new Map();
 async function read(deps2, url, max = 4e6) {
   const r = await deps2.fetch(url, { signal: AbortSignal.timeout(PHOTO_MS), redirect: "error" });
@@ -52332,14 +52369,30 @@ function initialsFor(name) {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   return `${parts[0]?.[0] ?? ""}${parts.length > 1 ? parts[parts.length - 1][0] : ""}`.toUpperCase();
 }
-async function fillFor(deps2, s) {
-  if (!s) return void 0;
-  if (photoAllowed(s.photoUrl, deps2.storage?.url)) {
-    const image = await read(deps2, larger(s.photoUrl), PHOTO_BYTES).then(readImage).catch(() => void 0);
-    if (image) return { image };
+async function fillsFor(deps2, who) {
+  const urls = who.map(
+    (s) => s && photoAllowed(s.photoUrl, deps2.storage?.url) ? larger(s.photoUrl) : void 0
+  );
+  const files = /* @__PURE__ */ new Map();
+  await Promise.all(
+    [...new Set(urls)].map(async (u2) => {
+      if (u2) files.set(u2, await read(deps2, u2, PHOTO_BYTES).catch(() => void 0));
+    })
+  );
+  const images = /* @__PURE__ */ new Map();
+  let spent = 0;
+  for (const [u2, file] of files) {
+    if (!file || spent > OPEN_MS) continue;
+    const began = performance.now();
+    images.set(u2, await readImage(file));
+    spent += performance.now() - began;
   }
-  const initials = initialsFor(s.name);
-  return initials ? { initials, who: s.name ?? void 0 } : void 0;
+  return who.map((s, i) => {
+    const image = urls[i] && images.get(urls[i]);
+    if (image) return { image };
+    const initials = initialsFor(s?.name);
+    return initials ? { initials, who: s?.name ?? void 0 } : void 0;
+  });
 }
 var DRAWINGS = {
   "ready-16": 600,
@@ -52402,7 +52455,7 @@ async function drawnPicture(deps2, name, shown) {
     const [base2, sheet, fills] = await Promise.all([
       shared(deps2, `${name}.gif`),
       shared(deps2, "letters.png").then(readImage),
-      Promise.all(who.map((w) => fillFor(deps2, w)))
+      fillsFor(deps2, who)
     ]);
     const gif = drawPeople(base2, plan2.spots, fills, sheet && { sheet, ...plans.letters });
     const file = `${crypto.randomUUID()}.gif`;

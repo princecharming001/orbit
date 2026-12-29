@@ -290,37 +290,82 @@ async function readPng(b: Uint8Array): Promise<Bitmap | undefined> {
   return { width, height, data };
 }
 
-/** The middle square of a photo at the size asked for: averaged when shrinking, blended when growing. */
+/** What each output pixel takes from a line of the photo: where it starts, and how much of each pixel from there. */
+function shares(
+  from: number,
+  step: number,
+  size: number,
+  most: number,
+): { at: Int32Array; k: Float32Array }[] {
+  const reach = Math.max(1, step);
+  return Array.from({ length: size }, (_, i) => {
+    const c = from + (i + 0.5) * step - 0.5;
+    const at: number[] = [];
+    const k: number[] = [];
+    let sum = 0;
+    for (let s = Math.ceil(c - reach); s <= c + reach; s++) {
+      const w = 1 - Math.abs(s - c) / reach;
+      if (w <= 0) continue;
+      at.push(Math.min(most - 1, Math.max(0, s)));
+      k.push(w);
+      sum += w;
+    }
+    return { at: Int32Array.from(at), k: Float32Array.from(k, (w) => w / sum) };
+  });
+}
+
+/**
+ * The middle square of a photo at the size asked for: averaged when shrinking, blended when growing. Across first,
+ * then down: the same picture as weighing every pixel at once, for a small part of the time.
+ */
 export function squareOf(m: Bitmap, size: number): Float32Array {
   const side = Math.min(m.width, m.height);
-  const [x0, y0] = [(m.width - side) / 2, (m.height - side) / 2];
   const step = side / size;
-  const out = new Float32Array(size * size * 4);
-  const reach = Math.max(1, step);
-  for (let y = 0; y < size; y++)
+  const across = shares((m.width - side) / 2, step, size, m.width);
+  const down = shares((m.height - side) / 2, step, size, m.height);
+  const { data } = m;
+  // see-through logos sit on white: each line is laid on white as it is read
+  const lines = new Map<number, Float32Array>();
+  const lineAt = (y: number) => {
+    const had = lines.get(y);
+    if (had) return had;
+    const line = new Float32Array(size * 3);
     for (let x = 0; x < size; x++) {
-      const cx = x0 + (x + 0.5) * step - 0.5;
-      const cy = y0 + (y + 0.5) * step - 0.5;
-      let [r, g, b, a, w] = [0, 0, 0, 0, 0];
-      for (let sy = Math.ceil(cy - reach); sy <= cy + reach; sy++)
-        for (let sx = Math.ceil(cx - reach); sx <= cx + reach; sx++) {
-          const k = (1 - Math.abs(sx - cx) / reach) * (1 - Math.abs(sy - cy) / reach);
-          if (k <= 0) continue;
-          const at =
-            (Math.min(m.height - 1, Math.max(0, sy)) * m.width + Math.min(m.width - 1, Math.max(0, sx))) * 4;
-          const alpha = (m.data[at + 3]! / 255) * k;
-          r += m.data[at]! * alpha;
-          g += m.data[at + 1]! * alpha;
-          b += m.data[at + 2]! * alpha;
-          a += alpha;
-          w += k;
-        }
-      // see-through logos sit on white
-      out.set(
-        [r + 255 * (w - a), g + 255 * (w - a), b + 255 * (w - a), w].map((n) => n / w),
-        (y * size + x) * 4,
-      );
+      const { at, k } = across[x]!;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let i = 0; i < at.length; i++) {
+        const p = (y * m.width + at[i]!) * 4;
+        const alpha = data[p + 3]! / 255;
+        const w = k[i]!;
+        const white = 255 * (1 - alpha);
+        r += (data[p]! * alpha + white) * w;
+        g += (data[p + 1]! * alpha + white) * w;
+        b += (data[p + 2]! * alpha + white) * w;
+      }
+      line[x * 3] = r;
+      line[x * 3 + 1] = g;
+      line[x * 3 + 2] = b;
     }
+    lines.set(y, line);
+    return line;
+  };
+  const out = new Float32Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const { at, k } = down[y]!;
+    for (let i = 0; i < at.length; i++) {
+      const line = lineAt(at[i]!);
+      const w = k[i]!;
+      for (let x = 0; x < size; x++) {
+        const o = (y * size + x) * 4;
+        out[o] = out[o]! + line[x * 3]! * w;
+        out[o + 1] = out[o + 1]! + line[x * 3 + 1]! * w;
+        out[o + 2] = out[o + 2]! + line[x * 3 + 2]! * w;
+      }
+    }
+    for (let x = 0; x < size; x++) out[(y * size + x) * 4 + 3] = 1;
+  }
   return out;
 }
 

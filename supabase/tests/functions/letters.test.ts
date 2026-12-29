@@ -29,7 +29,12 @@ function world(o: { keys?: Record<string, string>; mail?: number; now?: Date; ow
   let status = o.mail ?? 200;
   let clock = o.now ?? NOW;
   const net = fakeNet((c) =>
-    c.url.startsWith('https://api.resend.com/') ? jsonRes(status, { id: 'em_1' }) : undefined,
+    c.url.startsWith('https://api.resend.com/')
+      ? jsonRes(status, { id: 'em_1' })
+      : // the run hands each student to a call of its own
+        c.url.startsWith(SELF)
+        ? handler(new Request(c.url, { method: 'POST', headers: { 'x-orbit-cron': CRON } }))
+        : undefined,
   );
   const keys: Record<string, string> = o.keys ?? { RESEND_API_KEY: 'k', ORBIT_EMAILS: 'on' };
   const handler = makeNotifyHandler({
@@ -55,6 +60,7 @@ function world(o: { keys?: Record<string, string>; mail?: number; now?: Date; ow
   return {
     post,
     mails,
+    handed: () => net.calls.filter((c) => c.url.startsWith(SELF)).map((c) => c.url),
     run: () => post('/notify/emails', { 'x-orbit-cron': CRON }),
     dry: async () => (await post('/notify/emails?dry=1', { 'x-orbit-cron': CRON })).body.results,
     at: (d: Date) => (clock = d),
@@ -132,6 +138,10 @@ describe('each email', () => {
     const token = await stopToken(SECRET, u.userId, 'emails');
     expect(m!.html).toContain(`${APP}/email/stop?t=${token}`);
     expect(m!.headers['List-Unsubscribe']).toBe(`<${SELF}/notify/stop?t=${token}>`);
+    // written in a call of its own, for this one student, and only for the cron
+    expect(w.handed()).toEqual([`${SELF}/notify/emails?for=${u.userId}`]);
+    expect((await w.post(`/notify/emails?for=${u.userId}`)).status).toBe(401);
+    expect((await w.post('/notify/emails?for=x', { 'x-orbit-cron': CRON })).status).toBe(400);
     // the same hour again, and the next day: nothing more
     await w.run();
     w.at(new Date(NOW.getTime() + DAY));

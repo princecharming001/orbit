@@ -20,7 +20,7 @@
  * No message text, address or number is ever logged.
  */
 import { type ReadinessInput, readiness } from '@orbit/core/sync/readiness';
-import { timingSafeEqual } from '../_shared/crypto.ts';
+import { isUuid, timingSafeEqual } from '../_shared/crypto.ts';
 import type { Db } from '../_shared/db.ts';
 import type { RenderedEmail } from '../_shared/email/layout.ts';
 import { renderPictureEmail } from '../_shared/email/picture.ts';
@@ -366,9 +366,31 @@ export async function sweep(deps: NotifyDeps, db: Db, now: Date) {
      order by u.created_at desc
      limit ${SWEEP_MAX}`;
   const out = [];
-  for (const u of users)
-    out.push(await sweepOne(deps, db, u.id, now).catch(() => ({ userId: u.id, failed: true })));
+  let drawn = false;
+  for (const u of users) {
+    // one drawn email a call: the next student waits for the next look, two minutes on
+    if (drawn) break;
+    const r = await sweepOne(deps, db, u.id, now).catch(() => ({ userId: u.id, failed: true }));
+    drawn = 'sent' in r && r.sent.includes('email');
+    out.push(r);
+  }
   return out;
+}
+
+/** One student's email in a call of its own. True when it went. */
+async function passOn(deps: NotifyDeps, path: string): Promise<boolean> {
+  if (!deps.selfUrl || !deps.cronSecret) return false;
+  const r = await (deps.fetch ?? fetch)(`${deps.selfUrl}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-orbit-cron': deps.cronSecret },
+    body: '{}',
+    signal: AbortSignal.timeout(40_000),
+  });
+  if (!r.ok) {
+    await r.body?.cancel().catch(() => undefined);
+    return false;
+  }
+  return ((await r.json()) as { sent?: number }).sent === 1;
 }
 
 // ---- the handler ------------------------------------------------------------------------------------------------
@@ -413,9 +435,18 @@ export function makeNotifyHandler(deps: NotifyDeps): (req: Request) => Promise<R
         const pictures = { fetch: deps.fetch ?? fetch, storage: deps.storage };
         // ?dry=1 says what would go to whom and sends nothing
         const dry = new URL(req.url).searchParams.get('dry') === '1';
-        const { on, results } = await emailsSweep({ ...mail, pictures }, db, now(), { dry });
+        // ?for= is the run handing one student to a call of its own
+        const asked = new URL(req.url).searchParams.get('for');
+        if (asked && !isUuid(asked)) throw new HttpError(400, 'bad_request', 'for');
+        const only = asked ?? undefined;
+        const { on, results } = await emailsSweep(
+          { ...mail, pictures, pass: (id) => passOn(deps, `/notify/emails?for=${id}`) },
+          db,
+          now(),
+          { dry, only },
+        );
         const sent = results.filter((r) => r.sent).length;
-        const tidied = dry ? 0 : await tidyPictures(pictures, db, now()).catch(() => 0);
+        const tidied = dry || only ? 0 : await tidyPictures(pictures, db, now()).catch(() => 0);
         const why = results.map((r) => r.kind ?? r.why ?? '');
         deps.log?.({ fn: 'orbit-notify', route: path, on, looked: results.length, sent, tidied, why });
         return json(200, { ok: true, on, looked: results.length, sent, ...(dry ? { results } : {}) }, h);

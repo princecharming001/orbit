@@ -5,7 +5,7 @@
  * An email never waits on a picture for long and never fails because of one: a photo that does not load becomes
  * initials, and when nothing can be drawn or kept the email shows the shared drawing itself, with quiet empty places.
  */
-import { drawPeople, type Fill, type Letters, readImage, type Spot } from './draw.ts';
+import { type Bitmap, drawPeople, type Fill, type Letters, readImage, type Spot } from './draw.ts';
 import { SITE_URL } from './layout.ts';
 
 export interface PictureDeps {
@@ -28,6 +28,8 @@ export const PICTURE_BUCKET = 'email-pictures';
 export const BASE_URL = `${SITE_URL}/email/base`;
 const PHOTO_MS = 6_000;
 const PHOTO_BYTES = 700_000;
+/** the time one picture may spend opening photos: past it the rest show initials (a function gets about 2 s of CPU) */
+const OPEN_MS = 400;
 
 type Plans = Record<string, { h: number; spots: Spot[] }> & {
   letters: { size: number; glyphs: Letters['glyphs'] };
@@ -87,16 +89,31 @@ export function initialsFor(name: string | null | undefined): string {
   return `${parts[0]?.[0] ?? ''}${parts.length > 1 ? parts[parts.length - 1]![0] : ''}`.toUpperCase();
 }
 
-async function fillFor(deps: PictureDeps, s: Shown | undefined): Promise<Fill | undefined> {
-  if (!s) return undefined;
-  if (photoAllowed(s.photoUrl, deps.storage?.url)) {
-    const image = await read(deps, larger(s.photoUrl), PHOTO_BYTES)
-      .then(readImage)
-      .catch(() => undefined);
-    if (image) return { image };
+/** What goes in each place: the photos are fetched together and opened one by one, each only once. */
+async function fillsFor(deps: PictureDeps, who: (Shown | undefined)[]): Promise<(Fill | undefined)[]> {
+  const urls = who.map((s) =>
+    s && photoAllowed(s.photoUrl, deps.storage?.url) ? larger(s.photoUrl) : undefined,
+  );
+  const files = new Map<string, Uint8Array | undefined>();
+  await Promise.all(
+    [...new Set(urls)].map(async (u) => {
+      if (u) files.set(u, await read(deps, u, PHOTO_BYTES).catch(() => undefined));
+    }),
+  );
+  const images = new Map<string, Bitmap | undefined>();
+  let spent = 0;
+  for (const [u, file] of files) {
+    if (!file || spent > OPEN_MS) continue;
+    const began = performance.now();
+    images.set(u, await readImage(file));
+    spent += performance.now() - began;
   }
-  const initials = initialsFor(s.name);
-  return initials ? { initials, who: s.name ?? undefined } : undefined;
+  return who.map((s, i) => {
+    const image = urls[i] && images.get(urls[i]);
+    if (image) return { image };
+    const initials = initialsFor(s?.name);
+    return initials ? { initials, who: s?.name ?? undefined } : undefined;
+  });
 }
 
 /** The drawings and their heights at 600 wide (apps/web/public/email/base/pictures.json has the same ones). */
@@ -168,7 +185,7 @@ export async function drawnPicture(
     const [base, sheet, fills] = await Promise.all([
       shared(deps, `${name}.gif`),
       shared(deps, 'letters.png').then(readImage),
-      Promise.all(who.map((w) => fillFor(deps, w))),
+      fillsFor(deps, who),
     ]);
     const gif = drawPeople(base, plan.spots, fills, sheet && { sheet, ...plans.letters });
     const file = `${crypto.randomUUID()}.gif`;
