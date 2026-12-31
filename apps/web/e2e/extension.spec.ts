@@ -176,7 +176,7 @@ for (const [size, width, height] of [
       expect(await heard(page)).not.toContain('orbit:import');
       await shot(page, `import-notice-${size}`);
       await page.getByTestId('extension-import-start').click();
-      await expect(page.getByText('Your connections are coming in from LinkedIn.')).toBeVisible();
+      await expect(page.getByTestId('ob-linkedin-done')).toBeVisible();
       await shot(page, `setup-linkedin-importing-${size}`);
       expect(await heard(page)).toContain('orbit:import');
     });

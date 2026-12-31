@@ -373,8 +373,8 @@ describe('the LinkedIn step', () => {
   it('makes live connect the only way in, with no export anywhere', async () => {
     live.available = true;
     const { host, q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
-    expect(q('ob-linkedin-live')?.textContent?.trim()).toBe('Connect LinkedIn');
-    // LinkedIn's own mark is on the button
+    expect(q('ob-linkedin-live')?.getAttribute('aria-label')).toBe('Connect LinkedIn');
+    // LinkedIn's own mark is on the row
     expect(q('ob-linkedin-live')?.querySelector('svg')).not.toBeNull();
     expect(q('ob-linkedin')).toBeNull();
     expect(q('ob-linkedin-upload')).toBeNull();
@@ -395,13 +395,14 @@ describe('the LinkedIn step', () => {
     done();
   });
 
-  it('shows what a live connect imported', async () => {
+  it('has a tick once a live connect is in', async () => {
     live.available = true;
     live.result = { ok: true, rows: 120, added: 118 };
     const { q, done } = await renderSetup('/onboarding/3', STEP.linkedin);
     await act(async () => q('ob-linkedin-live')!.click());
     await settle();
-    expect(q('ob-linkedin-done')?.textContent).toMatch(/120 connections imported/);
+    expect(q('ob-linkedin-done')?.dataset.state).toBe('done');
+    expect(q('ob-skip')).toBeNull();
     done();
   });
 
@@ -782,21 +783,9 @@ describe('the phone step (plan 40)', () => {
     done();
   });
 
-  it('has a Gmail step only where the sign-in does not bring the mail', () => {
-    expect(visibleSteps(true)).not.toContain(STEP.mail);
-    expect(visibleSteps(false, true)).not.toContain(STEP.mail);
-    expect(countedSteps(true, true)).toEqual([
-      STEP.you,
-      STEP.goals,
-      STEP.companies,
-      STEP.pay,
-      STEP.mail,
-      STEP.linkedin,
-      STEP.phone,
-    ]);
-    expect(stepFromAddress(stepAddress(STEP.mail))).toBe(STEP.mail);
-    // left on it when the switch goes off: on to adding people
-    expect(resolveStep(STEP.mail, true)).toBe(STEP.linkedin);
+  it('the old Gmail step, stored or in an address, opens the one connect screen', () => {
+    expect(resolveStep(3.7, true)).toBe(STEP.linkedin);
+    expect(stepFromAddress('mail')).toBe(STEP.linkedin);
   });
 
   it('Skip saves nothing', async () => {

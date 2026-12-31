@@ -77,7 +77,7 @@ beforeEach(async () => {
   const signed = await signInToFakeApi();
   api = signed.api;
   await setCurrentUserId(signed.user.id);
-  await db.users.update(signed.user.id, { onboardingStep: STEP.mail });
+  await db.users.update(signed.user.id, { onboardingStep: STEP.linkedin });
   api.state.features = ['google_via_composio'];
   api.state.status.google = { status: 'active', backfill: null, scopes: ['openid', 'email'] };
   await refreshAccount();
@@ -106,33 +106,64 @@ describe('what is missing', () => {
   });
 });
 
-describe('the setup step', () => {
-  it('names Composio, goes out to Google, and may be skipped', async () => {
+describe('the connect screen of setup', () => {
+  const state = (id: string) => q(id)?.dataset.state;
+
+  it('has Gmail, Calendar and LinkedIn together, with no explaining under them, and may be skipped', async () => {
     const assign = vi.fn();
     vi.stubGlobal('location', { ...window.location, assign });
-    await mount('/onboarding/mail');
-    expect(q('ob-mail')!.textContent).toContain('Google will show Composio');
-    expect(q('ob-mail')!.textContent).not.toMatch(/[–—!]/);
-    await click('ob-mail-connect');
+    await mount('/onboarding/3');
+    expect(document.body.querySelector('h1')!.textContent).toContain('Connect your accounts');
+    expect([state('ob-gmail'), state('ob-calendar'), state('ob-linkedin-live')]).toEqual([
+      'todo',
+      'later',
+      'todo',
+    ]);
+    expect(document.body.textContent).not.toMatch(/Composio|So Orbit knows/);
+    await click('ob-gmail');
     expect(calls('/google/connect/start')[0]!.body).toEqual({ from: 'onboarding' });
     expect(assign).toHaveBeenCalledWith('https://connect.composio.test/link/ca_1');
+    act(() => root!.unmount());
+    await mount('/onboarding/3');
+    await click('ob-skip');
+    expect(where).toBe('/onboarding/phone');
   });
 
-  it('comes back connected, asks for the calendar, and cleans the address', async () => {
+  it('is where Google sends a student back to: what came back is read, and the address cleaned', async () => {
     api.state.googleConnect = { status: 'connected', next: 'calendar' };
     await mount('/onboarding/mail?connect=s1&status=success&connected_account_id=ca_1');
     expect(where).toBe('/onboarding/mail');
     expect(calls('/google/connect/finish').map((c) => c.body)).toEqual([{ state: 's1' }]);
-    expect(q('ob-mail')!.textContent).toContain('Now your calendar');
-    await click('ob-mail-skip');
-    expect(where).toBe('/onboarding/3');
+    expect([state('ob-gmail'), state('ob-calendar')]).toEqual(['done', 'todo']);
+    await click('ob-skip');
+    expect(where).toBe('/onboarding/phone');
+  });
+
+  it('has a tick on both once the calendar is in too', async () => {
+    api.state.status.google = {
+      status: 'active',
+      backfill: null,
+      via: 'composio',
+      scopes: ['gmail.readonly', 'gmail.send', 'calendar.events'].map((s) => G + s),
+    };
+    await refreshSyncStatus();
+    await mount('/onboarding/3');
+    expect([state('ob-gmail'), state('ob-calendar')]).toEqual(['done', 'done']);
   });
 
   it('says which account to pick when another one was used', async () => {
     api.state.googleConnect = { status: 'wrong_account', email: 'maya@example.com' };
     await mount('/onboarding/mail?connect=s2');
-    expect(q('ob-mail-problem')!.textContent).toContain('Pick maya@example.com');
-    expect(q('ob-mail-connect')!.textContent).toBe('Connect Gmail');
+    expect(q('ob-google-problem')!.textContent).toContain('Pick maya@example.com');
+    expect(state('ob-gmail')).toBe('todo');
+  });
+
+  it('is LinkedIn alone where sign-in still brings Google', async () => {
+    api.state.features = [];
+    await refreshAccount();
+    await mount('/onboarding/3');
+    expect(q('ob-gmail')).toBeNull();
+    expect(q('ob-linkedin-live')).not.toBeNull();
   });
 });
 

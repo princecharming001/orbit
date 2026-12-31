@@ -16,6 +16,7 @@ import { keepLinkedInPick, linkedInCompanySuggestions } from '../components/Comp
 import { CompanyLogo } from '../components/CompanyLogo';
 import { EmailTypoHint } from '../components/EmailTypoHint';
 import { EXTENSION_SILENT, IMPORT_WITH_EXTENSION, useExtensionImport } from '../components/ExtensionImport';
+import { CalendarIcon } from '../components/landing/AppIcons';
 import type { RefusedFrom } from '../components/MembershipRedirect';
 import { fileImportLine, importProgressLine, readyImportLine } from '../components/onboarding/fileImportLine';
 import {
@@ -43,7 +44,7 @@ import { buildFirstBrief, markOnboardingDone, setOnboardingStep } from '../engin
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
 import { GOAL_KIND_TITLES, listGoals, saveGoal } from '../engine/goals';
-import { COMPOSIO_LINE, useGoogleConnect } from '../engine/googleConnect';
+import { useGoogleConnect } from '../engine/googleConnect';
 import { instant } from '../engine/instant';
 import {
   connectionsText,
@@ -61,7 +62,7 @@ import {
 } from '../engine/membership';
 import { bestPlan, planPrice } from '../engine/membershipPlans';
 import { saveContact } from '../engine/notify';
-import { googleSignedOut, pullNow } from '../engine/serverSync';
+import { pullNow } from '../engine/serverSync';
 import { removeTargetCompany, saveGoals, updateLimits, updateProfile } from '../engine/settings';
 import { addTargetCompanies } from '../engine/targets';
 import { isFreeStudent } from '../engine/tier';
@@ -72,7 +73,7 @@ import { useMyExtension } from '../lib/extension';
 import { useAccount } from '../state/account';
 import { useReadiness, watchReadiness } from '../state/readiness';
 import { useSession } from '../state/session';
-import { cx, FunctionPicker, GoogleMark, Spinner } from '../ui';
+import { cx, FunctionPicker, GmailLogo, GoogleMark, Spinner } from '../ui';
 import { Suggest } from '../ui/Suggest';
 import {
   countedSteps,
@@ -135,17 +136,16 @@ export function Onboarding() {
     if (!user) return {};
     const ints = await db.integrations.where('userId').equals(user.id).toArray();
     return {
-      [STEP.mail]: !googleSignedOut(),
       [STEP.linkedin]: ints.some(isLinkedIn),
       [STEP.phone]: !!(await db.kv.get(phoneGivenKey(user.id)))?.value,
     } as Record<number, boolean>;
   }, [user?.id]);
-  // Gmail is a step of its own only while the sign-in does not bring it
-  const mail = useFeature('google_via_composio', user?.id);
+  // Gmail and Calendar are on the connect screen while an account connects them itself
+  const google = useFeature('google_via_composio', user?.id);
   // Orbit has accounts and this student is not in theirs: Welcome, with Google, is the only step there is. Setup never
   // goes on without an account, because the membership belongs to one.
   const mustSignIn = account.mode && !signedIn && user?.id !== DEMO_USER_ID;
-  const STEPS = visibleSteps(signedIn, mail);
+  const STEPS = visibleSteps(signedIn);
   // a step is left once: a second press of the same button, before the next step is on the screen, does nothing
   const leaving = useRef(false);
   // a step that has to save first hands what it does on Back to the arrow
@@ -157,8 +157,7 @@ export function Onboarding() {
     window.scrollTo(0, 0);
   }, [step]);
   // counted once the step is one that is shown: an address that moves on to another step is not one
-  const shown =
-    user && (user.onboardingCompletedAt || step <= resolveStep(user.onboardingStep, signedIn, mail));
+  const shown = user && (user.onboardingCompletedAt || step <= resolveStep(user.onboardingStep, signedIn));
   const stepKey = shown ? (Object.keys(STEP) as StepKey[]).find((k) => STEP[k] === step) : undefined;
   useEffect(() => {
     if (stepKey) track('onboarding_step_viewed', { step: stepKey });
@@ -180,9 +179,9 @@ export function Onboarding() {
     // a step of the older setup moves forward to the next one shown, but never past the furthest step reached: setup
     // is not skipped by typing an address. A step change made here carries `fromStep`, and the stored step is
     // written before it, so only addresses from outside are checked.
-    const furthest = resolveStep(user.onboardingStep, signedIn, mail);
+    const furthest = resolveStep(user.onboardingStep, signedIn);
     const internal = (location.state as { fromStep?: number } | null)?.fromStep !== undefined;
-    let target = resolveStep(step, signedIn, mail);
+    let target = resolveStep(step, signedIn);
     if (!internal && target > furthest) target = furthest;
     if (target !== step) return <Navigate to={`/onboarding/${stepAddress(target)}`} replace />;
   }
@@ -228,7 +227,7 @@ export function Onboarding() {
     })();
   };
   // the progress counts the steps of setup, not the welcome and the last screen around them
-  const counted = countedSteps(signedIn, mail);
+  const counted = countedSteps(signedIn);
   const statuses = stepStatuses(counted, step, did ?? {});
   // Back from Welcome is the home page it came from: setup has nothing before it
   const onBack = step === STEP.welcome ? () => nav('/welcome') : () => back(before(step));
@@ -260,9 +259,10 @@ export function Onboarding() {
         passFree={done && !!refused?.refusedAt && !refused.pressed}
       />
     );
-  else if (step === STEP.mail) body = () => <StepMail onNext={() => go(after(STEP.mail))} />;
   else if (step === STEP.linkedin)
-    body = () => <StepLinkedIn signedIn={signedIn} onNext={() => go(after(STEP.linkedin))} />;
+    body = () => (
+      <StepConnect signedIn={signedIn} google={signedIn && google} onNext={() => go(after(STEP.linkedin))} />
+    );
   else if (step === STEP.phone) body = () => <StepPhone onNext={() => go(after(STEP.phone))} />;
   else if (step === STEP.ready)
     body = (opened) => <StepReady opened={opened} onFinish={finish} onJump={jump} />;
@@ -844,7 +844,7 @@ function StepCompanies({ onNext, beforeBack }: { onNext: () => void; beforeBack:
 /** LinkedIn's mark, drawn inline (no outside picture under the CSP). */
 function LinkedInMark() {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden className="shrink-0">
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden className="shrink-0">
       <rect width="24" height="24" rx="4" fill="#0A66C2" />
       <path
         fill="#fff"
@@ -854,7 +854,123 @@ function LinkedInMark() {
   );
 }
 
-function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boolean }) {
+/** One thing to connect: its logo and name, the whole row pressed, and a green tick once it is in. */
+function ConnectRow({
+  mark,
+  name,
+  state,
+  retry,
+  testId,
+  onClick,
+}: {
+  mark: ReactNode;
+  name: string;
+  /** `later`: it waits for the one above it. `reading`: Orbit does not know yet */
+  state: 'todo' | 'busy' | 'done' | 'later' | 'reading';
+  retry?: boolean;
+  testId: string;
+  onClick?: () => void;
+}) {
+  const row =
+    'flex h-[60px] w-full items-center gap-3.5 rounded-[18px] border border-line bg-white pl-4 pr-3';
+  const face = (
+    <>
+      <span className="grid size-6 shrink-0 place-items-center [&_svg]:size-[22px]">{mark}</span>
+      <span className="flex-1 text-left text-[15px] font-medium text-ink">{name}</span>
+    </>
+  );
+  if (state === 'done')
+    return (
+      <div className={row} data-testid={testId} data-state="done">
+        {face}
+        <span className="mr-1 inline-flex size-6 items-center justify-center rounded-full bg-good text-white">
+          <Check size={14} aria-hidden />
+          <span className="sr-only">Connected</span>
+        </span>
+      </div>
+    );
+  return (
+    <button
+      type="button"
+      className={cx(
+        row,
+        'transition-colors hover:border-[#d4d2ce] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ink/15 disabled:cursor-default disabled:hover:border-line',
+      )}
+      onClick={onClick}
+      disabled={state !== 'todo'}
+      aria-label={`${retry ? 'Try again: connect' : 'Connect'} ${name}`}
+      aria-busy={state === 'busy' || undefined}
+      data-testid={testId}
+      data-state={state}
+    >
+      {face}
+      {state === 'busy' ? (
+        <Spinner className="mr-2" />
+      ) : state === 'reading' ? null : (
+        <span
+          className={cx(
+            'inline-flex h-9 items-center rounded-full bg-ink px-4 text-[13.5px] font-medium text-white',
+            state === 'later' && 'opacity-30',
+          )}
+        >
+          {retry ? 'Try again' : 'Connect'}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/**
+ * Gmail and Calendar, connected through Composio. The student leaves for Google's screen and comes back here; the
+ * calendar is an approval of its own, asked for once the mail is in. Signing in usually brought the mail already.
+ */
+function GoogleRows() {
+  const c = useGoogleConnect('onboarding');
+  const mailIn = c.known && c.next !== 'mail' && c.next !== 'google';
+  // an account on Orbit's own Google app is asked for nothing more, whatever it gave
+  const calendarIn = mailIn && c.next !== 'calendar';
+  const start = () => void c.start();
+  const open = c.busy ? 'busy' : 'todo';
+  return (
+    <>
+      <ConnectRow
+        mark={<GmailLogo size={22} />}
+        name="Gmail"
+        state={!c.known ? 'reading' : mailIn ? 'done' : open}
+        onClick={start}
+        testId="ob-gmail"
+      />
+      <ConnectRow
+        mark={<CalendarIcon />}
+        name="Google Calendar"
+        state={!c.known ? 'reading' : calendarIn ? 'done' : mailIn ? open : 'later'}
+        onClick={start}
+        testId="ob-calendar"
+      />
+      {c.problem && (
+        <p
+          className="py-1 text-balance text-center text-[13px] text-bad"
+          role="alert"
+          data-testid="ob-google-problem"
+        >
+          {c.problem}
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Everything Orbit connects to, on one screen: Gmail and Calendar where an account connects them, and LinkedIn. */
+function StepConnect({
+  onNext,
+  signedIn,
+  google,
+}: {
+  onNext: () => void;
+  signedIn?: boolean;
+  /** Gmail and Calendar are connected here too */
+  google?: boolean;
+}) {
   const user = useSession().user!;
   // LinkedIn connects through Unipile's sign-in; the file upload is only for a build with no live LinkedIn at all
   // (the tests' and a copy run without Orbit's server), never offered beside the live sign-in
@@ -863,7 +979,7 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
   const live = !free && (signedIn || liveLinkedInAvailable(user));
   const ext = useMyExtension();
   const showUpload = !live && !(free && ext.mine);
-  const [busy, setBusy] = useState<string>();
+  const [busy, setBusy] = useState(false);
   const [upBusy, setUpBusy] = useState<string>();
   const [result, setResult] = useState<string>();
   const [note, setNote] = useState<string>();
@@ -878,17 +994,10 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
   const connectLive = async () => {
     setError(undefined);
     setNote(undefined);
-    setBusy('Waiting for LinkedIn…');
+    setBusy(true);
     try {
-      const r = await connectLinkedInLive(user, {
-        onProgress: (n) => setBusy(`Importing ${n} connections…`),
-      });
-      if (r.ok)
-        setResult(
-          r.rows
-            ? `${connectionsImported(r.rows)} so far. The rest keep coming in the background.`
-            : 'LinkedIn is connected. Your connections are coming in the background.',
-        );
+      const r = await connectLinkedInLive(user);
+      if (r.ok) setResult('Connected');
       else if (r.reason === 'unconfigured') setNote(r.message);
       else if (r.reason === 'error' || r.reason === 'cancelled') {
         setError(r.message);
@@ -897,12 +1006,12 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
     } catch (e) {
       setError(String((e as Error).message ?? e));
     } finally {
-      setBusy(undefined);
+      setBusy(false);
     }
   };
   const extImport = useExtensionImport((started) => {
     setError(undefined);
-    if (started) setResult('Your connections are coming in from LinkedIn.');
+    if (started) setResult('Connected');
     else setError(EXTENSION_SILENT);
   });
   const onFile = async (f: File) => {
@@ -925,16 +1034,35 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
       setUpBusy(undefined);
     }
   };
-  // the one way in on the free tier, the second one beside the live connection
-  const ImportHere = live ? ObQuiet : ObPrimary;
   const doneBefore = !result && earlier ? linkedinLine(earlier) : '';
   const done = !!(result || doneBefore);
   return (
     <div>
-      <ObHeader title={showUpload ? 'Upload your LinkedIn connections file' : 'Bring in your LinkedIn'} />
-      {done ? (
+      <ObHeader
+        title={
+          google
+            ? 'Connect your accounts'
+            : showUpload
+              ? 'Upload your LinkedIn connections file'
+              : 'Bring in your LinkedIn'
+        }
+      />
+      <div className="space-y-2.5 empty:hidden">
+        {google && <GoogleRows />}
+        {!showUpload && (
+          <ConnectRow
+            mark={<LinkedInMark />}
+            name="LinkedIn"
+            state={done ? 'done' : busy ? 'busy' : 'todo'}
+            retry={tried}
+            onClick={live ? () => void connectLive() : extImport.press}
+            testId={done ? 'ob-linkedin-done' : live ? 'ob-linkedin-live' : 'ob-linkedin-extension'}
+          />
+        )}
+      </div>
+      {done && showUpload ? (
         <div
-          className="flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3.5 text-[14px]"
+          className="mt-2.5 flex items-center gap-3 rounded-xl border border-line bg-white px-4 py-3.5 text-[14px]"
           data-testid="ob-linkedin-done"
         >
           <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-good text-white">
@@ -945,14 +1073,14 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
       ) : null}
       {note && (
         <p
-          className="mb-4 rounded-[10px] bg-canvas-2 px-3.5 py-2.5 text-[13.5px] text-ink-2 text-center"
+          className="mt-3 rounded-[10px] bg-canvas-2 px-3.5 py-2.5 text-[13.5px] text-ink-2 text-center"
           role="status"
         >
           {note}
         </p>
       )}
       {!done && showUpload && (
-        <div className={live ? 'mt-4' : undefined}>
+        <div className={google ? 'mt-4' : undefined}>
           <ol className="list-decimal space-y-2 pl-5 text-[13.5px] leading-[1.5] text-ink-2">
             <li>
               On LinkedIn, open{' '}
@@ -989,30 +1117,12 @@ function StepLinkedIn({ onNext, signedIn }: { onNext: () => void; signedIn?: boo
         </p>
       )}
       <div>
-        {done ? (
-          <ObPrimary onClick={onNext}>Continue</ObPrimary>
-        ) : live ? (
-          <ObPrimary onClick={connectLive} disabled={!!busy} data-testid="ob-linkedin-live">
-            {busy ? (
-              <>
-                <Spinner className="border-white/30 border-t-white" /> {busy}
-              </>
-            ) : (
-              <>
-                <LinkedInMark /> {tried ? 'Try again' : 'Connect LinkedIn'}
-              </>
-            )}
-          </ObPrimary>
-        ) : null}
+        {done && <ObPrimary onClick={onNext}>Continue</ObPrimary>}
         {extImport.notice}
-        {!done && ext.mine && (
-          <ImportHere
-            onClick={extImport.press}
-            disabled={!!busy || !!upBusy}
-            data-testid="ob-linkedin-extension"
-          >
+        {!done && live && ext.mine && (
+          <ObQuiet onClick={extImport.press} disabled={busy || !!upBusy} data-testid="ob-linkedin-extension">
             {IMPORT_WITH_EXTENSION}
-          </ImportHere>
+          </ObQuiet>
         )}
         {!done && (
           <ObQuiet onClick={onNext} disabled={!!upBusy} data-testid="ob-skip">
@@ -1086,66 +1196,6 @@ function StepPhone({ onNext }: { onNext: () => void }) {
         Skip, just email me
       </ObQuiet>
     </form>
-  );
-}
-
-/**
- * Gmail and Calendar, connected through Composio. Google's own screen names Composio, so the step says so first. The
- * student leaves for it and comes back here; a second trip connects the calendar when it is a connection of its own.
- */
-/** Students the Gmail step already passed by itself in this visit: Back to it shows it, and does not skip again. */
-const mailPassed = new Set<string>();
-
-function StepMail({ onNext }: { onNext: () => void }) {
-  const c = useGoogleConnect('onboarding');
-  const userId = useSession().user!.id;
-  // Gmail and the calendar are both in already (the Google sign-in connected them): nothing to ask, on at once
-  const pass = !c.next && c.known && !mailPassed.has(userId);
-  const next = useRef(onNext);
-  next.current = onNext;
-  useEffect(() => {
-    if (!pass) return;
-    mailPassed.add(userId);
-    next.current();
-  }, [pass, userId]);
-  if (pass) return null;
-  if (!c.next && c.known)
-    return (
-      <div data-testid="ob-mail">
-        <ObHeader title="Gmail is connected" subtitle="Orbit is reading your recent mail now." />
-        <ObPrimary onClick={onNext} data-testid="ob-mail-continue">
-          Continue
-        </ObPrimary>
-      </div>
-    );
-  const calendar = c.next === 'calendar';
-  return (
-    <div data-testid="ob-mail">
-      <ObHeader
-        title={calendar ? 'Now your calendar' : 'Connect your Gmail'}
-        subtitle={
-          calendar
-            ? 'So Orbit knows when your chats are and can suggest free times.'
-            : 'So Orbit knows who you already talk to and can send what you approve.'
-        }
-      />
-      <p className="mb-4 text-balance text-center text-[14px] text-ink-3">{COMPOSIO_LINE}</p>
-      {c.problem && (
-        <p
-          className="mb-4 text-balance text-center text-[14px] text-bad"
-          role="alert"
-          data-testid="ob-mail-problem"
-        >
-          {c.problem}
-        </p>
-      )}
-      <ObPrimary onClick={() => void c.start()} disabled={c.busy || !c.known} data-testid="ob-mail-connect">
-        {c.busy ? <Spinner /> : calendar ? 'Connect Calendar' : 'Connect Gmail'}
-      </ObPrimary>
-      <ObQuiet onClick={onNext} data-testid="ob-mail-skip">
-        Skip for now
-      </ObQuiet>
-    </div>
   );
 }
 

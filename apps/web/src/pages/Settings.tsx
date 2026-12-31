@@ -67,7 +67,7 @@ import { db, type IntegrationAccount } from '../db/schema';
 import { type Allowance, readAllowance, researchMode, researchSpend } from '../engine/deepResearch';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
-import { COMPOSIO_LINE, useGoogleConnect } from '../engine/googleConnect';
+import { useGoogleConnect } from '../engine/googleConnect';
 import { connectAndSyncGoogle, disconnectGoogleAccount, markGoogleNeedsReauth } from '../engine/integrations';
 import { isBrowserOnly } from '../engine/ownProfile';
 import { saveResume } from '../engine/resume';
@@ -807,7 +807,6 @@ function GoogleConnectRow() {
       name="Google"
       line={GOOGLE_LINE}
       panel={panel}
-      panelLine={COMPOSIO_LINE}
       state={
         !c.known
           ? undefined
