@@ -319,6 +319,9 @@ describe('Requests waiting on the student', () => {
     expect(all('friend-request')).toHaveLength(1);
     expect(section.textContent).toContain('Priya Shah');
     expect(section.textContent).not.toContain('Jordan Ellis');
+    // the answers are pictures: their names say what each does, and to whom
+    expect(q('friend-request-accept')!.getAttribute('aria-label')).toBe('Accept Priya Shah');
+    expect(q('friend-request-decline')!.getAttribute('aria-label')).toBe('Decline Priya Shah');
     await tap(q('friend-request-accept'));
     expect(onAccept).toHaveBeenCalledWith(priya);
     await tap(q('friend-request-decline'));

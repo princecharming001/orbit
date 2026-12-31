@@ -260,13 +260,15 @@ describe('search_linkedin', () => {
 });
 
 describe('get_today', () => {
+  // far enough back that a follow-up is due on any day of the year: the winter freeze (Dec 20 to Jan 2) does not count
+  const LONG_AGO = 30 * DAY;
   const chat = (person: string, stage: string, data: Record<string, unknown>) =>
     t.db.sql`insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
              values (${me.id}::uuid, ${person}::uuid, ${stage}, ${iso(20 * DAY)}::timestamptz, ${data}::jsonb)`;
 
   it('raises the same follow-up the app would, with reminders, and drops one the student dismissed', async () => {
     const p = await network();
-    await chat(p.priya, 'outreach_sent', { lastOutboundAt: iso(16 * DAY), bumpCount: 0, channel: 'gmail' });
+    await chat(p.priya, 'outreach_sent', { lastOutboundAt: iso(LONG_AGO), bumpCount: 0, channel: 'gmail' });
     await t.db.sql`insert into orbit.action_items (user_id, person_id, text, due_at)
                    values (${me.id}::uuid, ${p.sam}::uuid, 'Send Sam the notes', ${iso(DAY)}::timestamptz)`;
     const out = await a.call('get_today');
@@ -285,7 +287,7 @@ describe('get_today', () => {
     const p = await network();
     await t.db
       .sql`insert into orbit.briefs (user_id, kind, brief_date) values (${me.id}::uuid, 'daily', (now() at time zone 'America/New_York')::date)`;
-    await chat(p.priya, 'outreach_sent', { lastOutboundAt: iso(16 * DAY), bumpCount: 0, channel: 'gmail' });
+    await chat(p.priya, 'outreach_sent', { lastOutboundAt: iso(LONG_AGO), bumpCount: 0, channel: 'gmail' });
     const [c] = await t.db.sql<{ id: string }>`select id from orbit.chats where user_id = ${me.id}::uuid`;
     const add = (person: string, kind: string, key: string) => t.db.sql`
       insert into orbit.suggestions (user_id, kind, person_id, reason_text, status, dedupe_key, expires_at)
