@@ -25,6 +25,7 @@ import { setSharedClaudeUrlForTests } from '../../../integrations/shared-claude'
 import { createFakeOrbitApi, type FakeOrbitApi, fakeAccountUser } from '../../../test/fakeOrbitApi';
 import { z } from '../../../zod';
 import { createChatEngine } from '../../agent';
+import { questionsIn } from '../../agent/afterTurn';
 import { makeChatClient, SHARED_KEY, setChatClientFactoryForTests } from '../../agent/client';
 import { execute, registry } from '../../registry';
 import type { ChatEngine, ResultEnvelope, TurnEvent } from '../../types';
@@ -200,7 +201,7 @@ export function teardownSim(): void {
 }
 
 /** One student turn against Orbit, collecting the tools, prose and any pending confirmation. */
-async function orbitTurn(engine: ChatEngine, conversationId: string, text: string): Promise<Exchange> {
+export async function orbitTurn(engine: ChatEngine, conversationId: string, text: string): Promise<Exchange> {
   const events: TurnEvent[] = [];
   // SIM_TRACE=1 prints each turn as it runs, so a crash mid-conversation still shows what led to it
   if (process.env.SIM_TRACE) console.error(`[sim trace] student: ${text.slice(0, 200)}`);
@@ -309,6 +310,10 @@ export interface ShapeStats {
   dashesOrExclaims: number;
   /** replies with a heading or a bullet list */
   lists: number;
+  /** replies that ask more than one question */
+  manyQuestions: number;
+  /** replies that ask something with nothing to tap */
+  bareQuestions: number;
   /** replies offering more than three pills */
   tooManyPills: number;
   /** confirmations shown without a risky tool having asked for one */
@@ -353,6 +358,8 @@ export function shapeCheck(
     wordless: 0,
     dashesOrExclaims: 0,
     lists: 0,
+    manyQuestions: 0,
+    bareQuestions: 0,
     tooManyPills: 0,
     unbackedConfirmations: 0,
     longestAnswerWords: 0,
@@ -391,6 +398,18 @@ export function shapeCheck(
     if (/^\s*(#{1,6}\s|[-*•]\s|\d+\.\s)/m.test(ex.text)) {
       stats.lists++;
       note(`turn ${n}: a heading or a list in chat prose`);
+    }
+    const asks = questionsIn(ex.text);
+    if (asks > 1) {
+      stats.manyQuestions++;
+      note(`turn ${n}: ${asks} questions in one reply`);
+    }
+    if (
+      asks &&
+      !ex.tools.some((x) => ['choices', 'clarify', 'setup', 'needs_confirmation'].includes(x.kind))
+    ) {
+      stats.bareQuestions++;
+      note(`turn ${n}: a question with nothing to tap`);
     }
     if (ex.pills > PILLS_MAX) {
       stats.tooManyPills++;

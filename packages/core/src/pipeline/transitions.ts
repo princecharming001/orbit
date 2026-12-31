@@ -30,7 +30,7 @@ export const STAGE_HELP: Record<ChatStage, string> = {
   nurturing: 'A check-in now and then.',
   declined: 'They said no, or not now.',
   no_response: 'No reply after your follow-ups.',
-  archived: 'Put away. Off the board.',
+  archived: 'Removed from your pipeline.',
 };
 
 export const STAGE_LABELS: Record<ChatStage, string> = {

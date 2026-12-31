@@ -66,6 +66,8 @@ const TALKING_STAGES: ChatStage[] = [
 /** A message to them is already out of the draft stage: scheduled, approved, sending, or opened elsewhere. */
 const ON_ITS_WAY = new Set(['approved', 'queued', 'sending', 'handed_off']);
 
+type ClosedStage = 'declined' | 'no_response';
+
 /** Where one person stands for a batch. */
 export type RecipientState =
   /**
@@ -88,8 +90,8 @@ export type RecipientState =
   | { state: 'wait'; until?: string }
   /** the chat is past the first message (they replied, a call is booked, they are staying in touch): never a cold note */
   | { state: 'talking' }
-  /** the chat ended: they said no, never answered the follow-ups, or the student put it away */
-  | { state: 'closed'; stage: 'declined' | 'no_response' | 'archived' }
+  /** the chat ended: they said no, or never answered the follow-ups */
+  | { state: 'closed'; stage: ClosedStage }
   /** a draft of another kind (a thank-you, a reply) is waiting for them: it stays as it is */
   | { state: 'has_draft' }
   /** a message to them is already scheduled, or opened elsewhere and waiting for "I sent it" */
@@ -103,16 +105,27 @@ type Next = Awaited<ReturnType<typeof nextMessageKind>>;
 
 /**
  * Whether a first message or a follow-up fits this chat. Someone the student is already talking with, or whose chat
- * ended, never gets a cold note from Send to many: the batch leaves them out and says why.
+ * ended, never gets a cold note from Send to many: the batch leaves them out and says why. Taking a card off the
+ * pipeline says nothing about writing to them again (Anish, Dec 31 2026): only what happened before it counts, so
+ * someone who had said no stays out and anyone else is free to write to.
  */
-function conversationState(next: Next): Extract<RecipientState, { state: 'talking' | 'closed' }> | undefined {
-  const stage = next.chat?.stage;
+async function conversationState(
+  next: Next,
+): Promise<Extract<RecipientState, { state: 'talking' | 'closed' }> | undefined> {
+  const stage = next.chat?.stage === 'archived' ? await endedBefore(next.chat.id) : next.chat?.stage;
   if (stage && TALKING_STAGES.includes(stage)) return { state: 'talking' };
-  if (stage && CLOSED_STAGES.includes(stage))
-    return { state: 'closed', stage: stage as 'declined' | 'no_response' | 'archived' };
+  if (stage && CLOSED_STAGES.includes(stage)) return { state: 'closed', stage: stage as ClosedStage };
   // a reply, a scheduling note or a thank-you is for someone already in a conversation, whatever the chat says
   if ('kind' in next && !BATCH_KINDS.includes(next.kind)) return { state: 'talking' };
   return undefined;
+}
+
+/** How a chat that was then taken off the pipeline had ended, when it had. */
+async function endedBefore(chatId: string): Promise<ClosedStage | undefined> {
+  const off = (await db.stageEvents.where('chatId').equals(chatId).toArray())
+    .filter((e) => e.status !== 'rejected' && e.toStage === 'archived')
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]?.fromStage;
+  return off === 'declined' || off === 'no_response' ? off : undefined;
 }
 
 /** A draft that would be reused for this next message: the same kind, or one of the first-message kinds. */
@@ -135,7 +148,7 @@ export async function recipientState(
   if (isColdPitch(person)) return { state: 'cold_pitch' };
   if (person.doNotContact) return { state: 'do_not_contact' };
   const next = await nextMessageKind(user, person.id, now);
-  const conversation = conversationState(next);
+  const conversation = await conversationState(next);
   if (conversation) return conversation;
   if ('wait' in next) return { state: 'wait', until: next.wait.until };
   const mine = (await db.outbound.where('personId').equals(person.id).toArray()).filter(
@@ -204,11 +217,7 @@ export function stateWords(s: RecipientState, firstName: string): string | undef
     case 'talking':
       return 'Already talking';
     case 'closed':
-      return s.stage === 'declined'
-        ? 'Said no or not now'
-        : s.stage === 'no_response'
-          ? 'Did not answer your follow-ups'
-          : 'You put the chat away';
+      return s.stage === 'declined' ? 'Said no or not now' : 'Did not answer your follow-ups';
     case 'has_draft':
       return 'Already has a draft';
     case 'in_flight':
@@ -235,10 +244,9 @@ const GROUP_WORDS: Record<Exclude<RecipientState['state'], 'ready'>, string> = {
 };
 
 /** Why a chat ended, said for a group: a row's `stateWords` in lower case, so the line and the list agree (V-13). */
-const CLOSED_WORDS: Record<'declined' | 'no_response' | 'archived', string> = {
+const CLOSED_WORDS: Record<ClosedStage, string> = {
   declined: 'said no or not now',
   no_response: 'did not answer your follow-ups',
-  archived: 'you put the chat away',
 };
 
 /**
@@ -474,7 +482,7 @@ export async function draftForBatch(
   const person = await db.people.get(personId);
   if (!person) return { why: 'Not found' };
   const next = await nextMessageKind(user, personId, now);
-  const conversation = conversationState(next);
+  const conversation = await conversationState(next);
   if (conversation) return { why: stateWords(conversation, person.firstName) };
   if ('wait' in next) return { why: 'A message does not fit yet' };
   // what was waiting for them before this: a draft that turns up again afterwards was not written for the batch

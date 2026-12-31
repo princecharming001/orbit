@@ -22,6 +22,10 @@
  *   model replays is left exactly as it was; instead the proposal goes into the next turn's snapshot, and on "yes"
  *   the model calls set_goal with its kind, targets and the student's words as evidence. The no-key router reads the
  *   Yes choice ("Track a goal: <title>") as set_goal too. An offer lasts for the next turn of its conversation only.
+ *
+ * One question at a time (Anish, Dec 31 2026): a reply that already asks something, or already has options to tap, is
+ * never given a second question here. The offer is held instead: it goes under the next reply that asks nothing, or
+ * the model asks it itself, as that reply's only question.
  */
 import type { ChatTurn, ProposedGoal, User } from '@orbit/core';
 import { extractStatements, mayHoldFacts, newId } from '@orbit/core';
@@ -135,24 +139,65 @@ interface GoalOffer {
   seq: number;
   at: number;
   goal: ProposedGoal;
+  /** not asked yet: the reply it belonged under was already asking something */
+  held?: true;
 }
 
 const offers = new Map<string, GoalOffer>();
 
 /** The goal the chat just offered to track, while the student's next turn can still answer it. */
 export function offeredGoal(userId: string, now = Date.now()): ProposedGoal | undefined {
+  const o = openOffer(userId, now);
+  return o?.held ? undefined : o?.goal;
+}
+
+function openOffer(userId: string, now = Date.now()): GoalOffer | undefined {
   const o = offers.get(userId);
   if (o && now - o.at > OFFER_TTL_MS) {
     offers.delete(userId);
     return undefined;
   }
-  return o?.goal;
+  return o;
+}
+
+/** Someone else's question, or an example of one, is not Orbit asking: quoted words do not count. */
+const QUOTED = /"[^"\n]*"|\u201c[^\u201d\n]*\u201d|`[^`\n]*`|^\s*>.*$/gm;
+
+/** How many questions a reply puts to the student. */
+export function questionsIn(text: string): number {
+  return (text.replace(QUOTED, ' ').match(/\?+(?=[\s*_)\]]|$)/g) ?? []).length;
+}
+
+/** The model's own words for the goal question. */
+const ASKS_TO_TRACK = /\btrack (?:this|that|it)\b[^?]*\?/i;
+
+/** Whether the newest reply already waits on the student: it asks something, or shows options or a setup card. */
+export function waitsOnStudent(messages: ChatMessage[]): boolean {
+  const rows = [...messages].sort((a, b) => a.seq - b.seq);
+  let from = rows.length;
+  while (from > 0) {
+    const m = rows[from - 1]!;
+    if (m.role === 'user' && !m.meta && textOf(m.content).trim()) break;
+    from--;
+  }
+  return rows.slice(from).some((m) => {
+    if (m.role !== 'assistant') return false;
+    if (questionsIn(textOf(m.content)) > 0) return true;
+    return (
+      Array.isArray(m.content) &&
+      m.content.some((b) => {
+        const t = b as { type?: string; name?: string };
+        return t?.type === 'tool_use' && (t.name === 'offer_choices' || t.name === 'show_setup');
+      })
+    );
+  });
 }
 
 /** The snapshot's line for an open offer, so a "yes" becomes set_goal with what was proposed. */
 export function offeredGoalLine(userId: string): string | undefined {
-  const g = offeredGoal(userId);
-  if (!g) return undefined;
+  const o = openOffer(userId);
+  if (!o) return undefined;
+  const g = o.goal;
   const targets = Object.fromEntries(Object.entries(g.targets).filter(([, v]) => v.length));
   const goal = {
     kind: g.kind,
@@ -162,6 +207,8 @@ export function offeredGoalLine(userId: string): string | undefined {
     ...(g.successMetric ? { successMetric: g.successMetric } : {}),
     ...(g.dueAt ? { dueAt: g.dueAt } : {}),
   };
+  if (o.held)
+    return `Goal to offer, not asked yet: ${JSON.stringify(goal)}. When a reply of yours has no other question, ask "Want me to track this as a goal?" as its only one, with yes and not now as the options; on yes, call set_goal with it and evidence ${JSON.stringify(g.quote)}. Never beside another question.`;
   return `Goal offered under your last reply ("Want me to track this as a goal?"): ${JSON.stringify(goal)}. If the student says yes, call set_goal with it and evidence ${JSON.stringify(g.quote)}; otherwise drop it.`;
 }
 
@@ -170,6 +217,7 @@ export function resetGoalOffersForTests(): void {
   offers.clear();
   lastInfer.clear();
   learnedOffers.clear();
+  heldLearned.clear();
 }
 
 // ---- in this browser: what a turn would add to the goals and the profile, offered first -----------------------------
@@ -183,6 +231,8 @@ interface LearnedOffer {
 }
 
 const learnedOffers = new Map<string, LearnedOffer>();
+/** By conversation: what a turn would add, kept until a reply that asks nothing else. */
+const heldLearned = new Map<string, { at: number; pending: PendingLearned }>();
 
 /** The question, and the Yes choice, for what a turn would add. */
 export function learnedOfferText(p: PendingLearned): { question: string; yesLabel: string; yes: string } {
@@ -257,8 +307,19 @@ export async function learnAfterTurn(o: AfterTurn): Promise<void> {
     const messages = await o.store.messages(o.conversationId);
     const seq = lastSeq(messages);
     // an offer from an earlier turn of this chat has had its answer
-    const open = offers.get(o.user.id);
-    if (open && (open.conversationId !== o.conversationId || open.seq < seq)) offers.delete(o.user.id);
+    const open = openOffer(o.user.id);
+    const waits = waitsOnStudent(messages);
+    if (open?.held && open.conversationId === o.conversationId) {
+      if (ASKS_TO_TRACK.test(lastReply(messages))) {
+        // the model asked it as this reply's one question: the next message answers it
+        offers.set(o.user.id, { ...open, held: undefined, seq });
+      } else if (!waits) {
+        const have = await activeGoals(o.user.id);
+        if (have.some((g) => sameTitle(g.title, open.goal.title))) offers.delete(o.user.id);
+        else if (lastSeq(await o.store.messages(o.conversationId)) === seq) askGoal(o, open.goal, seq);
+      }
+    } else if (open && !open.held && (open.conversationId !== o.conversationId || open.seq < seq))
+      offers.delete(o.user.id);
     const turns = textTurns(messages);
     const last = [...turns].reverse().find((t) => t.role === 'user');
     if (!last) return;
@@ -267,7 +328,7 @@ export async function learnAfterTurn(o: AfterTurn): Promise<void> {
         ? extractFromChat(o.user, lastTurns(turns, 2)).catch(() => undefined)
         : undefined,
       takeGoalInfer(o.conversationId, last.text)
-        ? offerGoal(o, lastTurns(turns, MAX_TURNS), seq).catch(() => undefined)
+        ? offerGoal(o, lastTurns(turns, MAX_TURNS), seq, waits).catch(() => undefined)
         : undefined,
     ]);
   } catch {
@@ -298,12 +359,24 @@ async function learnHere(o: AfterTurn): Promise<void> {
   // the student has already said something else: the line belongs to a reply they have moved past
   if (lastSeq(await o.store.messages(o.conversationId)) !== seq) return;
   if (note) o.onEvent({ type: 'text', delta: `\n\n${note}` });
-  if (!learned.pending) return;
-  const offer = learnedOfferText(learned.pending);
+  const kept = heldLearned.get(o.conversationId);
+  const pending =
+    learned.pending ?? (kept && Date.now() - kept.at <= OFFER_TTL_MS ? kept.pending : undefined);
+  heldLearned.delete(o.conversationId);
+  if (!pending) return;
+  // the reply already asks something: this waits for one that does not
+  if (waitsOnStudent(messages)) {
+    heldLearned.set(o.conversationId, {
+      at: learned.pending ? Date.now() : (kept?.at ?? Date.now()),
+      pending,
+    });
+    return;
+  }
+  const offer = learnedOfferText(pending);
   learnedOffers.set(o.user.id, {
     conversationId: o.conversationId,
     at: Date.now(),
-    pending: learned.pending,
+    pending,
     yes: offer.yes,
   });
   const toolUseId = newId('run');
@@ -325,14 +398,37 @@ async function learnHere(o: AfterTurn): Promise<void> {
   });
 }
 
-async function offerGoal(o: AfterTurn, turns: ChatTurn[], seq: number): Promise<void> {
+const sameTitle = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** What Orbit said last, all of it. */
+const lastReply = (messages: ChatMessage[]) => {
+  const last = textTurns(messages).at(-1);
+  return last?.role === 'assistant' ? last.text : '';
+};
+
+async function offerGoal(o: AfterTurn, turns: ChatTurn[], seq: number, waits: boolean): Promise<void> {
   const proposals = await inferGoalsFromChat(o.user, turns);
   if (!proposals.length) return;
-  const have = new Set((await activeGoals(o.user.id)).map((g) => g.title.trim().toLowerCase()));
-  const goal = proposals.find((g) => !g.isUpdateOf && !have.has(g.title.trim().toLowerCase()));
+  const have = await activeGoals(o.user.id);
+  const goal = proposals.find((g) => !g.isUpdateOf && !have.some((h) => sameTitle(h.title, g.title)));
   if (!goal) return;
-  // the student has already said something else: the moment for this question has passed
-  if (lastSeq(await o.store.messages(o.conversationId)) !== seq) return;
+  // this reply already asks something, or the student has gone on: it is asked later, on its own
+  if (waits || lastSeq(await o.store.messages(o.conversationId)) !== seq) {
+    // the model asked it in the reply itself: the next message is the answer
+    const asked = waits && ASKS_TO_TRACK.test(turns.at(-1)?.text ?? '');
+    offers.set(o.user.id, {
+      conversationId: o.conversationId,
+      seq,
+      at: Date.now(),
+      goal,
+      ...(asked ? {} : { held: true as const }),
+    });
+    return;
+  }
+  askGoal(o, goal, seq);
+}
+
+function askGoal(o: AfterTurn, goal: ProposedGoal, seq: number): void {
   offers.set(o.user.id, { conversationId: o.conversationId, seq, at: Date.now(), goal });
   const toolUseId = newId('run');
   o.onEvent({

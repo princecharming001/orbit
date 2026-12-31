@@ -1,4 +1,4 @@
-import type { OutboundMessage, Person, User } from '@orbit/core';
+import type { CoffeeChat, OutboundMessage, Person, User } from '@orbit/core';
 import { ACTIVE_STAGES, newId } from '@orbit/core';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { type BatchRow, db } from '../db/schema';
@@ -21,6 +21,7 @@ import {
   undoDiscard,
 } from './batch';
 import { loadDemo } from './demo';
+import { applyStage } from './stages';
 
 /**
  * Send to many never writes a cold note to someone the student is already talking with, never writes over a message
@@ -105,6 +106,35 @@ describe('already talking (PL-1)', () => {
     const s = await recipientState(user, p, new Date(), { linkedIn: false });
     expect(s).toEqual({ state: 'closed', stage: 'declined' });
     expect(stateWords(s, p.firstName)).toBe('Said no or not now');
+  });
+
+  it('someone taken off the pipeline can be written to; someone who had said no first still cannot', async () => {
+    const fresh = await stranger();
+    const now = new Date();
+    const chat = (stage: 'identified' | 'declined', personId: string) => ({
+      id: crypto.randomUUID(),
+      userId: user.id,
+      personId,
+      stage,
+      stageEnteredAt: now.toISOString(),
+      source: 'manual' as const,
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
+    });
+    const card = chat('identified', fresh.id) as unknown as CoffeeChat;
+    await db.chats.add(card);
+    await applyStage(card, 'archived', 'user', 'user:drag', { now });
+    expect((await recipientState(user, fresh, now, { linkedIn: false })).state).toBe('ready');
+
+    const declined = (await db.chats.where('userId').equals(user.id).toArray()).find(
+      (c) => c.stage === 'declined',
+    )!;
+    await applyStage(declined, 'archived', 'user', 'user:drag', { now });
+    const p = (await db.people.get(declined.personId))!;
+    expect(await recipientState(user, p, now, { linkedIn: false })).toEqual({
+      state: 'closed',
+      stage: 'declined',
+    });
   });
 
   it('draftForBatch writes nothing for someone already talking (the deep link too)', async () => {
@@ -296,9 +326,9 @@ describe('one count for the line in Drafts and the page (PL-7)', () => {
   });
 
   it('V-13: the left-out line says a closed chat the way its row does', () => {
-    const closed = (stage: 'declined' | 'no_response' | 'archived') => ({ state: 'closed' as const, stage });
+    const closed = (stage: 'declined' | 'no_response') => ({ state: 'closed' as const, stage });
     // the row (stateWords, first letter lower) and the group are one phrase
-    for (const stage of ['declined', 'no_response', 'archived'] as const) {
+    for (const stage of ['declined', 'no_response'] as const) {
       const row = stateWords(closed(stage), 'Daniel')!;
       expect(leftOutLine([closed(stage)])).toBe(`1 left out: ${row.charAt(0).toLowerCase()}${row.slice(1)}`);
     }

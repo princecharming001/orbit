@@ -14,12 +14,15 @@ import { createChatEngine } from '../agent';
 import {
   GOAL_INFER_EVERY_MS,
   lastTurns,
+  learnAfterTurn,
   mentionsPlans,
   offeredGoal,
+  questionsIn,
   resetGoalOffersForTests,
   takeGoalInfer,
   textTurns,
   trackMessage,
+  waitsOnStudent,
   worthRemembering,
 } from '../agent/afterTurn';
 import { buildSnapshot } from '../agent/snapshot';
@@ -264,6 +267,49 @@ describe('after a turn, in account mode', () => {
     );
     // the offer had its turn
     await vi.waitFor(() => expect(offeredGoal(user.id)).toBeUndefined());
+  });
+
+  it('never adds a second question to a reply that asks one: the goal waits for a reply that does not', () => {
+    const row = (seq: number, role: 'user' | 'assistant', content: unknown) =>
+      ({ id: String(seq), conversationId: 'c', seq, role, content, createdAt: '' }) as unknown as ChatMessage;
+    const asked = [
+      row(1, 'user', 'i want to apply to startups'),
+      row(2, 'assistant', [{ type: 'text', text: 'Bet. Wanna start with SF founders you already know?' }]),
+    ];
+    expect(waitsOnStudent(asked)).toBe(true);
+    expect(waitsOnStudent([asked[0]!, row(2, 'assistant', 'Small startups hire in spring.')])).toBe(false);
+    expect(
+      waitsOnStudent([
+        asked[0]!,
+        row(2, 'assistant', [{ type: 'tool_use', id: 't', name: 'offer_choices' }]),
+      ]),
+    ).toBe(true);
+    // an answered question is behind them
+    expect(waitsOnStudent([...asked, row(3, 'user', 'yes'), row(4, 'assistant', 'Done.')])).toBe(false);
+    expect(questionsIn('Maya asked "are you free Friday?" and is waiting.')).toBe(0);
+    expect(questionsIn('Which role? Also, want me to track this?')).toBe(2);
+  });
+
+  it('a held goal is asked once a reply asks nothing', async () => {
+    api.state.proposals = [PRE_SEED];
+    const c = await engine.startConversation({ temporary: false });
+    const seen: TurnEvent[] = [];
+    const words = () => seen.flatMap((e) => (e.type === 'text' ? [e.delta] : [])).join('');
+    const at = (n: number) => new Date(2026, 9, 1, 9, n);
+    const say = async (role: 'user' | 'assistant', text: string, n: number) =>
+      store.append(c.id, { role, content: [{ type: 'text', text }] }, at(n));
+    const learn = () => learnAfterTurn({ user, conversationId: c.id, store, onEvent: (e) => seen.push(e) });
+    await say('user', "I'm trying to raise a pre-seed round for my climate startup", 1);
+    await say('assistant', 'Nice. Wanna start with founders you know?', 2);
+    await learn();
+    expect(words()).toBe('');
+    expect(offeredGoal(user.id)).toBeUndefined();
+    expect((await buildSnapshot(user.id, new Date())).text).toContain('Goal to offer, not asked yet');
+    await say('user', 'yeah', 3);
+    await say('assistant', 'Three of them are in the card.', 4);
+    await learn();
+    expect(words()).toContain('Want me to track this as a goal?');
+    expect(offeredGoal(user.id)).toEqual(PRE_SEED);
   });
 
   it('offers nothing for a goal that is already tracked', async () => {
