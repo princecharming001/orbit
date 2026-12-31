@@ -68,8 +68,8 @@ export function featureOn(feature: Feature, userId: string | undefined): boolean
   if (!isServerUser(userId)) return false;
   // put away: off here too, unless a test keeps it on by hand so the code behind it stays tested
   if (SHELVED_FEATURES.includes(feature) && !byHand().includes(feature)) return false;
-  // the mascot starts on the owner's account alone; the server's switch list does not know it yet
-  if (feature === 'mascot' && accountUser()?.isOwner) return true;
+  // Orbi is part of Orbit on every account; the server's switch list does not know it
+  if (feature === 'mascot') return true;
   return (accountUser()?.features ?? []).includes(feature);
 }
 
