@@ -21,6 +21,7 @@ import {
   personalElo,
   profileStats,
   profileSummary,
+  RETIRED_MEDALS,
   withoutSelf,
 } from '@orbit/core/profile';
 import { allCompanies, allPeople } from '../db/rows';
@@ -29,6 +30,7 @@ import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { savedStanding } from './community';
 import { broughtByExtension } from './linkedinExtension';
+import { markCalls } from './realCalls';
 import { googleSignedOut, pulledOnce } from './serverSync';
 
 export const TIER_NUM: Record<MedalTier, number> = { bronze: 1, silver: 2, gold: 3 };
@@ -109,7 +111,11 @@ export async function loadProfileInput(
     allPeople(userId),
     allCompanies(),
     db.chats.where('userId').equals(userId).toArray(),
-    db.events.where('userId').equals(userId).toArray(),
+    db.events
+      .where('userId')
+      .equals(userId)
+      .toArray()
+      .then((all) => markCalls(userId, all)),
     db.outbound.where('userId').equals(userId).toArray(),
     db.touchpoints.where('userId').equals(userId).toArray(),
     db.stageEvents.where('userId').equals(userId).toArray(),
@@ -149,7 +155,6 @@ export async function loadProfileInput(
       startAt: e.startAt,
       status: e.status,
       isCoffeeChat: e.isCoffeeChat,
-      chatId: e.chatId,
     })),
     outbound: outbound.map((m) => ({
       personId: m.personId,
@@ -267,9 +272,21 @@ async function takeBack(id: string) {
   await db.profileMarks.update(id, { deletedAt: at, updatedAt: at });
 }
 
-/** The medals counted from messages and meetings: the ones a part of the history could get wrong. */
+/**
+ * The medals counted from messages, meetings and people: the ones a part of the history could get wrong, and (since
+ * recount 3, Dec 31 2026) the ones that used to count what happened before the student joined.
+ */
 const FROM_HISTORY: ReadonlySet<string> = new Set([
   'first_contact',
+  'first_coffee',
+  'regular',
+  'inside_track',
+  'inner_circle',
+  'bridge',
+  'wide_orbit',
+  'same_day',
+  'full_circle',
+  'home_team',
   'heard_back',
   'sharpshooter',
   'the_bump',
@@ -295,7 +312,7 @@ async function readyToRecount(userId: string): Promise<boolean> {
 }
 
 const recounting = new Set<string>();
-const RECOUNT_KEY = (userId: string) => `profile-recount-2:${userId}`;
+const RECOUNT_KEY = (userId: string) => `profile-recount-3:${userId}`;
 
 /**
  * Once per browser: medals recorded before the page counted from the whole record are checked again. One that was
@@ -317,6 +334,8 @@ async function correctMarks(userId: string, medals: MedalProgress[]): Promise<vo
   const now = Date.now();
   const byId = new Map(medals.map((m) => [m.id, m]));
   const marks = await liveMarks(userId);
+  // medals for setting up an account are gone, with their pins and dots
+  for (const m of marks) if (RETIRED_MEDALS.includes(m.markKey)) await takeBack(m.id);
   for (const mark of marks.filter((m) => m.kind === 'earned' && FROM_HISTORY.has(m.markKey))) {
     const m = byId.get(mark.markKey);
     if (!m) continue;

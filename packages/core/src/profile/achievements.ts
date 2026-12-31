@@ -2,8 +2,11 @@
  * The Profile page's medals, XP and levels, from `profileStats` (./stats.ts) and the student's rows. Pure: the page
  * stores only when a medal was first seen, which medals are pinned and the moments the student marked themselves.
  *
- * Rule: medals reward replies, meetings and follow-through, never send volume. The only one that reads sends (Streak)
- * is capped at the weekly target, and so is the XP for first messages.
+ * Rules:
+ * - Medals reward replies, meetings and follow-through, never send volume. The only one that reads sends (Streak) is
+ *   capped at the weekly target, and so is the XP for first messages.
+ * - A medal is earned on Orbit. Nothing done before joining counts, and neither does setting up (connecting an
+ *   account, writing goals, a resume): a new student starts with none, so the first one means something.
  */
 import { orgKey } from '../search/companies';
 import { ELO_START, ELO_TRUSTED } from '../text/groupCommunity';
@@ -15,19 +18,13 @@ import {
   type ProfileInput,
   type ProfileStats,
   REPLY_RATE_MIN_SENT,
+  weeklyStreak,
   weekStartOf,
 } from './stats';
 
 const DAY = 86_400_000;
 
-export type MedalGroup =
-  | 'start'
-  | 'outreach'
-  | 'chats'
-  | 'relationships'
-  | 'consistency'
-  | 'moments'
-  | 'hidden';
+export type MedalGroup = 'outreach' | 'chats' | 'relationships' | 'consistency' | 'moments' | 'hidden';
 export type MedalTier = 'bronze' | 'silver' | 'gold';
 
 export interface MedalDef {
@@ -47,10 +44,7 @@ export interface MedalDef {
 }
 
 export const MEDALS: readonly MedalDef[] = [
-  { id: 'lift_off', name: 'Lift-off', group: 'start', how: 'Connect LinkedIn and Gmail' },
-  { id: 'mission_set', name: 'Mission set', group: 'start', how: 'Write your goals in your own words' },
-  { id: 'first_contact', name: 'First contact', group: 'start', how: 'Send your first message' },
-  { id: 'know_thyself', name: 'Know thyself', group: 'start', how: 'Upload your resume' },
+  { id: 'first_contact', name: 'First contact', group: 'outreach', how: 'Send your first message' },
   { id: 'heard_back', name: 'Heard back', group: 'outreach', how: 'Get replies', tiers: [5, 25, 100] },
   {
     id: 'sharpshooter',
@@ -90,7 +84,7 @@ export const MEDALS: readonly MedalDef[] = [
     id: 'inner_circle',
     name: 'Inner circle',
     group: 'relationships',
-    how: 'Have close ties',
+    how: 'Keep in touch with your close ties',
     tiers: [5, 15, 30],
   },
   {
@@ -112,7 +106,7 @@ export const MEDALS: readonly MedalDef[] = [
     group: 'relationships',
     how: 'Make an intro for a friend, or help a group member with a bounty',
   },
-  { id: 'wide_orbit', name: 'Wide orbit', group: 'relationships', how: 'Know people at 25 companies' },
+  { id: 'wide_orbit', name: 'Wide orbit', group: 'relationships', how: 'Write to people at 25 companies' },
   {
     id: 'streak',
     name: 'Streak',
@@ -171,8 +165,11 @@ export const MEDALS: readonly MedalDef[] = [
   },
 ];
 
+/** Medals there used to be, given for setting up an account: marks of them are taken back (engine/profile.ts). */
+export const RETIRED_MEDALS: readonly string[] = ['lift_off', 'mission_set', 'know_thyself'];
+
 export const MEDAL_BY_ID = new Map(MEDALS.map((m) => [m.id, m]));
-/** a tie in Next up goes to the medal listed first: getting started before the rest */
+/** a tie in Next up goes to the medal listed first: the first message before the rest */
 const ORDER = new Map(MEDALS.map((m, i) => [m.id, i]));
 
 export interface MedalProgress {
@@ -225,13 +222,40 @@ function once(id: string, at: number | undefined, progress = 0, have?: number, n
 /** Whether the student marked a big moment, and when. */
 export type Moments = Partial<Record<'got_referral' | 'landed_interview' | 'signed_offer', string>>;
 
-export function achievements(
-  input: ProfileInput,
-  stats: ProfileStats,
-  moments: Moments = {},
-): MedalProgress[] {
-  const f = stats.facts;
-  const now = input.now.getTime();
+/** What a touchpoint has to be for the two to have been in touch: not a connection accepted, a like or a comment. */
+const IN_TOUCH = new Set(['email_in', 'email_out', 'linkedin_in', 'linkedin_out', 'meeting']);
+const WROTE = new Set(['email_out', 'linkedin_out']);
+
+export function achievements(all: ProfileInput, stats: ProfileStats, moments: Moments = {}): MedalProgress[] {
+  const now = all.now.getTime();
+  // only what happened on Orbit counts (an account with no known start counts everything)
+  const joined = ms(all.user.createdAt);
+  const since = (t: number) => !(t < joined);
+  const input: ProfileInput = {
+    ...all,
+    outbound: all.outbound.filter((o) => since(ms(o.sentAt))),
+    events: all.events.filter((e) => since(ms(e.startAt))),
+    touchpoints: all.touchpoints.filter((t) => since(ms(t.occurredAt))),
+    stageEvents: all.stageEvents.filter((e) => since(ms(e.createdAt))),
+  };
+  const f = {
+    ...stats.facts,
+    // the answer to a message from before is not something the student did here
+    replies: stats.facts.replies.filter((r) => since(r.sentAt)),
+    firstSends: stats.facts.firstSends.filter((x) => since(x.at)),
+    completedChats: stats.facts.completedChats.filter((c) => since(c.at)),
+    engagedWeeks: new Set([...stats.facts.engagedWeeks].filter((wk) => since(wk + 7 * DAY - 1))),
+    firstsByWeek: new Map([...stats.facts.firstsByWeek].filter(([wk]) => since(wk + 7 * DAY - 1))),
+  };
+  /** who the student has been in touch with since joining, and who they wrote to; the whole history stays in `f` */
+  const inTouch = new Set<string>();
+  const wroteTo = new Set<string>(input.outbound.filter((o) => o.status === 'sent').map((o) => o.personId));
+  for (const [personId, ts] of f.touchesByPerson)
+    for (const t of ts) {
+      if (!since(ms(t.occurredAt))) continue;
+      if (IN_TOUCH.has(t.kind)) inTouch.add(personId);
+      if (WROTE.has(t.kind)) wroteTo.add(personId);
+    }
   const out: MedalProgress[] = [];
   const sent = input.outbound
     .filter((o) => o.status === 'sent' && Number.isFinite(ms(o.sentAt)))
@@ -244,31 +268,19 @@ export function achievements(
   }
   const replyTimes = f.replies.map((r) => r.at);
 
-  // getting started
-  out.push(
-    once(
-      'lift_off',
-      input.linkedinConnected && input.gmailConnected ? now : undefined,
-      (Number(input.linkedinConnected) + Number(input.gmailConnected)) / 2,
-      Number(input.linkedinConnected) + Number(input.gmailConnected),
-      2,
-    ),
-  );
-  out.push(once('mission_set', input.goalsWritten ? now : undefined));
+  // outreach
   {
     const firsts = [sent[0] ? ms(sent[0].sentAt) : Number.NaN, f.firstSends[0]?.at ?? Number.NaN];
     const at = firsts.filter(Number.isFinite);
     out.push(once('first_contact', at.length ? Math.min(...at) : undefined));
   }
-  out.push(once('know_thyself', input.resumeOnFile ? now : undefined));
-
-  // outreach
   out.push(ladder('heard_back', replyTimes, [5, 25, 100]));
   {
     // the reply rate as it stood each time a first message got its reply, once 20 were out
     const n = f.firstSends.length;
     // the same rate the page shows: first messages answered, not answers to anything else
-    const rate = n ? stats.funnel.replied / n : 0;
+    const answered = new Set(f.replies.map((r) => r.personId));
+    const rate = n ? f.firstSends.filter((x) => answered.has(x.personId)).length / n : 0;
     const ok = n >= 20 && rate >= 0.4;
     out.push(
       once(
@@ -361,7 +373,9 @@ export function achievements(
 
   // relationships
   {
-    const close = input.people.filter((p) => inOrbit(p) && (p.tieBand === 'strong' || p.tieBand === 'close'));
+    const close = input.people.filter(
+      (p) => inOrbit(p) && (p.tieBand === 'strong' || p.tieBand === 'close') && inTouch.has(p.id),
+    );
     // a tie has no date it turned close: the medal is dated when first seen
     const times = close.map(() => now);
     out.push(ladder('inner_circle', times, [5, 15, 30]));
@@ -383,7 +397,8 @@ export function achievements(
   {
     let best = 0;
     let at: number | undefined;
-    for (const [personId, ts] of f.touchesByPerson) {
+    for (const [personId, whole] of f.touchesByPerson) {
+      const ts = whole.filter((t) => since(ms(t.occurredAt)));
       if (!f.peopleById.get(personId) || !inOrbit(f.peopleById.get(personId)!)) continue;
       const ins = ts
         .filter((t) => t.kind === 'email_in' || t.kind === 'linkedin_in')
@@ -405,7 +420,7 @@ export function achievements(
     out.push(once('long_game', at, days / 90, Math.min(days, 90), 90));
   }
   {
-    const intro = input.touchpoints
+    const intros = all.touchpoints
       .filter((t) => t.kind === 'intro_observed')
       .map((t) => ms(t.occurredAt))
       .concat(
@@ -415,7 +430,9 @@ export function achievements(
       )
       .filter(Number.isFinite)
       .sort((a, b) => a - b);
-    out.push(once('bridge', intro[0] ?? (stats.headline.warmIntros > 0 ? now : undefined)));
+    // an intro nothing dates was asked for here
+    const undated = !intros.length && stats.headline.warmIntros > 0 ? now : undefined;
+    out.push(once('bridge', intros.find(since) ?? undated));
   }
   {
     const fwd = sent.find((o) => o.kind === 'forward_intro');
@@ -426,13 +443,18 @@ export function achievements(
     );
   }
   {
-    const n = stats.makeup.distinctCompanies;
+    const n = new Set(
+      [...wroteTo].flatMap((id) => {
+        const p = f.peopleById.get(id);
+        return p?.org && inOrbit(p) ? [orgKey(p.org)] : [];
+      }),
+    ).size;
     out.push(once('wide_orbit', n >= 25 ? now : undefined, n / 25, Math.min(n, 25), 25));
   }
 
   // consistency
   {
-    const s = stats.headline.weeklyStreak;
+    const s = weeklyStreak(f.firstsByWeek, input.weeklyTarget, input.now);
     const steps = [4, 12, 26] as const;
     const p = ladder(
       'streak',

@@ -8,6 +8,7 @@ import {
   nextUp,
   profileSummary,
   profileXp,
+  RETIRED_MEDALS,
   xpForLevel,
 } from './achievements';
 import {
@@ -416,19 +417,66 @@ describe('attributes, heatmap, funnel, records, makeup', () => {
 });
 
 describe('medals', () => {
-  it('getting started', () => {
+  it('a new student has none: setting up is not an achievement, and neither is a full network', () => {
+    const people = Array.from({ length: 60 }, (_, i) =>
+      person(`p${i}`, { org: `Co ${i}`, tieBand: i < 20 ? 'close' : 'known' }),
+    );
+    // joined yesterday, with a year of mail, calls, replies and a long friendship behind them
+    const before = people
+      .slice(0, 30)
+      .flatMap((p, i) => [
+        touch(p.id, 'email_out', 300 - i),
+        touch(p.id, 'email_in', 299 - i),
+        touch(p.id, 'email_out', 200 - i),
+        touch(p.id, 'email_in', 100 - i),
+        touch(p.id, 'intro_observed', 90),
+      ]);
     const input = base({
+      user: { createdAt: at(1), school: 'UC Berkeley' },
+      people,
+      touchpoints: before,
+      outbound: people.slice(0, 30).map((p, i) => sent(p.id, 300 - i)),
+      events: people.slice(0, 12).map((p, i) => ({
+        id: `e${i}`,
+        startAt: at(40 + i),
+        endAt: at(40 + i, 1),
+        attendeePersonIds: [p.id],
+        isCoffeeChat: true,
+      })) as ProfileInput['events'],
       linkedinConnected: true,
-      gmailConnected: false,
+      gmailConnected: true,
       goalsWritten: true,
       resumeOnFile: true,
     });
-    expect(medal(input, 'lift_off')).toMatchObject({ earned: false, progress: 0.5 });
-    expect(medal({ ...input, gmailConnected: true }, 'lift_off').earned).toBe(true);
-    expect(medal(input, 'mission_set').earned).toBe(true);
-    expect(medal(input, 'know_thyself').earned).toBe(true);
-    expect(medal(input, 'first_contact').earned).toBe(false);
-    expect(medal(base({ outbound: [sent('a', 1)] }), 'first_contact').earned).toBe(true);
+    const has = achievements(input, profileStats(input)).filter((m) => m.earned || m.progress > 0);
+    expect(has.map((m) => m.id)).toEqual([]);
+    // the same year on Orbit is worth a shelf of them
+    const old = { ...input, user: { ...input.user, createdAt: at(400) } };
+    expect(achievements(old, profileStats(old)).filter((m) => m.earned).length).toBeGreaterThan(4);
+  });
+
+  it('the first medal is for the first message sent here', () => {
+    const joined = { user: { createdAt: at(3), school: 'UC Berkeley' }, people: [person('a'), person('b')] };
+    const old = base({ ...joined, outbound: [sent('a', 20)] });
+    expect(medal(old, 'first_contact').earned).toBe(false);
+    expect(medal(base({ ...joined, outbound: [sent('a', 20), sent('b', 1)] }), 'first_contact').earned).toBe(
+      true,
+    );
+  });
+
+  it('an answer that arrives here to a message from before does not count; one to a message sent here does', () => {
+    const joined = { user: { createdAt: at(5), school: 'UC Berkeley' }, people: [person('a'), person('b')] };
+    const input = base({
+      ...joined,
+      outbound: [sent('a', 9), sent('b', 4)],
+      touchpoints: [touch('a', 'email_in', 2), touch('b', 'email_in', 2)],
+    });
+    expect(medal(input, 'heard_back')).toMatchObject({ have: 1 });
+  });
+
+  it('medals for setting up are gone, by name', () => {
+    const ids = MEDALS.map((m) => m.id as string);
+    for (const id of RETIRED_MEDALS) expect(ids).not.toContain(id);
   });
 
   it('Heard back climbs bronze, silver, gold on replies, not sends', () => {
@@ -533,13 +581,21 @@ describe('medals', () => {
         touch('p4', 'intro_observed', 30),
       ],
     });
-    expect(medal(input, 'inner_circle')).toMatchObject({ tier: 'bronze' });
+    // five close ties, but three kept in touch with since joining
+    expect(medal(input, 'inner_circle').earned).toBe(false);
+    const kept = {
+      ...input,
+      touchpoints: [...input.touchpoints, ...people.slice(0, 26).map((p) => touch(p.id, 'email_out', 20))],
+    };
+    expect(medal(kept, 'inner_circle')).toMatchObject({ tier: 'bronze' });
     expect(medal(input, 'rekindled').earned).toBe(true);
     expect(medal(input, 'long_game').earned).toBe(true);
     expect(medal(input, 'bridge').earned).toBe(true);
     expect(medal(input, 'connector').earned).toBe(true);
-    expect(medal(input, 'wide_orbit').earned).toBe(true);
-    expect(medal(base({ people: people.slice(0, 3) }), 'wide_orbit')).toMatchObject({ have: 3, need: 25 });
+    // knowing people at 26 companies is where they started; writing to them is the medal
+    expect(medal(input, 'wide_orbit').earned).toBe(false);
+    expect(medal(kept, 'wide_orbit').earned).toBe(true);
+    expect(medal(input, 'wide_orbit')).toMatchObject({ need: 25 });
   });
 
   it('consistency: Streak (capped at the target), Steady hand, Clean inbox', () => {
@@ -631,7 +687,7 @@ describe('XP and levels', () => {
     const s = profileStats(input);
     const next = nextUp(achievements(input, s));
     expect(next).toHaveLength(3);
-    expect(next[0]!.id).toBe('lift_off');
+    expect(next[0]!.id).toBe('first_contact');
     for (const m of next)
       expect(['full_circle', 'same_day', 'home_team', 'signed_offer']).not.toContain(m.id);
     expect(profileSummary(input, s).level.level).toBe(1);

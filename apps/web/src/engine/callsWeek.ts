@@ -6,6 +6,7 @@
 import type { CalendarEvent, CoffeeChat, OutboundMessage } from '@orbit/core';
 import { eventsFrom, sentAround } from '../db/reads';
 import { db } from '../db/schema';
+import { realCalls } from './realCalls';
 
 const DAY = 86_400_000;
 
@@ -23,10 +24,13 @@ export function isCall(e: CalendarEvent): boolean {
   return e.status !== 'cancelled' && (!!e.isCoffeeChat || e.attendeePersonIds.length > 0);
 }
 
-/** Every call between two times, by start, one per person and time (a booking and the calendar's copy are one). */
+/** Every call Orbit is sure of (engine/realCalls.ts) between two times, by start, one per person and time (a booking and the calendar's copy are one). */
 export async function callsBetween(userId: string, from: Date, to: Date): Promise<WeekCall[]> {
-  const events = (await eventsFrom(userId, from, to)).filter(
-    (e) => isCall(e) && e.startAt >= from.toISOString() && e.startAt < to.toISOString(),
+  const events = await realCalls(
+    userId,
+    (await eventsFrom(userId, from, to)).filter(
+      (e) => e.startAt >= from.toISOString() && e.startAt < to.toISOString(),
+    ),
   );
   const seen = new Set<string>();
   const out: WeekCall[] = [];

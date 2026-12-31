@@ -208,7 +208,7 @@ export function MorningBrief() {
     if (automated) return;
     let live = true;
     const check = () => {
-      if (document.hidden || !userId || !morningDue(settings, new Date())) return;
+      if (document.hidden || !userId || !morningDue(settings, new Date(), user)) return;
       // nobody in the account yet: there is nothing to brief on, so it stays shut until there is
       // the brief is worked out from most of what Orbit knows: once it is due it is not worked out again, and one with
       // nothing in it is looked at again after a while, not on every return to the tab
@@ -490,7 +490,9 @@ function PeopleSlide({
   return (
     <div className="flex-1 flex flex-col" data-testid="morning-people">
       <h2 className="text-[26px] font-normal tracking-[-0.025em] leading-tight mt-2">
-        {picks.length === 1 ? 'One person to reach today' : `${picks.length} people to reach today`}
+        {picks.length === 1
+          ? 'One worth a hello'
+          : `${picks.length === 2 ? 'Two' : picks.length} worth a hello`}
       </h2>
       <ul
         className={cx('flex-1 grid mt-4 content-stretch', picks.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}
@@ -597,7 +599,10 @@ function Overview({
     );
   const rest = [
     toReach ? `${toReach} ${toReach === 1 ? 'person' : 'people'} to reach` : '',
-    draftsReady ? `${draftsReady} ${draftsReady === 1 ? 'draft' : 'drafts'} ready` : '',
+    // said once: the big line already counts the messages when that is what it is about
+    draftsReady && (wrote.length > 0 || deck.stats.chatsToday > 0 || deck.stats.replies > 0)
+      ? `${draftsReady} ${draftsReady === 1 ? 'draft' : 'drafts'} ready`
+      : '',
   ].filter(Boolean);
   return (
     <div className="flex-1 flex flex-col min-h-[440px]" data-testid="morning-overview">

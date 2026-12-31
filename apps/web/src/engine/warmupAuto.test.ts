@@ -317,9 +317,11 @@ describe('an Orbit account with LinkedIn connected', () => {
     // the request went, so there is nothing for the student to write: the toast leads to the plan, not to Drafts
     expect(said).toEqual({
       text: 'Orbit sent Priya your connection request. Your follow-up goes a few minutes after they accept.',
+      first: 'Priya',
       personId: P,
       chatId: done.id,
       toSend: false,
+      message: false,
     });
     expect(said!.text).not.toMatch(BANNED);
     // once: here, and on the server so no other device says it again
@@ -353,7 +355,7 @@ describe('an Orbit account with LinkedIn connected', () => {
     await pullNow(user.id);
     const [toTell] = await warmUpsToTell(user.id);
     const said = await tellWarmUpDone(user, toTell!);
-    expect(said?.text).toBe('Your message to Priya is ready. It is in Drafts for you to send.');
+    expect(said?.text).toBe('Your message to Priya is ready.');
     expect(said?.toSend).toBe(true);
     // the line is true: the draft is there, unsent, and nothing went out on its own
     const drafts = (await db.outbound.where('personId').equals(P).toArray()).filter(

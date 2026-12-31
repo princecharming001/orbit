@@ -11,6 +11,7 @@ import { companyFindsForTurn, planPathsWeak } from '../../engine/companyFinds';
 import { connectAddsLine, linkedInFileImported } from '../../engine/linkedinFile';
 import { connectedNotetaker } from '../../engine/notesCheck';
 import { upsertOrganization } from '../../engine/people';
+import { realCalls } from '../../engine/realCalls';
 import { planFromInput, postingLine, whenText } from '../../engine/targetPlan';
 import { buildWeekReview } from '../../engine/weekReview';
 import { z } from '../../zod';
@@ -165,7 +166,11 @@ export const listUpcomingChats = defineTool({
     const userId = ctx.user.id;
     const tz = ctx.user.timezone || 'UTC';
     const [events, chats, people, notes, facts, suggestions, taker] = await Promise.all([
-      db.events.where('userId').equals(userId).toArray(),
+      db.events
+        .where('userId')
+        .equals(userId)
+        .toArray()
+        .then((all) => realCalls(userId, all)),
       db.chats.where('userId').equals(userId).toArray(),
       allPeople(userId),
       db.notes.where('userId').equals(userId).toArray(),

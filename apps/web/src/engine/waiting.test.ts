@@ -266,41 +266,31 @@ describe('the morning brief says the same number (PP-05)', () => {
   });
 });
 
-describe('the brief headline reads the Drafts badge number (PL-5)', () => {
-  const base = { shown: 6, chatsToday: 0, replies: 0, peopleCount: 20 };
+describe('the brief headline: one short line about the biggest thing today', () => {
+  const base = { messages: 0, others: 0, chatsToday: 0, replies: 0, peopleCount: 20 };
 
-  it('says the messages and the questions apart, each with its own number', () => {
-    expect(morningHeadline({ ...base, messages: 6, others: 2, shown: 6, chatsToday: 1 })).toBe(
-      '6 messages to send, 2 things to decide, 1 chat today. The first 6 are here, the rest are in Drafts.',
+  it('names one thing, in this order: a chat, a reply, the messages, the questions', () => {
+    expect(morningHeadline({ ...base, messages: 6, others: 2, replies: 1, chatsToday: 1 })).toBe(
+      "You've got a chat today.",
     );
-    expect(morningHeadline({ ...base, messages: 3, others: 0, shown: 3 })).toBe('3 messages to send.');
-    expect(morningHeadline({ ...base, messages: 0, others: 1, shown: 1 })).toBe('1 thing to decide.');
+    expect(morningHeadline({ ...base, chatsToday: 3 })).toBe('3 chats today. Big day.');
+    expect(morningHeadline({ ...base, messages: 6, replies: 1 })).toBe('Someone wrote back.');
+    expect(morningHeadline({ ...base, replies: 2 })).toBe('2 people wrote back.');
+    expect(morningHeadline({ ...base, messages: 3, others: 1 })).toBe('3 to send, 1 to decide.');
+    expect(morningHeadline({ ...base, messages: 1 })).toBe('One message, ready to go.');
+    expect(morningHeadline({ ...base, others: 2 })).toBe('2 quick decisions.');
   });
 
-  it('a Send to many batch is one of the items, said as a batch, so the headline adds up to the badge', () => {
-    // 6 cards and a batch: 7 on the badge
-    expect(morningHeadline({ ...base, messages: 7, batches: 1, others: 0, shown: 6 })).toBe(
-      '6 messages and 1 batch to send. The first 6 are here, the rest are in Drafts.',
-    );
-    expect(morningHeadline({ ...base, messages: 2, batches: 2, others: 1, shown: 3 })).toBe(
-      '2 batches to send, 1 thing to decide.',
-    );
-  });
-
-  it('a draft with no card still counts as a message to send, though the deck shows fewer', () => {
-    expect(morningHeadline({ ...base, messages: 4, others: 0, shown: 3 })).toBe(
-      '4 messages to send. The first 3 are here, the rest are in Drafts.',
-    );
-  });
-
-  it('the last slide counts the drafts that have no card among those waiting in Drafts', () => {
-    const decisions = [card('a', 'p-a')];
-    const sum = morningSummary(
-      { decisions, moreInDrafts: 0, moreMessages: 0, draftsWithoutCard: 2 },
-      { a: 'sent' },
-    );
-    expect(sum.waitingInDrafts).toBe(2);
-    expect(sum.rest).toBe('2 messages more wait in Drafts whenever you are ready.');
+  it('a quiet day still has a line, and it is never long', () => {
+    expect(morningHeadline(base)).toBe('All clear. Meet someone new.');
+    expect(morningHeadline({ ...base, peopleCount: 0 })).toBe("Let's find your people.");
+    for (const messages of [0, 1, 12])
+      for (const others of [0, 1, 12])
+        for (const replies of [0, 1, 12])
+          for (const chatsToday of [0, 1, 12])
+            expect(
+              morningHeadline({ ...base, messages, others, replies, chatsToday }).split(' ').length,
+            ).toBeLessThanOrEqual(6);
   });
 });
 
@@ -371,13 +361,6 @@ describe('one line for what is waiting, on every screen (audit V-3)', () => {
       now: NOW,
     });
     expect(w.decisions).toEqual([]);
-  });
-
-  it('the morning headline is built from the same line', () => {
-    const base = { shown: 10, chatsToday: 0, replies: 0, peopleCount: 9 };
-    expect(morningHeadline({ ...base, messages: 6, others: 4 })).toBe(
-      `${waitingLine({ messages: 6, decisions: 4 }).replace(/^./, (c) => c.toUpperCase())}.`,
-    );
   });
 
   it('readWaiting counts the decisions from the database, never a possible duplicate (that waits on People)', async () => {

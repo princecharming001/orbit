@@ -30,6 +30,7 @@ import {
   wentQuiet,
 } from '@orbit/core';
 import { db } from '../db/schema';
+import { markCalls } from './realCalls';
 
 const DAY = 86_400_000;
 /** The review is due from Sunday at this hour, local time. */
@@ -235,7 +236,7 @@ export function weekReviewFrom(rows: WeekRows, now: Date, tz: string): WeekRevie
     .filter(
       (e) =>
         e.status !== 'cancelled' &&
-        (!!e.isCoffeeChat || !!e.chatId) &&
+        !!e.isCoffeeChat &&
         Date.parse(e.startAt) > Math.max(now.getTime(), nextStart - DAY) &&
         Date.parse(e.startAt) < nextStart + 8 * DAY,
     )
@@ -308,7 +309,7 @@ export async function buildWeekReview(user: User, now = new Date()): Promise<Wee
     by<EmailThread>(db.threads),
     by<CoffeeChat>(db.chats),
     by<StageEvent>(db.stageEvents),
-    by<CalendarEvent>(db.events),
+    by<CalendarEvent>(db.events).then((all) => markCalls(user.id, all)),
     by<MeetingNote>(db.notes),
     by<PersonFact>(db.facts),
     by<Suggestion>(db.suggestions),

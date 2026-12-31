@@ -35,6 +35,7 @@ import {
 import { useFlag } from '../engine/flags';
 import { checkNotes, connectedNotetaker } from '../engine/notesCheck';
 import { buildPrep, toYou } from '../engine/prep';
+import { realCalls } from '../engine/realCalls';
 import { useNowDate } from '../lib/visibleClock';
 import { useSession } from '../state/session';
 import {
@@ -60,12 +61,14 @@ export function useChatsView() {
     if (!userId || !everyone) return undefined;
     const t = Date.now();
     const [events, chats, notes, facts, suggestions, taker, callApps] = await Promise.all([
-      eventsFrom(userId, new Date(t - CHATS_BACK_MS), new Date(t + CHATS_AHEAD_MS)).then((all) =>
-        all.filter((e) => {
-          const s = Date.parse(e.startAt);
-          return s >= t - CHATS_BACK_MS && s <= t + CHATS_AHEAD_MS;
-        }),
-      ),
+      eventsFrom(userId, new Date(t - CHATS_BACK_MS), new Date(t + CHATS_AHEAD_MS))
+        .then((all) =>
+          all.filter((e) => {
+            const s = Date.parse(e.startAt);
+            return s >= t - CHATS_BACK_MS && s <= t + CHATS_AHEAD_MS;
+          }),
+        )
+        .then((all) => realCalls(userId, all)),
       db.chats.where('userId').equals(userId).toArray(),
       db.notes
         .where('userId')

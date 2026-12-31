@@ -8,6 +8,7 @@ import { db } from '../db/schema';
 import { isCall } from './callsWeek';
 import { messageableAmong } from './linkedinReach';
 import { type Act, actsFor, KINDS, type Path, type Picked } from './orbiPaths';
+import { realCalls } from './realCalls';
 import { isFirstMessage } from './today';
 
 /** What still helps with a number: orbiNudge.ts picks the one thing to bring up by it. */
@@ -94,7 +95,8 @@ async function invited(userId: string, from: number): Promise<Did[]> {
         e.attendeePersonIds.length === 1 &&
         !REPEATS.test(e.externalEventId ?? ''),
     )
-    .toArray();
+    .toArray()
+    .then((all) => realCalls(userId, all));
   const seen = calls.filter(
     (e) => !e.inviteSentAt && madeAt(e) >= from && ms(e.startAt) > madeAt(e) - 2 * DAY,
   );

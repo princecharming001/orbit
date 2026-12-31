@@ -34,6 +34,7 @@ import {
   whySummary,
   whyThem,
 } from '@orbit/core';
+import { eventsFrom } from '../db/reads';
 import { allPeople } from '../db/rows';
 import { db } from '../db/schema';
 import { isMessageSuggestion } from './brief';
@@ -41,6 +42,7 @@ import { outreachFunnel } from './callsWeek';
 import { notVolunteeredAmong } from './coldPitch';
 import { loadPointContext, whySignalsFor } from './personPoints';
 import { reachOutCandidates, reachOutWorthIt } from './reachOut';
+import { firstDay, realCalls } from './realCalls';
 import { introducerIdFor, isColdRecommendation, waitingOnThem } from './recommend';
 import { planCard } from './relationship';
 import { type PersonSnapshot, restorePerson, snapshotPerson } from './send';
@@ -53,7 +55,9 @@ import {
   weekStats,
   wroteBack,
 } from './today';
-import { newestCardsBrief, waitingFrom, waitingLine } from './waiting';
+import { newestCardsBrief, waitingFrom } from './waiting';
+
+const DAY_MS = 86_400_000;
 
 /** At most this many decisions; the rest wait in Drafts, and the overview and the last slide say how many. */
 export const MORNING_MAX_DECISIONS = 6;
@@ -133,7 +137,6 @@ function partOfDay(now: Date): string {
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const capitalize = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
 
 /** The local calendar day, as YYYY-MM-DD. */
 export function localDay(now: Date): string {
@@ -147,8 +150,11 @@ export function localDay(now: Date): string {
 export function morningDue(
   settings: Pick<UserSettings, 'briefTimeLocal' | 'morningBrief' | 'morningSeenOn'> | undefined,
   now: Date,
+  user?: Partial<Pick<User, 'onboardingCompletedAt' | 'createdAt'>> | null,
 ): boolean {
   if (!settings || settings.morningBrief === false) return false;
+  // the day they join there is no yesterday to report on: the first one comes the next morning
+  if (firstDay(user, now)) return false;
   if (settings.morningSeenOn === localDay(now)) return false;
   const [h, m] = (settings.briefTimeLocal ?? '07:00').split(':').map(Number);
   const at = new Date(now);
@@ -216,39 +222,26 @@ export function reasonHolds(
 }
 
 /**
- * The line under the greeting, from the same numbers the rest of the app shows: `messages` is the Drafts badge's
- * number (engine/waiting.ts), `others` the questions and prep the deck asks on top of it, named apart so neither
- * number is stretched to mean the other (audit PL-5). `shown` is how many the deck walks through; the rest are in
- * Drafts.
+ * The big line on the first slide: a few words, never a summary of the day (Anish, Dec 31 2026). `messages` is the
+ * Drafts badge's number (engine/waiting.ts), `others` the questions and prep the deck asks on top of it, named apart
+ * so neither number is stretched to mean the other (audit PL-5).
  */
 export function morningHeadline(x: {
   messages: number;
-  /** of `messages`, the Send to many batches not approved yet: one item each, said as batches (PL-7) */
-  batches?: number;
   others: number;
-  shown: number;
   chatsToday: number;
   replies: number;
   peopleCount: number;
 }): string {
-  const extras = [
-    x.chatsToday ? `${plural(x.chatsToday, 'chat')} today` : '',
-    x.replies ? plural(x.replies, 'new reply', 'new replies') : '',
-  ].filter(Boolean);
-  const total = x.messages + x.others;
-  if (total) {
-    // the same words the chat answer and the brief card use (engine/waiting.ts)
-    const parts = [
-      waitingLine({ messages: x.messages, batches: x.batches, decisions: x.others }),
-      ...extras,
-    ].filter(Boolean);
-    const rest = total > x.shown ? ` The first ${x.shown} are here, the rest are in Drafts.` : '';
-    return `${capitalize(parts.join(', '))}.${rest}`;
-  }
-  if (extras.length) return `Nothing to decide. ${capitalize(extras.join(', '))}.`;
-  if (x.peopleCount === 0)
-    return 'Add a few people you want to talk to, and Orbit lines up each morning for you here.';
-  return 'Nothing is waiting on you. A good day to reach out to someone new.';
+  // one idea, the biggest thing about the day; the slides after it have the rest
+  if (x.chatsToday)
+    return x.chatsToday === 1 ? "You've got a chat today." : `${x.chatsToday} chats today. Big day.`;
+  if (x.replies) return x.replies === 1 ? 'Someone wrote back.' : `${x.replies} people wrote back.`;
+  if (x.messages && x.others) return `${x.messages} to send, ${x.others} to decide.`;
+  if (x.messages)
+    return x.messages === 1 ? 'One message, ready to go.' : `${x.messages} messages, ready to go.`;
+  if (x.others) return x.others === 1 ? 'One quick decision.' : `${x.others} quick decisions.`;
+  return x.peopleCount === 0 ? "Let's find your people." : 'All clear. Meet someone new.';
 }
 
 /** The next working day after today, as the brief says it: "tomorrow", or "on Monday". */
@@ -325,7 +318,9 @@ export async function morningDeck(
       db.chats.where('userId').equals(user.id).toArray(),
       allPeople(user.id),
       db.briefs.where('userId').equals(user.id).toArray(),
-      db.events.where('userId').equals(user.id).toArray(),
+      eventsFrom(user.id, new Date(now.getTime() - DAY_MS), new Date(now.getTime() + DAY_MS)).then((all) =>
+        realCalls(user.id, all),
+      ),
       db.recommendations
         .where('userId')
         .equals(user.id)
@@ -408,14 +403,8 @@ export async function morningDeck(
     repliedChats.length + [...wrote].filter((id) => !counted.has(id) && byId.has(id) && visible(id)).length;
   const sameDay = (iso: string) => localDay(new Date(iso)) === localDay(now);
   const todays: CalendarEvent[] = events
-    // coffee chats only: a class or a team meeting on the calendar is not a chat to prep for
-    .filter(
-      (e) =>
-        e.status !== 'cancelled' &&
-        isChatEvent(e, chats) &&
-        sameDay(e.startAt) &&
-        e.attendeePersonIds.some((id) => byId.has(id) && visible(id)),
-    )
+    // only calls Orbit is sure of (engine/realCalls.ts): a class or a team meeting is not one to prep for
+    .filter((e) => sameDay(e.startAt) && e.attendeePersonIds.some((id) => byId.has(id) && visible(id)))
     .sort((a, b) => a.startAt.localeCompare(b.startAt));
 
   // what is worth doing today beyond the decisions: chats to prep, warm-up steps due, people to write to, Discover.
@@ -441,7 +430,7 @@ export async function morningDeck(
     // a chat that already started has nothing left to prep
     if (new Date(e.startAt) <= now) continue;
     // the person the chat is with, not whoever the invite lists first
-    const p = byId.get((e.chatId && chatById.get(e.chatId)?.personId) || e.attendeePersonIds[0]!);
+    const p = byId.get(e.attendeePersonIds[0]!);
     if (!p) continue;
     add({
       id: `ev:${e.id}`,
@@ -561,9 +550,7 @@ export async function morningDeck(
     dateLabel: now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }),
     headline: morningHeadline({
       messages: messagesWaiting,
-      batches: waiting.batches.length,
       others: questionsWaiting,
-      shown: decisions.length,
       chatsToday: todays.length,
       replies,
       peopleCount,

@@ -105,6 +105,7 @@ import { mailAddress } from './mailAddress';
 import { noteMatchCandidate } from './notes';
 import { isNonPerson, peopleActedOn } from './people';
 import { personSummary } from './prep';
+import { markCalls } from './realCalls';
 import { loadDiscoverSignals, waitingSet } from './recommend';
 import { currentResumeFacets, sharesOrgNow } from './resume';
 import { askServer, rowFor, serverCanWrite, writeOnServer } from './serverWords';
@@ -184,7 +185,10 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     db.users.get(userId),
     db.settings.get(userId),
     peopleNow(userId),
-    scope ? comingUp() : db.events.where('userId').equals(userId).toArray(),
+    // each marked with whether it is a call Orbit is sure of: only those get a prep card (engine/realCalls.ts)
+    (scope ? comingUp() : db.events.where('userId').equals(userId).toArray()).then((all) =>
+      markCalls(userId, all),
+    ),
     db.actionItems.where('userId').equals(userId).toArray(),
     about
       ? db.facts

@@ -38,6 +38,7 @@ import { moveChat } from '../engine/move';
 import { useNextActions } from '../engine/nextActions';
 import { wentQuiet } from '../engine/pipeline';
 import { isScheduled } from '../engine/queue';
+import { realCalls } from '../engine/realCalls';
 import { lastTouch } from '../engine/search';
 import { dismissFailedSend, fixDraftAddress, outboxTabLabel } from '../engine/send';
 import { answersByPerson, sentChats } from '../engine/sentChats';
@@ -220,6 +221,7 @@ export function InboxPage() {
                     e.attendeePersonIds.length > 0,
                 ),
               )
+              .then((all) => realCalls(userId, all))
               // the same chat on two calendars (or with two Meet links) is one chat: once per person and start time
               .then((rows) => {
                 const seen = new Set<string>();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANSWER_MIN_CHARS, answerStarted, currentStep, WORKING_WORDS } from './Thread';
+import { ANSWER_MIN_CHARS, answerStarted, currentStep, shortStep, WORKING_WORDS } from './Thread';
 import type { Block } from './threadStore';
 
 const tool = (over: Partial<Extract<Block, { type: 'tool' }>> = {}): Block =>
@@ -47,7 +47,7 @@ describe('a working turn reads as one status line until the answer starts', () =
           envelope: { kind: 'list', data: {}, summary: '3 people at Stripe.' } as never,
         }),
       ]),
-    ).toBe('3 people at Stripe.');
+    ).toBe('3 people at Stripe');
     expect(currentStep([text('hi')])).toBe('');
     expect(WORKING_WORDS.length).toBeGreaterThan(8);
     // short enough to leave room for the step, and plain: no dashes or exclamation marks
@@ -55,5 +55,19 @@ describe('a working turn reads as one status line until the answer starts', () =
       expect(w.length).toBeLessThanOrEqual(28);
       expect(w).not.toMatch(/[–—!]/);
     }
+  });
+
+  it('says a finished step in a few words, without the details its card has', () => {
+    const says: [string, string][] = [
+      [
+        'Found 40 people: 20 you know and 20 new. None of the new ones are in your People until you add them',
+        'Found 40 people',
+      ],
+      ['Found 10 people. None are in your People until you pick them', 'Found 10 people'],
+      ['It could be with Maya or Ana. Ask which.', 'It could be with Maya or Ana'],
+      ['Read 3.5 years of mail', 'Read 3.5 years of mail'],
+      ['', ''],
+    ];
+    for (const [from, to] of says) expect(shortStep(from)).toBe(to);
   });
 });

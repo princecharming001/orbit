@@ -1071,9 +1071,23 @@ function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void
     return () => c?.stop();
   }, []);
   const hold = (kind: 'pointer' | 'focus', on: boolean) => clock.current?.hold(kind, on);
+  const buttons = t.action ? [t.action, ...(t.also ? [t.also] : []), ...(t.more ?? [])] : [];
+  const press = (a: { label: string; onClick: () => void }) => (
+    <button
+      key={a.label}
+      type="button"
+      className="whitespace-nowrap text-[14px] font-medium text-accent hover:underline underline-offset-2"
+      onClick={() => {
+        a.onClick();
+        dismiss(t.id);
+      }}
+    >
+      {a.label}
+    </button>
+  );
   return (
     <div
-      className="pointer-events-auto fade-up flex items-start gap-3 w-full md:w-[380px] max-w-full rounded-[14px] border border-line-2 bg-canvas pl-3.5 pr-2 py-3 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"
+      className="pointer-events-auto fade-up flex items-center gap-3 w-full md:w-[380px] max-w-full min-h-[60px] rounded-[20px] border border-line-2 bg-canvas pl-3 pr-2 py-2.5 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"
       role="status"
       data-tone={t.tone ?? 'neutral'}
       onMouseEnter={() => hold('pointer', true)}
@@ -1086,50 +1100,32 @@ function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void
     >
       <span
         className={cx(
-          'shrink-0 mt-px grid place-items-center size-[22px] rounded-full',
-          t.tone === 'bad'
-            ? 'bg-[#fbeaea] text-bad'
-            : t.tone === 'good'
-              ? 'bg-accent-soft text-accent'
-              : 'bg-canvas-2 text-ink-2',
+          'glass-bead shrink-0 grid place-items-center size-9 rounded-full',
+          t.tone === 'bad' ? 'text-bad' : t.tone === 'good' ? 'text-accent' : 'text-ink-2',
         )}
         aria-hidden
       >
         {t.working ? (
           <Working />
         ) : t.tone === 'bad' ? (
-          <CircleAlert size={13} strokeWidth={2.25} />
+          <CircleAlert size={17} strokeWidth={2.1} />
         ) : t.tone === 'good' ? (
-          <Check size={13} strokeWidth={2.5} />
+          <Check size={17} strokeWidth={2.4} />
         ) : (
-          <Info size={13} strokeWidth={2.25} />
+          <Info size={17} strokeWidth={2.1} />
         )}
       </span>
-      <div className="min-w-0 flex-1 pt-[2px]">
-        <p className="text-[13.5px] leading-[1.45] text-ink">
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] leading-[1.4] text-ink text-pretty">
           <ToastText t={t} />
         </p>
-        {t.action && (
-          <span className="mt-1.5 flex flex-wrap gap-x-4">
-            {[t.action, ...(t.also ? [t.also] : []), ...(t.more ?? [])].map((a) => (
-              <button
-                key={a.label}
-                type="button"
-                className="text-[13px] font-medium text-accent hover:underline underline-offset-2"
-                onClick={() => {
-                  a.onClick();
-                  dismiss(t.id);
-                }}
-              >
-                {a.label}
-              </button>
-            ))}
-          </span>
-        )}
+        {buttons.length > 1 && <span className="mt-1.5 flex flex-wrap gap-x-4">{buttons.map(press)}</span>}
       </div>
+      {/* one thing to press sits on the line itself; a choice of several goes under the words */}
+      {buttons.length === 1 && <span className="shrink-0 pl-1">{press(buttons[0]!)}</span>}
       <button
         type="button"
-        className="shrink-0 grid place-items-center size-7 -mt-0.5 rounded-full text-ink-3 hover:text-ink hover:bg-canvas-2"
+        className="shrink-0 grid place-items-center size-7 rounded-full text-ink-3 hover:text-ink hover:bg-canvas-2"
         onClick={() => dismiss(t.id)}
         aria-label="Close message"
       >

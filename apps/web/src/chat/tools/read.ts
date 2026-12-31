@@ -87,6 +87,7 @@ import { findPathsOnServer, serverPathView } from '../../engine/paths';
 import { loadPointContext, whySignalsFor } from '../../engine/personPoints';
 import { wentQuiet } from '../../engine/pipeline';
 import { buildPrep, personSummary } from '../../engine/prep';
+import { realCalls } from '../../engine/realCalls';
 import { introducerIdFor, isColdRecommendation } from '../../engine/recommend';
 import { dossierView, localDossier } from '../../engine/research';
 import { currentResumeFacets } from '../../engine/resume';
@@ -281,6 +282,7 @@ export const getTodayBrief = defineTool({
         db.batches.where('userId').equals(userId).toArray(),
       ]);
     const byId = new Map(people.map((p) => [p.id, p]));
+    const calls = await realCalls(userId, events);
     if (input.cardId) {
       const s = await requireSuggestion(ctx, input.cardId);
       const detail = await cardDetail(ctx, s, byId);
@@ -349,7 +351,7 @@ export const getTodayBrief = defineTool({
     }
     const counted = new Set([...waiting.cards, ...waiting.decisions].map((s) => s.id));
     const cards = today.cards.filter((s) => counted.has(s.id));
-    const upcoming = events
+    const upcoming = calls
       .filter(
         (e) =>
           e.status !== 'cancelled' &&
@@ -368,7 +370,7 @@ export const getTodayBrief = defineTool({
     const summary = latest
       ? todaySummaryText(
           cards,
-          events,
+          calls,
           visiblePeople,
           now,
           toSend.messages || toSend.decisions ? waitingLine(toSend) : undefined,

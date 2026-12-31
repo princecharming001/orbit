@@ -191,9 +191,8 @@ function Burst({ delay }: { delay: number }) {
 export function MedalsSlide({ medals }: { medals: MedalProgress[] }) {
   return (
     <div data-testid="morning-medals">
-      <div className="text-[12.5px] text-ink-3 mt-2">New since yesterday</div>
-      <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-0.5">
-        {medals.length === 1 ? 'You earned a medal' : `You earned ${medals.length} medals`}
+      <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-2">
+        {medals.length === 1 ? 'New medal' : `${medals.length} new medals`}
       </h2>
       <ul className="mt-6 grid grid-cols-2 gap-x-3 gap-y-6 justify-items-center">
         {medals.map((m, k) => {
@@ -450,13 +449,9 @@ export function RepliesSlide({
 }) {
   return (
     <div data-testid="morning-replies">
-      <div className="text-[12.5px] text-ink-3 mt-2">Waiting on you</div>
-      <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-0.5">
-        {replies.length === 1 ? '1 person wrote back' : `${replies.length} people wrote back`}
+      <h2 className="text-[26px] font-normal tracking-[-0.02em] leading-tight mt-2">
+        {replies.length === 1 ? 'You got a reply' : `${replies.length} replies in`}
       </h2>
-      <p className="text-[14px] text-ink-2 mt-1">
-        Orbit wrote the answers. Send them now and they're off your plate.
-      </p>
       <ul className="mt-4 flex flex-col gap-3">
         {replies.map((r) => (
           <ReplyRow key={r.messageId} r={r} user={user} onSent={onSent} onLeave={onLeave} />
@@ -517,13 +512,13 @@ export function EndSlide({ comingUp, onClose }: { comingUp: MorningComing[]; onC
         className="flex-1 flex flex-col items-center justify-end text-center pt-[260px] pb-2"
         data-testid="morning-done"
       >
-        <h2 className="text-[28px] font-normal tracking-[-0.03em]">That's your morning</h2>
+        <h2 className="text-[28px] font-normal tracking-[-0.03em]">You're all set</h2>
         <div className="w-full mt-8">{finish}</div>
       </div>
     );
   return (
     <div className="flex-1 flex flex-col justify-end pt-[232px] pb-2" data-testid="morning-done">
-      <h2 className="text-[28px] font-normal tracking-[-0.03em]">That's your morning</h2>
+      <h2 className="text-[28px] font-normal tracking-[-0.03em]">You're all set</h2>
       <div className="mt-6" data-testid="morning-coming">
         <div className="text-[12.5px] text-ink-3 mb-1">Coming up</div>
         <ul>

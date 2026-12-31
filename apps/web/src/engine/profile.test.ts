@@ -135,7 +135,8 @@ describe('loadProfile for an Orbit account', () => {
     await recordEarned('u', v.medals);
     const left = (await liveMarks('u')).map((m) => `${m.markKey}:${m.kind}`).sort();
     expect(left).toContain('signed_offer:moment');
-    expect(left).toContain('know_thyself:earned');
+    // a medal for setting up an account: those are gone
+    expect(left).not.toContain('know_thyself:earned');
     expect(left.some((x) => x.startsWith('the_bump'))).toBe(false);
   });
 
@@ -145,12 +146,12 @@ describe('loadProfile for an Orbit account', () => {
     const v = await loadProfile('u', NOW);
     // signed in with Google: Gmail is connected although this browser keeps no row for it
     expect(v.input.gmailConnected).toBe(true);
-    const earned = v.medals.map((m) => ({ ...m, earned: m.id === 'lift_off' || m.earned }));
+    const earned = v.medals.map((m) => ({ ...m, earned: m.id === 'first_contact' || m.earned }));
     expect(await recordEarned('u', earned)).toEqual([]);
     await markAllSeen('u');
     expect(await liveMarks('u')).toEqual([]);
     await db.kv.put({ key: 'serverSync.cursor', value: 'c1' });
-    expect((await recordEarned('u', earned)).map((m) => m.id)).toContain('lift_off');
+    expect((await recordEarned('u', earned)).map((m) => m.id)).toContain('first_contact');
   });
 
   it('a new browser still filling up takes nothing back', async () => {

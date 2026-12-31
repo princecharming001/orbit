@@ -14,6 +14,7 @@ import {
 import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { liveMarks, loadProfileInput, momentsOf, profileHistory, WATCH_HISTORY_MS } from './profile';
+import { realCalls } from './realCalls';
 import { answersSince } from './today';
 
 export interface MorningReply {
@@ -66,8 +67,8 @@ export async function morningExtras(userId: string, now = new Date()): Promise<M
 }
 
 /**
- * What is already lined up for the week ahead, so the brief can end on what comes next: calls on the calendar with
- * someone in Orbit, and messages the student approved to go out later. One line per person, soonest first.
+ * What is already lined up for the week ahead, so the brief can end on what comes next: calls Orbit is sure of
+ * (engine/realCalls.ts), and messages the student approved to go out later. One line per person, soonest first.
  */
 export async function comingUpFor(userId: string, now = new Date()): Promise<MorningComing[]> {
   const from = now.toISOString();
@@ -77,7 +78,8 @@ export async function comingUpFor(userId: string, now = new Date()): Promise<Mor
       .where('startAt')
       .between(from, until)
       .filter((e) => e.userId === userId && e.status !== 'cancelled' && e.attendeePersonIds.length > 0)
-      .toArray(),
+      .toArray()
+      .then((all) => realCalls(userId, all)),
     outboundIn(userId, 'queued', 'approved').then((all) =>
       all.filter((o) => !!o.sendAt && o.sendAt > from && o.sendAt < until),
     ),

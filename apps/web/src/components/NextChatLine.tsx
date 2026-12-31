@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { db } from '../db/schema';
 import { clockOf } from '../engine/chatsView';
 import { useFlag } from '../engine/flags';
+import { realCalls } from '../engine/realCalls';
 import { useSession } from '../state/session';
 
 /**
@@ -21,12 +22,12 @@ export function NextChatLine() {
       await db.events
         .where('startAt')
         .between(now.toISOString(), end.toISOString(), true, true)
-        .filter((e) => e.userId === userId && e.status !== 'cancelled' && (!!e.isCoffeeChat || !!e.chatId))
+        .filter((e) => e.userId === userId && e.status !== 'cancelled')
         .toArray()
+        .then((all) => realCalls(userId, all))
     ).sort((a, b) => a.startAt.localeCompare(b.startAt))[0];
     if (!ev) return undefined;
-    const chat = ev.chatId ? await db.chats.get(ev.chatId) : undefined;
-    const person = await db.people.get(chat?.personId ?? ev.attendeePersonIds[0] ?? '');
+    const person = await db.people.get(ev.attendeePersonIds[0]!);
     return person ? { person, at: ev.startAt } : undefined;
   }, [userId]);
   if (!on || !next || !user) return null;

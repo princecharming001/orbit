@@ -10,6 +10,7 @@ import { db } from '../db/schema';
 import { keepHere, readHere } from './onDevice';
 import { type DailyGoal, readGoal, readToday, type Today } from './orbiGoals';
 import { dayOf } from './orbiMind';
+import { realCalls } from './realCalls';
 import { stillTrue } from './today';
 import { type WaitingReply, waitingOnYou } from './waitingOn';
 
@@ -140,7 +141,8 @@ export async function readWaitingFor(user: Pick<User, 'id'>, now = new Date()): 
       .where('startAt')
       .between(now.toISOString(), new Date(now.getTime() + 36 * 3_600_000).toISOString())
       .filter((e) => e.userId === user.id && e.status !== 'cancelled' && !!e.attendeePersonIds[0])
-      .sortBy('startAt'),
+      .sortBy('startAt')
+      .then((all) => realCalls(user.id, all)),
   ]);
   const live = cards
     .filter((s) => s.personId && !s.deferred && stillTrue(s, now))

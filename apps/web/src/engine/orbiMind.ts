@@ -12,6 +12,7 @@ import { outboundIn } from '../db/reads';
 import { db } from '../db/schema';
 import { forget, remember } from './memory';
 import { saveOwnWords } from './ownWords';
+import { realCalls } from './realCalls';
 import { isAnswer } from './today';
 
 const DAY = 86_400_000;
@@ -176,7 +177,8 @@ export async function readWeek(userId: string, now = new Date()): Promise<Week> 
       .where('startAt')
       .between(now.toISOString(), new Date(t + 2 * DAY).toISOString())
       .filter((e) => e.userId === userId && e.status !== 'cancelled')
-      .sortBy('startAt'),
+      .sortBy('startAt')
+      .then((all) => realCalls(userId, all)),
   ]);
   const known = new Map(
     people
@@ -195,7 +197,7 @@ export async function readWeek(userId: string, now = new Date()): Promise<Week> 
   const thisWeek = [...answers.values()].filter((a) => !a.automatic && lately(a.at, 7));
   const calls = new Map<string, string>();
   for (const e of events)
-    for (const pid of e.attendeePersonIds) if (!calls.has(pid)) calls.set(pid, e.startAt);
+    if (!calls.has(e.attendeePersonIds[0]!)) calls.set(e.attendeePersonIds[0]!, e.startAt);
   return {
     sent: out.length,
     replied: [...answers].filter(([, a]) => !a.automatic).map(([pid]) => known.get(pid)!),

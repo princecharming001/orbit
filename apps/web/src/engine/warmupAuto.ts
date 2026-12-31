@@ -701,7 +701,10 @@ export async function tellWarmUpDone(
   user: Pick<User, 'id'>,
   run: WarmUpRun,
   now = new Date(),
-): Promise<{ text: string; personId: string; chatId?: string; toSend: boolean } | undefined> {
+): Promise<
+  | { text: string; first: string; personId: string; chatId?: string; toSend: boolean; message: boolean }
+  | undefined
+> {
   const kept = await db.warmups.get(run.id);
   if (!kept || kept.toldAt) return undefined;
   await db.warmups.update(run.id, { toldAt: now.toISOString() });
@@ -762,7 +765,16 @@ export async function tellWarmUpDone(
       ran > 0 ? 'Your connection request is ready to send.' : 'You can still send them a request without it.';
   }
   await notify(user.id, 'system', title, body, `/people/${run.personId}`);
-  return { text: `${title} ${body}`, personId: run.personId, ...(chat ? { chatId: chat.id } : {}), toSend };
+  // a pop-up is one short line, and its button already says where to go; the notification has the rest
+  const text = last?.kind === 'message' ? title : `${title} ${body}`;
+  return {
+    text,
+    first,
+    personId: run.personId,
+    ...(chat ? { chatId: chat.id } : {}),
+    toSend,
+    message: last?.kind === 'message',
+  };
 }
 
 // ---- the demo's simulated run -----------------------------------------------------------------------------------------

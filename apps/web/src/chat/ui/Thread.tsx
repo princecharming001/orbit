@@ -798,6 +798,15 @@ export function answerStarted(blocks: Block[]): boolean {
   return chars >= ANSWER_MIN_CHARS;
 }
 
+/**
+ * A step in a few plain words: what it did or found, without the details that belong on its card. "Found 40 people:
+ * 20 you know and 20 new. None of the new ones are in your People until you add them" says "Found 40 people".
+ */
+export function shortStep(text: string): string {
+  const first = text.trim().split(/[:;.?!](?=\s|$)|\s\(|,\s(?=and |so |but |none |which )/i)[0]!;
+  return first.trim();
+}
+
 /** The step under way, in the student's words: the running tool's label or the latest finished step. */
 export function currentStep(blocks: Block[]): string {
   for (let i = blocks.length - 1; i >= 0; i--) {
@@ -811,20 +820,21 @@ export function currentStep(blocks: Block[]): string {
     // a step that failed is the assistant's to work around, never a line the student reads
     if (b.type === 'tool' && b.envelope?.kind === 'error') continue;
     if (b.type === 'tool' && b.envelope && !QUIET_TOOLS.has(b.toolName))
-      return b.envelope.summary?.trim() ?? '';
+      return shortStep(b.envelope.summary ?? '');
   }
   return '';
 }
 
 /**
- * The one line a working turn shows: a rotating word and the step under way. Under an answer that is already
- * coming in, a quieter line, so the turn never looks finished before it is.
+ * The one line a working turn shows: what Orbit is doing right now, in plain words. Only while there is nothing to
+ * name yet does a rotating word stand in: the two side by side read as one muddled sentence. Under an answer that is
+ * already coming in, a quieter line, so the turn never looks finished before it is.
  */
 function TurnStatus({ step, quiet }: { step: string; quiet?: boolean }) {
   const [n, setN] = useState(() => Math.floor(Math.random() * WORKING_WORDS.length));
   // the word turns for someone watching: not in a background tab
   useEveryWhileVisible(() => setN((x) => (x + 1) % WORKING_WORDS.length), 2600);
-  const short = step.length > 90 ? `${step.slice(0, 89).trimEnd()}…` : step;
+  const named = !quiet && !!step;
   return (
     <div
       className={cx(
@@ -836,12 +846,13 @@ function TurnStatus({ step, quiet }: { step: string; quiet?: boolean }) {
       data-testid="turn-working"
     >
       <span className="w-1.5 h-1.5 rounded-full shrink-0 bg-accent animate-pulse" aria-hidden />
-      <span className="shimmer shrink-0 font-medium">{WORKING_WORDS[n]}…</span>
-      {!quiet && short && (
-        <span className="min-w-0 truncate" data-testid="turn-working-step">
-          {short}
-        </span>
-      )}
+      <span
+        key={named ? step : 'word'}
+        className="shimmer min-w-0 truncate font-medium fade-up"
+        data-testid={named ? 'turn-working-step' : undefined}
+      >
+        {named ? step : WORKING_WORDS[n]}…
+      </span>
     </div>
   );
 }
@@ -880,7 +891,7 @@ const QUIET_TOOLS = new Set(['lookup_playbook']);
 
 /** What one folded step says in a line: the tool's own summary, its running label, or the words themselves. */
 function stepText(b: Block): string {
-  if (b.type === 'tool') return b.envelope?.summary?.trim() || b.progress || humanTool(b.toolName);
+  if (b.type === 'tool') return shortStep(b.envelope?.summary ?? '') || b.progress || humanTool(b.toolName);
   if (b.type === 'text' || b.type === 'progress') return b.text.trim();
   return '';
 }
@@ -907,8 +918,9 @@ function WorkLog({
   const running = backwards.find(({ b }) => b.type === 'tool' && b.status === 'running');
   const latest = running ?? backwards.find(({ b }) => b.type === 'tool' || b.type === 'text');
   const now = latest ? stepText(latest.b) : '';
+  // while it runs, the step is the line; once done, how much it looked through and the first of what it found
   const label = live
-    ? 'Working on it'
+    ? `${now ? shortStep(now) : 'Working on it'}…`
     : `Looked through ${tools.length} ${tools.length === 1 ? 'thing' : 'things'}`;
   return (
     <div className="my-2" data-testid="work-log" data-open={open || undefined}>
@@ -924,13 +936,13 @@ function WorkLog({
           className={cx('shrink-0', live ? 'text-accent animate-pulse' : 'text-ink-3')}
           aria-hidden
         />
-        <span className="shrink-0 font-medium text-ink">{label}</span>
         <span
-          className={cx('min-w-0 flex-1 truncate text-ink-3', live && 'shimmer')}
-          data-testid="work-log-now"
+          className={cx('font-medium text-ink', live ? 'shimmer min-w-0 truncate' : 'shrink-0')}
+          data-testid={live ? 'work-log-now' : undefined}
         >
-          {live ? now : steps.slice(0, 3).join(' · ')}
+          {label}
         </span>
+        <span className="min-w-0 flex-1 truncate text-ink-3">{live ? '' : steps.slice(0, 2).join(', ')}</span>
         <ChevronDown
           size={15}
           className={cx('shrink-0 text-ink-3 transition-transform', open && 'rotate-180')}
@@ -982,9 +994,8 @@ function ToolView({ block, actions }: { block: ToolBlock; actions: CardActions }
         role="status"
       >
         {isSearchTool(block.toolName) && <CometLoader size={28} testId="tool-comet" />}
-        <div className="min-w-0">
-          <div className="shimmer text-[15px] font-medium">{block.progress ?? humanTool(block.toolName)}</div>
-          <div className="text-[13px] text-ink-3 mt-0.5">{humanTool(block.toolName)}</div>
+        <div className="shimmer min-w-0 text-[15px] font-medium">
+          {block.progress ?? humanTool(block.toolName)}…
         </div>
       </div>
     );

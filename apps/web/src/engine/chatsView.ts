@@ -200,7 +200,8 @@ export function upcomingChats(input: ChatsInput, now: Date, tz: string): ChatsVi
   for (const ev of input.events) {
     if (ev.status === 'cancelled') continue;
     const viaChat = ev.chatId ? chatsById.get(ev.chatId) : undefined;
-    if (!ev.isCoffeeChat && !viaChat) continue;
+    // the callers pass the calendar through engine/realCalls.ts, which marks what is a call and puts its person first
+    if (!ev.isCoffeeChat) continue;
     const start = Date.parse(ev.startAt);
     if (start < t - CHATS_BACK_MS || start > t + CHATS_AHEAD_MS) continue;
     const personId = viaChat?.personId ?? ev.attendeePersonIds[0];

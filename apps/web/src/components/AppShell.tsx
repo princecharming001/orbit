@@ -37,6 +37,7 @@ import { unreadBountyChats } from '../engine/bountyUnread';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
 import { readHere } from '../engine/onDevice';
+import { realCalls } from '../engine/realCalls';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
@@ -351,14 +352,9 @@ export function AppShell() {
       return db.events
         .where('startAt')
         .between(new Date(now.getTime() - 4 * 3_600_000).toISOString(), end.toISOString(), true, true)
-        .filter(
-          (e) =>
-            e.userId === userId &&
-            e.status !== 'cancelled' &&
-            (!!e.isCoffeeChat || !!e.chatId) &&
-            Date.parse(e.endAt) > now.getTime(),
-        )
-        .count();
+        .filter((e) => e.userId === userId && e.status !== 'cancelled' && Date.parse(e.endAt) > now.getTime())
+        .toArray()
+        .then(async (all) => (await realCalls(userId, all)).length);
     }, [userId]) ?? 0;
   const gmail =
     useLiveQuery(

@@ -14,6 +14,7 @@ import { countDay, type Helps } from './orbiCount';
 import { dayOf } from './orbiMind';
 import { firstsAWeek, type Picked, type Reason } from './orbiPaths';
 import { saveOwnWords } from './ownWords';
+import { realCalls } from './realCalls';
 import { saveGoals, updateLimits } from './settings';
 import { isFirstMessage, stillTrue } from './today';
 import { waitingOnYou } from './waitingOn';
@@ -400,6 +401,7 @@ export async function readToday(
           .between(midnight.toISOString(), dayAfter.toISOString())
           .filter((e) => e.userId === user.id && e.status !== 'cancelled' && !!e.attendeePersonIds[0])
           .toArray()
+          .then((all) => realCalls(user.id, all))
       : [],
   ]);
   const parts: Today['parts'] = [];

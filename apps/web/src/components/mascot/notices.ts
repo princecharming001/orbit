@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { outboundIn } from '../../db/reads';
 import { db } from '../../db/schema';
 import { unansweredReplies } from '../../engine/morningExtras';
+import { realCalls } from '../../engine/realCalls';
 import { readWaiting } from '../../engine/waiting';
 import { onBecameReady } from '../../state/readiness';
 import { conversationHref } from '../ConversationPeek';
@@ -58,7 +59,8 @@ export async function readNotices(userId: string, now = new Date()): Promise<Not
       .where('startAt')
       .between(new Date(t - 5 * MIN).toISOString(), new Date(t + CALL_LIST_MS).toISOString())
       .filter((e) => e.userId === userId && e.status !== 'cancelled' && e.attendeePersonIds.length > 0)
-      .sortBy('startAt'),
+      .sortBy('startAt')
+      .then((all) => realCalls(userId, all)),
     outboundIn(userId, 'failed'),
     unansweredReplies(userId, now),
     readWaiting(userId),
