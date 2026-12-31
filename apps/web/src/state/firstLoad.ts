@@ -65,10 +65,11 @@ export function firstLoadDue(
 }
 
 let covering = false;
-/** The cover is over the page (or no longer is). */
+/** The cover is over the page, or on its way there (or no longer is). */
 export function setCovering(is: boolean): void {
   covering = is;
 }
+export const isCovering = () => covering;
 /** The cover says "Orbit is ready", or has said it, so nothing says it a second time. */
 export const firstLoadTells = (userId: string | undefined | null): boolean =>
   covering || (!!userId && readMark(userId)?.done === 'ready');

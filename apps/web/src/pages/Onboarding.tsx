@@ -217,7 +217,10 @@ export function Onboarding() {
     // pulled first) and shows up on Home as soon as it is ready
     const fresh = await markOnboardingDone(user.id);
     // what is still coming in is waited for under one cover (components/sync/FirstLoad.tsx)
-    if (fresh && signedIn) beginFirstLoad(user.id);
+    if (fresh && signedIn) {
+      beginFirstLoad(user.id);
+      void import('../components/sync/FirstLoad').catch(() => undefined);
+    }
     void clearSetupDrafts(user.id).catch(() => undefined);
     // a page they set out for before setup (an app being connected, a friend's invite) first; else the free tier is
     // friends, the network and the Map, and opens on the first of them

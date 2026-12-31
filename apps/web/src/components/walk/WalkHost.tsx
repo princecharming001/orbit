@@ -11,7 +11,7 @@ import { createPortal } from 'react-dom';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { useFeature } from '../../engine/features';
-import { nearlyDone, onNearlyDone } from '../../state/firstLoad';
+import { isCovering, nearlyDone, onNearlyDone } from '../../state/firstLoad';
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { type WalkSays, walkDbName, walkDbNumber, walkFrameName } from '../../walkFrame';
@@ -51,7 +51,7 @@ export async function walkSeen(userId: string): Promise<boolean> {
 
 /** Nothing is open over the page and nothing is being written: it may come up by itself. */
 function free(): boolean {
-  if (document.hidden || document.querySelector('[role="dialog"]')) return false;
+  if (document.hidden || isCovering() || document.querySelector('[role="dialog"]')) return false;
   const on = document.activeElement as HTMLInputElement | null;
   return !(on?.matches('input, textarea') && on.value) && !(on?.isContentEditable && on.textContent);
 }

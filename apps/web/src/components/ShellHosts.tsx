@@ -12,7 +12,7 @@ import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { MorningBrief } from './MorningBrief';
 import { OutboxScheduler } from './OutboxScheduler';
 import { PrepHost } from './people/PrepHost';
-import { FirstLoad } from './sync/FirstLoad';
+import { FirstLoadGate } from './sync/FirstLoadGate';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WeekReviewLauncher } from './WeekReview';
 import { WalkHost } from './walk/WalkHost';
@@ -63,7 +63,7 @@ export default function ShellHosts() {
       <OneByOne>
         {[
           // a new student's Orbit is covered until everything is in; nothing else opens by itself over it
-          <FirstLoad key="first-load" />,
+          <FirstLoadGate key="first-load" />,
           // a card asked for in the address first, then messages waiting out their undo window
           <PrepHost key="prep" />,
           <OutboxScheduler key="outbox" />,

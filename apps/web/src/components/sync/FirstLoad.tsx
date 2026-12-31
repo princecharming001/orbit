@@ -11,13 +11,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../../db/schema';
-import { DEMO_USER_ID } from '../../engine/demoUser';
 import { connectLinkedInLive, linkedInProgress } from '../../engine/linkedinLive';
 import { pullNow, refreshSyncStatus, subscribeSyncStatus, syncStatusNow } from '../../engine/serverSync';
-import { callApi, isAccountMode, type SyncStatus } from '../../integrations/orbitApi';
+import { callApi, type SyncStatus } from '../../integrations/orbitApi';
 import { everyWhileVisible } from '../../lib/visibleClock';
 import {
-  firstLoadDue,
   keepMark,
   mayGoIn,
   minutesLeft,
@@ -64,21 +62,7 @@ async function walkReady(userId: string): Promise<void> {
   while (Date.now() < end && !document.querySelector('.walk-host[data-ready]')) await wait(150);
 }
 
-/** In a browser driven by tests it comes up only when the test asks, like everything else that opens by itself. */
-const heldBack = () =>
-  (globalThis as { __ORBIT_FIRST_LOAD__?: unknown }).__ORBIT_FIRST_LOAD__ !== 'on' &&
-  (navigator.webdriver || import.meta.env.MODE === 'test');
-
-export function FirstLoad() {
-  const { user } = useSession();
-  // looked at when the app opens and when who is signed in changes, not on every draw
-  const [over, setOver] = useState<string>();
-  if (!user || user.id === DEMO_USER_ID || !isAccountMode() || over === user.id) return null;
-  if (heldBack() || !firstLoadDue(user)) return null;
-  return <Cover key={user.id} userId={user.id} onOver={() => setOver(user.id)} />;
-}
-
-function Cover({ userId, onOver }: { userId: string; onOver: () => void }) {
+export default function FirstLoad({ userId, onOver }: { userId: string; onOver: () => void }) {
   const { user } = useSession();
   const nav = useNavigate();
   const { pathname } = useLocation();
