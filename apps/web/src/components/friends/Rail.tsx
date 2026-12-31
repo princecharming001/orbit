@@ -6,7 +6,7 @@
  */
 import type { Friend, FriendInvite } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, Link2, Mail, Users } from 'lucide-react';
+import { Check, Link2, Mail, Users, X } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { db } from '../../db/schema';
 import { Avatar, Button, cx, Skeleton, StateCard, useToast } from '../../ui';
@@ -17,6 +17,9 @@ const TAP = 'pointer-coarse:min-h-11';
 /** How many people a list shows before "See more". */
 export const RAIL_FOLDED = 5;
 const PHOTO = 56;
+/** A request's two answers, the same size side by side. */
+const ROUND =
+  'inline-flex h-[38px] w-[38px] items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 disabled:opacity-50 pointer-coarse:h-11 pointer-coarse:w-11';
 
 function RailSection({
   title,
@@ -77,7 +80,6 @@ function PersonRow({
   testId,
   onPhoto,
   photoLabel,
-  children,
   tone,
   address,
   syncing,
@@ -90,20 +92,19 @@ function PersonRow({
   to?: string;
   /** their LinkedIn, opened in a new tab when there is no page in Orbit */
   href?: string;
-  line: string;
+  /** left out when there is nothing to say: the name then sits level with the photo */
+  line?: string;
   testId: string;
   /** what a tap on the photo does, when it does anything */
   onPhoto?: () => void;
   photoLabel?: string;
-  /** actions under the line (Accept, Decline) */
-  children?: ReactNode;
   /** a dot before the line: waiting on the student (amber), on its way (green), nothing to do (grey) */
   tone?: 'wait' | 'ok' | 'idle';
   /** someone known only by an address: a quiet mail tile, and the address with its domain set back */
   address?: boolean;
   /** their network is still coming in: a moving bar in place of the line (the line stays, for a screen reader) */
   syncing?: boolean;
-  /** one small button at the end of the row */
+  /** what can be done, at the end of the row */
   action?: ReactNode;
 }) {
   const picture =
@@ -149,29 +150,30 @@ function PersonRow({
             name
           )}
         </NameLink>
-        <div
-          className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] leading-snug text-ink-3"
-          data-testid={`${testId}-line`}
-        >
-          {tone && (
-            <span
-              aria-hidden
-              className={cx(
-                'h-1.5 w-1.5 shrink-0 rounded-full',
-                tone === 'wait' ? 'bg-[#d9a441]' : tone === 'ok' ? 'bg-[#5fa777]' : 'bg-[#c9c5be]',
-              )}
-            />
-          )}
-          {syncing ? (
-            <>
-              <SyncBar />
-              <span className="sr-only">{line}</span>
-            </>
-          ) : (
-            <span className="truncate">{line}</span>
-          )}
-        </div>
-        {children}
+        {line && (
+          <div
+            className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] leading-snug text-ink-3"
+            data-testid={`${testId}-line`}
+          >
+            {tone && (
+              <span
+                aria-hidden
+                className={cx(
+                  'h-1.5 w-1.5 shrink-0 rounded-full',
+                  tone === 'wait' ? 'bg-[#d9a441]' : tone === 'ok' ? 'bg-[#5fa777]' : 'bg-[#c9c5be]',
+                )}
+              />
+            )}
+            {syncing ? (
+              <>
+                <SyncBar />
+                <span className="sr-only">{line}</span>
+              </>
+            ) : (
+              <span className="truncate">{line}</span>
+            )}
+          </div>
+        )}
       </div>
       {action}
     </li>
@@ -343,7 +345,19 @@ export function InviteLinkSection({
   );
 }
 
-/** Requests waiting on the student: Accept or Decline, in place. */
+/** The photo the student's own People has of those who asked, by record id. */
+function useKnownPhotos(ids: string[]): Record<string, string> {
+  const key = ids.join('|');
+  return (
+    useLiveQuery(async () => {
+      const out: Record<string, string> = {};
+      for (const p of await db.people.bulkGet(ids)) if (p?.photoUrl) out[p.id] = p.photoUrl;
+      return out;
+    }, [key]) ?? {}
+  );
+}
+
+/** Requests waiting on the student: a cross to decline and a check to accept, at the end of each row. */
 export function RequestsSection({
   pending,
   onAccept,
@@ -356,45 +370,55 @@ export function RequestsSection({
   busy?: boolean;
 }) {
   const incoming = pending.filter((p) => p.direction === 'in' && p.status === 'pending');
+  const known = useKnownPhotos(incoming.flatMap((i) => (i.personId ? [i.personId] : [])));
   if (!incoming.length) return null;
   return (
     <RailSection title="Requests" count={incoming.length} testId="friends-requests">
       <ul className="mt-3 space-y-4">
-        {incoming.map((i) => (
-          <PersonRow
-            key={i.id}
-            name={i.name ?? i.email ?? 'Someone'}
-            photo={i.avatarUrl}
-            seed={i.id}
-            to={i.personId ? `/people/${i.personId}` : undefined}
-            href={i.linkedinUrl}
-            line="Wants to be friends"
-            testId="friend-request"
-          >
-            <div className="mt-2 flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="primary"
-                className={TAP}
-                onClick={() => onAccept(i)}
-                disabled={busy}
-                data-testid="friend-request-accept"
-              >
-                Accept
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                className={TAP}
-                onClick={() => onDecline(i)}
-                disabled={busy}
-                data-testid="friend-request-decline"
-              >
-                Decline
-              </Button>
-            </div>
-          </PersonRow>
-        ))}
+        {incoming.map((i) => {
+          const name = i.name ?? i.email ?? 'Someone';
+          return (
+            <PersonRow
+              key={i.id}
+              name={name}
+              // the LinkedIn photo the student knows them by, before the one on their Google account
+              photo={(i.personId && known[i.personId]) || i.avatarUrl}
+              seed={i.id}
+              to={i.personId ? `/people/${i.personId}` : undefined}
+              href={i.linkedinUrl}
+              testId="friend-request"
+              action={
+                <span className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    className={cx(
+                      ROUND,
+                      'border border-line bg-canvas text-ink-3 hover:bg-canvas-2 hover:text-ink',
+                    )}
+                    onClick={() => onDecline(i)}
+                    disabled={busy}
+                    aria-label={`Decline ${name}`}
+                    title="Decline"
+                    data-testid="friend-request-decline"
+                  >
+                    <X size={17} aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(ROUND, 'bg-accent text-white hover:bg-accent-2')}
+                    onClick={() => onAccept(i)}
+                    disabled={busy}
+                    aria-label={`Accept ${name}`}
+                    title="Accept"
+                    data-testid="friend-request-accept"
+                  >
+                    <Check size={18} aria-hidden />
+                  </button>
+                </span>
+              }
+            />
+          );
+        })}
       </ul>
     </RailSection>
   );

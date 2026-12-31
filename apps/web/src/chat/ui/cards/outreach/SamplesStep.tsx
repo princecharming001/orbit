@@ -2,14 +2,14 @@
  * Step three: one message a group, written before any other (docs/plan/47-outreach-commands.md §0.1, §6). The student
  * says what to change, and each thing they said stays as a tag they can take back.
  */
-import { X } from 'lucide-react';
+import { ArrowUp, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { BatchGroup } from '../../../../db/schema';
 import { approveSample, type SampleResult, sampleSays, writeSample } from '../../../../engine/outreachBatch';
 import { addChange, MAX_CHANGES, removeChange } from '../../../../engine/outreachChanges';
 import { sampleStale } from '../../../../engine/outreachGroups';
 import { needsLine } from '../../../../engine/outreachSend';
-import { Avatar, Button, SendVia, SkeletonText } from '../../../../ui';
+import { Avatar, Button, SendVia, SkeletonText, Spinner } from '../../../../ui';
 import { Letter } from './Letter';
 import { Act, Foot, firstName, Shell, type StepName, Tabs } from './parts';
 import { membersOf, type OutreachView } from './useOutreach';
@@ -195,7 +195,7 @@ function Sample({
           busy={!!asking}
         />
       </div>
-      <div className="flex min-h-[60px] flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+      <div className="flex flex-wrap items-end gap-3 px-4 py-3">
         <Changes
           items={changes}
           busy={!!asking}
@@ -204,7 +204,7 @@ function Sample({
         />
         <Button
           variant="primary"
-          className="ml-auto shrink-0"
+          className="ml-auto h-11 shrink-0"
           disabled={!!asking || approving || needsLine(draft)}
           title={needsLine(draft) ? 'Fill in the words in brackets first' : undefined}
           onClick={() => void onApprove()}
@@ -222,7 +222,7 @@ function Sample({
   );
 }
 
-/** What the student asked to change, a tag each, and the place to say one more. */
+/** What the student asked to change, a tag each, over a chat box to say one more. */
 function Changes({
   items,
   busy,
@@ -246,42 +246,63 @@ function Changes({
     field.current?.focus();
   };
   return (
-    <span className="flex min-w-[220px] flex-1 flex-wrap items-center gap-x-1.5 gap-y-2">
-      {items.map((c) => (
-        <span
-          key={c}
-          className="pop-in inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-[#f2f0ec] pl-3 pr-1 text-[13px] text-ink"
-          data-testid="outreach-change"
-        >
-          <span className="truncate">{c}</span>
-          <button
-            type="button"
-            onClick={() => onDrop(c)}
-            disabled={busy}
-            aria-label={`Take back "${c}"`}
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-3 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25 disabled:opacity-40"
-          >
-            <X size={13} aria-hidden />
-          </button>
-        </span>
-      ))}
-      {items.length < MAX_CHANGES && (
-        <input
-          ref={field}
-          value={text}
-          maxLength={160}
-          readOnly={busy}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) void add();
-            if (e.key === 'Backspace' && !text && items.length && !busy) onDrop(items.at(-1)!);
-          }}
-          placeholder={items.length ? 'Add another' : 'Tell Orbit what to change'}
-          aria-label="Tell Orbit what to change"
-          className={`h-8 min-w-[120px] flex-1 border-0 bg-transparent p-0 text-[14px] outline-none placeholder:text-ink-3 ${items.length ? 'ml-1.5' : ''}`}
-          data-testid="outreach-change-field"
-        />
+    <div className="min-w-[240px] flex-1">
+      {items.length > 0 && (
+        <div className="mb-2.5 flex flex-wrap gap-1.5">
+          {items.map((c) => (
+            <span
+              key={c}
+              className="pop-in inline-flex h-7 max-w-full items-center gap-1 rounded-full bg-[#f2f0ec] pl-3 pr-1 text-[13px] text-ink"
+              data-testid="outreach-change"
+            >
+              <span className="truncate">{c}</span>
+              <button
+                type="button"
+                onClick={() => onDrop(c)}
+                disabled={busy}
+                aria-label={`Take back "${c}"`}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-ink-3 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25 disabled:opacity-40"
+              >
+                <X size={13} aria-hidden />
+              </button>
+            </span>
+          ))}
+        </div>
       )}
-    </span>
+      {items.length < MAX_CHANGES && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+          // the box Settings, Writing style has for the same words
+          className="flex h-11 items-center rounded-full bg-white pr-1.5 pl-[18px] shadow-[0_0_0_1px_#dcd8d2] focus-within:shadow-[0_0_0_1.5px_var(--color-accent)]"
+        >
+          <input
+            ref={field}
+            value={text}
+            maxLength={160}
+            readOnly={busy}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Backspace' && !text && items.length && !busy) onDrop(items.at(-1)!);
+            }}
+            placeholder={items.length ? 'Change something else' : 'Tell Orbit what to change'}
+            aria-label="Tell Orbit what to change"
+            className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[16px] outline-none placeholder:text-ink-3 sm:text-[15px]"
+            data-testid="outreach-change-field"
+          />
+          <button
+            type="submit"
+            disabled={!text.trim() || busy}
+            aria-label="Send"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-white transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 focus-visible:ring-offset-2 disabled:opacity-25"
+            data-testid="outreach-change-send"
+          >
+            {busy ? <Spinner className="h-4 w-4" /> : <ArrowUp size={17} strokeWidth={2} aria-hidden />}
+          </button>
+        </form>
+      )}
+    </div>
   );
 }
