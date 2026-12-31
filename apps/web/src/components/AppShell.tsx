@@ -36,6 +36,7 @@ import { requestPersistentStorage } from '../db/storageHealth';
 import { unreadBountyChats } from '../engine/bountyUnread';
 import { DEMO_USER_ID } from '../engine/demoUser';
 import { useFeature } from '../engine/features';
+import { readHere } from '../engine/onDevice';
 import { waitingCount } from '../engine/waiting';
 import { isServerUser } from '../integrations/orbitApi';
 import { afterOpen, idle, setAfterOpenBusy } from '../lib/afterOpen';
@@ -122,8 +123,11 @@ const ActivityLine = soon(() => loadActivity().then((m) => ({ default: m.Activit
 const GetStarted = soon(() => loadStarted().then((m) => ({ default: m.GetStarted })));
 const MedalDot = soon(loadMedal);
 
-/** The address asks for a card over the page (Prep): what draws it cannot wait for an idle moment. */
-const asksForCard = () => typeof window !== 'undefined' && /[?&]prep=/.test(window.location.search);
+/** The address asks for a card over the page (Prep), or a first load is going: what draws it cannot wait for an idle moment. */
+const asksForCard = (id?: string) =>
+  typeof window !== 'undefined' &&
+  (/[?&]prep=/.test(window.location.search) ||
+    /^(?!.*"done)./.test(readHere(`orbit:first-load:${id}`) ?? ''));
 
 /** Narrower than a small laptop (a tablet, or a window pulled narrow), live as the window changes. */
 function useNarrowScreen(): boolean {
@@ -388,7 +392,7 @@ export function AppShell() {
   // answers in the chat, the day's upkeep, the search, the foot of the sidebar, the watchers, then every other page's
   // code, so moving between them never waits on the network (and never while an answer is being worked out: the first
   // answer after opening Orbit took twice as long for the pages' code).
-  const [hosts, setHosts] = useState(asksForCard);
+  const [hosts, setHosts] = useState(() => asksForCard(user?.id));
   const [foot, setFoot] = useState(false);
   const [watching, setWatching] = useState(false);
   const [settled, setSettled] = useState(false);

@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import { db } from '../../db/schema';
 import { DEMO_USER_ID } from '../../engine/demoUser';
 import { useFeature } from '../../engine/features';
+import { nearlyDone, onNearlyDone } from '../../state/firstLoad';
 import { useSession } from '../../state/session';
 import { useToast } from '../../ui';
 import { type WalkSays, walkDbName, walkDbNumber, walkFrameName } from '../../walkFrame';
@@ -96,7 +97,8 @@ export function WalkHost() {
     if (!userId || !setUpDone || userId === DEMO_USER_ID || open || gaveUp.current || heldBack()) return;
     let stop = false;
     const check = async () => {
-      if (stop || !free()) return;
+      // the first load's cover is about to lift: it is put together behind it, and opens once the cover is gone
+      if (stop || !(nearlyDone() || free())) return;
       const seen = await walkSeen(userId);
       if (stop) return;
       stop = true;
@@ -104,8 +106,10 @@ export function WalkHost() {
     };
     const first = setTimeout(() => void check(), 1800);
     const again = setInterval(() => void check(), 4000);
+    const offNear = onNearlyDone(() => void check());
     return () => {
       stop = true;
+      offNear();
       clearTimeout(first);
       clearInterval(again);
     };
@@ -159,7 +163,7 @@ export function WalkHost() {
       setUp((was) => (was?.is === 'quiet' ? (seen ? undefined : { ...was, is: 'open' }) : was));
     };
     void come();
-    const again = setInterval(() => void come(), 1000);
+    const again = setInterval(() => void come(), nearlyDone() ? 150 : 1000);
     return () => {
       stop = true;
       clearInterval(again);

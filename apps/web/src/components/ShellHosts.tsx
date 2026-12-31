@@ -1,6 +1,6 @@
 /**
  * What the shell keeps ready over any page and the first page never needs: the queue that sends messages, and the
- * cards that open over a page (Prep, the warm-up plan, the morning brief, the week's review, the walkthrough). AppShell
+ * cards that open over a page (the first load, Prep, the warm-up plan, the morning brief, the week's review, the walkthrough). AppShell
  * downloads this once the first page is up, or at once when the address asks for one of them (`?prep=`). They are
  * mounted one after another, each in an idle moment, so they never add up to one long freeze.
  */
@@ -12,6 +12,7 @@ import { LinkedInProgressBanner } from './LinkedInProgressBanner';
 import { MorningBrief } from './MorningBrief';
 import { OutboxScheduler } from './OutboxScheduler';
 import { PrepHost } from './people/PrepHost';
+import { FirstLoad } from './sync/FirstLoad';
 import { WarmUpPlanSheet } from './WarmUpPlanView';
 import { WeekReviewLauncher } from './WeekReview';
 import { WalkHost } from './walk/WalkHost';
@@ -61,6 +62,8 @@ export default function ShellHosts() {
     <>
       <OneByOne>
         {[
+          // a new student's Orbit is covered until everything is in; nothing else opens by itself over it
+          <FirstLoad key="first-load" />,
           // a card asked for in the address first, then messages waiting out their undo window
           <PrepHost key="prep" />,
           <OutboxScheduler key="outbox" />,

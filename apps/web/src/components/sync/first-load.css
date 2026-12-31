@@ -1,0 +1,156 @@
+/* The cover over a new student's Orbit while everything comes in (FirstLoad.tsx). */
+.first-load {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482000;
+  color: var(--color-ink);
+  background: radial-gradient(
+    ellipse 58% 78% at 50% 50%,
+    rgb(253 252 252 / 0.97) 0%,
+    rgb(253 252 252 / 0.94) 48%,
+    rgb(253 252 252 / 0.5) 100%
+  );
+  -webkit-backdrop-filter: blur(11px);
+  backdrop-filter: blur(11px);
+  transition: opacity 0.9s ease;
+}
+.first-load[data-phase="leaving"] {
+  opacity: 0;
+  pointer-events: none;
+}
+.fl-middle {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+}
+.fl-dots {
+  position: relative;
+  width: min(620px, 92vw, 70dvh);
+  aspect-ratio: 1;
+}
+.fl-dots canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.fl-words {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.fl-min {
+  font-size: clamp(40px, min(11.2vw, 7.7dvh), 68px);
+  font-weight: 300;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.fl-min small {
+  display: block;
+  margin-bottom: 0.35em;
+  font-size: 0.38em;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+.fl-icon svg {
+  width: 40px;
+  height: 40px;
+}
+.fl-say {
+  max-width: 9em;
+  text-wrap: balance;
+  margin-top: 12px;
+  font-size: clamp(18px, 4.6vw, 24px);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+}
+.fl-counts {
+  display: flex;
+  gap: 36px;
+  min-height: 24px;
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+.fl-counts span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+}
+.fl-counts svg {
+  width: 20px;
+  height: 20px;
+}
+.fl-do {
+  min-height: 44px;
+  margin: -10px 0;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--color-accent);
+}
+.fl-do[data-quiet] {
+  font-weight: 400;
+}
+.fl-do:disabled {
+  opacity: 0.5;
+}
+.fl-problem {
+  max-width: min(440px, 86vw);
+  text-align: center;
+  font-size: 15px;
+}
+/* Orbi waits where it will be once the cover lifts */
+.fl-orbi {
+  position: absolute;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+}
+.fl-orbi .mascot-bot {
+  flex: none;
+  margin: 0;
+}
+.fl-orbi .mascot-say {
+  min-width: 0;
+  max-width: 330px;
+  font-size: 15px;
+}
+/* room under the counts for Orbi's words, where they would meet */
+@media (max-width: 1199.98px), (max-height: 699.98px) {
+  .fl-middle {
+    padding-bottom: 72px;
+  }
+}
+@media (max-width: 767.98px) {
+  .first-load {
+    background: rgb(253 252 252 / 0.95);
+  }
+  .fl-middle {
+    gap: 30px;
+  }
+  .fl-counts {
+    gap: 24px;
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .first-load,
+  .fl-orbi .mascot-say {
+    transition: none;
+    animation: none;
+  }
+}
