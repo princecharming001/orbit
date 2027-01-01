@@ -67,10 +67,12 @@ export function GroupsStep({
   view,
   onNext,
   onStep,
+  reach,
 }: {
   view: OutreachView;
   onNext: () => void;
   onStep: (s: StepName) => void;
+  reach: ReadonlySet<StepName>;
 }) {
   const { batch, groups } = view;
   const [focus, setFocus] = useState<string>();
@@ -140,7 +142,8 @@ export function GroupsStep({
   return (
     <Shell
       at="groups"
-      onStep={onStep}
+      onStep={busy ? undefined : onStep}
+      reach={reach}
       aside={<SplitMenu by={batch.outreach.by} words={batch.outreach.byWords} busy={busy} onSplit={split} />}
     >
       <FaceStage where={view.where} faces={view.faces}>

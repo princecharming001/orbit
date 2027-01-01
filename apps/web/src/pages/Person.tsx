@@ -294,7 +294,7 @@ export function PersonPage() {
           : [],
       [id],
     ) ?? [];
-  const tab = askedTab ?? 'timeline';
+  const tab = askedTab ?? 'facts';
   // a reply Orbit drafted for them waits in the Messages tab's box; elsewhere on the page one line points to it
   const replyWaiting = newestReply(waiting);
   const edgesQ = useLiveQuery(
@@ -1082,9 +1082,9 @@ export function PersonPage() {
             value={tab}
             onChange={(v) => setParams({ tab: v }, { replace: true })}
             items={[
-              { value: 'timeline', label: 'History' },
-              { value: 'conversation', label: 'Messages' },
               { value: 'facts', label: 'About' },
+              { value: 'conversation', label: 'Messages' },
+              { value: 'timeline', label: 'History' },
               { value: 'connections', label: 'Who they know' },
             ]}
             trailing={<PrepButton event={nextEvent ?? pastEvent} variant="tab" />}
@@ -1298,7 +1298,7 @@ function PersonLoading() {
         </div>
         <div>
           <div className="mb-6 flex gap-7 border-b border-line-2 pb-3.5">
-            {[52, 68, 42, 96].map((w) => (
+            {[42, 68, 52, 96].map((w) => (
               <Skeleton key={w} className="h-3" style={{ width: w }} />
             ))}
           </div>

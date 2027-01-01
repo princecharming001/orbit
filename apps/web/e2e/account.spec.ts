@@ -401,6 +401,9 @@ test.describe('account mode (mocked orbit-api)', () => {
         ],
       });
       await page.goto(`people/${P1}`);
+      // the page opens on About; the story is under History
+      await expect(page.getByRole('tab', { name: /^About/ })).toHaveAttribute('aria-selected', 'true');
+      await page.getByRole('tab', { name: /^History/ }).click();
       const items = page.getByTestId('timeline-item');
       await expect(items.filter({ hasText: 'Email from Priya: Product role at Stripe' })).toHaveCount(1, {
         timeout: 15_000,

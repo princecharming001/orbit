@@ -5,8 +5,7 @@ import { useState } from 'react';
 const SEEN_KEY = 'orbit:map-legend-seen';
 
 /** What the map's marks mean, in one line. */
-export const MAP_LEGEND =
-  'Closer to the middle is a closer tie. A coloured ring means they are in your pipeline. Photos are people you know.';
+export const MAP_LEGEND = 'Closer to the middle is a closer tie. Photos are people you know.';
 
 function seen(): boolean {
   try {
