@@ -204,6 +204,19 @@ test.describe('Chats', () => {
           chatId: undefined,
           inviteSentAt: new Date().toISOString(),
         });
+        // and no chat says whose call it is
+        const { chats } = (
+          window as unknown as {
+            __orbitDb: {
+              chats: {
+                toArray(): Promise<{ id: string; scheduledEventId?: string }[]>;
+                update(id: string, v: object): Promise<unknown>;
+              };
+            };
+          }
+        ).__orbitDb;
+        for (const c of await chats.toArray())
+          if (c.scheduledEventId === id) await chats.update(c.id, { scheduledEventId: undefined });
         return { id: p.id as string, name: p.displayName as string };
       }, ev.id);
       await page.goto(`chats?call=${ev.id}`);
