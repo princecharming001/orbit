@@ -85,7 +85,8 @@ export const CALL_LIMITS: Record<Exclude<CallType, 'chat'>, { maxTokens: number;
   // network search (plan 32 §6.6): whether up to a dozen people meet an ask, with the words it rests on
   judge: { maxTokens: 2048, maxBytes: 60_000 },
   // Writing style: the example message written again the way the student asked, and what to remember from it
-  style: { maxTokens: 1500, maxBytes: 40_000 },
+  // (the model thinks a little first, and that counts)
+  style: { maxTokens: 3000, maxBytes: 40_000 },
   // the chat's fast path for small talk: the student's context, a few recent lines and a one or two sentence answer
   smalltalk: { maxTokens: 400, maxBytes: 40_000 },
 };

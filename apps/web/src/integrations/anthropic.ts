@@ -138,7 +138,7 @@ export const SHARED_CALL_MAX_TOKENS: Record<SharedCall, number> = {
   resume: 8192,
   rapport: 300,
   judge: 2048,
-  style: 1500,
+  style: 3000,
 };
 /** The placeholder key sent to Orbit's shared access; the server function swaps in the real one. */
 const SHARED_PLACEHOLDER = 'orbit-shared';
@@ -1157,7 +1157,7 @@ export async function llmStyleRewrite(
         .join('\n\n'),
     schema,
     'low',
-    1500,
+    3000,
     {
       shared: 'style',
       // the chat's model: as good at this as the larger one, for half of what it costs
