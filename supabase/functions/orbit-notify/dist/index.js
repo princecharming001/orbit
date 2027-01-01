@@ -8057,10 +8057,7 @@ var ELO_TRUSTED = 1050;
 // packages/core/src/profile/achievements.ts
 var DAY6 = 864e5;
 var MEDALS = [
-  { id: "lift_off", name: "Lift-off", group: "start", how: "Connect LinkedIn and Gmail" },
-  { id: "mission_set", name: "Mission set", group: "start", how: "Write your goals in your own words" },
-  { id: "first_contact", name: "First contact", group: "start", how: "Send your first message" },
-  { id: "know_thyself", name: "Know thyself", group: "start", how: "Upload your resume" },
+  { id: "first_contact", name: "First contact", group: "outreach", how: "Send your first message" },
   { id: "heard_back", name: "Heard back", group: "outreach", how: "Get replies", tiers: [5, 25, 100] },
   {
     id: "sharpshooter",
@@ -8100,7 +8097,7 @@ var MEDALS = [
     id: "inner_circle",
     name: "Inner circle",
     group: "relationships",
-    how: "Have close ties",
+    how: "Keep in touch with your close ties",
     tiers: [5, 15, 30]
   },
   {
@@ -8122,7 +8119,7 @@ var MEDALS = [
     group: "relationships",
     how: "Make an intro for a friend, or help a group member with a bounty"
   },
-  { id: "wide_orbit", name: "Wide orbit", group: "relationships", how: "Know people at 25 companies" },
+  { id: "wide_orbit", name: "Wide orbit", group: "relationships", how: "Write to people at 25 companies" },
   {
     id: "streak",
     name: "Streak",
@@ -8211,9 +8208,36 @@ function once(id, at2, progress = 0, have, need) {
     need
   };
 }
-function achievements(input, stats, moments = {}) {
-  const f = stats.facts;
-  const now = input.now.getTime();
+var IN_TOUCH = /* @__PURE__ */ new Set(["email_in", "email_out", "linkedin_in", "linkedin_out", "meeting"]);
+var WROTE = /* @__PURE__ */ new Set(["email_out", "linkedin_out"]);
+function achievements(all, stats, moments = {}) {
+  const now = all.now.getTime();
+  const joined = ms(all.user.createdAt);
+  const since2 = (t) => !(t < joined);
+  const input = {
+    ...all,
+    outbound: all.outbound.filter((o) => since2(ms(o.sentAt))),
+    events: all.events.filter((e) => since2(ms(e.startAt))),
+    touchpoints: all.touchpoints.filter((t) => since2(ms(t.occurredAt))),
+    stageEvents: all.stageEvents.filter((e) => since2(ms(e.createdAt)))
+  };
+  const f = {
+    ...stats.facts,
+    // the answer to a message from before is not something the student did here
+    replies: stats.facts.replies.filter((r) => since2(r.sentAt)),
+    firstSends: stats.facts.firstSends.filter((x) => since2(x.at)),
+    completedChats: stats.facts.completedChats.filter((c) => since2(c.at)),
+    engagedWeeks: new Set([...stats.facts.engagedWeeks].filter((wk) => since2(wk + 7 * DAY6 - 1))),
+    firstsByWeek: new Map([...stats.facts.firstsByWeek].filter(([wk]) => since2(wk + 7 * DAY6 - 1)))
+  };
+  const inTouch = /* @__PURE__ */ new Set();
+  const wroteTo = new Set(input.outbound.filter((o) => o.status === "sent").map((o) => o.personId));
+  for (const [personId, ts] of f.touchesByPerson)
+    for (const t of ts) {
+      if (!since2(ms(t.occurredAt))) continue;
+      if (IN_TOUCH.has(t.kind)) inTouch.add(personId);
+      if (WROTE.has(t.kind)) wroteTo.add(personId);
+    }
   const out = [];
   const sent = input.outbound.filter((o) => o.status === "sent" && Number.isFinite(ms(o.sentAt))).sort((a, b) => ms(a.sentAt) - ms(b.sentAt));
   const sentByPerson = /* @__PURE__ */ new Map();
@@ -8223,26 +8247,16 @@ function achievements(input, stats, moments = {}) {
     else sentByPerson.set(o.personId, [o]);
   }
   const replyTimes = f.replies.map((r) => r.at);
-  out.push(
-    once(
-      "lift_off",
-      input.linkedinConnected && input.gmailConnected ? now : void 0,
-      (Number(input.linkedinConnected) + Number(input.gmailConnected)) / 2,
-      Number(input.linkedinConnected) + Number(input.gmailConnected),
-      2
-    )
-  );
-  out.push(once("mission_set", input.goalsWritten ? now : void 0));
   {
     const firsts = [sent[0] ? ms(sent[0].sentAt) : Number.NaN, f.firstSends[0]?.at ?? Number.NaN];
     const at2 = firsts.filter(Number.isFinite);
     out.push(once("first_contact", at2.length ? Math.min(...at2) : void 0));
   }
-  out.push(once("know_thyself", input.resumeOnFile ? now : void 0));
   out.push(ladder("heard_back", replyTimes, [5, 25, 100]));
   {
     const n = f.firstSends.length;
-    const rate = n ? stats.funnel.replied / n : 0;
+    const answered = new Set(f.replies.map((r) => r.personId));
+    const rate = n ? f.firstSends.filter((x) => answered.has(x.personId)).length / n : 0;
     const ok = n >= 20 && rate >= 0.4;
     out.push(
       once(
@@ -8326,7 +8340,9 @@ function achievements(input, stats, moments = {}) {
     );
   }
   {
-    const close = input.people.filter((p) => inOrbit(p) && (p.tieBand === "strong" || p.tieBand === "close"));
+    const close = input.people.filter(
+      (p) => inOrbit(p) && (p.tieBand === "strong" || p.tieBand === "close") && inTouch.has(p.id)
+    );
     const times = close.map(() => now);
     out.push(ladder("inner_circle", times, [5, 15, 30]));
   }
@@ -8345,7 +8361,8 @@ function achievements(input, stats, moments = {}) {
   {
     let best = 0;
     let at2;
-    for (const [personId, ts] of f.touchesByPerson) {
+    for (const [personId, whole] of f.touchesByPerson) {
+      const ts = whole.filter((t) => since2(ms(t.occurredAt)));
       if (!f.peopleById.get(personId) || !inOrbit(f.peopleById.get(personId))) continue;
       const ins = ts.filter((t) => t.kind === "email_in" || t.kind === "linkedin_in").map((t) => ms(t.occurredAt));
       const outs = ts.filter((t) => t.kind === "email_out" || t.kind === "linkedin_out").map((t) => ms(t.occurredAt));
@@ -8362,10 +8379,11 @@ function achievements(input, stats, moments = {}) {
     out.push(once("long_game", at2, days / 90, Math.min(days, 90), 90));
   }
   {
-    const intro = input.touchpoints.filter((t) => t.kind === "intro_observed").map((t) => ms(t.occurredAt)).concat(
+    const intros = all.touchpoints.filter((t) => t.kind === "intro_observed").map((t) => ms(t.occurredAt)).concat(
       input.introRequests.filter((r) => r.status === "intro_made" || r.status === "meeting").map((r) => ms(r.outcomeAt ?? r.askedAt))
     ).filter(Number.isFinite).sort((a, b) => a - b);
-    out.push(once("bridge", intro[0] ?? (stats.headline.warmIntros > 0 ? now : void 0)));
+    const undated = !intros.length && stats.headline.warmIntros > 0 ? now : void 0;
+    out.push(once("bridge", intros.find(since2) ?? undated));
   }
   {
     const fwd = sent.find((o) => o.kind === "forward_intro");
@@ -8376,11 +8394,16 @@ function achievements(input, stats, moments = {}) {
     );
   }
   {
-    const n = stats.makeup.distinctCompanies;
+    const n = new Set(
+      [...wroteTo].flatMap((id) => {
+        const p = f.peopleById.get(id);
+        return p?.org && inOrbit(p) ? [orgKey(p.org)] : [];
+      })
+    ).size;
     out.push(once("wide_orbit", n >= 25 ? now : void 0, n / 25, Math.min(n, 25), 25));
   }
   {
-    const s = stats.headline.weeklyStreak;
+    const s = weeklyStreak(f.firstsByWeek, input.weeklyTarget, input.now);
     const steps = [4, 12, 26];
     const p = ladder(
       "streak",
