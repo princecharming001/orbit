@@ -488,20 +488,36 @@ export async function revalidateSuggestions(
         : !!scope.personId && !!s.chatId && s.personId === scope.personId;
       if (!inScope) continue;
     }
-    // the first message of someone a retired warm-up had finished with (its key names the chat, not a week): no rule makes this
-    // card any more, and its message is the student's to send, so it stays in Drafts as one they started
-    if (s.kind === 'new_outreach' && s.chatId && /^new:(?!.*:\d{4}-\d{2}-\d{2}$)/.test(s.dedupeKey))
-      await freeCardDraft(s);
+    // the first message of someone a retired warm-up had finished with (its key names the chat, not a week): no rule
+    // makes this card any more, and its message is the student's to send, so it stays in Drafts as one they started
+    const keepDraft =
+      s.kind === 'new_outreach' && !!s.chatId && /^new:(?!.*:\d{4}-\d{2}-\d{2}$)/.test(s.dedupeKey);
     const chat = s.chatId ? await db.chats.get(s.chatId) : undefined;
     const actionItem =
       s.kind === 'action_item_reminder' && s.payload.actionItemId
         ? await db.actionItems.get(s.payload.actionItemId as string)
         : undefined;
     const reason = staleReason(s, { chat, actionItem, now, stillCandidate: false }) ?? 'superseded';
-    await retireSuggestions([s], reason, now);
+    await retireSuggestions([s], reason, now, { keepDraft });
     retired++;
   }
+  if (!scope) await dropSpareDrafts(userId);
   return retired;
+}
+
+/**
+ * A draft Orbit wrote for a card that had gone by the time it was done: nobody has seen or changed it, and no list
+ * shows it, but "Write to" would open it in place of the one the student has.
+ */
+async function dropSpareDrafts(userId: string): Promise<void> {
+  const spare = await db.outbound
+    .where('status')
+    .equals('draft')
+    .filter((m) => m.userId === userId && !!m.placeholder && !!m.suggestionId && !m.bodyFinal)
+    .toArray();
+  const cards = await db.suggestions.bulkGet(spare.map((m) => m.suggestionId!));
+  for (const [i, m] of spare.entries())
+    if (cards[i]?.status === 'expired') await db.outbound.update(m.id, { status: 'cancelled' });
 }
 
 /** Cards of a network-wide kind that one chat's rules decide alone: "write to Sam while the intro is fresh". */
@@ -2484,18 +2500,7 @@ async function retireFirstMessageCards(userId: string, personId: string, now: Da
     .toArray();
   // the card's draft becomes a started draft (edits and all) instead of being cancelled with the card: it is the
   // message being opened
-  for (const c of cards) await freeCardDraft(c);
-  if (cards.length) await retireSuggestions(cards, 'superseded:started', now);
-}
-
-/** A card's unsent draft becomes one the student started, so retiring the card does not cancel it. */
-async function freeCardDraft(c: Suggestion): Promise<void> {
-  if (!c.outboundMessageId) return;
-  const draft = await db.outbound.get(c.outboundMessageId);
-  if (draft?.status !== 'draft') return;
-  await db.outbound.update(draft.id, { suggestionId: undefined });
-  await db.suggestions.update(c.id, { outboundMessageId: undefined });
-  c.outboundMessageId = undefined;
+  if (cards.length) await retireSuggestions(cards, 'superseded:started', now, { keepDraft: true });
 }
 
 /**

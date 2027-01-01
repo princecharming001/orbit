@@ -37,7 +37,13 @@ export const MANUAL_EVENT_PREFIX = 'manual:';
  */
 export type StageEventRow = StageEvent & { fromEnteredAt?: string };
 
-export async function retireSuggestions(rows: Suggestion[], reason: string, now = new Date()): Promise<void> {
+export async function retireSuggestions(
+  rows: Suggestion[],
+  reason: string,
+  now = new Date(),
+  /** the card's unsent draft stays, as one the student started, instead of being cancelled with the card */
+  opts: { keepDraft?: boolean } = {},
+): Promise<void> {
   for (const s of rows) {
     if (s.status !== 'pending' && s.status !== 'snoozed') continue;
     await db.suggestions.update(s.id, {
@@ -49,7 +55,12 @@ export async function retireSuggestions(rows: Suggestion[], reason: string, now 
     s.expiredReason = reason;
     if (s.outboundMessageId) {
       const out = await db.outbound.get(s.outboundMessageId);
-      if (out?.status === 'draft') await db.outbound.update(out.id, { status: 'cancelled' });
+      // the card is off first: one still pending without a draft is written a new one by the Drafts page
+      if (out?.status === 'draft' && opts.keepDraft) {
+        await db.outbound.update(out.id, { suggestionId: undefined });
+        await db.suggestions.update(s.id, { outboundMessageId: undefined });
+        s.outboundMessageId = undefined;
+      } else if (out?.status === 'draft') await db.outbound.update(out.id, { status: 'cancelled' });
     }
     await feedback(s.userId, 'expire', { suggestionId: s.id, reason });
   }
