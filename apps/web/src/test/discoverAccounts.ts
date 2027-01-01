@@ -283,7 +283,6 @@ export interface DiscoverSpec {
   linkedin: boolean;
   network: number;
   found: number;
-  warmUp: boolean;
   resume: boolean;
 }
 
@@ -327,7 +326,6 @@ export function discoverSpecs(): DiscoverSpec[] {
           linkedin,
           network,
           found: linkedin ? r.pick([12, 30, 60]) : 0,
-          warmUp: r.chance(0.8),
           resume: r.chance(0.6),
         });
   // a few very large networks
@@ -341,7 +339,6 @@ export function discoverSpecs(): DiscoverSpec[] {
       linkedin: true,
       network: 2000,
       found: 80,
-      warmUp: true,
       resume: true,
     });
   // and the rest at random
@@ -355,7 +352,6 @@ export function discoverSpecs(): DiscoverSpec[] {
       linkedin: r.chance(0.7),
       network: r.pick([0, 3, 12, 60, 200, 400]),
       found: r.pick([0, 8, 25, 50]),
-      warmUp: r.chance(0.8),
       resume: r.chance(0.5),
     });
   for (const s of out) if (!s.linkedin) s.found = 0;
@@ -395,8 +391,6 @@ export async function buildDiscover(spec: DiscoverSpec): Promise<DiscoverBuilt> 
     perPersonCooldownHours: 48,
     maxBumps: 2,
     tonePreset: 'warm',
-    warmUpEnabled: spec.warmUp,
-    warmUpDays: 4,
   };
   await db.settings.put(settings);
   await db.goals.put({
@@ -586,7 +580,6 @@ export async function buildDiscover(spec: DiscoverSpec): Promise<DiscoverBuilt> 
               personId: p.id,
               stage: r.pick([
                 'identified',
-                'warming',
                 'outreach_sent',
                 'replied',
                 'no_response',

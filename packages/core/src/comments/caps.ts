@@ -1,5 +1,5 @@
 /**
- * Plan 46: every limit Comments keeps, in one place (like warmup/auto.ts for the warm-up). LinkedIn bans automated
+ * Plan 46: every limit Comments keeps, in one place. LinkedIn bans automated
  * commenting and publishes no safe numbers, so comments go one at a time with random gaps and stop at 30 a day.
  */
 export const COMMENT_CAPS = {

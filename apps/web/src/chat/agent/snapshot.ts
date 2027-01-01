@@ -60,7 +60,6 @@ export function memoryLineOf(text: string): string | undefined {
 
 const STAGES: ChatStage[] = [
   'identified',
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',

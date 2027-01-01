@@ -237,8 +237,6 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
         perPersonCooldownHours: 72,
         maxBumps: 2,
         tonePreset: 'warm',
-        warmUpEnabled: true,
-        warmUpDays: 4,
       });
       await db.kv.put({ key: 'currentUserId', value: 'u_fresh' });
     });

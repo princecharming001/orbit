@@ -11,10 +11,8 @@ import type {
   Suggestion,
   SuggestionKind,
   User,
-  WarmUpPlan,
 } from '@orbit/core';
 import {
-  buildWarmUpPlan,
   type Candidate,
   cleanName,
   contextText,
@@ -54,7 +52,6 @@ import {
   todayKey,
   validateDraft,
   WHY_THEM_GAP,
-  warmUpProgress,
   whenLabel,
   whyThemSentence,
   withVoiceNotes,
@@ -69,7 +66,7 @@ import {
   suggestionsIn,
   threadsWith,
 } from '../db/reads';
-import { addTouchpoint, feedback, notify, recomputeAllStrengths } from '../db/repo';
+import { feedback, notify, recomputeAllStrengths } from '../db/repo';
 import { peopleNow } from '../db/rows';
 import { db } from '../db/schema';
 import {
@@ -100,14 +97,14 @@ import {
   retireIntroductionQuestion,
   staleIntroductionQuestion,
 } from './introductions';
-import { messageableOnLinkedIn, talkedOnLinkedIn } from './linkedinReach';
+import { messageableOnLinkedIn } from './linkedinReach';
 import { mailAddress } from './mailAddress';
 import { noteMatchCandidate } from './notes';
 import { isNonPerson, peopleActedOn } from './people';
 import { personSummary } from './prep';
 import { markCalls } from './realCalls';
 import { loadDiscoverSignals, waitingSet } from './recommend';
-import { currentResumeFacets, sharesOrgNow } from './resume';
+import { currentResumeFacets } from './resume';
 import { askServer, rowFor, serverCanWrite, writeOnServer } from './serverWords';
 import { retireSuggestions, runTimedStageRules } from './stages';
 import { inTheirTyping } from './typing';
@@ -280,7 +277,6 @@ async function ruleInput(userId: string, now: Date, scope?: { chatId?: string; p
     perPersonCooldownHours: 72,
     maxBumps: 2,
     tonePreset: 'warm' as const,
-    warmUpEnabled: true,
   };
   return {
     userId,
@@ -1023,10 +1019,6 @@ export async function buildDraftContext(
     (kind === 'schedule' || kind === 'reply' || kind === 'bump') && (await calendarKnown(user.id))
       ? proposeWindows(busy, now, user.timezone, { seed: person.id, notBefore })
       : undefined;
-  const warm = chat?.warmUp ? warmUpProgress(chat.warmUp, now, user.timezone) : undefined;
-  const warmUpNote = chat?.warmUp?.actions.find((a) => a.doneAt && a.note)?.note;
-  const commentedOnPost =
-    !warmUpNote && !!chat?.warmUp?.actions.some((a) => a.kind === 'comment_post' && a.doneAt);
   // when the conversation happened: the calendar event if there is one, otherwise when the chat was completed
   const meetingEvent = chat?.scheduledEventId
     ? events.find((e) => e.id === chat.scheduledEventId)
@@ -1215,9 +1207,6 @@ export async function buildDraftContext(
           referrerName,
           referrerTie,
           introducedAt: chat.introducedAt,
-          warmUpNote,
-          warmUpDone: warm?.done,
-          commentedOnPost: commentedOnPost || undefined,
           upcomingAt,
           awayUntil: chat.outOfOfficeUntil,
         }
@@ -1508,14 +1497,6 @@ export async function draftForSuggestion(
   await db.outbound.add(withFile);
   await keepFullForAfterAccept(person.id, msg.id, words.full);
   await db.suggestions.update(s.id, { outboundMessageId: msg.id });
-  // the request a warm-up ends with: its follow-up is kept with it by default, naming what the warm-up learned
-  const keepFollowUp = async (body: string) => {
-    if (channel === 'linkedin' && kind === 'outreach' && chat?.warmUp && !person.linkedinConnectedOn)
-      await (await import('./warmupSend'))
-        .keepWarmUpFollowUp(person, chat, { id: msg.id, body })
-        .catch(() => undefined);
-  };
-  await keepFollowUp(msg.bodyDraft);
   // the card has its draft now; the model's version takes its place when it is written
   if (improve)
     improveSaved(user, withFile, improve, connected, async (w) => {
@@ -2190,17 +2171,11 @@ export async function evaluateImmediateSuggestions(
         'schedule_propose',
         'schedule_confirm',
         'prep_brief',
-        'warm_up_engage',
         'ask_referral',
         'report_back',
       ].includes(c.kind) ||
       // the reply to an email introduction is due now, not in the next morning's batch
-      !!c.signals.introducedBy ||
-      // and so is the first message once Orbit has finished a warm-up: it is offered when the last step has run
-      !!c.signals.warmUpByOrbit ||
-      // and the last step of a by-hand warm-up (the request, or the message) once its day has come, or the student
-      // skipped ahead to it ("Send the request now")
-      !!c.signals.warmUpSend,
+      !!c.signals.introducedBy,
   );
   const scored = selectForBrief(cands, inp.dismissCounts, 5);
   const created = await upsertSuggestions(userId, scored, now);
@@ -2457,153 +2432,29 @@ export async function refreshPersonSummary(user: User, personId: string): Promis
   await db.people.update(personId, { summary, summaryUpdatedAt: new Date().toISOString(), talkingPoints });
 }
 
-/** A cold LinkedIn-only contact gets a warm-up, two days at most, before the connection request (docs/pacing.md). */
-export function needsWarmUp(
-  person: Pick<Person, 'strength' | 'linkedinSlug'>,
-  channel: 'gmail' | 'linkedin',
-  warmUpEnabled: boolean,
-  /** they are in the student's own club or at their job now (`sharesOrgNow`): no warm-up for someone you see */
-  sharedOrgNow = false,
-): boolean {
-  return (
-    person.strength < 0.2 && channel === 'linkedin' && !!person.linkedinSlug && warmUpEnabled && !sharedOrgNow
-  );
-}
-
 /**
- * Whether a first message to this person starts with a warm-up: a stranger known only from LinkedIn, with warm-ups
- * on, who is not at the student's own club or job and whom nobody pointed the student to.
+ * Start writing to someone: their first message, drafted now. Looking at a first draft is not starting a chat: the
+ * chat (and its Pipeline card) is opened when the message is approved and sent (openChatForOutreach).
  */
-export async function startsWithWarmUp(
-  user: Pick<User, 'id'>,
-  personId: string,
-  channel: 'gmail' | 'linkedin' = 'linkedin',
-): Promise<boolean> {
-  const person = await db.people.get(personId);
-  if (!person) return false;
-  const settings = await db.settings.get(user.id);
-  return (
-    needsWarmUp(
-      person,
-      channel,
-      settings?.warmUpEnabled ?? true,
-      sharesOrgNow(person, await currentResumeFacets(user.id)),
-    ) &&
-    !(await talkedOnLinkedIn(person)) &&
-    !(await findReferrerFor(user.id, person))
-  );
-}
-
-export async function startWarmUpOrOutreach(
+export async function startOutreach(
   user: User,
   personId: string,
   channel: 'gmail' | 'linkedin',
-  source: CoffeeChat['source'] = 'manual',
-  opts: {
-    skipWarmUp?: boolean;
-    /**
-     * the plan of a warm-up Orbit runs (engine/warmupAuto.ts): the chat goes to Warming up with this plan, whoever
-     * the person is, and a manual plan already under way is replaced by it
-     */
-    plan?: WarmUpPlan;
-  } = {},
-): Promise<{ chat?: CoffeeChat; draft?: OutboundMessage }> {
-  const person = (await db.people.get(personId))!;
+): Promise<{ chat?: CoffeeChat; draft: OutboundMessage }> {
   const now = new Date();
-  let chat = await db.chats
+  const chat = await db.chats
     .where('personId')
     .equals(personId)
     .filter((c) => !['declined', 'no_response', 'archived'].includes(c.stage))
     .first();
-  // a person someone pointed the student to is written to now, naming who suggested it: no warm-up
-  const cold = !!opts.plan || (!opts.skipWarmUp && (await startsWithWarmUp(user, personId, channel)));
-  // how a by-hand warm-up ends: the connection request, or a message to someone they can already write to
-  const needsRequest =
-    cold && !opts.plan ? await (await import('./warmupSend')).personNeedsRequest(personId) : true;
-  const planFor = () =>
-    opts.plan ?? buildWarmUpPlan(person.linkedinSlug!, now, user.timezone, { needsRequest });
   // a first message the student already started for this person is the one they continue: a second click (or a page
   // that asks again while the first draft is still being written) never makes a second copy
   const started = await unsentDraftOf(personId, 'outreach');
-  // Looking at a first draft is not starting a chat: the chat (and its Pipeline card) is opened when the message is
-  // approved and sent (openChatForOutreach). Only a warm-up, which has steps to track, opens one right away.
-  if (!chat && !cold) {
-    await retireFirstMessageCards(user.id, personId, now, true);
-    if (started) return { draft: started };
-    // null: an old declined or silent chat is not the context for a fresh first message
-    const draft = await draftMessage(user, personId, 'outreach', channel, null);
-    return { draft };
-  }
-  // a card at To contact (Add a person) that a warm-up now starts on: the same card moves to Warming up
-  if (chat && chat.stage === 'warming' && opts.plan) {
-    // a manual warm-up handed to Orbit: the same card, with Orbit's plan in place of the reminders
-    await db.chats.update(chat.id, { warmUp: opts.plan, updatedAt: now.toISOString() });
-    chat = { ...chat, warmUp: opts.plan };
-  }
-  if (chat && chat.stage === 'identified' && cold) {
-    const warmUp = planFor();
-    await db.chats.update(chat.id, {
-      stage: 'warming',
-      stageEnteredAt: now.toISOString(),
-      warmUp,
-      outreachChannel: channel,
-      updatedAt: now.toISOString(),
-    });
-    await db.stageEvents.add({
-      id: newId('se'),
-      userId: user.id,
-      chatId: chat.id,
-      fromStage: 'identified',
-      toStage: 'warming',
-      status: 'applied',
-      actor: 'user',
-      reason: 'warmup:started',
-      createdAt: now.toISOString(),
-      decidedAt: now.toISOString(),
-    });
-    chat = { ...chat, stage: 'warming', warmUp };
-  }
-  if (!chat) {
-    const referrer = await findReferrerFor(user.id, person);
-    chat = {
-      id: newId('c'),
-      userId: user.id,
-      personId,
-      organizationId: person.currentOrganizationId,
-      stage: cold ? 'warming' : 'identified',
-      stageEnteredAt: now.toISOString(),
-      source,
-      goalTags: [],
-      outreachChannel: channel,
-      bumpCount: 0,
-      priority: 2,
-      warmUp: cold ? planFor() : undefined,
-      referrerPersonId: referrer?.id,
-      referrerName: referrer?.firstName,
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
-    };
-    await db.chats.add(chat);
-    await db.stageEvents.add({
-      id: newId('se'),
-      userId: user.id,
-      chatId: chat.id,
-      toStage: chat.stage,
-      status: 'applied',
-      actor: 'user',
-      reason: cold ? 'warmup:started' : 'user:start',
-      createdAt: now.toISOString(),
-      decidedAt: now.toISOString(),
-    });
-  }
-  await db.recommendations.where('personId').equals(personId).modify({ status: 'converted' });
-  await retireFirstMessageCards(user.id, personId, now, !(chat.stage === 'warming' && !opts.skipWarmUp));
-  if (chat.stage === 'warming' && !opts.skipWarmUp) {
-    await evaluateImmediateSuggestions(user.id, { chatId: chat.id, personId }, now);
-    return { chat };
-  }
+  if (chat) await db.recommendations.where('personId').equals(personId).modify({ status: 'converted' });
+  await retireFirstMessageCards(user.id, personId, now);
   if (started) return { chat, draft: started };
-  const draft = await draftMessage(user, personId, 'outreach', channel, chat.id);
+  // null: an old declined or silent chat is not the context for a fresh first message
+  const draft = await draftMessage(user, personId, 'outreach', channel, chat?.id ?? null);
   return { chat, draft };
 }
 
@@ -2620,84 +2471,24 @@ export async function unsentDraftOf(
   return all.sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 }
 
-/** A "First message" card for this person is answered by what was just started (a warm-up or the draft). */
-async function retireFirstMessageCards(
-  userId: string,
-  personId: string,
-  now: Date,
-  /** a first message is being opened now: the card's draft is the one it continues */
-  keepDraft: boolean,
-): Promise<void> {
+/** A "First message" card for this person is answered by the draft that was just started. */
+async function retireFirstMessageCards(userId: string, personId: string, now: Date): Promise<void> {
   const cards = await db.suggestions
     .where('personId')
     .equals(personId)
     .filter((x) => x.userId === userId && x.kind === 'new_outreach' && x.status === 'pending')
     .toArray();
-  // the card's draft becomes a started draft (edits and all) instead of being cancelled with the card when it is the
-  // message being opened, or when the student already wrote in it; an untouched one goes with the card (a warm-up)
+  // the card's draft becomes a started draft (edits and all) instead of being cancelled with the card: it is the
+  // message being opened
   for (const c of cards) {
     if (!c.outboundMessageId) continue;
     const draft = await db.outbound.get(c.outboundMessageId);
-    if (draft?.status !== 'draft' || (!keepDraft && !draft.bodyFinal)) continue;
+    if (draft?.status !== 'draft') continue;
     await db.outbound.update(draft.id, { suggestionId: undefined });
     await db.suggestions.update(c.id, { outboundMessageId: undefined });
     c.outboundMessageId = undefined;
   }
   if (cards.length) await retireSuggestions(cards, 'superseded:started', now);
-}
-
-export async function markWarmUpAction(
-  userId: string,
-  chatId: string,
-  actionId: string,
-  done: boolean,
-  note?: string,
-): Promise<void> {
-  const chat = await db.chats.get(chatId);
-  if (!chat?.warmUp) return;
-  // a warm-up Orbit is running: its steps are marked by the run (engine/warmupMirror.ts), never by hand
-  if (chat.warmUp.auto?.status === 'running') return;
-  const current = chat.warmUp.actions.find((a) => a.id === actionId);
-  if (!current) return;
-  // a second click on Done (or Skip) changes nothing: no duplicate touchpoint, no second feedback row
-  if (done ? !!current.doneAt : !!current.skippedAt || !!current.doneAt) return;
-  const now = new Date().toISOString();
-  const actions = chat.warmUp.actions.map((a) =>
-    a.id === actionId
-      ? {
-          ...a,
-          doneAt: done ? now : a.doneAt,
-          skippedAt: done ? a.skippedAt : now,
-          note: note?.trim() ? note.trim() : a.note,
-        }
-      : a,
-  );
-  await db.chats.update(chatId, { warmUp: { ...chat.warmUp, actions }, updatedAt: now });
-  if (done) {
-    await addTouchpoint({
-      userId,
-      personId: chat.personId,
-      kind: 'linkedin_engaged',
-      occurredAt: now,
-      refTable: 'warmup',
-      refId: `${chatId}:${actionId}`,
-      summary: note?.trim()
-        ? `Engaged with their post: ${note.trim().slice(0, 80)}`
-        : 'Engaged with their LinkedIn activity',
-      weight: 0.15,
-    });
-  }
-  await feedback(userId, done ? 'warmup_done' : 'warmup_skip', {
-    refTable: 'chats',
-    refId: chatId,
-    reason: actionId,
-  });
-  await db.suggestions
-    .where('dedupeKey')
-    .equals(`warm:${chatId}:${actionId}`)
-    .modify({ status: 'done', decidedAt: now });
-  const user = await db.users.get(userId);
-  if (user) await evaluateImmediateSuggestions(userId, { chatId, personId: chat.personId });
 }
 
 /**
@@ -2788,7 +2579,7 @@ export async function recommendationsRefresh(
   for (const r of recs) {
     if (pace.due()) await pace.rest();
     r.bestPath = undefined;
-    // someone the student met pointed them at this person: that comes first, and no warm-up is needed
+    // someone the student met pointed them at this person: that comes first
     const person = named.get(r.personId);
     const referrer = person ? await findReferrerFor(user.id, person) : undefined;
     if (referrer && !r.reasons.some((x) => x.code === 'referred')) {

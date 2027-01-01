@@ -80,7 +80,7 @@ export default function ResultPanel() {
   };
   const actions: CardActions = {
     async approve(toolUseId, edited) {
-      // the panel's own card, or a card drawn inside it (a warm-up choice under a person on the routes)
+      // the panel's own card, or a card drawn inside it (a draft under a person on the routes)
       const own = toolUseId === id;
       const r = await engine.approve(own ? (env.confirmationId ?? toolUseId) : toolUseId, edited);
       if (r.kind === 'error') return r.summary;

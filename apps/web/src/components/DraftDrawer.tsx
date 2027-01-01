@@ -39,8 +39,7 @@ export function writeKey(personId: string, kind: MessageKind = 'outreach'): stri
 
 /**
  * "Write to X" from a list: Orbit writes the draft (or finds the one already started) and opens it over the page.
- * A cold LinkedIn contact still gets the choice between a warm-up and writing now, which lives on their page, so
- * that one case goes there. A page with other slow buttons passes its own `useWorking()`.
+ * A page with other slow buttons passes its own `useWorking()`.
  */
 export function useWriteHere(user: User | null | undefined, working?: ReturnType<typeof useWorking>) {
   const nav = useNavigate();

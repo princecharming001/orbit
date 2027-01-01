@@ -154,7 +154,7 @@ describe('the note limit, remembered', () => {
 });
 
 describe('Send a request without a note (no account)', () => {
-  it('sends one request with no note, keeps the note to send after, and puts Jane in Warming up', async () => {
+  it('sends one request with no note, keeps the note to send after, and leaves Jane in To contact', async () => {
     const r = await sendRequestWithoutNote(user, note.id, NOTE, NOW);
     expect(r).toEqual({
       ok: true,
@@ -165,7 +165,7 @@ describe('Send a request without a note (no account)', () => {
     const kept = await db.outbound.get(note.id);
     expect(kept).toMatchObject({ status: 'draft', error: DRAFT_AFTER_ACCEPT, bodyFinal: NOTE });
     const c = await db.chats.get(chat.id);
-    expect(c?.stage).toBe('warming');
+    expect(c?.stage).toBe('identified');
     expect(c?.connectionRequestedAt).toBe(NOW.toISOString());
     expect(c?.lastOutboundAt).toBeUndefined();
   });

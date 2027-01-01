@@ -95,8 +95,6 @@ export const KIND_QUEUE: Record<string, QueueName> = {
   'comments.tick': 'orbit_score',
   'comments.look': 'orbit_score',
   'comments.post': 'orbit_cadence',
-  // the automated LinkedIn warm-up: one job per step whose time has come (orbit.enqueue_warmup_steps, every 5 min)
-  'warmup.step': 'orbit_cadence',
   noop: 'orbit_enrich',
 };
 

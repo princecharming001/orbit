@@ -19,10 +19,9 @@ import {
 } from '../components/discover/cards';
 import { CardSkeleton, FeedFilters, type FeedSort } from '../components/discover/parts';
 import { LinkedInImportButton } from '../components/LinkedInImport';
-import { useStartWarmUp } from '../components/StartWarmUp';
 import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
-import { recommendationsRefresh, startWarmUpOrOutreach } from '../engine/brief';
+import { recommendationsRefresh, startOutreach } from '../engine/brief';
 import {
   actOnFound,
   type DiscoverCard,
@@ -31,7 +30,6 @@ import {
   dismissFound,
   type LoadMoreOutcome,
   loadMoreDiscover,
-  type NetworkCard,
   type RefreshOutcome,
   refreshDiscover,
   refreshLine,
@@ -52,7 +50,6 @@ import {
   undoSaveRecommendedPerson,
   unsaveRecommendation,
 } from '../engine/recommend';
-import { autoWarmUpMode, orbitRunsWarmUp } from '../engine/warmupAuto';
 import { isServerUser } from '../integrations/orbitApi';
 import { useLinkedInFile } from '../state/linkedinFile';
 import { useSession } from '../state/session';
@@ -133,7 +130,6 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   const toast = useToast();
   // each card's button works on its own: a second card can start while the first is on its way, and so can Refresh
   const { isBusy, run } = useWorking();
-  const oneClick = useStartWarmUp();
   const refreshing = useWorking();
   // the network list is brought up to date each time the page opens, so someone just added shows up without a Refresh
   // (the update itself starts once the people already listed are on screen: see below)
@@ -342,50 +338,17 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
   }, [companyQ, people]);
   if (!user) return null;
 
-  const start = (personId: string, opts: { skipWarmUp?: boolean } = {}) => {
+  const start = (personId: string) => {
     const p = people.find((x) => x.id === personId);
-    const first = p?.firstName ?? 'them';
-    // the card says whether this starts a warm-up or a first message; a search hit does not know yet
-    const card = [...(view?.feed ?? []), ...(view?.suggestions ?? [])].find(
-      (c): c is NetworkCard => c.kind === 'network' && c.person.id === personId,
-    );
-    const label = opts.skipWarmUp
-      ? `Writing to ${first}…`
-      : card?.action === 'warm_up'
-        ? `Starting the warm-up with ${first}…`
-        : card
-          ? `Writing to ${first}…`
-          : `Getting the first step ready for ${first}…`;
-    return run(actionKey(personId, opts.skipWarmUp ? 'write' : 'start'), label, async () => {
-      // Orbit can run the warm-up itself: it starts in one click (the comment waits for the student's OK)
-      if (!opts.skipWarmUp && (await orbitRunsWarmUp(user, personId))) {
-        await oneClick.start(personId, 'recommendation');
-        return;
-      }
-      const r = await startWarmUpOrOutreach(
-        user,
-        personId,
-        outreachChannelFor(p ?? {}),
-        'recommendation',
-        opts,
-      );
+    return run(actionKey(personId, 'start'), `Writing to ${p?.firstName ?? 'them'}…`, async () => {
+      const r = await startOutreach(user, personId, outreachChannelFor(p ?? {}));
       // the draft opens over the list: the student is still choosing who to meet
-      if (r.draft) openDraft(r.draft.id);
-      else {
-        // stay on the list: the student is still choosing who to meet, and the first step waits in Drafts
-        toast.push({
-          text: `Warm-up started for ${p?.firstName}. The first step is in Drafts.`,
-          tone: 'good',
-          ttl: 8000,
-          action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${personId}`) },
-        });
-      }
+      openDraft(r.draft.id);
     });
   };
   const networkH: NetworkHandlers = {
     isBusy,
-    isWarming: oneClick.isBusy,
-    onStart: (id, opts) => void start(id, opts),
+    onStart: (id) => void start(id),
     // the card already names who would introduce them: the request to that person is written here, over the list
     onIntro: (card) =>
       card.introducer && void askIntro(card.introducer.id, card.person.id, card.metrics.reach),
@@ -421,34 +384,16 @@ function DiscoverFeed({ tabs }: { tabs?: ReactNode }) {
     isBusy,
     onAct: (card, action) => {
       const first = card.entry.name.split(/\s+/)[0];
-      const label =
-        action === 'write'
-          ? `Writing to ${first}…`
-          : action === 'warm_up'
-            ? `Starting the warm-up with ${first}…`
-            : `Adding ${first} to To contact…`;
+      const label = action === 'write' ? `Writing to ${first}…` : `Adding ${first} to To contact…`;
       void run(actionKey(card.id, action), label, async () => {
-        // a warm-up Orbit can run: the person is saved first, then it starts in one click
-        const sheet = action === 'warm_up' && !!(await autoWarmUpMode(user));
-        const r = await actOnFound(user, card.entry.memberId, sheet ? 'save' : action);
+        const r = await actOnFound(user, card.entry.memberId, action);
         if (!r.ok) {
           toast.push({ text: r.message, tone: 'bad', ttl: 6000 });
           return;
         }
         goHere(card.entry.memberId);
-        if (sheet) {
-          await oneClick.start(r.personId, 'recommendation');
-          return;
-        }
         if (action === 'write' && r.draftId) openDraft(r.draftId);
         else if (action === 'intro') nav(`/map?reach=${r.personId}`);
-        else if (action === 'warm_up')
-          toast.push({
-            text: `Warm-up started for ${first}. The first step is in Drafts.`,
-            tone: 'good',
-            ttl: 8000,
-            action: { label: 'Open in Drafts', onClick: () => nav(`/inbox?person=${r.personId}`) },
-          });
         // saved is added: they are in People at To contact, and the save can be taken back
         else
           toast.push({

@@ -72,7 +72,7 @@ describe('the email draft a mail mark opens', () => {
     expect(await db.outbound.count()).toBe(1);
   });
 
-  it('someone on LinkedIn with an email too is written to by email, with no question about a warm-up', async () => {
+  it('someone on LinkedIn with an email too is written to by email', async () => {
     await person('p1', 'Rhea Kapoor', {
       primaryEmail: 'rhea@amazon.com',
       emails: ['rhea@amazon.com'],
@@ -92,10 +92,7 @@ describe('the email draft a mail mark opens', () => {
       linkedinUrl: 'https://www.linkedin.com/in/rhea',
       linkedinSlug: 'rhea',
     });
-    const li = await composeDraft(user, 'p1', 'outreach', {
-      channel: 'linkedin',
-      skipWarmUp: true,
-    });
+    const li = await composeDraft(user, 'p1', 'outreach', { channel: 'linkedin' });
     expect(li.kind).toBe('draft');
     if (li.kind !== 'draft') return;
     expect(li.draft.channel).toBe('linkedin');
@@ -115,10 +112,7 @@ describe('the email draft a mail mark opens', () => {
       linkedinUrl: 'https://www.linkedin.com/in/rhea',
       linkedinSlug: 'rhea',
     });
-    const li = await composeDraft(user, 'p1', 'outreach', {
-      channel: 'linkedin',
-      skipWarmUp: true,
-    });
+    const li = await composeDraft(user, 'p1', 'outreach', { channel: 'linkedin' });
     if (li.kind !== 'draft') throw new Error('no draft');
     await db.outbound.update(li.draft.id, { bodyFinal: 'Hi Rhea, my own words.' });
 

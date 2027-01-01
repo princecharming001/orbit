@@ -25,7 +25,7 @@ import {
 } from '@orbit/core';
 import { db } from '../db/schema';
 import { linkedInProfileLink, linkIn, postingFromText, readPosting } from '../integrations/postings';
-import { startWarmUpOrOutreach, upsertSuggestions } from './brief';
+import { upsertSuggestions } from './brief';
 import { linkedInPeopleAt } from './companyFinds';
 import { requestIntro } from './drafts';
 import { type CompanyPerson, type CompanyTeam, reachCompany, teamOf } from './graph';
@@ -37,7 +37,6 @@ import { strongestWaysIn } from './waysIn';
 const DAY = 86_400_000;
 /** Stages that mean the student is already talking with them: shown as "already in your pipeline", never redrafted. */
 const LIVE_STAGES = new Set<CoffeeChat['stage']>([
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',
@@ -207,9 +206,7 @@ function pipelineLine(chat: PlanInput['chats'][number], now: Date, tz?: string):
         ? 'you talked'
         : chat.lastInboundAt
           ? `replied ${day(when)}`
-          : chat.stage === 'warming'
-            ? 'warming up'
-            : `you wrote ${day(chat.updatedAt)}`;
+          : `you wrote ${day(chat.updatedAt)}`;
   return `already in your pipeline · ${what}`;
 }
 
@@ -314,8 +311,7 @@ export function planPicks(input: PlanInput): Picks {
   const lead = chosen[0];
   let last = 0;
   const steps: TargetPlanStep[] = chosen.map(({ c, role, fits }, i) => {
-    const draft: TargetPlanStep['draft'] =
-      c.route.kind === 'warm' ? 'intro_request' : c.route.kind === 'cold' ? 'warm_up' : 'outreach';
+    const draft: TargetPlanStep['draft'] = c.route.kind === 'warm' ? 'intro_request' : 'outreach';
     let when: TargetPlanStep['when'];
     if (i === 0) when = { kind: 'today', at: now.toISOString() };
     else if (role === 'manager' && lead)
@@ -450,7 +446,7 @@ const FIND_ROLE_TEXT: Record<TargetPlanStep['role'], (company: string, school?: 
 
 /**
  * Find people at X (the card's button when nobody in the network is there): look on LinkedIn for a recruiter, someone
- * on the team and an alum, and add them to the plan as cold steps (a warm-up first). They join Orbit only when the
+ * on the team and an alum, and add them to the plan as cold steps. They join Orbit only when the
  * student drafts for them. Returns how many it added, or why it could not look.
  */
 export async function findPlanPeopleOnLinkedIn(
@@ -471,12 +467,12 @@ export async function findPlanPeopleOnLinkedIn(
       personId: `li:${found.id}`,
       role,
       roleText: FIND_ROLE_TEXT[role](fresh.posting.company, user.school),
-      route: { kind: 'cold', score: 0, line: 'on LinkedIn, a warm-up first' },
+      route: { kind: 'cold', score: 0, line: 'on LinkedIn' },
       when:
         i === 0
           ? { kind: 'today', at: now.toISOString() }
           : { kind: 'on', at: addDays(now, i).toISOString() },
-      draft: 'warm_up',
+      draft: 'outreach',
       status: 'proposed',
       found: {
         id: found.id,
@@ -511,14 +507,7 @@ export function whyLine(
 }
 
 /** The suggestion card for a plan's first message to someone the student knows: the posting named in its reason. */
-async function outreachCard(
-  user: User,
-  plan: TargetPlan,
-  step: TargetPlanStep,
-  now: Date,
-  /** `draft: false`: only the card, for someone a first message starts with a warm-up choice */
-  opts: { draft?: boolean } = {},
-) {
+async function outreachCard(user: User, plan: TargetPlan, step: TargetPlanStep, now: Date) {
   const person = await db.people.get(step.personId);
   if (!person) return undefined;
   const dedupeKey = `plan:${plan.id}:${person.id}`;
@@ -544,7 +533,7 @@ async function outreachCard(
   );
   const s = await db.suggestions.where('dedupeKey').equals(dedupeKey).first();
   if (!s) return undefined;
-  if (!s.outboundMessageId && opts.draft !== false) {
+  if (!s.outboundMessageId) {
     const { draftForSuggestion } = await import('./brief');
     await draftForSuggestion(user, s, now);
   }
@@ -552,8 +541,8 @@ async function outreachCard(
 }
 
 /**
- * Draft the steps (all of them, or the people picked): a first message for a direct tie, the intro ask with the note
- * to forward for a warm route, a warm-up for a cold one. A held step ("after Dana replies") is not drafted yet: the
+ * Draft the steps (all of them, or the people picked): a first message for a direct tie or a stranger, the intro ask with the note
+ * to forward for a warm route. A held step ("after Dana replies") is not drafted yet: the
  * reply check drafts it when the reply comes. Nothing is sent.
  */
 export async function draftPlan(
@@ -577,7 +566,7 @@ export async function draftPlan(
     const sId = await draftStep(user, plan, step, now);
     if (sId) ids.add(sId);
     step.suggestionId = sId ?? step.suggestionId;
-    step.status = step.draft === 'warm_up' ? 'done' : 'drafted';
+    step.status = 'drafted';
     drafted++;
   }
   plan.suggestionIds = [...ids];
@@ -590,12 +579,10 @@ async function draftStep(
   plan: TargetPlan,
   step: TargetPlanStep,
   now: Date,
-  /** released by the reply check, not by a click: it may draft, and never starts a warm-up on its own */
-  opts: { released?: boolean } = {},
 ): Promise<string | undefined> {
   if (step.found) {
     // a LinkedIn find joins Orbit only now, when the student picked them (after a reload, from what was kept): in
-    // People at To contact, and a warm-up moves that same card on when it starts
+    // People at To contact
     if (step.found.raw) rememberFound(step.found.raw as Parameters<typeof rememberFound>[0]);
     const added = await addLinkedInFound(user, [step.found.id], now);
     if (!added.ok) return undefined;
@@ -616,13 +603,6 @@ async function draftStep(
       targetCompanyId: plan.targetCompanyId,
     });
     return r?.suggestion.id;
-  }
-  if (step.draft === 'warm_up') {
-    // a held step whose day came while nobody clicked: a warm-up (a Warming up card and days of LinkedIn steps) is
-    // the student's to start, so this raises the card that offers it ("Start warm-up" or "Write now") instead
-    if (opts.released) return (await outreachCard(user, plan, step, now, { draft: false }))?.id;
-    await startWarmUpOrOutreach(user, step.personId, 'linkedin', 'reach');
-    return undefined;
   }
   return (await outreachCard(user, plan, step, now))?.id;
 }
@@ -651,9 +631,8 @@ export async function releaseHeldSteps(user: User, now = new Date()): Promise<nu
       // only a plan the student already started drafting goes on by itself
       if (!plan.steps.some((s) => s.status === 'drafted' || s.status === 'done')) continue;
       step.status = 'proposed';
-      const sId = await draftStep(user, plan, step, now, { released: true });
+      const sId = await draftStep(user, plan, step, now);
       step.suggestionId = sId;
-      // a warm-up step is not started here: its card waits in Drafts like any other
       step.status = 'drafted';
       if (sId) plan.suggestionIds = [...new Set([...plan.suggestionIds, sId])];
       released++;

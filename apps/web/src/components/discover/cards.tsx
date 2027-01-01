@@ -13,11 +13,7 @@ import { contactOf } from '../../engine/contact';
 import type { DiscoverCard, FoundAction, FoundCard, NetworkCard } from '../../engine/discoverFeed';
 import { discoverFact, discoverLines } from '../../engine/discoverLines';
 import { displayTitle } from '../../engine/headlineParts';
-import {
-  isColdRecommendation,
-  outreachChannelFor,
-  type RecommendationDismissReason,
-} from '../../engine/recommend';
+import { outreachChannelFor, type RecommendationDismissReason } from '../../engine/recommend';
 import { Button, buttonLook, cx, LinkedInMark, Working } from '../../ui';
 import { LinkedInName } from '../../ui/LinkedInName';
 import { useScrollFade } from '../../ui/scrollFade';
@@ -38,15 +34,14 @@ const firstName = (name: string) => name.split(/\s+/)[0] ?? name;
 export function foundActionLabel(c: FoundCard, action: FoundAction = c.action): string {
   if (action === 'intro' && c.colleague) return `Ask ${c.colleague.firstName} for an intro`;
   if (action === 'save') return 'Save for later';
-  if (action === 'write') return 'Write first message';
-  return 'Warm up';
+  return 'Write first message';
 }
 
 /** The key one card action runs under (`useWorking`), so the button clicked, and only it, shows the spinner. */
 export const actionKey = (id: string, action: string) => `${id}:${action}`;
 
 /** Any action on this one card is under way: its own buttons wait for it, every other card's stay live. */
-const CARD_ACTIONS = ['start', 'write', 'save', 'warm_up', 'intro'];
+const CARD_ACTIONS = ['start', 'write', 'save', 'intro'];
 const cardBusy = (h: { isBusy?: (key: string) => boolean }, id: string) =>
   CARD_ACTIONS.some((a) => !!h.isBusy?.(actionKey(id, a)));
 
@@ -170,7 +165,7 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
               aria-label="Write now"
               className="shrink-0 !px-2"
             >
-              {card.action === 'intro' ? <PenLine size={16} /> : 'Write now'}
+              <PenLine size={16} />
             </Button>
           )}
           <DismissMenu
@@ -185,15 +180,13 @@ export function FoundCardView({ card, h }: { card: FoundCard; h: FoundHandlers }
 }
 
 export interface NetworkHandlers {
-  onStart: (personId: string, opts?: { skipWarmUp?: boolean }) => void;
+  onStart: (personId: string) => void;
   onToggleSave: (card: NetworkCard) => void;
   onDismiss: (card: NetworkCard, reason: RecommendationDismissReason, label: string) => void;
   /** "Ask X for an intro": write the request to X here, in place (without it the button opens the route on the Map) */
   onIntro?: (card: NetworkCard) => void;
   /** whether this start is being worked on: actionKey(personId, 'start' or 'write') */
   isBusy?: (key: string) => boolean;
-  /** their warm-up was started a moment ago and Orbit is planning it */
-  isWarming?: (personId: string) => boolean;
 }
 
 /** The name of someone in the network opens their page in Orbit; the mark beside it opens their LinkedIn. */
@@ -209,9 +202,7 @@ function PersonLinkedIn({ card }: { card: NetworkCard }) {
 /** Someone already in the student's network, worth reaching now. */
 export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHandlers }) {
   const { rec: r, person: p, introducer } = card;
-  // known from LinkedIn only: a warm-up or an intro first, and Write now for a student who knows them anyway
-  const cold = isColdRecommendation(p, r);
-  const busy = cardBusy(h, p.id) || !!h.isWarming?.(p.id);
+  const busy = cardBusy(h, p.id);
   return (
     <div
       // every card has the same skeleton, so a row of them lines up: who, why, how strong, how to reach them, and
@@ -293,27 +284,23 @@ export function NetworkCardView({ card, h }: { card: NetworkCard; h: NetworkHand
               data-testid="rec-start"
               data-channel={outreachChannelFor(p)}
             >
-              {h.isWarming?.(p.id)
-                ? 'Warming up'
-                : card.action === 'warm_up'
-                  ? 'Warm up'
-                  : writeLabel(card.person)}
+              {writeLabel(card.person)}
             </Button>
           )}
-          {cold && (
-            // the same choice Today and the person page give: a student who already knows them writes now
+          {card.action === 'intro' && (
+            // a student who already knows them writes now
             <Button
               size="sm"
               variant="ghost"
               disabled={busy}
-              loading={!!h.isBusy?.(actionKey(p.id, 'write'))}
-              onClick={() => h.onStart(p.id, { skipWarmUp: true })}
+              loading={!!h.isBusy?.(actionKey(p.id, 'start'))}
+              onClick={() => h.onStart(p.id)}
               data-testid="rec-write-now"
-              title="Skip the warm-up and write the first message now"
+              title="Write the first message now"
               aria-label="Write now"
               className="shrink-0 !px-2"
             >
-              {card.action === 'intro' ? <PenLine size={16} /> : 'Write now'}
+              <PenLine size={16} />
             </Button>
           )}
           <DismissMenu onPick={(reason, label) => h.onDismiss(card, reason, label)} className={onHover} />
@@ -331,7 +318,7 @@ const pickPress =
 
 /**
  * One proactive pick: their photo with the name and role on it, and one fact. The whole card is the action: it opens
- * a message to them, or to the person who would introduce them. Nothing is sent, and no warm-up starts, by pressing it.
+ * a message to them, or to the person who would introduce them. Nothing is sent by pressing it.
  */
 export function SuggestionCard({
   card,
@@ -417,9 +404,7 @@ export function SuggestionCard({
           aria-label={label}
           title={label}
           disabled={cardBusy(network, p.id)}
-          onClick={() =>
-            card.action === 'warm_up' ? network.onStart(p.id, { skipWarmUp: true }) : network.onStart(p.id)
-          }
+          onClick={() => network.onStart(p.id)}
           data-testid="suggest-action"
         />
       )}

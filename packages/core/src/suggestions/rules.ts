@@ -20,7 +20,6 @@ import type {
   UserSettings,
 } from '../types';
 import { todayKey } from '../util/ids';
-import { isSendStep, warmUpProgress, warmUpStepDue } from '../warmup/rules';
 import { addBusinessDays, businessDaysBetween, localWeekday, nextWorkdayKey } from './calendar';
 import { weekPace } from './pace';
 
@@ -160,71 +159,6 @@ export function generateCandidates(inp: RuleInput): Candidate[] {
     const rel = goalRel(chat.personId);
     // a live conversation is worth more than its company alone: never let a cold lead outrank it
     const liveRel = Math.max(rel, 0.6);
-    // warm-up
-    if (chat.stage === 'warming' && chat.warmUp) {
-      const prog = warmUpProgress(chat.warmUp, now, inp.timezone);
-      // Orbit ran it (warmup/auto.ts): the words say so, and nothing is called skipped that the student never skipped
-      const byOrbit = chat.warmUp.auto?.status === 'done';
-      // how the warm-up ends: the connection request (the default, and what a plan with no last step yet leads to), or
-      // the message to someone the student can already write to
-      const ends = prog.sendStep?.kind === 'message' ? 'message' : 'connect';
-      // a request that is already out is never offered again
-      const requestOut = ends === 'connect' && !!chat.connectionRequestedAt;
-      if (prog.ready && !requestOut) {
-        const first = person.firstName;
-        const ask =
-          ends === 'connect' ? `Send ${first} the connection request` : `Send ${first} your message`;
-        out.push({
-          kind: 'new_outreach',
-          personId: chat.personId,
-          chatId: chat.id,
-          dedupeKey: `new:${chat.personId}:${chat.id}`,
-          reasonText: byOrbit
-            ? prog.done === 0
-              ? `Orbit could not run the warm-up. ${ask} without it?`
-              : `Orbit finished the warm-up. ${ask}.`
-            : prog.skippedAll
-              ? `You skipped the warm-up. ${ask} without it?`
-              : `The warm-up is done. ${ask}.`,
-          signals: {
-            warmUpDone: prog.done,
-            warmUpSkipped: prog.skippedAll || undefined,
-            warmUpByOrbit: byOrbit || undefined,
-            // the card's title: "Send connection request to Priya" or "Send your message to Priya"
-            warmUpSend: ends,
-          },
-          payload: { channel: 'linkedin' },
-          urgency: 0.6,
-          goalRelevance: rel,
-          confidence: 1,
-        });
-      } else if (
-        // a warm-up Orbit is running asks nothing of the student: no step card until it is done or handed back
-        chat.warmUp.auto?.status !== 'running' &&
-        prog.nextAction &&
-        // the last step (the request) is the card above, on its own day
-        !isSendStep(prog.nextAction) &&
-        warmUpStepDue(prog.nextAction, now, inp.timezone)
-      ) {
-        // the next step waits for its own day (no card in between), so the warm-up is spread out as promised
-        out.push({
-          kind: 'warm_up_engage',
-          personId: chat.personId,
-          chatId: chat.id,
-          dedupeKey: `warm:${chat.id}:${prog.nextAction.id}`,
-          reasonText:
-            ends === 'connect'
-              ? `${prog.nextAction.label}, before your connection request to ${person.firstName}`
-              : `${prog.nextAction.label}, to warm up before you message ${person.firstName}`,
-          signals: { actionId: prog.nextAction.id, overdue: prog.overdue },
-          payload: { actionId: prog.nextAction.id, url: prog.nextAction.url, label: prog.nextAction.label },
-          urgency: prog.overdue ? 0.65 : 0.55,
-          goalRelevance: rel,
-          confidence: 1,
-        });
-      }
-      continue;
-    }
     // someone introduced the student by email: answer while the intro is fresh, before any cold note (the
     // introducer is copied and watching)
     // (only while the person has not written since: once they answer, even with a no, the card that answers them
@@ -1061,12 +995,7 @@ export const MESSAGE_KINDS: SuggestionKind[] = [
 export const PER_COMPANY_CAP = 2;
 
 /** Kinds that may still go out on a quiet day: answers inside a live exchange and time-bound items. */
-const QUIET_DAY_KINDS: SuggestionKind[] = [
-  ...HARD_URGENT,
-  'schedule_propose',
-  'action_item_reminder',
-  'warm_up_engage',
-];
+const QUIET_DAY_KINDS: SuggestionKind[] = [...HARD_URGENT, 'schedule_propose', 'action_item_reminder'];
 
 export function selectForBrief(
   cands: Candidate[],
@@ -1089,13 +1018,12 @@ export function selectForBrief(
     new_outreach: 2,
     reconnect: 1,
     nurture_checkin: 1,
-    warm_up_engage: 2,
   };
   // promises due today or overdue are never crowded out
   const isHard = (c: Candidate) =>
     HARD_URGENT.includes(c.kind) ||
     c.kind === 'action_item_reminder' ||
-    (c.kind === 'new_outreach' && (!!c.signals.warmUpDone || !!c.signals.introducedBy));
+    (c.kind === 'new_outreach' && !!c.signals.introducedBy);
   const isMessage = (c: Candidate) => MESSAGE_KINDS.includes(c.kind);
   const take = (c: Candidate & { priorityScore: number }) => {
     if (chosen.length >= max) return;
@@ -1149,7 +1077,6 @@ export function suggestionFromCandidate(
 /** Kinds that generateCandidates produces; a pending row of one of these is only true while its rule still fires. */
 export const RULE_KINDS: SuggestionKind[] = [
   'new_outreach',
-  'warm_up_engage',
   'report_back',
   'follow_up_bump',
   'schedule_propose',
@@ -1176,11 +1103,10 @@ export const KIND_STAGES: Partial<Record<SuggestionKind, ChatStage[]>> = {
   schedule_propose: ['replied', 'scheduling'],
   schedule_confirm: ['replied', 'scheduling'],
   follow_up_bump: ['outreach_sent'],
-  warm_up_engage: ['warming'],
-  new_outreach: ['identified', 'warming'],
+  new_outreach: ['identified'],
   nurture_checkin: ['nurturing', 'followed_up'],
   ask_referral: ['followed_up', 'nurturing'],
-  prep_brief: ['identified', 'warming', 'outreach_sent', 'replied', 'scheduling', 'scheduled'],
+  prep_brief: ['identified', 'outreach_sent', 'replied', 'scheduling', 'scheduled'],
   report_back: ['completed', 'followed_up', 'nurturing', 'declined', 'no_response'],
 };
 

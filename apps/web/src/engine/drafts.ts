@@ -18,13 +18,7 @@ import {
 import { db } from '../db/schema';
 import { track } from '../lib/analytics';
 import { followUpFor, saveFollowUp } from './afterAccept';
-import {
-  type DraftInputs,
-  draftForSuggestion,
-  draftMessage,
-  startWarmUpOrOutreach,
-  unsentDraftOf,
-} from './brief';
+import { type DraftInputs, draftForSuggestion, draftMessage, startOutreach, unsentDraftOf } from './brief';
 import { inTouchAt } from './contact';
 import { latestReply, newer } from './conversation';
 import { settledDraft } from './draftLater';
@@ -244,18 +238,14 @@ export async function thankedOn(personId: string): Promise<string | undefined> {
 export type ComposeOutcome =
   /** a draft to edit and send (a draft already started for this kind is reopened, never written twice) */
   | { kind: 'draft'; draft: OutboundMessage; reopened: boolean }
-  /** the LinkedIn warm-up the student asked for (`warmUp`) started; its first step is in Drafts */
-  | { kind: 'warmup_started'; chat: CoffeeChat }
   /** no email and no LinkedIn: nothing to send to, so nothing is written (and no draft is saved) until there is */
   | { kind: 'no_way_to_reach' }
   | { kind: 'no_person' };
 
 /**
  * Create (or reopen) a draft of a given kind for a person, the way the person page's "Write to" does it: a draft
- * already started is reopened; a first message with no chat, or in a warm-up being skipped, goes through
- * startWarmUpOrOutreach; anything else is drafted in the person's chat. Asking for a message always gives the
- * message, a stranger known only from LinkedIn included: a warm-up is an option beside the draft
- * (components/WarmUpFirst.tsx), and starts here only when the student asked for one (`warmUp`).
+ * already started is reopened; a first message with no chat goes through startOutreach; anything else is drafted in
+ * the person's chat.
  */
 export async function composeDraft(
   user: User,
@@ -263,10 +253,6 @@ export async function composeDraft(
   kind: MessageKind,
   /** `channel`: the way it goes (Send to many picks one per person); by default email when there is an address */
   opts: {
-    /** write now although a warm-up is on: it ends */
-    skipWarmUp?: boolean;
-    /** the student asked for a warm-up instead of the message; someone it does not suit gets the message */
-    warmUp?: boolean;
     chat?: CoffeeChat | null;
     channel?: 'gmail' | 'linkedin';
     /** what the student would otherwise type in (a referral ask's role and posting) */
@@ -278,22 +264,19 @@ export async function composeDraft(
   const channel = opts.channel ?? (person.primaryEmail ? 'gmail' : 'linkedin');
   const chat = opts.chat === undefined ? await liveChatOf(personId) : (opts.chat ?? undefined);
   // a card at To contact (Add a person puts one there) with nothing sent is not a started chat: the first message
-  // still opens through startWarmUpOrOutreach
+  // still opens through startOutreach
   const fresh = !chat || chat.stage === 'identified';
-  const warmUp = kind === 'outreach' && fresh && !!opts.warmUp;
   const started = await unsentDraftOf(personId, kind);
-  if (started && !warmUp) {
+  if (started) {
     // a card's template nobody opened yet: the student asks for it now, so it is written now
     if (awaitsWords(started)) writeOnServer(user, started, { inputs: opts.inputs });
     return { kind: 'draft', draft: started, reopened: true };
   }
   if (!canReach(person)) return { kind: 'no_way_to_reach' };
-  if (kind === 'outreach' && (fresh || (chat!.stage === 'warming' && opts.skipWarmUp))) {
-    const r = await startWarmUpOrOutreach(user, personId, channel, 'manual', { skipWarmUp: !warmUp });
-    if (!r.draft) return { kind: 'warmup_started', chat: r.chat! };
-    const reopened = r.draft.id === started?.id;
-    if (!reopened) countDraft(r.draft);
-    return { kind: 'draft', draft: r.draft, reopened };
+  if (kind === 'outreach' && fresh) {
+    const r = await startOutreach(user, personId, channel);
+    countDraft(r.draft);
+    return { kind: 'draft', draft: r.draft, reopened: false };
   }
   const draft = await draftMessage(user, personId, kind, channel, chat?.id, opts.inputs);
   countDraft(draft);

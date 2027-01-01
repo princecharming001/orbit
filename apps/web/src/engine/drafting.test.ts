@@ -8,7 +8,6 @@ import {
   newId,
   sectorOf,
   validateDraft,
-  warmUpSendStep,
 } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
@@ -19,7 +18,6 @@ import {
   draftMessage,
   evaluateImmediateSuggestions,
   generateBrief,
-  markWarmUpAction,
   regenerateDraft,
 } from './brief';
 import { loadDemo } from './demo';
@@ -248,36 +246,6 @@ describe('drafting against the demo data', () => {
     expect(t.reason).toMatch(/followed up once/);
     await db.chats.where('personId').equals(fin.id).modify({ bumpCount: 2 });
     expect((await checkSendAllowed(user.id, fin.id, 'gmail', 'bump')).allowed).toBe(false);
-  });
-
-  it('the warm-up note flows into the request that ends the warm-up', async () => {
-    const chat = (await db.chats
-      .where('userId')
-      .equals(user.id)
-      .filter((c) => c.stage === 'warming')
-      .first())!;
-    const note = 'junior engineers should own a metric in their first quarter';
-    // the last step is the connection request itself: the steps before it are done, and the request is drafted
-    const send = warmUpSendStep(chat.warmUp!)!;
-    for (const a of chat.warmUp!.actions.filter((x) => x.id !== send.id))
-      await markWarmUpAction(user.id, chat.id, a.id, true, note);
-    // the brief is read once the warm-up is ready: late in the day (UTC) the demo's ready time is tomorrow morning
-    const ready = (await db.chats.get(chat.id))!.warmUp!.readyAt;
-    const at = new Date(Math.max(Date.now(), ready ? new Date(ready).getTime() + 60_000 : 0));
-    await generateBrief(user, 'daily', at);
-    const s = (await db.suggestions
-      .where('userId')
-      .equals(user.id)
-      .filter((x) => x.personId === chat.personId && x.kind === 'new_outreach' && x.status === 'pending')
-      .first())!;
-    expect(s).toBeDefined();
-    const d = s.outboundMessageId
-      ? (await db.outbound.get(s.outboundMessageId))!
-      : (await draftForSuggestion(user, s))!;
-    const text = `${d.bodyDraft}`;
-    expect(text).toMatch(/making the point that junior engineers should own a metric in their first quarter/);
-    expect(text).not.toMatch(/thanks for connecting/);
-    expect((await validateStored(d, s)).filter((i) => i.blocking)).toEqual([]);
   });
 
   it('a completed chat with a referrer yields a report-back that names the target', async () => {

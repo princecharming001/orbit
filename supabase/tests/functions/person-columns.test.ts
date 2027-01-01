@@ -33,8 +33,9 @@ const ORBITS_OWN = [
   'social_match_asks.person_id',
   'suggestions.person_id',
   'tie_scores.person_id',
-  // each belongs to a warm-up, which keeps them
+  // the retired warm-up's history: nothing reads it, and it goes with the person
   'warmup_actions.person_id',
+  'warmups.person_id',
 ];
 
 let t: TestDb;

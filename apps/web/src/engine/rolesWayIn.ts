@@ -24,13 +24,11 @@ import {
   type FindStop,
   findCompanyPeople,
   keptCompanyFinds,
-  startFromCompanyFind,
 } from './companyFinds';
 import { composeDraft, requestIntro } from './drafts';
 import { reachCompany } from './graph';
 import type { RoleIntro } from './roles';
 import { addTarget } from './targets';
-import { type OneClickResult, startWarmUpOneClick, type WarmUpNotice } from './warmupOneClick';
 
 /** The companies whose intros are read in one visit: past this, the slowest part (one reach per company) waits. */
 export const INTRO_COMPANIES = 40;
@@ -135,10 +133,7 @@ export async function introsFor(
 }
 
 /** What an action in the pane gives back: the message written, or why there is none. */
-export type WayInResult =
-  | { kind: 'draft'; draft: OutboundMessage }
-  | { kind: 'warmup'; text: string }
-  | { kind: 'failed'; text: string };
+export type WayInResult = { kind: 'draft'; draft: OutboundMessage } | { kind: 'failed'; text: string };
 
 /**
  * The role and its posting as a referral ask names them ("Software Engineer Intern at Stripe" and the link): passed
@@ -173,10 +168,10 @@ export async function askReferral(user: User, m: RoleMatch, personId: string): P
 
 /**
  * An alum there, or anyone the student would write to first: the first message, written now and shown in the pane.
- * The student asked to write, so no warm-up is started, and no company becomes a target.
+ * No company becomes a target.
  */
 export async function writeFirst(user: User, _m: RoleMatch, personId: string): Promise<WayInResult> {
-  const r = await composeDraft(user, personId, 'outreach', { skipWarmUp: true });
+  const r = await composeDraft(user, personId, 'outreach');
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
 }
@@ -232,14 +227,6 @@ export function findReason(f: RoleFind, user: Pick<User, 'school'>): string {
   if (f.mutualCount) return `${f.mutualCount} mutual connection${f.mutualCount === 1 ? '' : 's'}`;
   if (f.picked === 'alum' && user.school) return `Also went to ${schoolShort(user.school)}`;
   return f.picked === 'recruiter' ? 'Recruits there' : f.picked === 'team' ? 'On the team' : '';
-}
-
-/**
- * The one step on a found person's row: a first message when there is something to open with (a shared school or
- * shared connections), a warm-up otherwise, so a stranger sees the student's name before the message.
- */
-export function findStep(f: RoleFind): 'write' | 'warm' {
-  return f.picked === 'alum' || (f.mutualCount ?? 0) > 0 ? 'write' : 'warm';
 }
 
 /** Who someone is to the role, from their headline and how the shared ranking read them. */
@@ -343,52 +330,16 @@ const notAdded = (f: RoleFind): WayInResult => ({
 });
 
 /**
- * Write first message to someone LinkedIn found: they are added to Orbit and the first message is written at once
- * (the student asked to write, so no warm-up is started), shown under their row. Nothing is sent, and the company
+ * Write first message to someone LinkedIn found: they are added to Orbit and the first message is written at once,
+ * shown under their row. Nothing is sent, and the company
  * does not become a target.
  */
 export async function writeToFind(user: User, _m: RoleMatch, f: RoleFind): Promise<WayInResult> {
   const personId = await joinFind(user, f);
   if (!personId) return notAdded(f);
-  const r = await composeDraft(user, personId, 'outreach', { skipWarmUp: true });
+  const r = await composeDraft(user, personId, 'outreach');
   if (r.kind === 'draft') return { kind: 'draft', draft: r.draft };
   return { kind: 'failed', text: 'Orbit could not write that message. Try again from their page.' };
-}
-
-/**
- * Warm up someone LinkedIn found, the way every list starts it (startFromCompanyFind): they are added to Orbit, and
- * when Orbit runs warm-ups the one-click start takes over (`oneClick`: the pane's useStartWarmUp, with its toast and
- * plan; this module's own call without it). Otherwise a warm-up or the first message starts as Orbit would start it.
- * No sheet opens.
- */
-export async function warmUpFind(
-  user: User,
-  _m: RoleMatch,
-  f: RoleFind,
-  oneClick?: (
-    personId: string,
-  ) => Promise<OneClickResult | { kind: 'starting'; notice: WarmUpNotice } | undefined>,
-): Promise<WayInResult> {
-  const first = f.name.split(' ')[0];
-  const had = await knownFind(user, f);
-  const r = await startFromCompanyFind(user, had ? { ...f.find, personId: had } : f.find, 'warm_up');
-  if (!r.ok) return { kind: 'failed', text: r.message };
-  if (r.oneClick) {
-    const o = await (oneClick ?? ((id: string) => startWarmUpOneClick(user, id, 'reach')))(r.personId);
-    if (!o) return { kind: 'warmup', text: `Starting a warm-up with ${first}.` };
-    if (o.kind === 'refused') return { kind: 'failed', text: o.notice.text };
-    return {
-      kind: 'warmup',
-      text:
-        o.kind === 'started' || o.kind === 'starting'
-          ? `Warming up ${first}. Orbit writes when it is time.`
-          : o.notice.text,
-    };
-  }
-  const draft = r.draftId ? await db.outbound.get(r.draftId) : undefined;
-  if (draft) return { kind: 'draft', draft };
-  if (r.warming) return { kind: 'warmup', text: `Warming up ${first}. Orbit writes when it is time.` };
-  return { kind: 'failed', text: 'Orbit could not start that. Try again from their page.' };
 }
 
 /** Someone LinkedIn found, reached through a person the student knows: they are added, and the friend is asked. */

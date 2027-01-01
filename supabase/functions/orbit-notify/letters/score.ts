@@ -87,7 +87,6 @@ export async function standingOf(db: Db, userId: string, clock: Clock, now: Date
       data: {
         completedAt?: string;
         connectionRequestedAt?: string;
-        warmUp?: { actions?: { kind: string; doneAt?: string }[] };
       } | null;
     }>`
       select id, person_id, data from orbit.chats where user_id = ${userId}::uuid and person_id is not null`,
@@ -158,11 +157,6 @@ export async function standingOf(db: Db, userId: string, clock: Clock, now: Date
       })),
       friendAsksForwarded: 0,
       connectRequests: chats.flatMap((c) => at(c.data?.connectionRequestedAt) ?? []),
-      warmupSteps: chats.flatMap((c) =>
-        (c.data?.warmUp?.actions ?? [])
-          .filter((a) => !!a.doneAt && a.kind !== 'connect' && a.kind !== 'message')
-          .flatMap((a) => at(a.doneAt) ?? []),
-      ),
       targetCompanies: [],
       weeklyTarget: user?.weekly ?? 4,
       linkedinConnected: true,

@@ -95,13 +95,7 @@ export async function undoAdd(
   if (added.chatId) {
     const chat = await db.chats.get(added.chatId);
     // only the untouched card: one already written from or moved is the student's work
-    if (
-      chat &&
-      chat.userId === user.id &&
-      chat.stage === 'identified' &&
-      !chat.firstOutreachAt &&
-      !chat.warmUp
-    ) {
+    if (chat && chat.userId === user.id && chat.stage === 'identified' && !chat.firstOutreachAt) {
       const events = await db.stageEvents.where('chatId').equals(chat.id).primaryKeys();
       await db.stageEvents.bulkDelete(events);
       await db.chats.delete(chat.id);

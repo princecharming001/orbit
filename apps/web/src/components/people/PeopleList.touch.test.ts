@@ -1,9 +1,8 @@
 /**
  * The People list's "Last touch" says what happened and no more (audit NU-13, PL-24): a LinkedIn connect date is
- * "Connected on LinkedIn in March 2024", never "never" and never a meeting; a warm-up that was stopped after two steps
- * keeps what was done.
+ * "Connected on LinkedIn in March 2024", never "never" and never a meeting.
  */
-import type { CoffeeChat, Person } from '@orbit/core';
+import type { Person } from '@orbit/core';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../CompanyLogo', () => ({ LogoText: ({ text }: { text?: string }) => text }));
@@ -39,37 +38,5 @@ describe('Last touch on the People list', () => {
 
   it('nobody has dealt with them yet: "Not in touch yet", not "never"', () => {
     expect(lastTouchWords(person())).toBe('Not in touch yet');
-  });
-
-  it('a stopped warm-up keeps the step that was done', () => {
-    const chat = {
-      id: 'c1',
-      stage: 'identified',
-      warmUp: {
-        startedAt: '2026-11-20T12:00:00.000Z',
-        readyAt: '2026-11-25T12:00:00.000Z',
-        actions: [
-          {
-            id: 'a1',
-            kind: 'view_profile',
-            label: 'View',
-            url: 'x',
-            dueAt: at,
-            doneAt: '2026-11-21T12:00:00.000Z',
-          },
-          {
-            id: 'a2',
-            kind: 'follow',
-            label: 'Follow',
-            url: 'x',
-            dueAt: at,
-            doneAt: '2026-11-22T12:00:00.000Z',
-          },
-        ],
-      },
-    } as unknown as CoffeeChat;
-    const words = lastTouchWords(person(), chat);
-    expect(words).toMatch(/^Followed them on LinkedIn /);
-    expect(words).not.toMatch(/never/i);
   });
 });

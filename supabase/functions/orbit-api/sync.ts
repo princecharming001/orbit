@@ -512,6 +512,8 @@ interface PushSpec {
   afterInsert?: (db: Db, userId: string, id: string, v: Record<string, unknown>) => Promise<void>;
 }
 
+/** A browser still on an older Orbit can send the retired stage "warming": To contact now. */
+const stageNow = (s: string) => (s === 'warming' ? 'identified' : s);
 const f = (col: string, type: ColType, schema: z.ZodType, owned?: Field['owned']): Field => ({
   col,
   type,
@@ -575,7 +577,7 @@ export const PUSH: Record<string, PushSpec> = {
       // goals and companies only ever come from the server: a chat whose goal or company is gone is saved without it
       goalId: lenient(f('goal_id', 'uuid', uuidS.nullable(), 'goals')),
       orgId: lenient(f('org_id', 'uuid', uuidS.nullable(), 'organizations')),
-      stage: f('stage', 'text', z.string().min(1).max(40)),
+      stage: f('stage', 'text', z.string().min(1).max(40).transform(stageNow)),
       stageEnteredAt: f('stage_entered_at', 'timestamptz', tsS),
       data: lenient(f('data', 'jsonb', obj(64_000))),
       archivedAt: f('archived_at', 'timestamptz', tsS.nullable()),

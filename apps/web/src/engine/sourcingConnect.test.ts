@@ -66,7 +66,7 @@ describe('whether Connect is offered', () => {
 });
 
 describe('Connect', () => {
-  it('sends one request, saves the person, and their chat stands in Warming up with the request on it, not at "first message sent"', async () => {
+  it('sends one request, saves the person, and their chat stands in To contact with the request on it, not at "first message sent"', async () => {
     await linkedin('active');
     const r = await connectSourced(user, 'rec_maya');
     expect(r).toMatchObject({ ok: true, sent: true, requested: true, person: { displayName: 'Maya Chen' } });
@@ -77,7 +77,7 @@ describe('Connect', () => {
     // "Request sent, open" opens a page: the person is in the browser's own copy, and so is where the chat stands
     expect((await db.people.get(r.person.id))?.displayName).toBe('Maya Chen');
     const chat = await db.chats.get(r.person.chatId);
-    expect(chat?.stage).toBe('warming');
+    expect(chat?.stage).toBe('identified');
     expect(chat?.outreachChannel).toBe('linkedin');
     expect(chat?.connectionRequestedAt).toBeTruthy();
     expect(await requestsWaiting([r.person.id])).toEqual(new Set([r.person.id]));

@@ -454,7 +454,7 @@ export function bestPathStrength(g: WeightedGraph, personId: string, pool: WarmP
   tables.set(g, kept);
   let t = kept[key];
   if (!t) {
-    // a route through someone starts with the pool, or with anyone the student really knows: never a warm-up
+    // a route through someone starts with the pool, or with anyone the student really knows: never a stranger
     t = bestPathsFrom(ctx ? throughPool(g, close ? ctx.connectors : ctx.known) : g, USER_NODE, 3);
     kept[key] = t;
   }
@@ -875,8 +875,8 @@ export interface CompanyPerson {
   seniority?: ReturnType<typeof seniorityClass>;
   alum: boolean;
   route: CompanyRoute;
-  /** the one button on the row: Write to (direct), Ask {first hop} (warm), Warm up (cold, on LinkedIn), Save (cold) */
-  action: 'write' | 'ask' | 'warm_up' | 'save';
+  /** the one button on the row: Write to (direct), Ask {first hop} (warm), Write (cold, on LinkedIn), Save (cold) */
+  action: 'write' | 'ask' | 'save';
 }
 
 /** How many people past the ones the student knows get a full route; the rest are ranked by the quick estimate. */
@@ -1219,13 +1219,7 @@ export function companyPeople(
         };
     }
     const action: CompanyPerson['action'] =
-      route.kind === 'warm'
-        ? 'ask'
-        : route.kind === 'direct'
-          ? 'write'
-          : person.linkedinSlug
-            ? 'warm_up'
-            : 'save';
+      route.kind === 'warm' ? 'ask' : route.kind === 'direct' || person.linkedinSlug ? 'write' : 'save';
     return {
       person,
       team: teamOf(title),

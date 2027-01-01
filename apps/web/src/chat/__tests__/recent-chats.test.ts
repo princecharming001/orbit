@@ -85,7 +85,7 @@ describe('the sidebar Recent list (NU-35)', () => {
   it('shows titles in sentence case: only the first letter changes', () => {
     expect(sentenceCase('who do I know at Juniper')).toBe('Who do I know at Juniper');
     expect(sentenceCase('  show my pipeline')).toBe('Show my pipeline');
-    expect(sentenceCase('LinkedIn warm-up')).toBe('LinkedIn warm-up');
+    expect(sentenceCase('LinkedIn message')).toBe('LinkedIn message');
     expect(sentenceCase('')).toBe('');
   });
 });

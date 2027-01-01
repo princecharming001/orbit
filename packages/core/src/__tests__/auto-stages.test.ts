@@ -6,13 +6,12 @@ import { answersOutreach, decideTransition, PROPOSE_THRESHOLD } from '../pipelin
  * it records. The apps/web tests cover the readers (Gmail, LinkedIn, the calendar, a send) that raise these triggers.
  */
 describe('automatic stage moves (plan 18)', () => {
-  it('To contact or Warming up → First message sent when the outreach goes out', () => {
-    for (const from of ['identified', 'warming'] as const)
-      expect(decideTransition(from, { type: 'outbound_sent', kind: 'outreach' })).toEqual({
-        to: 'outreach_sent',
-        confidence: 1,
-        reason: 'outbound:outreach',
-      });
+  it('To contact → First message sent when the outreach goes out', () => {
+    expect(decideTransition('identified', { type: 'outbound_sent', kind: 'outreach' })).toEqual({
+      to: 'outreach_sent',
+      confidence: 1,
+      reason: 'outbound:outreach',
+    });
     // a bump or a check-in is not a first message
     expect(decideTransition('outreach_sent', { type: 'outbound_sent', kind: 'bump' })).toBeUndefined();
   });
@@ -91,8 +90,7 @@ describe('automatic stage moves (plan 18)', () => {
         confidence: 0.9,
         reason: 'calendar:event_scheduled',
       });
-    // a warm-up ends with the first message, not a booking; a chat already had is not booked again by its own event
-    expect(decideTransition('warming', { type: 'event_scheduled', confidence: 0.9 })).toBeUndefined();
+    // a chat already had is not booked again by its own event
     expect(decideTransition('completed', { type: 'event_scheduled', confidence: 0.9 })).toBeUndefined();
   });
 

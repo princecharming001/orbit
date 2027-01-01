@@ -16,7 +16,7 @@
  *        is read unless the student turned the setting on
  *   POST /actions/result {jobId}  → {status: 'pending'} | {status: 'done', result} | {status: 'failed', error}
  *
- * `background: true` on /source/search and /source/connect (and /warmups/go): answered at once with `pending: true` and
+ * `background: true` on /source/search and /source/connect: answered at once with `pending: true` and
  * a `jobId`, the slow part runs behind the answer, and /actions/result gives what the route would have answered. A
  * Connect that Orbit itself can refuse (do not contact, already asked, a limit) is answered as without it.
  */

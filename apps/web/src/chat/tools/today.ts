@@ -1,9 +1,9 @@
-/** Writes on the day's cards: the brief, drafts for cards, snooze, dismiss, the yes/no cards, warm-up steps. */
+/** Writes on the day's cards: the brief, drafts for cards, snooze, dismiss, the yes/no cards. */
 import type { CoffeeChat, OutboundStatus, Suggestion } from '@orbit/core';
-import { newId, STAGE_LABELS, STAGE_ORDER, warmUpProgress } from '@orbit/core';
+import { newId, STAGE_LABELS, STAGE_ORDER } from '@orbit/core';
 import { pendingSuggestions } from '../../db/reads';
 import { db } from '../../db/schema';
-import { ensureDrafts, generateBrief, markWarmUpAction, revalidatePending } from '../../engine/brief';
+import { ensureDrafts, generateBrief, revalidatePending } from '../../engine/brief';
 import { markPrepOpened, unsnoozeSuggestion } from '../../engine/drafts';
 import { markActionItemDone } from '../../engine/facts';
 import { answerIntroductionQuestion } from '../../engine/introductions';
@@ -396,64 +396,6 @@ export const answerIntroQuestion = defineTool({
   toModel,
 });
 
-export const markWarmupStep = defineTool({
-  name: 'mark_warmup_step',
-  kind: 'write',
-  description:
-    'Call this only when the student says they did (or will skip) a LinkedIn warm-up step: viewed the profile, reacted to or commented on a post, followed them. Pass the chat and action ids from get_today_brief or get_person; with done, an optional note of what the post was about becomes the hook in the first message.',
-  input: z.object({
-    chatId: z.string().describe('The warm-up chat id.'),
-    actionId: z.string().describe('The warm-up step id.'),
-    done: z.boolean().describe('true: done. false: skipped.'),
-    note: z
-      .string()
-      .optional()
-      .describe('With done: what the post was about, in a few words (used in the first message).'),
-  }),
-  capabilities: ['card_warmup_done', 'card_warmup_skip'],
-  progress: 'Logging the warm-up step',
-  async execute(input, ctx) {
-    const chat = await db.chats.get(input.chatId);
-    if (!chat || chat.userId !== ctx.user.id || !chat.warmUp) throw new Error('That chat has no warm-up.');
-    if (!chat.warmUp.actions.some((a) => a.id === input.actionId))
-      throw new Error('That warm-up step is not on this chat.');
-    if (chat.warmUp.auto?.status === 'running')
-      throw new Error(
-        'Orbit is running this warm-up from your LinkedIn, so there is no step to mark. Stop it on their page to do the steps yourself.',
-      );
-    await markWarmUpAction(
-      ctx.user.id,
-      input.chatId,
-      input.actionId,
-      input.done,
-      input.done ? input.note : undefined,
-    );
-    const after = (await db.chats.get(input.chatId))!;
-    const prog = warmUpProgress(after.warmUp!, ctx.now, ctx.user.timezone);
-    const next = after.warmUp!.actions.find((a) => !a.doneAt && !a.skippedAt);
-    const when = next
-      ? new Date(next.dueAt) > ctx.now
-        ? ` The next step shows in Drafts on ${fmtDay(next.dueAt, ctx)}.`
-        : ' The next step is in Drafts.'
-      : prog.ready
-        ? ' Your connection request is ready in Drafts.'
-        : ` The connection request is next, from ${fmtDay(prog.readyFrom, ctx)}.`;
-    const out = {
-      chatId: after.id,
-      done: prog.done,
-      total: prog.total,
-      ready: prog.ready,
-      readyFrom: fmtDay(prog.readyFrom, ctx),
-      nextStep: next
-        ? { actionId: next.id, label: next.label, url: next.url, dueAt: fmtDay(next.dueAt, ctx) }
-        : undefined,
-    };
-    const summary = `${input.done ? (input.note?.trim() ? 'Logged. Your first message will mention the post.' : 'Logged the warm-up step.') : 'Skipped.'}${when}`;
-    return ok('suggestion', out, out, summary, `/people/${after.personId}`);
-  },
-  toModel,
-});
-
 export const completeActionItem = defineTool({
   name: 'complete_action_item',
   kind: 'write',
@@ -555,7 +497,6 @@ export const todayTools: AnyTool[] = [
   mergePeopleTool,
   rejectMerge,
   answerIntroQuestion,
-  markWarmupStep,
   completeActionItem,
   addReminder,
   processOutbox,

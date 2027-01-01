@@ -124,19 +124,19 @@ describe('one plain sentence for what a write did (CH-20)', () => {
   });
 
   it('a limit asks and answers in the student own words, and says when it kept the number inside what is allowed', async () => {
-    const ask = await run('update_limits', { warmUpEnabled: false, weeklyOutreachTarget: 6 });
+    const ask = await run('update_limits', { maxBumps: 0, weeklyOutreachTarget: 6 });
     expect(ask.kind).toBe('needs_confirmation');
     expect(ask.summary).toMatch(/Set your goal to 6 first messages a week\./);
-    expect(ask.summary).toMatch(/Turn warm-ups off\./);
+    expect(ask.summary).toMatch(/Send no follow-ups when someone does not reply\./);
     plain(ask.summary);
     const done = await execute(
       'update_limits',
-      { warmUpEnabled: false, weeklyOutreachTarget: 6 },
+      { maxBumps: 0, weeklyOutreachTarget: 6 },
       makeCtx(user, { confirmation: ask.confirmationId, toolUseId: ask.confirmationId }),
     );
     expect(done.kind).toBe('settings');
     expect(done.summary).toMatch(/Your goal is 6 first messages a week\./);
-    expect(done.summary).toMatch(/Warm-ups are off\./);
+    expect(done.summary).toMatch(/Orbit sends no follow-ups\./);
     plain(done.summary);
     expect(readSettings(done.data)).toEqual([]);
 

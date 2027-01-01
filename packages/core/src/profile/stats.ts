@@ -119,8 +119,6 @@ export interface ProfileInput {
   friendAsksForwarded: number;
   /** connection requests the student sent (when), from the chats and Orbit's own sends: the personal ELO reads them */
   connectRequests?: string[];
-  /** warm-up steps the student did (a profile viewed, a post liked or commented on), when */
-  warmupSteps?: string[];
   /** school groups: reputation (ELO, 1000 to start), people the other members share, bounties helped with */
   groups?: { elo: number; reach: number; helped: number };
   targetCompanies: { name: string; status: string }[];

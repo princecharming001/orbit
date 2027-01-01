@@ -108,7 +108,6 @@ import { RecipientCard } from './RecipientCard';
 import { DraftScheduledLine, ScheduleButton, useCanSchedule } from './ScheduleSend';
 import { HistoryPeek, ThreadContext } from './ThreadContext';
 import { useFitHeight } from './useFitHeight';
-import { WarmUpFirst } from './WarmUpFirst';
 
 type PromptNeed = Exclude<DraftNeed, 'post' | 'resume'>;
 /** Messages that ask a favour: two of them to one person at once is too much. */
@@ -1337,7 +1336,6 @@ export function DraftEditor({
           <span className="ml-auto flex flex-wrap justify-end gap-1.5">
             {extraActions}
             {moreMenu}
-            <WarmUpFirst draft={draft} />
             {secondButton}
             {primaryButton}
             {scheduleButton}
@@ -1622,7 +1620,6 @@ export function DraftEditor({
           </span>
           {secondButton}
           {moreMenu}
-          <WarmUpFirst draft={draft} />
         </span>
         {user && (
           <DraftFiles

@@ -11,7 +11,7 @@ import {
   nextGap,
 } from '@orbit/core/comments/index';
 import type { Db } from '../db.ts';
-import { createUnipileWarmup, type UnipileWarmup, type WarmupFailure } from '../providers/unipileWarmup';
+import { createUnipilePosts, type PostsFailure, type UnipilePosts } from '../providers/unipilePosts';
 import { iso } from '../rows.ts';
 import type { Services } from '../services.ts';
 import { actionOn, switchGate } from '../switches.ts';
@@ -27,8 +27,8 @@ import {
 } from './store.ts';
 
 /** The Unipile client for Comments, bound to this request's fetch and the owner's switch. */
-export function commentsClient(s: Pick<Services, 'db' | 'fetch' | 'env' | 'targetTake'>): UnipileWarmup {
-  return createUnipileWarmup({
+export function commentsClient(s: Pick<Services, 'db' | 'fetch' | 'env' | 'targetTake'>): UnipilePosts {
+  return createUnipilePosts({
     fetch: s.fetch,
     apiKey: s.env.unipileKey,
     baseUrl: s.env.unipileBase,
@@ -68,7 +68,7 @@ export type PostResult =
       final?: boolean;
     };
 
-const failWords = (f: WarmupFailure): string => {
+const failWords = (f: PostsFailure): string => {
   if (f.kind === 'account') return 'LinkedIn needs you to sign in again before Orbit can comment.';
   if (f.kind === 'rate_limited') return 'LinkedIn asked Orbit to slow down. Try again in a while.';
   if (f.kind === 'not_found') return 'That post is not there any more.';
@@ -82,7 +82,7 @@ export async function postComment(
   s: Services,
   userId: string,
   id: string,
-  o: { by: 'user' | 'auto'; text?: string; engage?: UnipileWarmup },
+  o: { by: 'user' | 'auto'; text?: string; engage?: UnipilePosts },
 ): Promise<PostResult> {
   const { db } = s;
   const now = s.now();

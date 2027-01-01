@@ -8,7 +8,7 @@
  *
  *   never started   the isolate died first: the job does it
  *   started, no end the isolate died in the middle: after STALE_MS the job does it again. Every kind here can be asked
- *                   twice without acting twice (connect has its marker, a warm-up its running row, a search only reads)
+ *                   twice without acting twice (connect has its marker, a search only reads)
  *   done            nothing, or when it did not work and no tab came back for the answer, a notice says so, so a
  *                   failure is never silent
  */
@@ -18,7 +18,7 @@ import type { Db } from './db.ts';
 import { HttpError } from './http.ts';
 import type { Services } from './services.ts';
 
-export type ActionKind = 'connect' | 'warmup' | 'search';
+export type ActionKind = 'connect' | 'search';
 
 interface Stored {
   kind: ActionKind;

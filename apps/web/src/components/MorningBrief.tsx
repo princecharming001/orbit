@@ -1,11 +1,11 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { inNewDays } from '@orbit/core/profile';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowUpRight, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, X } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronLeft, ChevronRight, Minus, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { db } from '../db/schema';
-import { markWarmUpAction, redraftOnceKnown } from '../engine/brief';
+import { redraftOnceKnown } from '../engine/brief';
 import { composeDraft } from '../engine/drafts';
 import { runEnrichment } from '../engine/enrichment';
 import {
@@ -672,7 +672,7 @@ function Overview({
   );
 }
 
-/** One person to reach out to, written to right there (a warm-up is an option on the draft). */
+/** One person to reach out to, written to right there. */
 function MoveRow({
   m,
   user,
@@ -704,7 +704,6 @@ function MoveRow({
   const [phase, setPhase] = useState<'idle' | 'composing' | 'done'>('idle');
   const [doneText, setDoneText] = useState('');
   const [draftId, setDraftId] = useState<string>();
-  const [opened, setOpened] = useState(false);
   const draft = useLiveQuery(() => (draftId ? db.outbound.get(draftId) : undefined), [draftId]);
   const first = person?.firstName ?? 'them';
   const act = async (fn: () => Promise<void>) => {
@@ -770,37 +769,6 @@ function MoveRow({
         >
           Open prep <ArrowUpRight size={13} />
         </Button>
-      );
-    else if (m.kind === 'warm_up')
-      button = opened ? (
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={busy}
-          data-testid="morning-move-done"
-          onClick={() =>
-            act(async () => {
-              await markWarmUpAction(user.id, m.chatId!, m.actionId!, true);
-              setDoneText('Logged. The next step shows on its day.');
-              setPhase('done');
-            })
-          }
-        >
-          <Check size={13} /> Mark done
-        </Button>
-      ) : (
-        <a
-          href={m.url}
-          target="_blank"
-          rel="noreferrer noopener"
-          onClick={() => setOpened(true)}
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-[13px] font-medium bg-canvas text-ink border border-line shadow-[var(--shadow-pill)] hover:bg-canvas-2"
-          title="Opens LinkedIn in a new tab. This stays open"
-          data-testid="morning-move-action"
-          data-effect="tab"
-        >
-          Open LinkedIn <ExternalLink size={12} />
-        </a>
       );
     else
       button = (

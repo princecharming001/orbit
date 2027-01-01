@@ -182,8 +182,6 @@ export function routeEarly(
   if (/^(?:and|what about|how about) (?:her|him|them|that one|this one)$/.test(lower))
     return { kind: 'text', text: 'Who do you mean? Say their name, like: who is {name}.' };
   if (/^(?:revert|undo) (?:that|it)$/.test(lower)) return { kind: 'text', text: 'Nothing to undo.' };
-  if (/^do the (?:linkedin )?warm-?up(?: first)?$/.test(lower))
-    return { kind: 'text', text: 'Who should I warm up? Say it like: warm up {name} first.' };
   if (
     /^(?:update|change|set) when the chat is$|^(?:the chat|it) happened (?:this morning|today|yesterday|earlier)$/.test(
       lower,
@@ -307,25 +305,6 @@ export function routeEarly(
           { label: 'Ask for an intro', message: `Who can ${r.person.displayName} introduce me to` },
         ]);
     }
-  }
-
-  // a LinkedIn comment for a warm-up: "write a comment for their post about new analysts shipping in week one"
-  {
-    const comment = text.match(
-      /^(?:write|draft|suggest|help me (?:write|with)|give me)?\s*(?:a |an )?(?:linkedin )?comment(?: for| on| to)?(?: (?:their|his|her|.+?'s|a|the))? post(?: (?:about|on|saying|that says) (.+))?$/i,
-    );
-    if (comment?.[1])
-      return h.viaTool(
-        'draft_warmup_comment',
-        { postClaim: comment[1].trim() },
-        undefined,
-        'draft a comment',
-      );
-    if (comment || /^(?:help me comment on|suggest a linkedin comment|comment on)\b/.test(lower))
-      return {
-        kind: 'text',
-        text: 'What does the post say? Tell me in a line, like: write a comment for their post about shipping in week one.',
-      };
   }
 
   // the line a draft is missing: "the why-them line is: I read your post", "my update is that I switched to PM"
@@ -729,60 +708,6 @@ export function routeMore(
         : 'No open promises on record. Here is your day.',
       'show the brief',
     );
-  }
-
-  // ---- warm-ups: "start a warm-up for Noah", "mark today's warm-up step done", "skip this warm-up step" ----
-  {
-    const start = text.match(
-      /^(?:start (?:a |the )?warm-?\s?up (?:for|with)|warm up|do the linkedin warm-?\s?up (?:for|with))\s+(.+?)(?: before .*| first)?$/i,
-    );
-    if (start) {
-      const r = h.person(start[1]!);
-      if (r.person)
-        return h.viaTool(
-          'create_draft',
-          { personId: r.person.id, warmUp: 'start' },
-          undefined,
-          'start a warm-up',
-        );
-      if (r.candidates.length) return h.ambiguous(start[1]!, r.candidates);
-      return h.nobody(start[1]!);
-    }
-    if (
-      /\bwarm-?\s?up\b/.test(lower) &&
-      /\b(done|did|liked|commented|reacted|skip|mark)\b/.test(lower) &&
-      !/\b(link|where|open)\b/.test(lower)
-    ) {
-      const m = who();
-      const w = (ctx.warmups ?? []).filter((x) => !m.person || x.personId === m.person.id);
-      const skip = /\bskip|will not|won'?t\b/.test(lower);
-      if (w.length === 1 && w[0]!.next)
-        return h.viaTool(
-          'mark_warmup_step',
-          { chatId: w[0]!.chatId, actionId: w[0]!.next, done: !skip },
-          undefined,
-          'mark a warm-up step',
-        );
-      return h.viaTool(
-        'get_today_brief',
-        {},
-        w.length
-          ? 'Which warm-up? Each step is on its card here.'
-          : 'No warm-up is in progress right now. Here is your day.',
-        'show the brief',
-      );
-    }
-    if (
-      /\b(comment|react)\b.*\bpost\b|\blinkedin comment\b|\bwarm-?up step\b|^skip the (?:comment|view|follow|react) step$/.test(
-        lower,
-      )
-    )
-      return h.viaTool(
-        'get_today_brief',
-        {},
-        "The warm-up steps and their LinkedIn links are on today's cards.",
-        'show the brief',
-      );
   }
 
   // ---- cards in Today: review, send, snooze, dismiss, restore, draft now ----
@@ -2236,10 +2161,6 @@ export function routeMore(
         'Your limits are here. Say the number, like: cap me at 10 emails a day.',
         'show your limits',
       );
-    if (/^(?:turn off|stop suggesting|disable|no more) (?:linkedin )?warm-?ups$/.test(lower))
-      return h.viaTool('update_limits', { warmUpEnabled: false }, undefined, 'turn warm-ups off');
-    if (/^(?:enable|turn on|start suggesting) (?:linkedin )?warm-?ups?$/.test(lower))
-      return h.viaTool('update_limits', { warmUpEnabled: true }, undefined, 'turn warm-ups on');
   }
   if (/\b(hint|tip)\b/.test(lower) && /\b(hide|stop showing|dismiss|close|got it)\b/.test(lower)) {
     const hintId = /\bboard|pipeline\b/.test(lower) ? 'pipeline' : 'today';

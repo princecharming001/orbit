@@ -1,7 +1,7 @@
 import type { Person, User } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { db } from '../db/schema';
-import { briefSummaryText, needsWarmUp, refreshPersonSummary, startWarmUpOrOutreach } from './brief';
+import { briefSummaryText, refreshPersonSummary, startOutreach } from './brief';
 import { DEMO_USER_ID, demoResetPrompt } from './demo';
 import { buildPrep, CLOSING_QUESTION, personSummary, sayWhen, storyIntro, withArticle } from './prep';
 import { addTargetCompany, isDuplicateTarget } from './targets';
@@ -417,19 +417,18 @@ describe('validation (UI-19)', () => {
 });
 
 describe('write to a LinkedIn-only contact (UI-13)', () => {
-  it('needs a warm-up by default but can message directly when the student chooses to', async () => {
+  it('is written to on LinkedIn at once, with no chat opened before it goes', async () => {
     const li = person({ id: 'p-li', linkedinSlug: 'jose-r', strength: 0.02 });
-    expect(needsWarmUp(li, 'linkedin', true)).toBe(true);
-    expect(needsWarmUp(li, 'gmail', true)).toBe(false);
     await db.users.put(user);
     await db.people.put(li);
-    const r = await startWarmUpOrOutreach(user, 'p-li', 'linkedin', 'manual', { skipWarmUp: true });
+    const r = await startOutreach(user, 'p-li', 'linkedin');
     expect(r.chat).toBeUndefined();
-    expect(r.draft?.channel).toBe('linkedin');
+    expect(r.draft.channel).toBe('linkedin');
+    expect(await db.chats.where('personId').equals('p-li').count()).toBe(0);
   });
 });
 
-describe('starting a warm-up answers the "First message" card (usability round 1)', () => {
+describe('writing to them answers the "First message" card (usability round 1)', () => {
   it('retires a pending first-message card for that person, so Today does not offer both', async () => {
     const li = person({ id: 'p-li2', linkedinSlug: 'keiko-h', strength: 0.02 });
     await db.users.put(user);
@@ -450,8 +449,8 @@ describe('starting a warm-up answers the "First message" card (usability round 1
       priorityScore: 0.5,
       createdAt: new Date().toISOString(),
     } as never);
-    const r = await startWarmUpOrOutreach(user, li.id, 'linkedin');
-    expect(r.chat?.stage).toBe('warming');
+    const r = await startOutreach(user, li.id, 'linkedin');
+    expect(r.draft.status).toBe('draft');
     expect((await db.suggestions.get('s-first'))?.status).not.toBe('pending');
   });
 });

@@ -156,7 +156,6 @@ export function contactFactOf(
 /** What a pipeline stage says about contact. Archived says nothing: a card can be put away untouched. */
 const STAGE_STATE: Record<ChatStage, ContactState> = {
   identified: 'none',
-  warming: 'none',
   outreach_sent: 'reached_out',
   no_response: 'reached_out',
   replied: 'talked',

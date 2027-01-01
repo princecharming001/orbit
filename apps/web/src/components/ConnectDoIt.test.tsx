@@ -1,4 +1,4 @@
-import type { CoffeeChat, LinkedinActivityMark, Person, User } from '@orbit/core';
+import type { CoffeeChat, Person, User } from '@orbit/core';
 import { afterAcceptHash, DRAFT_AFTER_ACCEPT, LINKEDIN_NOTE_TARGET } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { act } from 'react';
@@ -8,12 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setCurrentUserId } from '../db/repo';
 import { db, wipeDatabase } from '../db/schema';
 import { rememberNoteLimit } from '../engine/blankRequest';
-import {
-  canMessageDirectly,
-  connectOffer,
-  linkedinActivityNow,
-  sendConnectionRequestNow,
-} from '../engine/connectDoIt';
+import { canMessageDirectly, sendConnectionRequestNow } from '../engine/connectDoIt';
 import { composeDraft } from '../engine/drafts';
 import { useNextActions } from '../engine/nextActions';
 import { refreshSyncStatus } from '../engine/serverSync';
@@ -25,7 +20,7 @@ import { NextActionStrip } from './NextActionStrip';
 
 /**
  * "Do it" on a LinkedIn connection request tile does the request right there: no page opens, no pop-up over a
- * profile. A quiet "Warm up first?" only when a warm-up makes sense, then one press sends the request with its note
+ * profile. The note and the follow-up are written in the card, then one press sends the request with its note
  * (at most 200 characters) and approves the follow-up that goes after they accept. When it cannot go, one plain line
  * and the one useful step. An Orbit account with the fake Orbit API: nothing reaches LinkedIn.
  */
@@ -114,16 +109,7 @@ async function mount() {
   await until(() => !!q('strip-card'), 'the tile');
 }
 
-/** What Orbit stored when it last read their posts (the warm-up rule's verdict, core warmup/activity.ts). */
-const activity = (verdict: 'active' | 'quiet', at = new Date().toISOString()): LinkedinActivityMark => ({
-  verdict,
-  at,
-});
-
-/**
- * Charlize, active on LinkedIn by default (only an active person is offered a warm-up; `linkedinActivity` is the field
- * the one reader, `linkedinActivityNow`, reads through the shared `linkedinActivityOf`).
- */
+/** Charlize, a stranger on LinkedIn the student added by hand just now. */
 async function charlize(over: Partial<Person> = {}, chat?: Partial<CoffeeChat>) {
   const person = {
     id: P,
@@ -144,7 +130,6 @@ async function charlize(over: Partial<Person> = {}, chat?: Partial<CoffeeChat>) 
     sources: ['manual'],
     isHuman: true,
     tags: [],
-    linkedinActivity: activity('active'),
     // added just now: the strip suggests the first message to people added by hand in the last days
     createdAt: new Date(Date.now() - 60_000).toISOString(),
     updatedAt: AT,
@@ -200,116 +185,17 @@ describe('Do it on a connection request', () => {
     expect(q('strip-card')!.textContent).not.toContain('request');
     expect(q('strip-do')!.getAttribute('aria-label')).toBe('LinkedIn connection request to Charlize');
     await click(q('strip-do'));
-    await until(() => !!q('connect-ask'), 'the question');
+    await until(() => !!q('connect-composer'), 'the two boxes');
     // the page is the same one, nothing opened over it, nothing went
     expect(where.path).toBe('/inbox');
     expect(document.body.querySelector('[role="dialog"]')).toBeNull();
     expect(approvals()).toHaveLength(0);
   });
 
-  it('asks "Warm up first?" for a stranger who was never warmed up, with two small buttons', async () => {
+  it('Send request sends it once, with a note of at most 200 characters, and approves the follow-up', async () => {
     await charlize();
     await mount();
     await click(q('strip-do'));
-    await until(() => !!q('connect-ask'), 'the question');
-    const ask = q('connect-ask')!;
-    expect(ask.textContent).toBe('Warm up first?Warm upSend now');
-    expect(q('connect-warm-up')!.textContent).toBe('Warm up');
-    expect(q('connect-send-now')!.textContent).toBe('Send now');
-    expect(ask.textContent).not.toMatch(BANNED);
-    // phones: both are 44 px tall for a thumb
-    for (const id of ['connect-warm-up', 'connect-send-now'])
-      expect(q(id)!.className).toContain('pointer-coarse:min-h-11');
-    // the tile still names her, and nothing else changed on the page
-    expect(where.path).toBe('/inbox');
-    expect(approvals()).toHaveLength(0);
-  });
-
-  it('Warm up starts it with the existing one-press start, shows Warming up, and sends nothing', async () => {
-    await charlize();
-    await mount();
-    await click(q('strip-do'));
-    await until(() => !!q('connect-ask'), 'the question');
-    await click(q('connect-warm-up'));
-    await until(() => !!q('connect-warming'), 'the warming line');
-    expect(q('connect-warming')!.textContent).toBe('Warming up');
-    // the card says so on the press; the server's plan follows behind it
-    let stage: string | undefined;
-    for (let i = 0; i < 100 && stage !== 'warming'; i++) {
-      await settle(5);
-      stage = (await db.chats.where('personId').equals(P).first())?.stage;
-    }
-    expect(stage).toBe('warming');
-    expect(approvals()).toHaveLength(0);
-    expect(where.path).toBe('/inbox');
-  });
-
-  it('skips the question when a warm-up is already running or done (the engine decides)', async () => {
-    await charlize(
-      {},
-      { stage: 'warming', warmUp: { steps: [], days: 4 } as unknown as CoffeeChat['warmUp'] },
-    );
-    expect(await connectOffer(user, P)).toBe('send');
-    await db.chats.update('8d4f2a3b-5c6e-4f70-9b1c-2d3e4f5a6b7c', { stage: 'identified' });
-    // done: the plan is still on the chat, so they are not asked again
-    expect(await connectOffer(user, P)).toBe('send');
-    await db.chats.update('8d4f2a3b-5c6e-4f70-9b1c-2d3e4f5a6b7c', { warmUp: undefined });
-    expect(await connectOffer(user, P)).toBe('warm_up_first');
-  });
-
-  it('goes straight to the request when their LinkedIn activity is unknown or quiet, and asks only when active', async () => {
-    await charlize({ linkedinActivity: undefined });
-    expect(await connectOffer(user, P)).toBe('send');
-    await db.people.update(P, { linkedinActivity: activity('quiet') });
-    expect(await connectOffer(user, P)).toBe('send');
-    await db.people.update(P, { linkedinActivity: activity('active') });
-    expect(await connectOffer(user, P)).toBe('warm_up_first');
-    expect(linkedinActivityNow({})).toBe('unknown');
-    expect(linkedinActivityNow({ linkedinActivity: 'sometimes' })).toBe('unknown');
-    // the stored verdict is now the warm-up rule's mark (verdict and when their posts were read), not a bare word
-    expect(linkedinActivityNow({ linkedinActivity: activity('quiet') })).toBe('quiet');
-    // a verdict read too long ago is forgotten: they are asked nothing and the request goes
-    await db.people.update(P, { linkedinActivity: activity('active', '2026-01-05T12:00:00.000Z') });
-    expect(linkedinActivityNow((await db.people.get(P))!)).toBe('unknown');
-    expect(await connectOffer(user, P)).toBe('send');
-  });
-
-  it('Do it on someone whose activity is unknown sends at once, with no question', async () => {
-    await charlize({ linkedinActivity: undefined });
-    await mount();
-    await click(q('strip-do'));
-    await sendFromBoxes();
-    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
-    expect(q('connect-ask')).toBeNull();
-    expect(noteApprovals()).toHaveLength(1);
-    expect(approvals().some((c) => c.body.afterAccept === true)).toBe(true);
-  });
-
-  it('skips the question for someone the student really knows', async () => {
-    await charlize({ strength: 0.6 });
-    await mount();
-    await click(q('strip-do'));
-    await sendFromBoxes();
-    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
-    expect(q('connect-ask')).toBeNull();
-  });
-
-  it('skips the question when warm-ups are off for them', async () => {
-    await charlize();
-    await db.settings.put({ userId: user.id, warmUpEnabled: false } as never);
-    await mount();
-    await click(q('strip-do'));
-    await sendFromBoxes();
-    await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
-    expect(q('connect-ask')).toBeNull();
-  });
-
-  it('Send now sends the request once, with a note of at most 200 characters, and approves the follow-up', async () => {
-    await charlize();
-    await mount();
-    await click(q('strip-do'));
-    await until(() => !!q('connect-ask'), 'the question');
-    await click(q('connect-send-now'));
     await sendFromBoxes();
     await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     // one request, carrying the tap and a note within the free-account length
@@ -375,10 +261,7 @@ describe('Do it on a connection request', () => {
   it('a long note is cut to 200 characters, never mid-word', async () => {
     await charlize({ strength: 0.6 });
     // the student's own long words in the draft Orbit wrote
-    const r = await composeDraft(user, P, 'outreach', {
-      channel: 'linkedin',
-      skipWarmUp: true,
-    });
+    const r = await composeDraft(user, P, 'outreach', { channel: 'linkedin' });
     if (r.kind !== 'draft') throw new Error('no draft');
     const long =
       'Hi Charlize, I am a junior studying computer science and I follow the payments work at Stripe closely. Your talk on reliable ledgers stayed with me for weeks. I would like to learn how your team decides what to build first. I have been building a small budgeting tool this term. Could we talk for fifteen minutes about how you got started?';
@@ -406,7 +289,8 @@ describe('Do it on a connection request', () => {
 
 describe('the two boxes in the card', () => {
   it('Do it opens the note and the follow-up in the card, written, and sends nothing until Send request', async () => {
-    await charlize({ strength: 0.6 });
+    // a stranger: nothing is asked before the boxes open
+    await charlize();
     await mount();
     await click(q('strip-do'));
     await until(() => !!q('connect-composer'), 'the two boxes');
@@ -424,18 +308,8 @@ describe('the two boxes in the card', () => {
     expect(where.path).toBe('/inbox');
     expect(approvals()).toHaveLength(0);
     expect(q('connect-out-of-notes')).toBeNull();
-  });
-
-  it('Send now opens the same two boxes, and Send request sends the words as written', async () => {
-    await charlize();
-    await mount();
-    await click(q('strip-do'));
-    await until(() => !!q('connect-ask'), 'the question');
-    await click(q('connect-send-now'));
-    await until(() => !!q('connect-composer'), 'the two boxes');
-    expect(q('connect-ask')).toBeNull();
-    const written = (q('connect-note') as HTMLTextAreaElement).value;
-    expect(approvals()).toHaveLength(0);
+    // and sent untouched, those are the words that go
+    const written = note.value;
     await click(q('connect-send'));
     await until(() => q('connect-sent')?.dataset.confirmed === 'true', 'the result');
     expect(noteApprovals()[0]!.body.body).toBe(written);

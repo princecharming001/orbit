@@ -302,11 +302,9 @@ Devin,Park,https://www.linkedin.com/in/devin-park-chat,devin@example.com,Ramp,So
     expect((await db.suggestions.get(card.id))!.status).toBe('pending');
   }, 60_000);
 
-  it('a cold LinkedIn stranger gets the first message at once, with no warm-up in the way', async () => {
+  it('a cold LinkedIn stranger gets the first message at once', async () => {
     const people = await db.people.where('userId').equals(user.id).toArray();
     const chats = await db.chats.where('userId').equals(user.id).toArray();
-    const settings = (await db.settings.get(user.id))!;
-    expect(settings.warmUpEnabled).toBe(true);
     const cold = people.find(
       (p) =>
         p.isHuman &&
@@ -322,47 +320,5 @@ Devin,Park,https://www.linkedin.com/in/devin-park-chat,devin@example.com,Ramp,So
     expect(await db.chats.where('personId').equals(cold.id).count()).toBe(0);
     expect(now.kind, now.summary).toBe('draft');
     expect((model(now) as { channel: string }).channel).toBe('linkedin');
-  }, 60_000);
-
-  it('a warm-up is never started by the model: its "start" gets the draft, and only the student pressing the button starts one', async () => {
-    const people = await db.people.where('userId').equals(user.id).toArray();
-    const chats = await db.chats.where('userId').equals(user.id).toArray();
-    const drafted = new Set(
-      (await db.outbound.where('userId').equals(user.id).toArray()).map((o) => o.personId),
-    );
-    const cold = people.find(
-      (p) =>
-        p.isHuman &&
-        !p.hiddenAt &&
-        !p.primaryEmail &&
-        !!p.linkedinSlug &&
-        p.strength < 0.2 &&
-        !drafted.has(p.id) &&
-        !chats.some((c) => c.personId === p.id),
-    );
-    if (!cold) return;
-    const cards = () => db.chats.where('personId').equals(cold.id).count();
-    // a model turn asks to start: nothing starts, the draft comes back and says where the button is
-    const asked = await run(
-      'create_draft',
-      { personId: cold.id, kind: 'outreach', warmUp: 'start' },
-      { caller: 'llm' },
-    );
-    expect(asked.kind).toBe('draft');
-    expect(asked.summary).toMatch(/No warm-up has started/);
-    expect(asked.summary).toMatch(/Warm up first on the draft/);
-    expect(asked.summary).not.toMatch(/[—–!]/);
-    expect(await cards()).toBe(0);
-    // the student presses Warm up first: now there is a card under Warming up, and the draft is still theirs
-    const started = await run(
-      'create_draft',
-      { personId: cold.id, warmUp: 'start' },
-      { caller: 'ui', tapped: true },
-    );
-    expect(started.summary).toMatch(/^Warm-up started for /);
-    const mine = await db.chats.where('personId').equals(cold.id).toArray();
-    expect(mine.map((c) => c.stage)).toEqual(['warming']);
-    const kept = await db.outbound.where('personId').equals(cold.id).toArray();
-    expect(kept.map((m) => m.status)).toEqual(['draft']);
   }, 60_000);
 });

@@ -22,9 +22,9 @@ export function hasRealName(p: Pick<Person, 'firstName' | 'lastName' | 'displayN
  * are connected on LinkedIn, or the student added them or is working on a chat with them. Mail that only ever came
  * in (a newsletter, a cold pitch) is not history, and neither is someone who only reacts to the student's posts.
  */
-/** A chat stage that means the student has actually been in touch: past "to contact" and the warm-up. */
+/** A chat stage that means the student has actually been in touch: past "to contact". */
 export function contactedStage(stage: string | undefined): boolean {
-  return !!stage && stage !== 'identified' && stage !== 'warming';
+  return !!stage && stage !== 'identified';
 }
 
 /**
@@ -70,8 +70,8 @@ export function isKnownContact(
  * Someone the student really knows, the only kind of person a path may start with: something went both ways between
  * them. An accepted LinkedIn connection (or one in their export), messages both ways or a reply, a meeting, an
  * introduction, a logged conversation, a place in the warm-connector pool (graph/connectors.ts), or a friend in Orbit.
- * Saved, on the pipeline, being warmed up, a LinkedIn request still waiting, or only researched is none of these: a
- * warm-up's views and likes go one way, and a request counts once it is accepted (linkedinConnectedOn) or they reply.
+ * Saved, on the pipeline, a LinkedIn request still waiting, or only researched is none of these: a
+ * request counts once it is accepted (linkedinConnectedOn) or they reply.
  */
 export function reallyKnows(
   p: Pick<Person, 'connectorReason' | 'linkedinConnectedOn' | 'sources' | 'strengthBreakdown'>,

@@ -14,8 +14,7 @@
  *   5. Dealbreakers, only when one applies to this student
  *   6. After applying: the status and a one-line note, once they said they applied
  *
- * Writing to someone never makes the company a target or starts a warm-up by itself: Add to targets is its own
- * button, with Undo.
+ * Writing to someone never makes the company a target by itself: Add to targets is its own button, with Undo.
  */
 import {
   type DismissReason,
@@ -53,11 +52,9 @@ import {
   askIntroForRole,
   askReferral,
   findReason,
-  findStep,
   introsAt,
   type RoleFind,
   type WayInResult,
-  warmUpFind,
   writeFirst,
   writeToFind,
 } from '../../engine/rolesWayIn';
@@ -68,7 +65,6 @@ import { LinkedInName } from '../../ui/LinkedInName';
 import { RowMenu } from '../../ui/RowMenu';
 import { CompanyLogo } from '../CompanyLogo';
 import { MessagePane } from '../DraftMessage';
-import { useStartWarmUp } from '../StartWarmUp';
 import { FitRing, factsOf, REFER_LEVEL } from './RoleCards';
 import { companyHref } from './RolesTable';
 import { useRolePeople } from './useRolePeople';
@@ -650,8 +646,6 @@ function WayIn({
   const { look, find, again } = useRolePeople(user, match, intros === undefined ? undefined : !warm);
   // the LinkedIn file is in: "Connect LinkedIn" says what it adds, not that the upload did nothing
   const fromFile = useLinkedInFile(user.id);
-  // Warm up on someone found is the one-click start, with its toast and plan (never a sheet)
-  const { start: startWarmUp } = useStartWarmUp();
   // who LinkedIn found there (one empty list for none, so the query below is not asked again on each render)
   const found = look.phase === 'done' ? look.people : NO_FINDS;
   const everyone = usePeople(found.length ? user.id : undefined);
@@ -739,26 +733,22 @@ function WayIn({
     })),
   ].slice(0, 3);
   const shown = new Set(rows.map((r) => r.person.id));
-  // people LinkedIn found there: a first message when there is something to open with, a warm-up otherwise
+  // people LinkedIn found there: a first message to each
   const finds: Row[] = found
     .map((f) => ({ f, personId: joined?.get(f.find.memberId) }))
     .filter(({ personId }) => !personId || !shown.has(personId))
-    .map(({ f, personId }) => {
-      const write = findStep(f) === 'write';
-      return {
-        key: `f:${f.id}`,
-        person: { id: personId ?? f.id, name: f.name, photoUrl: f.photoUrl },
-        // their LinkedIn profile until they are in Orbit, their page here after
-        href: personId ? undefined : f.profileUrl,
-        linked: !!personId,
-        line: [findReason(f, user), f.headline].filter(Boolean).join(' · '),
-        action: write ? 'Write first message' : 'Warm up',
-        testId: 'role-panel-found',
-        buttonId: write ? 'role-find-write' : 'role-find-warm',
-        run: () =>
-          write ? writeToFind(user, match, f) : warmUpFind(user, match, f, (id) => startWarmUp(id, 'reach')),
-      };
-    });
+    .map(({ f, personId }) => ({
+      key: `f:${f.id}`,
+      person: { id: personId ?? f.id, name: f.name, photoUrl: f.photoUrl },
+      // their LinkedIn profile until they are in Orbit, their page here after
+      href: personId ? undefined : f.profileUrl,
+      linked: !!personId,
+      line: [findReason(f, user), f.headline].filter(Boolean).join(' · '),
+      action: 'Write first message',
+      testId: 'role-panel-found',
+      buttonId: 'role-find-write',
+      run: () => writeToFind(user, match, f),
+    }));
   const reading = intros === undefined && !warm;
   const looking = look.phase === 'looking' || (!warm && !reading && look.phase === 'idle');
   const mapHref = `/map?reach=1&company=${encodeURIComponent(company)}`;

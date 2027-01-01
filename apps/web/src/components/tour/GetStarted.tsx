@@ -1,8 +1,8 @@
 /**
- * "Get started": the four things that make Orbit work, each ticked by what the student has actually done (people
- * added, LinkedIn connected, a warm-up started, a message sent), so it is never a list to tick by hand. A quiet row
+ * "Get started": the three things that make Orbit work, each ticked by what the student has actually done (people
+ * added, LinkedIn connected, a message sent), so it is never a list to tick by hand. A quiet row
  * with a progress ring at the foot of the sidebar; it opens a small panel with a link to each, and the tour. Gone
- * once all four are done, or when the student hides it. Like beehiiv's and Canva's "get started" lists.
+ * once all three are done, or when the student hides it. Like beehiiv's and Canva's "get started" lists.
  */
 
 import { Check, Signpost, X } from '@phosphor-icons/react';
@@ -20,14 +20,12 @@ import { startTour } from './startTour';
 export interface Progress {
   people: boolean;
   linkedin: boolean;
-  warmup: boolean;
   sent: boolean;
 }
 
 export const STARTED_ITEMS: { key: keyof Progress; label: string; to: string }[] = [
   { key: 'people', label: 'Add your people', to: '/people' },
   { key: 'linkedin', label: 'Connect LinkedIn', to: '/settings/integrations#linkedin' },
-  { key: 'warmup', label: 'Warm up someone', to: '/people' },
   { key: 'sent', label: 'Send your first message', to: '/inbox' },
 ];
 
@@ -35,14 +33,9 @@ const hiddenKey = (userId: string) => `getstarted:${userId}`;
 
 /** What the student has done so far, read from their own data. */
 export async function startedProgress(userId: string): Promise<Progress> {
-  const [people, accounts, warmed, sent] = await Promise.all([
+  const [people, accounts, sent] = await Promise.all([
     db.people.where('userId').equals(userId).count(),
     db.integrations.where('userId').equals(userId).toArray(),
-    db.chats
-      .where('userId')
-      .equals(userId)
-      .filter((c) => c.stage === 'warming' || !!c.connectionRequestedAt)
-      .first(),
     db.outbound.where('[userId+status]').equals([userId, 'sent']).count(),
   ]);
   return {
@@ -52,7 +45,6 @@ export async function startedProgress(userId: string): Promise<Progress> {
         ((a.provider === 'linkedin_live' || a.provider === 'linkedin_csv') && a.status === 'active') ||
         broughtByExtension(a),
     ),
-    warmup: !!warmed,
     sent: sent > 0,
   };
 }

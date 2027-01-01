@@ -5,11 +5,11 @@
  * The stop buttons first, since the owner comes here in an emergency (`StopRows`), then the features the owner can
  * switch on for every student (`FeatureRows`), then how fast Orbit answered in this browser (`SpeedRows`). The stop
  * buttons:
- * sending, the automated LinkedIn warm-ups and new sign-ups. Each is on unless the owner turns it off, which asks first
+ * sending and new sign-ups. Each is on unless the owner turns it off, which asks first
  * and holds everywhere within half a minute, with nothing rebuilt. Orbit offers no optional source (Instagram, X and
  * texts are not read), so there are no source switches here.
  */
-import { Briefcase, Flame, MessageSquareText, Send, UserPlus } from 'lucide-react';
+import { Briefcase, MessageSquareText, Send, UserPlus } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import { AppMark, IntegrationRow, RowGroup, RowStatus } from '../../components/IntegrationRow';
 import {
@@ -188,12 +188,6 @@ export const STOPS: Record<string, { name: string; line: string; off: string; ic
     line: 'Every email and message a student sends through Orbit',
     off: 'Nothing goes out for any student. Emails they approve are kept and go out when you turn this back on. A LinkedIn message goes back to their drafts for them to send again.',
     icon: <Send size={16} aria-hidden />,
-  },
-  warmups: {
-    name: 'LinkedIn warm-ups',
-    line: 'The automated warm-up steps on LinkedIn: the profile view, the like and the comment',
-    off: 'No warm-up step runs for any student. Each warm-up keeps its place and carries on when you turn this back on.',
-    icon: <Flame size={16} aria-hidden />,
   },
   signups: {
     name: 'New sign-ups',

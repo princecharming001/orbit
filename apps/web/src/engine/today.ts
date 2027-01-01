@@ -42,7 +42,6 @@ export const SUGGESTION_KIND_LABELS: Record<
   { label: string; tone: 'neutral' | 'accent' | 'good' | 'warn' | 'bad' }
 > = {
   new_outreach: { label: 'First message', tone: 'accent' },
-  warm_up_engage: { label: 'LinkedIn warm-up', tone: 'neutral' },
   follow_up_bump: { label: 'Follow-up', tone: 'warn' },
   schedule_propose: { label: 'Find a time', tone: 'accent' },
   schedule_confirm: { label: 'Confirm time', tone: 'accent' },
@@ -75,7 +74,6 @@ export const SUGGESTION_KIND_LABELS: Record<
  */
 const NEXT_STEP_PHRASES: Partial<Record<Suggestion['kind'], string>> = {
   new_outreach: 'First message to {name}',
-  warm_up_engage: 'LinkedIn warm-up for {name}',
   follow_up_bump: 'Follow up with {name}',
   schedule_propose: 'Find a time with {name}',
   schedule_confirm: 'Confirm a time with {name}',

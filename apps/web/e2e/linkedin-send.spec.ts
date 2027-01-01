@@ -199,7 +199,7 @@ test.describe('LinkedIn messages on an Orbit account are sent in the app', () =>
  * connection request with the words as its note, and LinkedIn refuses the note. Orbit remembers the notes are used
  * up, so the card in Drafts greys the note with one line (the connect composer's rule), keeps her words in the box for
  * when Jane accepts, and offers one thing, "Send request": that tap sends the request with no note, keeps the words as
- * the message for after Jane accepts, and puts her in Warming up. Fake Orbit API and fake LinkedIn.
+ * the message for after Jane accepts, and leaves her in To contact. Fake Orbit API and fake LinkedIn.
  */
 const JANE = '3f6b8c1d-2e4a-4b7c-9d0e-1f2a3b4c5d6e';
 const JANE_CHAT = '4a7c9d2e-3f5b-4c8d-8e1f-2a3b4c5d6e7f';

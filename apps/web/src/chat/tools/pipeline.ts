@@ -48,8 +48,7 @@ export const movePipelineStage = defineTool({
   progress: 'Moving the chat',
   async execute(input, ctx) {
     const chat = await chatFor(ctx, input);
-    if (!chat)
-      throw new Error('This person has no chat yet. A first message, a note or a warm-up starts one.');
+    if (!chat) throw new Error('This person has no chat yet. A first message or a note starts one.');
     const person = await requirePerson(ctx, chat.personId);
     const reason = input.stage === 'replied' ? 'user:replied' : 'user:select';
     const r = await moveChatGuarded(ctx.user, chat, input.stage, reason, {

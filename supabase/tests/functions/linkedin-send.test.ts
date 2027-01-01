@@ -465,7 +465,7 @@ describe('LinkedIn sent from Orbit', () => {
 describe('a LinkedIn message sent from Orbit is tracked', () => {
   const LOU_REPLY = 'Thanks for reaching out, happy to chat next week.';
   /** A chat the app opened for them before the student wrote: the student's own words are kept without it. */
-  const openChat = async (userId: string, personId: string, stage = 'warming') => {
+  const openChat = async (userId: string, personId: string, stage = 'identified') => {
     const [c] = await t.db.sql<{ id: string }>`
       insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
       values (${userId}::uuid, ${personId}::uuid, ${stage}, now() - interval '2 days',

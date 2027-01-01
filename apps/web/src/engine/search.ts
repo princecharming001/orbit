@@ -159,27 +159,6 @@ export function linkedInConnectedWords(p: Pick<Person, 'linkedinConnectedOn'>): 
   return when ? `Connected on LinkedIn in ${when}` : undefined;
 }
 
-const WARM_UP_DONE: Record<string, string> = {
-  view_profile: 'Viewed their LinkedIn',
-  react_post: 'Liked their post',
-  comment_post: 'Commented on their post',
-  follow: 'Followed them on LinkedIn',
-};
-
-/**
- * The newest warm-up step the student (or Orbit for them) did on LinkedIn, in plain words with its time: "Followed
- * them on LinkedIn" and the day. It is a touch even when no message was sent, so a warm-up that was stopped after two
- * steps never reads "last touch: never" (audit PL-24).
- */
-export function lastWarmUpStep(
-  chat: { warmUp?: { actions: { kind: string; doneAt?: string }[] } } | undefined,
-): { words: string; at: string } | undefined {
-  const done = (chat?.warmUp?.actions ?? [])
-    .filter((a): a is { kind: string; doneAt: string } => !!a.doneAt)
-    .sort((a, b) => b.doneAt.localeCompare(a.doneAt))[0];
-  return done ? { words: WARM_UP_DONE[done.kind] ?? 'Engaged on LinkedIn', at: done.doneAt } : undefined;
-}
-
 export type PeopleFilter =
   | 'all'
   | 'alumni'

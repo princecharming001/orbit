@@ -31,16 +31,6 @@ describe('followUpWords', () => {
     expect(text).toContain('what the work is actually like');
   });
 
-  it('leads with the post a warm-up engaged with', () => {
-    const text = followUpWords({
-      first: 'Jane',
-      company: 'Ramp',
-      hook: 'their post about onboarding analysts',
-    });
-    expect(text).toMatch(/^Hey Jane, I read your post about onboarding analysts\./);
-    expect(text).toContain('a couple of questions about it');
-  });
-
   it('degrades to a short honest message with only a name', () => {
     const text = followUpWords({ first: 'Jane' });
     expect(text).toBe(
@@ -64,21 +54,6 @@ describe('followUpWords', () => {
     expect(text).toBe(
       "Hey Matthew, thanks for accepting. Would love to hear how you made the jump from Berkeley to product manager at Stripe, and what you'd tell someone trying to get into product. Any chance you'd have 15 min in the next couple weeks?",
     );
-  });
-
-  it('after a note, names the hook only when the note did not', () => {
-    const named = followUpWords({
-      first: 'Jane',
-      hook: 'onboarding',
-      note: 'Hi Jane, loved your post on onboarding.',
-    });
-    expect(named).not.toContain('I read your post');
-    const unnamed = followUpWords({
-      first: 'Jane',
-      hook: 'onboarding',
-      note: 'Hi Jane, Cornell junior here.',
-    });
-    expect(unnamed).toContain('I read your post about onboarding.');
   });
 
   it('skips a title that is not a plain role', () => {

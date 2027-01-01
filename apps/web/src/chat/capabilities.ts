@@ -222,57 +222,6 @@ export const CAPABILITIES: readonly Capability[] = [
     ],
   },
   {
-    id: 'card_warmup_open_linkedin',
-    area: 'Today and the brief',
-    title: 'Open the warm-up step on LinkedIn',
-    kind: 'read',
-    utterances: [
-      "open Jordan's LinkedIn for the warm-up",
-      "give me the link for today's warm-up step",
-      'where do I react to their post',
-    ],
-  },
-  {
-    id: 'card_warmup_done',
-    area: 'Today and the brief',
-    title: 'Mark a warm-up step done',
-    kind: 'write',
-    utterances: [
-      "I liked Jordan's post about onboarding, mark the warm-up step done",
-      'done with step 2 of the warm-up',
-      "mark today's warm-up step done",
-    ],
-  },
-  {
-    id: 'card_warmup_skip',
-    area: 'Today and the brief',
-    title: 'Skip a warm-up step',
-    kind: 'write',
-    utterances: ['skip this warm-up step', 'skip the comment step', 'I will not do that warm-up step'],
-  },
-  {
-    id: 'card_warmup_comment_draft',
-    area: 'Today and the brief',
-    title: 'Draft a LinkedIn comment for the comment step',
-    kind: 'read',
-    utterances: [
-      'write a comment for their post about new analysts shipping in week one',
-      "help me comment on Priya's post",
-      'suggest a LinkedIn comment',
-    ],
-  },
-  {
-    id: 'card_start_warmup',
-    area: 'Today and the brief',
-    title: 'Start a warm-up from a cold First message card',
-    kind: 'write',
-    utterances: [
-      'start a warm-up for Jordan',
-      'warm up Priya before I message her',
-      'do the LinkedIn warm-up first',
-    ],
-  },
-  {
     id: 'card_prep_open',
     area: 'Today and the brief',
     title: 'Open prep from a Prep card',
@@ -1241,12 +1190,12 @@ export const CAPABILITIES: readonly Capability[] = [
   {
     id: 'discover_start',
     area: 'Discover and recommendations',
-    title: 'Start a first message or a warm-up from a recommendation',
+    title: 'Start a first message from a recommendation',
     kind: 'write',
     utterances: [
       'write a first message to Priya from discover',
-      'start a warm-up with Jordan',
-      'message Tom now, skip the warm-up',
+      'start writing to Jordan',
+      'message Tom now',
     ],
   },
   {
@@ -1531,13 +1480,6 @@ export const CAPABILITIES: readonly Capability[] = [
     utterances: ['only one follow-up', 'allow two bumps', 'no follow-ups'],
   },
   {
-    id: 'limits_warmup_toggle',
-    area: 'Settings and account',
-    title: 'Turn LinkedIn warm-ups on or off',
-    kind: 'risky',
-    utterances: ['turn off LinkedIn warm-ups', 'enable warm-up', 'stop suggesting warm-ups'],
-  },
-  {
     id: 'limits_scheduling_link',
     area: 'Settings and account',
     title: 'Set your scheduling link',
@@ -1672,7 +1614,7 @@ export const CAPABILITIES: readonly Capability[] = [
     area: 'Onboarding',
     title: 'Setup: preferences',
     kind: 'write',
-    utterances: ['warm tone, my Calendly is …, warm-ups on', 'formal style please', "here's my Claude key"],
+    utterances: ['warm tone, my Calendly is …', 'formal style please', "here's my Claude key"],
   },
   {
     id: 'onboarding_finish',

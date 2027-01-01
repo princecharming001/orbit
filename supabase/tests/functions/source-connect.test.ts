@@ -147,27 +147,19 @@ describe('POST /source/connect', () => {
       select status, person_id from orbit.recommendations where id = ${s.recId}::uuid`;
     expect(rec).toEqual({ status: 'added', person_id: r.body.person.id });
 
-    // the chat stands in Warming up with the request on it: never at "to contact", and no message has gone
+    // the chat stays at To contact with the request on it: no message has gone
     const chat = await s.chatOf(r.body.person.chatId);
-    expect(chat.stage).toBe('warming');
+    expect(chat.stage).toBe('identified');
     expect(chat.data.outreachChannel).toBe('linkedin');
     expect(typeof chat.data.connectionRequestedAt).toBe('string');
     // a request is not a message: nothing for a follow-up to count from
     expect(chat.data.lastOutboundAt).toBeUndefined();
-    const events = await t.db.sql<{
-      from_stage: string | null;
-      to_stage: string;
-      actor: string;
-      reason: string;
-    }>`
-      select from_stage, to_stage, actor, reason from orbit.stage_events
-       where chat_id = ${r.body.person.chatId}::uuid order by created_at, decided_at`;
-    expect(events.at(-1)).toMatchObject({
-      from_stage: 'identified',
-      to_stage: 'warming',
-      actor: 'user',
-      reason: 'connection request sent',
-    });
+    // and it is no move on the board
+    expect(
+      await t.db.sql`
+        select 1 from orbit.stage_events
+         where chat_id = ${r.body.person.chatId}::uuid and reason = 'connection request sent'`,
+    ).toHaveLength(0);
 
     // the record: the row the invite limits count, on the student's own tap
     const audits = await s.audits();
@@ -214,7 +206,7 @@ describe('POST /source/connect', () => {
     expect(byPerson.body).toMatchObject({ sent: false, code: 'already_requested' });
     expect(s.invites()).toHaveLength(1);
     expect(await s.audits()).toHaveLength(1);
-    expect((await s.chatOf(first.body.person.chatId)).stage).toBe('warming');
+    expect((await s.chatOf(first.body.person.chatId)).stage).toBe('identified');
   });
 
   it('two clicks at the same moment send one request', async () => {
@@ -296,7 +288,7 @@ describe('POST /source/connect', () => {
     const later = await s.connect({ personId: r.body.person.id });
     expect(later.body).toMatchObject({ sent: true, person: { id: r.body.person.id } });
     expect(s.invites()).toHaveLength(1);
-    expect((await s.chatOf(r.body.person.chatId)).stage).toBe('warming');
+    expect((await s.chatOf(r.body.person.chatId)).stage).toBe('identified');
   });
 
   it.each([
@@ -548,7 +540,7 @@ describe('POST /source/connect with keep', () => {
         select status, error, body, channel, person_id from orbit.drafts where id = ${id}::uuid`
     )[0];
 
-  it('sends one request with no note, keeps the note as a draft that waits, and puts the chat in Warming up', async () => {
+  it('sends one request with no note, keeps the note as a draft that waits, and puts the request on the chat', async () => {
     const s = await setup();
     const p = await inPeople(s);
     const draftId = crypto.randomUUID();
@@ -567,7 +559,7 @@ describe('POST /source/connect with keep', () => {
       person_id: p.personId,
     });
     const chat = await s.chatOf(p.chatId);
-    expect(chat.stage).toBe('warming');
+    expect(chat.stage).toBe('identified');
     expect(typeof chat.data.connectionRequestedAt).toBe('string');
     expect(chat.data.lastOutboundAt).toBeUndefined();
     expect(await s.markers()).toEqual([
@@ -640,7 +632,7 @@ describe('POST /source/connect with keep', () => {
       reason: 'You already have a LinkedIn conversation with them, so no request was sent. Saved to People.',
     });
     expect(r.body.kept).toBeUndefined();
-    // nothing was asked of LinkedIn, no request is marked, and the chat did not move to Warming up
+    // nothing was asked of LinkedIn, no request is marked
     expect(s.unipile()).toEqual([]);
     expect(await s.markers()).toEqual([]);
     expect((await s.chatOf(p.chatId)).stage).toBe('identified');

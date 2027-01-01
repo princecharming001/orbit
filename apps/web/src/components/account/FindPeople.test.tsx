@@ -43,11 +43,6 @@ vi.mock('../DraftDrawer', async (orig) => ({
 }));
 const batch = vi.hoisted(() => ({ createBatch: vi.fn(), linkedInBatchReady: vi.fn() }));
 vi.mock('../../engine/batch', () => batch);
-const warm = vi.hoisted(() => ({
-  autoWarmUpMode: vi.fn(),
-  goAutoWarmUp: vi.fn(),
-}));
-vi.mock('../../engine/warmupAuto', () => warm);
 vi.mock('../search/filterSuggest', () => hints);
 vi.mock('../../engine/peopleSearch', async (orig) => ({
   ...(await orig<typeof import('../../engine/peopleSearch')>()),
@@ -143,8 +138,6 @@ beforeEach(() => {
   sourcing.canConnectOnLinkedIn.mockResolvedValue(false);
   sourcing.requestsWaiting.mockResolvedValue(new Set());
   batch.linkedInBatchReady.mockResolvedValue(false);
-  // Orbit runs no warm-ups unless a test says it does
-  warm.autoWarmUpMode.mockResolvedValue(undefined);
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -1257,8 +1250,6 @@ describe('Find people: adding and emails', () => {
         'Email3 to look up',
         'Export CSV',
       ]);
-      // no warm-ups here: Orbit does not run them for this student
-      expect($('find-act-warmup')).toBeNull();
       for (const t of items) expect(t).not.toMatch(/[—–!]/);
     });
 
@@ -1385,26 +1376,6 @@ describe('Find people: adding and emails', () => {
       expect(clicked).toHaveBeenCalled();
       expect(sourcing.addSourced).not.toHaveBeenCalled();
       clicked.mockRestore();
-    });
-
-    it('Warm up shows only when Orbit runs warm-ups, and one press starts one per person on LinkedIn', async () => {
-      warm.autoWarmUpMode.mockResolvedValue('server');
-      warm.goAutoWarmUp.mockResolvedValue({ ok: true, run: {}, chat: {} });
-      await searchFor([li(own, 'ana'), fresh]);
-      await click($('find-pick-all'));
-      await click($('find-act'));
-      expect($('find-act-warmup')!.textContent).toBe('Warm up1 of 2');
-      await click($('find-act-warmup'));
-      await until(() => /Warming up/.test($('toasts')!.textContent ?? ''), 'the warm-up');
-      // the one press: no plan to read first and nothing to approve, and it is the start that carries the request
-      expect(warm.goAutoWarmUp).toHaveBeenCalledTimes(1);
-      expect(warm.goAutoWarmUp.mock.calls[0]![1]).toBe('p1');
-      expect($('toasts')!.textContent).toContain('Warming up Ana Own.');
-      // the owner's rule changed: the warm-up the student started now ends with its connection request, and says so
-      expect($('toasts')!.textContent).toContain('then sends the connection request. Two days at most.');
-      expect($('toasts')!.textContent).not.toMatch(/comment/i);
-      // Maya is not on LinkedIn here, so she is not saved for it
-      expect(sourcing.addSourced).not.toHaveBeenCalled();
     });
   });
 

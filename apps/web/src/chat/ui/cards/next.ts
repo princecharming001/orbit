@@ -281,22 +281,6 @@ export const addTarget = (company: string): NextStep => ({
 export const whoWentQuiet: NextStep = { label: 'Who went quiet', message: 'Who went quiet?' };
 export const showDrafts: NextStep = { label: 'Show my drafts', message: 'Show my drafts' };
 
-export const warmUpFirst = (name: string, personId?: string): NextStep => ({
-  label: 'Warm up first',
-  message: `Warm up ${name} first`,
-  ...(personId
-    ? { run: inPanel('create_draft', { personId, warmUp: 'start' }, `Warm-up for ${firstOf(name)}`) }
-    : {}),
-});
-
-export const writeNow = (name: string, personId?: string): NextStep => ({
-  label: 'Write now',
-  message: `Write to ${name} now, skip the warm-up`,
-  ...(personId
-    ? { run: inPanel('create_draft', { personId, warmUp: 'skip' }, `Draft to ${firstOf(name)}`) }
-    : {}),
-});
-
 /** The next step after a chat moved to a stage. */
 export function afterStage(name: string, stage?: string, personId?: string): NextStep | undefined {
   switch (stage) {

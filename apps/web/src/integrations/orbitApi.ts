@@ -196,11 +196,6 @@ import type {
   VoiceResponse,
   VoiceToneRequest,
   VoiceToneResponse,
-  WarmUpCommentResult,
-  WarmUpPreviewResult,
-  WarmUpRun,
-  WarmUpStartResult,
-  WarmUpWordsResult,
   ZoomConnectStartResponse,
   ZoomMeetingRequest,
   ZoomMeetingResponse,
@@ -489,7 +484,7 @@ export interface ApiRoutes {
   // plan 44 §9.4: the owner's switch for a feature (GET the list, PUT one); anyone else gets 404
   '/admin/features': [Record<string, never>, AdminFeaturesResponse];
   [route: `/admin/features/${string}`]: [{ offered: boolean }, { ok: true }];
-  // the owner's stop buttons for sends, automatic sends, warm-ups and sign-ups (GET the list, PUT one)
+  // the owner's stop buttons for sends, automatic sends and sign-ups (GET the list, PUT one)
   '/admin/switches': [Record<string, never>, AdminSwitchesResponse];
   [route: `/admin/switches/${string}`]: [{ on: boolean }, { ok: true; resumed?: number }];
   /** `pull`: the first page of changes comes along when something moved since `key` (a server before it leaves it out) */
@@ -721,31 +716,8 @@ export interface ApiRoutes {
   '/search/read': [SearchReadRequest, SearchReadResponse];
   // the owner's cost view (plan 34 E3); anyone else gets 404
   '/admin/costs': [Record<string, never>, CostDigestResponse];
-  // the automated LinkedIn warm-up: the plan before anything runs, Start with the approved comment, Stop, and "seen"
   // how something asked for with `background: true` went (integrations/behind.ts)
   '/actions/result': [ActionResultRequest, ActionResultResponse];
-  '/warmups/go': [
-    {
-      personId: string;
-      source?: string;
-      /** the words of the request and of the message after the accept; the press of Warm up approves them */
-      note?: string | null;
-      followUp?: string | null;
-      /** false: they can be messaged already, so the run ends with the student's message, not a request */
-      needsRequest?: boolean;
-    },
-    WarmUpStartResult,
-  ];
-  '/warmups/words': [
-    { warmupId?: string; personId?: string; note?: string | null; followUp?: string | null },
-    WarmUpWordsResult,
-  ];
-  '/warmups/now': [{ warmupId?: string; personId?: string }, WarmUpWordsResult];
-  '/warmups/preview': [{ personId: string; needsRequest?: boolean }, WarmUpPreviewResult];
-  '/warmups/start': [{ warmupId: string; personId?: string; comment?: string | null }, WarmUpStartResult];
-  '/warmups/comment': [{ warmupId: string; comment: string | null }, WarmUpCommentResult];
-  '/warmups/stop': [{ warmupId?: string; personId?: string }, { stopped: boolean; run?: WarmUpRun }];
-  '/warmups/told': [{ warmupId: string }, { ok: boolean }];
   // Orbit inside other assistants: the question a new one is asked with, the list in Settings, and a Send box
   '/connect/request': [{ request: string }, ConnectRequest];
   '/connect/decide': [{ request: string; allow: boolean; account?: string }, { url: string }];
@@ -944,10 +916,6 @@ const SLOW_ROUTES: Record<string, number> = {
   // the words are written from their conversation before it goes out (server friends/inviteWords.ts)
   '/friends/invite': 60_000,
   '/source/search': 75_000,
-  // reads the person's posts on LinkedIn and drafts the comment before it answers
-  '/warmups/preview': 60_000,
-  '/warmups/go': 60_000,
-  '/warmups/start': 60_000,
   // saves the person (an address lookup of up to 12 seconds), then asks LinkedIn, which may be slow to answer
   '/source/connect': 70_000,
   // the AI writes or thinks before it answers: a slow answer still arrives instead of reading as a lost connection

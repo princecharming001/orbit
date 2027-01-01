@@ -84,7 +84,7 @@ const HANDLED: [string, string, Record<string, unknown>][] = [
   ['who is scheduled', 'list_pipeline', { stage: 'scheduled' }],
   ['show replied', 'list_pipeline', { stage: 'replied' }],
   ['chats in scheduling', 'list_pipeline', { stage: 'scheduling' }],
-  ["who's in warming up", 'list_pipeline', { stage: 'warming' }],
+  ["who's in to contact", 'list_pipeline', { stage: 'identified' }],
   ['list declined', 'list_pipeline', { stage: 'declined' }],
   ['show the staying in touch stage', 'list_pipeline', { stage: 'nurturing' }],
   // drafts

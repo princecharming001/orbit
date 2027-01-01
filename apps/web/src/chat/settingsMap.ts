@@ -223,15 +223,6 @@ export const SETTINGS: SettingSpot[] = [
         },
       ]
     : []),
-  {
-    id: 'warm-ups',
-    label: 'LinkedIn warm-ups',
-    section: 'integrations',
-    target: row('warmups'),
-    panel: 'linkedin',
-    what: 'Whether Orbit warms up a stranger on LinkedIn before your message, and does the steps you approved.',
-    words: /\b(linkedin )?warm-?ups?\b/i,
-  },
   // goals
   {
     id: 'target-companies',

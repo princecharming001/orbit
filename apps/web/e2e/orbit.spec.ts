@@ -55,13 +55,12 @@ test.describe('Orbit demo flow', () => {
     await expect(page.getByTestId('suggestion-schedule_confirm').first()).toBeVisible();
     await expect(page.getByTestId('suggestion-thank_you').first()).toBeVisible();
     await expect(page.getByTestId('suggestion-prep_brief').first()).toBeVisible();
-    await expect(page.getByTestId('suggestion-warm_up_engage').first()).toBeVisible();
     // the season's later stages are exercised too: a referral ask or a nurture check-in
     await expect(
       page.getByTestId('suggestion-ask_referral').or(page.getByTestId('suggestion-nurture_checkin')).first(),
     ).toBeVisible();
     await expect(page.getByText('Coming up', { exact: true })).toBeVisible();
-    // prep and warm-up steps are not messages: they sit under their own heading, after the drafts
+    // prep is not a message: it sits under its own heading, after the drafts
     await expect(page.getByTestId('drafts-other').getByTestId('suggestion-prep_brief').first()).toBeVisible();
     await expect(page.getByTestId('drafts-to-send').getByTestId('suggestion-prep_brief')).toHaveCount(0);
     // the brief in the chat is the drafts list's card: the messages, and the prep beside them, with no header count
@@ -167,23 +166,11 @@ test.describe('Orbit demo flow', () => {
     await expect(page.getByTestId('suggestion-confirm_intro')).toHaveCount(0);
   });
 
-  test('warm-up card: mark done, see progress', async ({ page }) => {
-    await loadDemo(page);
-    await openDrafts(page);
-    const card = page.getByTestId('suggestion-warm_up_engage').first();
-    await expect(card.getByRole('link', { name: /open on linkedin/i })).toHaveAttribute(
-      'href',
-      /linkedin\.com/,
-    );
-    await card.getByRole('button', { name: /^done$/i }).click();
-    await expect(page.getByText(/logged the warm-up/i)).toBeVisible();
-  });
-
   test('the People board renders stages; the list lets you change a stage', async ({ page }) => {
     await loadDemo(page);
     await page.goto('people');
     await expect(page.getByTestId('chat-card-scheduling').first()).toBeVisible();
-    await expect(page.getByTestId('chat-card-warming').first()).toBeVisible();
+    await expect(page.getByTestId('chat-card-identified').first()).toBeVisible();
     await page.getByRole('tab', { name: 'List' }).click();
     const row = page
       .getByTestId('people-row')
@@ -406,12 +393,12 @@ test.describe('Orbit demo flow', () => {
     ).toBeVisible();
   });
 
-  test('discover: start a warm-up or outreach from a recommendation', async ({ page }) => {
+  test('discover: write to someone from a recommendation', async ({ page }) => {
     await loadDemo(page);
     await page.goto('discover');
     await expect(page.getByTestId('rec-card').first()).toBeVisible();
     await page.getByTestId('rec-start').first().click();
-    await expect(page.getByLabel('Message body').or(page.getByText(/warm-up started/i))).toBeVisible({
+    await expect(page.getByLabel('Message body')).toBeVisible({
       timeout: 15_000,
     });
   });
@@ -1019,13 +1006,13 @@ test.describe('Keyboard, dead ends and plain words', () => {
     // cards are no longer snoozed from their foot
     await expect(page.getByRole('button', { name: /^Snooze for/ })).toHaveCount(0);
     await page.goto('people');
-    const card = page.getByTestId('chat-card-warming').first();
+    const card = page.getByTestId('chat-card-identified').first();
     // the name link covers the card; the next-step chip is a second, separate link
     const link = card.getByRole('link').first();
     const name = await link.innerText();
     await link.focus();
     await expect(link).toBeFocused();
-    // a warm-up already sits in To contact, so its menu offers the columns after it
+    // a card in To contact: its menu offers the columns after it
     await card.getByTestId('chat-card-move').selectOption('outreach_sent');
     await expect(page.getByTestId('chat-card-outreach_sent').filter({ hasText: name })).toBeVisible();
     // the move says what happened and can be undone
@@ -1069,7 +1056,7 @@ test.describe('Keyboard, dead ends and plain words', () => {
       // a file is shown by the name the student gave it ("Alex_Rivera_Resume.pdf"), which is no code of Orbit's
       const text = (await page.locator('main').innerText()).replace(/\S+\.(pdf|docx|txt|md)\b/gi, '');
       expect(text, path).not.toMatch(
-        /\b(swe|warm_up_engage|via gmail|thank_you|family friend|long_shot|confirm stage|schedule confirm)\b|_/,
+        /\b(swe|via gmail|thank_you|family friend|long_shot|confirm stage|schedule confirm)\b|_/,
       );
       // One word per concept (docs/plan/09 section 8).
       expect(text, path).not.toMatch(/strong ties|\boutreach\b|inbox zero/i);
@@ -1079,13 +1066,13 @@ test.describe('Keyboard, dead ends and plain words', () => {
     }
   });
 
-  test('writing to a cold LinkedIn contact opens the message, with a warm-up only as an option beside it', async ({
-    page,
-  }) => {
+  test('writing to a cold LinkedIn contact opens the message', async ({ page }) => {
     await loadDemo(page);
     await page.goto('discover');
-    // a cold contact: known only from LinkedIn, so the card offers to write now instead of a plain first message
-    const cold = page.getByTestId('rec-card').filter({ has: page.getByTestId('rec-write-now') });
+    // a cold contact: known only from LinkedIn, so the first message goes there
+    const cold = page
+      .getByTestId('rec-card')
+      .filter({ has: page.locator('[data-testid="rec-start"][data-channel="linkedin"]') });
     await expect(cold.first()).toBeVisible();
     await cold.first().getByTestId('rec-name').click();
     await expect(page).toHaveURL(/\/people\//);
@@ -1096,7 +1083,6 @@ test.describe('Keyboard, dead ends and plain words', () => {
     await expect(
       page.getByTestId('draft-send').or(page.getByTestId('draft-linkedin-fix')).first(),
     ).toBeVisible();
-    await expect(page.getByTestId('draft-warm-up-first')).toBeVisible();
   });
 });
 
@@ -1381,7 +1367,7 @@ test.describe('First-run guidance and plain next steps', () => {
     await expect(page.getByTestId('people-view-board')).toHaveAttribute('aria-selected', 'true');
     await page.getByTestId('stage-legend-toggle').click();
     await expect(page.getByTestId('stage-legend')).toContainText(/waiting for a reply/i);
-    await expect(page.getByTestId('chat-card-warming').first()).toBeVisible();
+    await expect(page.getByTestId('chat-card-identified').first()).toBeVisible();
     const filter = page.getByLabel('Filter people');
     await expect(filter.getByTestId('filter-quiet')).toHaveText(/^Went quiet \(\d+\)$/);
     await filter.selectOption('quiet');
@@ -1556,10 +1542,10 @@ test.describe('Setup without Google', () => {
     await expect(priya.getByTestId('rec-why')).toContainText('Target company');
     // a consultant is not called a banker
     await expect(page.getByTestId('rec-card').filter({ hasText: 'Marcus Webb' })).toHaveCount(0);
-    // Warm up keeps the student on the list; with no Orbit account the steps are theirs, and the first is in Drafts
-    await priya.getByRole('button', { name: /^warm up$/i }).click();
-    await expect(toast).toContainText(/warm-up started for priya/i);
-    await expect(page).toHaveURL(/\/discover$/);
+    // the first message opens over the list, for the student to read: nothing is sent
+    await priya.getByTestId('rec-start').click();
+    await expect(page.getByTestId('draft-panel').getByLabel('Message body')).toBeVisible({ timeout: 15_000 });
+    await expect(page).toHaveURL(/\/discover\?compose=/);
     // a note about someone the student met in person (never messaged) leads to a thank-you, not a cold first message
     await page.goto('notes/new');
     await page
@@ -2233,7 +2219,7 @@ test.describe('Usability round 5: one draft, kept edits, saved settings, chats t
     await expect(page.getByText('Coming up').locator('..').getByText('Ethan Park')).toBeVisible();
   });
 
-  test('Discover asks the person it names, and lets you write now instead of a warm-up', async ({ page }) => {
+  test('Discover asks the person it names, and lets you write now instead', async ({ page }) => {
     await loadDemo(page);
     await page.goto('discover');
     const intro = page.getByTestId('rec-intro').first();
@@ -2684,7 +2670,7 @@ test.describe('People holds the board and the list; Drafts holds the day', () =>
     // the board is the default view
     await expect(page.getByRole('heading', { name: 'People', level: 1 })).toBeVisible();
     await expect(page.getByTestId('people-view-board')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByTestId('chat-card-warming').first()).toBeVisible();
+    await expect(page.getByTestId('chat-card-identified').first()).toBeVisible();
     await page.getByTestId('people-view-list').click();
     await expect(page).toHaveURL(/\/people\?view=list$/);
     await expect(page.getByTestId('people-view-list')).toHaveAttribute('aria-selected', 'true');

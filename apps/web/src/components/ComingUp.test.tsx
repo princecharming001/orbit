@@ -36,14 +36,7 @@ describe('the tabs of Coming up', () => {
     await act(async () =>
       root.render(
         <MemoryRouter>
-          <ComingUp
-            user={undefined}
-            events={events}
-            warming={[]}
-            requests={requests}
-            byId={new Map([['p1', ethan]])}
-            now={now}
-          />
+          <ComingUp events={events} requests={requests} byId={new Map([['p1', ethan]])} now={now} />
         </MemoryRouter>,
       ),
     );

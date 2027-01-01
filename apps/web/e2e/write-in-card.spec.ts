@@ -3,7 +3,7 @@ import { withFakeApi } from './fakeApi';
 
 /**
  * Asked for a message, the chat's card has it, to edit and send: also a card saved when Orbit still suggested a
- * warm-up instead, and the side panel a warm-up opens. The server is the in-memory fake: nothing reaches LinkedIn.
+ * LinkedIn warm-up instead (those are gone). The server is the in-memory fake: nothing reaches LinkedIn.
  */
 const TIM = '5c2a9e74-3b1f-4d86-a0c7-91e4f2b6d899';
 const BROWSER_NOW = new Date('2026-10-06T10:00:00').getTime();
@@ -53,24 +53,15 @@ const shot = async (page: Page, name: string) => {
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/${name}.png` });
 };
 
-test('a message asked for in the chat, then the warm-up: both can be edited and sent where they show', async ({
-  page,
-}) => {
+test('a message asked for in the chat can be edited and sent where it shows', async ({ page }) => {
   test.setTimeout(120_000);
   await signedIn(page);
   await ask(page, 'draft a message to Tim Wang');
   const card = page.getByTestId('turn-assistant').last();
   await expect(card.getByRole('button', { name: /Send request to Tim/ })).toBeVisible({ timeout: 30_000 });
-  await expect(card.getByTestId('draft-warm-up-first')).toBeVisible();
+  await expect(card.getByRole('textbox').first()).toBeEditable();
+  await expect(card).not.toContainText(/warm.?up/i);
   await shot(page, 'draft');
-
-  await ask(page, 'Warm up Tim Wang first');
-  const plan = page.getByTestId('warmup-plan-view').last();
-  await expect(plan.getByTestId('warmup-send-now')).toBeVisible({ timeout: 30_000 });
-  await expect(plan.getByTestId('warmup-plan-stop')).toBeVisible();
-  await expect(plan.getByTestId('warmup-note')).toBeVisible();
-  await expect(page.getByText(/The student|person's pipeline card/)).toHaveCount(0);
-  await shot(page, 'warmup');
 });
 
 test('a card saved when a warm-up was suggested first: one press puts the message in it', async ({
@@ -79,7 +70,7 @@ test('a card saved when a warm-up was suggested first: one press puts the messag
   test.setTimeout(120_000);
   await signedIn(page);
   await ask(page, 'draft a message to Tim Wang');
-  await expect(page.getByTestId('draft-warm-up-first')).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole('button', { name: /Send request to Tim/ })).toBeVisible({ timeout: 30_000 });
   // the answer as an older build kept it: a warm-up suggested, and no message written
   const changed = await page.evaluate(async (tim) => {
     let n = 0;

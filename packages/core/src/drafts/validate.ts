@@ -106,7 +106,7 @@ const PHRASE_CHECKS: { re: RegExp; anchor: RegExp; what: string }[] = [
   },
   {
     re: /\byour (recent |latest |last )?(post|article|blog|podcast|piece|newsletter|video|essay|op-ed|interview)\b/i,
-    anchor: /\b(post|article|blog|podcast|piece|newsletter|video|essay|interview|warmUpNote)\b/i,
+    anchor: /\b(post|article|blog|podcast|piece|newsletter|video|essay|interview)\b/i,
     what: 'a post or article',
   },
   {

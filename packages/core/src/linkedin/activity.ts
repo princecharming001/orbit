@@ -1,21 +1,20 @@
 /**
- * Is a warm-up worth it for this person?
- *
- * A warm-up (a profile view, a like, then the connection request the next day) only helps with someone who is active
- * on LinkedIn: they post themselves, often and lately, so there is a post to like and they are there to notice. For
- * everyone else Orbit skips the warm-up stages: one profile view, then the request the same day.
- *
- * The facts come from the one read of their recent posts the run makes anyway (to pick a post to like). The verdict
- * is kept on the person (`Person.linkedinActivity`) and holds for WARMUP_ACTIVITY.reuseDays, so every surface says the
- * same thing without reading LinkedIn again. Every surface asks through the functions here:
- *
- *   warmUpWorthIt(posts, now)        the rule, on a list of posts
- *   linkedinActivityOf(person, now)  'active' | 'quiet' | 'unknown', from what is stored
- *   warmUpWorthOffering(person, now) true only when they are known to be active (unknown: not offered)
- *   warmUpPressLabel(person, now)    'Warm up', or 'Connect' when they are known to be quiet
+ * How active someone is on LinkedIn, from one read of their recent posts: whether they post themselves, often and
+ * lately. The verdict is kept on the person (`Person.linkedinActivity`) and holds for LINKEDIN_ACTIVITY.reuseDays, so
+ * every page says the same thing without reading LinkedIn again.
  */
 import type { LinkedinActivityMark, Person } from '../types';
-import { WARMUP_ACTIVITY } from './auto';
+
+export const LINKEDIN_ACTIVITY = {
+  /** at least this many posts of their own (a repost counts only with words of their own on it) */
+  minPosts: 2,
+  /** in the last this many days */
+  windowDays: 30,
+  /** and the newest of them no older than this */
+  newestWithinDays: 21,
+  /** how long a verdict is kept before their posts are read again */
+  reuseDays: 14,
+} as const;
 
 export type LinkedinActivity = 'active' | 'quiet' | 'unknown';
 
@@ -36,7 +35,7 @@ const own = (p: ActivityPost) => !p.isRepost || p.ownWords === true;
 
 /** Their own posts inside the window, and the newest of them. A post with no readable date is not counted. */
 export function ownRecentPosts(posts: ActivityPost[], now: Date): { count: number; newestAt?: string } {
-  const from = now.getTime() - WARMUP_ACTIVITY.windowDays * DAY_MS;
+  const from = now.getTime() - LINKEDIN_ACTIVITY.windowDays * DAY_MS;
   let count = 0;
   let newest = Number.NaN;
   for (const p of posts) {
@@ -53,10 +52,10 @@ export function ownRecentPosts(posts: ActivityPost[], now: Date): { count: numbe
  * The rule: at least two posts of their own in the last 30 days, the newest within 21 days. Reactions and bare
  * reposts do not count; no posts at all is not active.
  */
-export function warmUpWorthIt(posts: ActivityPost[], now: Date): boolean {
+export function postsOften(posts: ActivityPost[], now: Date): boolean {
   const { count, newestAt } = ownRecentPosts(posts, now);
-  if (count < WARMUP_ACTIVITY.minPosts || !newestAt) return false;
-  return Date.parse(newestAt) >= now.getTime() - WARMUP_ACTIVITY.newestWithinDays * DAY_MS;
+  if (count < LINKEDIN_ACTIVITY.minPosts || !newestAt) return false;
+  return Date.parse(newestAt) >= now.getTime() - LINKEDIN_ACTIVITY.newestWithinDays * DAY_MS;
 }
 
 /**
@@ -75,7 +74,7 @@ export function quietForAYear(posts: ActivityPost[], now: Date): boolean {
 export function linkedinActivityMark(posts: ActivityPost[], now: Date): LinkedinActivityMark {
   const { count, newestAt } = ownRecentPosts(posts, now);
   return {
-    verdict: warmUpWorthIt(posts, now) ? 'active' : 'quiet',
+    verdict: postsOften(posts, now) ? 'active' : 'quiet',
     at: now.toISOString(),
     posts: count,
     ...(newestAt ? { newestAt } : {}),
@@ -83,13 +82,13 @@ export function linkedinActivityMark(posts: ActivityPost[], now: Date): Linkedin
   };
 }
 
-/** Whether a stored verdict still holds (it is at most WARMUP_ACTIVITY.reuseDays old). */
+/** Whether a stored verdict still holds (it is at most LINKEDIN_ACTIVITY.reuseDays old). */
 export function activityMarkFresh(mark: LinkedinActivityMark | null | undefined, now: Date): boolean {
   if (!mark || (mark.verdict !== 'active' && mark.verdict !== 'quiet')) return false;
   const t = Date.parse(mark.at);
   return (
     Number.isFinite(t) &&
-    now.getTime() - t < WARMUP_ACTIVITY.reuseDays * DAY_MS &&
+    now.getTime() - t < LINKEDIN_ACTIVITY.reuseDays * DAY_MS &&
     t <= now.getTime() + DAY_MS
   );
 }
@@ -101,23 +100,4 @@ export function linkedinActivityOf(
 ): LinkedinActivity {
   const mark = person?.linkedinActivity;
   return activityMarkFresh(mark, now) ? mark!.verdict : 'unknown';
-}
-
-/** Whether to offer a warm-up before a connection request: only for someone known to be active. */
-export function warmUpWorthOffering(
-  person: Pick<Person, 'linkedinActivity'> | null | undefined,
-  now: Date = new Date(),
-): boolean {
-  return linkedinActivityOf(person, now) === 'active';
-}
-
-/**
- * What the one press is called. It always does the right thing for the person (Orbit decides); it reads "Connect"
- * only where they are already known not to be active, since the request then goes the same day.
- */
-export function warmUpPressLabel(
-  person: Pick<Person, 'linkedinActivity'> | null | undefined,
-  now: Date = new Date(),
-): 'Warm up' | 'Connect' {
-  return linkedinActivityOf(person, now) === 'quiet' ? 'Connect' : 'Warm up';
 }

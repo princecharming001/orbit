@@ -12,7 +12,6 @@ import { onAskedChannel } from '../chat/tools/drafts';
 import { db, wipeDatabase } from '../db/schema';
 import { followUpFor, saveFollowUp } from './afterAccept';
 import { sendRequestWithoutNote } from './blankRequest';
-import { startsWithWarmUp } from './brief';
 import { composeDraft } from './drafts';
 import { linkedInTaken } from './linkedinPace';
 import {
@@ -226,17 +225,15 @@ describe('who the student can write to', () => {
     expect(isConnectionNote({ channel: 'gmail' }, robert)).toBe(false);
   });
 
-  it('someone they write with is never a stranger to warm up to, however low the tie reads', async () => {
+  it('asked to write, Orbit writes at once, however low the tie reads and whether or not they are connected', async () => {
     // the nightly look at ties can put a person added by hand under the line
     for (const p of [robert, nina, kelly]) await db.people.update(p.id, { strength: 0.05 });
-    expect(await startsWithWarmUp(user, robert.id)).toBe(false);
-    expect((await composeDraft(user, robert.id, 'outreach')).kind).toBe('draft');
-    // a bare note nobody answered, and a connection never written to, are still strangers
-    expect(await startsWithWarmUp(user, nina.id)).toBe(true);
-    // a stranger still gets the message when one is asked for: a warm-up is only ever an option beside it
-    expect((await composeDraft(user, nina.id, 'outreach')).kind).toBe('draft');
+    for (const p of [robert, nina, kelly]) {
+      const r = await composeDraft(user, p.id, 'outreach');
+      expect(r.kind, p.displayName).toBe('draft');
+    }
+    // writing to a stranger opens no card for them
     expect(await db.chats.where('personId').equals(nina.id).count()).toBe(0);
-    expect(await startsWithWarmUp(user, kelly.id)).toBe(true);
   });
 
   it('the suggestion strip offers a message to them, and a connection request only to a stranger', async () => {
@@ -316,7 +313,7 @@ describe('a request that is waiting', () => {
       id: `c_${p.id}`,
       userId: user.id,
       personId: p.id,
-      stage: 'warming',
+      stage: 'identified',
       stageEnteredAt: AT,
       bumpCount: 0,
       connectionRequestedAt: '2026-12-01T12:00:00.000Z',

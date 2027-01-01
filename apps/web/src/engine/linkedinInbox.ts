@@ -183,7 +183,7 @@ export async function recordLinkedInMessages(
       await db.chats.update(chat.id, changes);
       Object.assign(chat, changes);
       // they wrote to the person on LinkedIn themselves: the outreach is done
-      if (chat.stage === 'identified' || chat.stage === 'warming')
+      if (chat.stage === 'identified')
         await evaluateTrigger(
           chat,
           { type: 'outbound_sent', kind: 'outreach' },

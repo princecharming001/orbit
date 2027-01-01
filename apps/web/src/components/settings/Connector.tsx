@@ -290,7 +290,7 @@ export function PanelBody({
   );
 }
 
-/** A titled part of a panel (LinkedIn's warm-ups, the links in drafts): a small heading, then its rows. */
+/** A titled part of a panel (LinkedIn's profiles, the links in drafts): a small heading, then its rows. */
 export function PanelSection({
   title,
   children,

@@ -134,8 +134,6 @@ describe('the ask and its note', () => {
       perPersonCooldownHours: 72,
       maxBumps: 2,
       tonePreset: 'warm',
-      warmUpEnabled: true,
-      warmUpDays: 4,
     });
     await db.people.bulkPut([KENJI, PRIYA]);
   });

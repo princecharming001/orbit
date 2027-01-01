@@ -66,7 +66,6 @@ describe('people the student knows', () => {
     ).toBe(true);
     expect(hasHistoryWith(person({ strengthBreakdown: undefined, tieScore: 12 }))).toBe(true);
     expect(contactedStage('identified')).toBe(false);
-    expect(contactedStage('warming')).toBe(false);
     expect(contactedStage('outreach_sent')).toBe(true);
     expect(contactedStage(undefined)).toBe(false);
   });
