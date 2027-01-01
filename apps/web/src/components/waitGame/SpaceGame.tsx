@@ -6,9 +6,9 @@
  * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame and a canvas sized for the
  * screen's pixel ratio. Orbit's changes: the loop (loop.ts) runs in a worker of its own on an offscreen canvas where
  * the browser allows it, so the chat writing its answer never makes the game lag or freeze (on the page otherwise); it
- * waits for the first press; it takes keys while it has focus (Space and the Up arrow; a click or a tap focuses it),
- * and while a run is going also when the page moved focus to something that takes no keys (a panel opening), never
- * from the composer or a button; it keeps running when focus moves and pauses only when the student leaves the tab or
+ * waits for the first press; it takes keys while it has focus (Space and the Up arrow; a click or a tap focuses it);
+ * without it, Space still plays from the page, from an empty box, and from whatever was left focused by starting the
+ * wait (see LeftFocus), never from a box with words being typed or a button the student moved to; it keeps running when focus moves and pauses only when the student leaves the tab or
  * the window; it draws one still frame under reduced motion until the student starts; it moves in small equal steps
  * every frame (see MAX_STEP); and it cleans up everything it started when it unmounts.
  */
@@ -44,7 +44,25 @@ export interface SpaceGameProps {
    * crisp, and as wide as the box. Without it, the game is one strip at its own size.
    */
   fill?: boolean;
+  /** What had focus when the wait began: Space there is the game's until the student uses it again. */
+  leftRef?: MutableRefObject<LeftFocus | undefined>;
 }
+
+/**
+ * The element left focused by starting the wait (the box the message was sent from, the button that was pressed and has
+ * since become Stop), and the words in it then.
+ */
+export interface LeftFocus {
+  el: Element;
+  value: string | undefined;
+}
+
+const isField = (el: Element): el is HTMLInputElement | HTMLTextAreaElement =>
+  el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && TEXT_INPUTS.has(el.type));
+const TEXT_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel']);
+export const fieldValue = (el: Element) => (isField(el) ? el.value : undefined);
+
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
 const isGameKey = (e: { key: string; code: string }) =>
   e.key === ' ' || e.key === 'ArrowUp' || e.code === 'Space';
@@ -72,7 +90,7 @@ interface Driver {
 
 export default memo(SpaceGame);
 
-function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
+function SpaceGame({ scoreRef, random, fill = false, leftRef }: SpaceGameProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const controls = useRef<{ press: () => void } | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -224,13 +242,46 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
     };
     // the student went to another window or app: the run waits for them
     const onWindowBlur = () => driver.pause();
-    // a run going on while the page moved focus to something that takes no keys (a panel opening, the page itself):
-    // Space and the Up arrow still hop, so the game never stops answering
+    // whether a key pressed outside the game is the game's (the student should never have to click it first)
+    const isOurs = (t: EventTarget | null) => {
+      if (!(t instanceof Element)) return shown === 'running';
+      // a box with nothing in it has no use for a space; with words in it, it is being typed in
+      const value = fieldValue(t);
+      if (value === '') return !t.closest('[role="dialog"]');
+      const left = leftRef?.current;
+      if (left?.el === t && left.value === value) return true;
+      if (!takesNoKeys(t)) return false;
+      // before a run, only the page around the game: a focused panel or dialog keeps Space for scrolling
+      return shown === 'running' || t.contains(box);
+    };
+    const inView = () => {
+      const r = box.getBoundingClientRect();
+      return r.bottom >= 0 && r.top <= window.innerHeight;
+    };
+    let held = false;
     const onWindowKey = (e: globalThis.KeyboardEvent) => {
-      if (shown !== 'running' || e.defaultPrevented || !isGameKey(e)) return;
-      if (box.contains(e.target as Node) || !takesNoKeys(e.target)) return;
+      if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || !isGameKey(e)) return;
+      if (box.contains(e.target as Node) || !isOurs(e.target)) return;
+      // the Up arrow scrolls the page until a run is going
+      if (shown !== 'running' && (e.key === 'ArrowUp' || !inView())) return;
       e.preventDefault();
+      held = true;
       if (!e.repeat) driver.press();
+    };
+    // some browsers press a focused button when Space comes up, whatever happened when it went down
+    const onWindowKeyUp = (e: globalThis.KeyboardEvent) => {
+      if (!held || !isGameKey(e)) return;
+      held = false;
+      e.preventDefault();
+    };
+    // the student uses what was left focused again, or moves on from it: its keys are its own from then on
+    const onUse = (e: Event) => {
+      const left = leftRef?.current;
+      if (!left || !(e.target instanceof Node) || !left.el.contains(e.target)) return;
+      if (e instanceof globalThis.KeyboardEvent && (isGameKey(e) || MODIFIERS.has(e.key))) return;
+      // the whole window losing focus is not the student moving on
+      if (e.type === 'focusout' && !document.hasFocus()) return;
+      leftRef.current = undefined;
     };
     const scheme = window.matchMedia?.('(prefers-color-scheme: dark)');
     const onScheme = () => driver.setInk(readInk());
@@ -248,6 +299,10 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
     document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('blur', onWindowBlur);
     window.addEventListener('keydown', onWindowKey);
+    window.addEventListener('keyup', onWindowKeyUp);
+    document.addEventListener('pointerdown', onUse, true);
+    document.addEventListener('keydown', onUse, true);
+    document.addEventListener('focusout', onUse, true);
     scheme?.addEventListener?.('change', onScheme);
     return () => {
       alive = false;
@@ -257,14 +312,18 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('keydown', onWindowKey);
+      window.removeEventListener('keyup', onWindowKeyUp);
+      document.removeEventListener('pointerdown', onUse, true);
+      document.removeEventListener('keydown', onUse, true);
+      document.removeEventListener('focusout', onUse, true);
       scheme?.removeEventListener?.('change', onScheme);
       controls.current = undefined;
     };
-  }, [random, reduced, scoreRef, fill]);
+  }, [random, reduced, scoreRef, fill, leftRef]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!isGameKey(e)) return;
-    // only while the game has focus: the key is the game's, so the page does not scroll
+    // the key is the game's, so the page does not scroll
     e.preventDefault();
     e.stopPropagation();
     if (!e.repeat) controls.current?.press();

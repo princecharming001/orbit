@@ -10,7 +10,7 @@
  */
 import { type ComponentType, lazy, memo, Suspense, useEffect, useRef, useState } from 'react';
 import { useToast } from '../../ui';
-import type { SpaceGameProps } from './SpaceGame';
+import type { LeftFocus, SpaceGameProps } from './SpaceGame';
 
 const Nothing: ComponentType<SpaceGameProps> = () => null;
 const load = (): Promise<{ default: ComponentType<SpaceGameProps> }> =>
@@ -37,9 +37,18 @@ export const WaitGame = memo(function WaitGame({
 }) {
   const [shown, setShown] = useState(delayMs <= 0);
   const scoreRef = useRef<number | undefined>(undefined);
+  const leftRef = useRef<LeftFocus | undefined>(undefined);
   const { push } = useToast();
   const pushRef = useRef(push);
   pushRef.current = push;
+
+  // what starting the wait left focused, so Space plays at once instead of typing there or pressing Stop
+  useEffect(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return;
+    const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+    leftRef.current = { el, value: field ? el.value : undefined };
+  }, []);
 
   useEffect(() => {
     // fetch the game's chunk now, so it is ready when the box shows
@@ -66,7 +75,7 @@ export const WaitGame = memo(function WaitGame({
     >
       {shown ? (
         <Suspense fallback={null}>
-          <SpaceGame scoreRef={scoreRef} fill={fill} />
+          <SpaceGame scoreRef={scoreRef} leftRef={leftRef} fill={fill} />
         </Suspense>
       ) : null}
     </div>
