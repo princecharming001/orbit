@@ -49,6 +49,8 @@ export interface ThreadContext {
   others?: PersonRef[];
   /** the last search table, for "show more" and "the others" */
   table?: { setId: string };
+  /** the last search found one person, said in a sentence: "show more" then looks past the student's own people */
+  onlyOne?: { setId: string; ask: string; person: PersonRef };
   /** the first hops of the last routes, best first */
   introducers?: string[];
   /** the last card's next steps (what "do it" means) */
@@ -144,7 +146,8 @@ export async function threadContextFor(store: ChatStore, conversationId: string)
     const refs = await peopleIn(a, env, nameOf);
     if (at < NEARBY && refs.one) nearby.push(refs.one);
     // a search table among the newest cards: "show more", "the others" and "why" are about it
-    if (!out.table && at < NEARBY && env.kind === 'people_table') {
+    if (!out.table && !out.onlyOne && at < NEARBY && env.kind === 'text') out.onlyOne = onlyOneOf(env.data);
+    if (!out.table && !out.onlyOne && at < NEARBY && env.kind === 'people_table') {
       const setId = tableOf(env.data).setId;
       if (setId) out.table = { setId };
     }
@@ -199,6 +202,16 @@ function tableOf(d: unknown): {
     rows: Array.isArray(ui.rows) ? (ui.rows as never[]) : [],
     fallback: Array.isArray(ui.fallback) ? ui.fallback : [],
   };
+}
+
+/** The one person a search found, when it was answered in a sentence. */
+function onlyOneOf(d: unknown): ThreadContext['onlyOne'] {
+  const ui = (d as { ui?: { onlyOne?: unknown } } | null)?.ui;
+  const o = ui?.onlyOne as
+    | { person?: { id?: string; displayName?: string }; setId?: string; ask?: string }
+    | undefined;
+  if (!o?.person?.id || !o.person.displayName || !o.setId || !o.ask) return undefined;
+  return { setId: o.setId, ask: o.ask, person: { id: o.person.id, name: o.person.displayName } };
 }
 
 /** A tool whose input names one person, so the same question can be asked about someone else. */
@@ -296,6 +309,8 @@ async function peopleIn(
       const t = readText(d);
       const p = t.warmUpFor ?? t.wait?.person;
       if (p) return { one: ref(p) };
+      const only = onlyOneOf(d);
+      if (only) return { one: only.person };
       break;
     }
     default:

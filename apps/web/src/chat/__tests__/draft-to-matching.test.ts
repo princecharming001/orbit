@@ -535,6 +535,6 @@ describe('with the model: the same answer, and no way to show a search for a dra
       { ask: 'alumni in banking I know', roles: ['banking'], alumOfMySchool: true },
       llm('alumni in banking I know'),
     );
-    expect(alumni.summary).toBe('1 person matches.');
+    expect(alumni.summary).toMatch(/ is the one person you know who fits/);
   });
 });

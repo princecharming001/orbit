@@ -20,6 +20,11 @@ export interface RoleSpec {
   seniorityAtLeast?: SearchSeniority;
   founder?: boolean;
   /**
+   * set by lint: founders were one of several jobs listed ("founders, engineers"), so a founder or someone in the
+   * other work fits. Without it, `founder` beside a kind of work asks for both ("technical founders").
+   */
+  either?: boolean;
+  /**
    * set by lint: one of the titles asked for was the kind of work's own name ("investor", "recruiter") and was
    * folded into `families`. The ask is for everyone in that work, whatever other wordings stand beside it.
    */

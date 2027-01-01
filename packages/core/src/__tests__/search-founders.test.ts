@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildFactsIndex, type CompanyFact, listedFounder } from '../search/companies';
 import { buildPersonDoc } from '../search/doc';
+import { lintSpec } from '../search/lint';
 import { buildPlaceIndex } from '../search/places';
 import { PLACES_DATA } from '../search/places.data';
 import type { SearchContext } from '../search/predicates';
@@ -122,5 +123,82 @@ describe('YC founders search', () => {
     expect(quotesOnly('CTO at Opalite Health (YC W26)', '“cto  at opalite”')).toBe(true);
     expect(quotesOnly('CTO at Opalite Health', 'hired as CTO')).toBe(false);
     expect(quotesOnly(undefined, 'x')).toBe(false);
+  });
+});
+
+describe('founders at startups nobody has facts on', () => {
+  const places = buildPlaceIndex(PLACES_DATA);
+  const schools = buildSchoolIndex([]);
+  const ctx: SearchContext = {
+    facts: buildFactsIndex([
+      { key: 'bigco', name: 'Bigco', source: 'linkedin', teamSize: 9000 } as CompanyFact,
+    ]),
+    places,
+    schools,
+    rel: () => undefined,
+    channels: {
+      email: { connected: true },
+      meeting: { connected: true },
+      text: { connected: false },
+      linkedin: { connected: true },
+    },
+    mySchools: [],
+    now: Date.parse('2026-12-29'),
+  };
+  const doc = (id: string, headline: string, title?: string, org?: string) =>
+    buildPersonDoc(
+      { id, displayName: id, headline, currentTitle: title, currentOrganizationRaw: org, tags: [] },
+      [],
+      { isSchool: (t) => schools.lookup(t), places },
+    );
+  const people = [
+    doc('founder', 'Founder @ Quillmark | Economics', 'Founder', 'Quillmark'),
+    doc('later', 'Finance @ Bigco | Founder @ Tidewell.ai', 'Finance', 'Bigco'),
+    doc('noorg', 'Founder | 1M views', 'Founder'),
+    doc('early', 'Founding Engineer @ Ostrava', 'Founding Engineer', 'Ostrava'),
+    doc('club', 'Founder, Robotics Club', 'Founder', 'Robotics Club'),
+    doc('google', 'Software Engineer at Google', 'Software Engineer', 'Google'),
+    doc('unknown', 'Software Engineer at Qorvex', 'Software Engineer', 'Qorvex'),
+    doc('big', 'Founder at Bigco', 'Founder', 'Bigco'),
+  ];
+  const run = (families: string[], judged?: Parameters<typeof runSpec>[3]) => {
+    const { spec } = lintSpec({
+      ask: 'i want to reach out to startups',
+      positions: [{ role: { families: families as never }, company: { kinds: ['startup'] } }],
+    });
+    return runSpec(spec, people, ctx, judged)
+      .rows.filter((r) => r.band === 'strong' || r.band === 'likely')
+      .map((r) => r.id)
+      .sort();
+  };
+
+  it('a founder of a company Orbit knows nothing about is likely at a startup', () => {
+    expect(run(['founders'])).toEqual(['founder', 'later', 'noorg']);
+  });
+
+  it('several jobs listed are OR: a founder need not also be an engineer or a data scientist', () => {
+    expect(run(['founders', 'software engineers', 'data scientists'])).toEqual([
+      'early',
+      'founder',
+      'later',
+      'noorg',
+    ]);
+    // the order they are listed in changes nothing
+    expect(run(['data scientists', 'founders', 'software engineers'])).toHaveLength(4);
+  });
+
+  it('a founder asked for beside a kind of work in the full form is still both', () => {
+    const { spec } = lintSpec({
+      ask: 'technical founders',
+      positions: [{ role: { founder: true, families: ['engineering'] } }],
+    });
+    expect(spec.positions![0]!.role!.either).toBeUndefined();
+  });
+
+  it('someone who read the profile can still say it is no startup', () => {
+    const judged = new Map([
+      ['founder', new Map([['position:0', { answer: 'no' as const, quote: 'Founder @ Quillmark' }]])],
+    ]);
+    expect(run(['founders'], { judged })).toEqual(['later', 'noorg']);
   });
 });

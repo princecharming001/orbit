@@ -401,6 +401,8 @@ interface RoleResult {
   roleAnswer?: Answer;
   companyAnswer?: Answer;
   unsettled?: boolean;
+  /** the kind of company is a guess from the job (a founder of a company Orbit has no facts on) */
+  guessed?: boolean;
   mention?: boolean;
   role?: { title?: string; org?: string; lead: boolean };
   evidence: string;
@@ -479,12 +481,17 @@ function checkRole(
     else parts.push('no');
   }
   if (spec.founder) {
+    const work = andAll(parts);
+    const inWork = spec.either && parts.length > 0;
+    if (inWork) parts.length = 0;
     // the company's own founder list (YC's page) names them: that settles it, whatever their title says
     if (listed) parts.push('yes');
     else if (role.founder && !role.club && kindHint !== 'student_org' && kindHint !== 'university')
       parts.push(role.weak ? 'likely' : 'yes');
     else if (startup && !role.club && FOUNDERISH_TITLE.test(role.title ?? '')) parts.push('likely');
     else parts.push(hasTitle || role.earlyEmployee || role.club ? 'no' : 'unknown');
+    // founders were one of several jobs asked for: the better of the two answers stands
+    if (inWork && ANSWER_RANK[work] > ANSWER_RANK[parts[0]!]) return work;
   }
   return andAll(parts);
 }
@@ -518,6 +525,7 @@ function checkCompany(
   const parts: Answer[] = [];
   const notes: string[] = [];
   let estimated = false;
+  let guessed = false;
   const fm = role.org
     ? matchFacts(role.org, ctx.facts, {
         badgeBatch: role.ycBatch,
@@ -538,7 +546,18 @@ function checkCompany(
   }
   if (spec.kinds?.length) {
     const kind = role.club ? 'student_org' : kindOfOrg(role.org, fact);
-    parts.push(!role.orgKey ? 'unknown' : kind ? (spec.kinds.includes(kind) ? 'yes' : 'no') : 'unknown');
+    if (kind) parts.push(spec.kinds.includes(kind) ? 'yes' : 'no');
+    // a company Orbit knows nothing about (most startups) that this person founded, or was a founding engineer of, is
+    // most likely a startup: left as unknown, "founders at startups" hid nearly every founder in a network. It stays
+    // open to the reader, who can tell a tutoring group from a company
+    else if (
+      spec.kinds.includes('startup') &&
+      (role.founder || role.earlyEmployee) &&
+      !sizedOver(fact, 200)
+    ) {
+      parts.push('likely');
+      guessed = true;
+    } else parts.push('unknown');
   }
   if (spec.yc) {
     const batch = fact?.ycBatch ?? (role.saysYc ? role.ycBatch : undefined);
@@ -606,9 +625,13 @@ function checkCompany(
     evidence: ev,
     source: role.source,
     estimated,
+    guessed,
     fact: sureFact ?? (fm?.confidence === 'weak' ? undefined : fact),
   };
 }
+
+const sizedOver = (fact: CompanyFact | undefined, n: number) =>
+  fact?.teamSize !== undefined && fact.teamSize > n;
 
 function withinYears(date: string | undefined, years: number | undefined, now: number): Answer {
   if (years === undefined) return 'yes';
@@ -658,7 +681,7 @@ export function checkPosition(doc: PersonDoc, c: CompiledPosition, ctx: SearchCo
         rank,
         roleAnswer: r,
         companyAnswer: co.answer,
-        unsettled: flags.unsettled && r === 'likely',
+        unsettled: (flags.unsettled && r === 'likely') || co.guessed,
         mention:
           flags.unsettled &&
           r === 'likely' &&

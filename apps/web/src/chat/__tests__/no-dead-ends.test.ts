@@ -97,6 +97,35 @@ describe('search_network never ends empty', () => {
   }, 60_000);
 });
 
+describe('search_network never shows a list of one', () => {
+  it('one person who fits is said in a sentence, with no table, and more people are one step away', async () => {
+    // a company exactly one person in the demo works at
+    const people = await db.people.where('userId').equals(user.id).toArray();
+    const at = new Map<string, number>();
+    for (const p of people)
+      if (p.currentOrganizationRaw)
+        at.set(p.currentOrganizationRaw, (at.get(p.currentOrganizationRaw) ?? 0) + 1);
+    let checked = 0;
+    for (const [company, n] of at) {
+      if (n !== 1 || checked >= 3) continue;
+      const env = await execute(
+        'search_network',
+        { ask: `who do I know at ${company}`, companies: [company] },
+        makeCtx(user, { caller: 'llm' }),
+      );
+      if (env.kind !== 'text') continue;
+      checked++;
+      const who = people.find((p) => p.currentOrganizationRaw === company)!;
+      expect(env.summary).toContain(who.displayName);
+      const d = (modelResult('search_network', env) as { data: Record<string, unknown> }).data;
+      expect(d.rows).toHaveLength(1);
+      expect(d.nextStep).toMatch(/find_people/);
+      expect(d.replyStyle).toMatch(/no card is shown/);
+    }
+    expect(checked).toBeGreaterThan(0);
+  }, 60_000);
+});
+
 describe('find_people never refuses', () => {
   it('mock sourcing finds seed investors in climate software at made-up firms', () => {
     const a = mockSourcedPeople({ purpose: 'fundraising', query: 'seed investors in climate software' }, 10);

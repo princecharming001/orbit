@@ -633,6 +633,10 @@ const clipLine = (s: string | undefined) => {
 const MATCH_STYLE =
   "The card already lists everyone, each with their headline. Answer in one or two short sentences: how many match, then name the two or three the student is closest to or talked with most recently, each with what their headline says they do (else their role and company). Never repeat for each person what every match shares (the school, company, place or trait the student asked for), and never read out a row's evidence. Write names exactly as given. Do not mention people who could not be checked.";
 
+/** One person fits: a sentence, never a list of one. */
+const ONE_STYLE =
+  'Exactly one person the student knows fits, and no card is shown. Name them in one sentence with what their headline says they do, then do nextStep if there is one. Never present one person as a list or as the best of several.';
+
 /**
  * Every search answer, whatever it found: what was found in plain words, never how. The counts and flags below
  * (stillToCheck, notOnFile, relaxed, noAiCheck, notCheckedForWho) are for choosing what to say, never to read out.
@@ -990,8 +994,49 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   // with nobody to read names (no AI reachable), nothing was read: the counts line says what the filters found
   if (!out.set.judgeUnavailable && !out.set.noJudge)
     d.nameRead = nameReadLine(out.set.spec, table ? rows.length : Math.min(found, input.limit ?? 25), passed);
+  // one person is an answer, not a list: said in a sentence, with a way to more people, and no table of one row.
+  // Asked for one ("who is my closest person at Stripe"), or narrowing a list already shown, one is what was wanted
+  const only = found && !ladder && (table ? rows.length : found) === 1 ? onlyOne(d) : undefined;
+  if (only)
+    return ok(
+      'text',
+      { onlyOne: { person: only.row.person, setId: d.setId, ask: out.set.ask } },
+      forOne(d, only, input),
+      only.line,
+    );
   const ui = table?.rows.length ? { ...d, table: { query: out.set.ask, result: { ...table, rows } } } : d;
   return ok('people_table', ui, forModel(d), summaryOf(d));
+}
+
+/** The one person a search found, and the sentence that names them. */
+function onlyOne(d: TableData): { row: TableData['rows'][number]; line: string } | undefined {
+  const row = d.rows.find((r) => r.band === 'strong' || r.band === 'likely');
+  if (!row) return undefined;
+  const p = row.person;
+  const org = p.currentOrganizationRaw;
+  const what =
+    clipLine(p.headline) ?? (p.currentTitle && org ? `${p.currentTitle} at ${org}` : (p.currentTitle ?? org));
+  const line = d.nameRead
+    ? `${d.nameRead} ${p.displayName}${what ? `: ${what}` : ''}.`
+    : `${p.displayName} is the one person you know who fits${what ? `: ${what}` : ''}.`;
+  return { row, line };
+}
+
+/** What the model reads when one person fits: who, and where more people come from. No card is shown. */
+function forOne(d: TableData, only: NonNullable<ReturnType<typeof onlyOne>>, input: QuerySpec) {
+  const m = forModel(d);
+  // asked for one, or cut to the people already shown or already talked to: nobody new would fit that ask
+  const enough =
+    input.limit === 1 || !!input.refine || !!input.relationship || !!d.nameRead || !!input.criteria?.length;
+  return {
+    ...m,
+    rows: m.rows.filter((r) => r.personId === only.row.person.id),
+    shownToStudent: 0,
+    replyStyle: `${ONE_STYLE}${d.nameRead ? ` Say it is a guess from their name.` : ''}${PLAIN_STYLE}`,
+    nextStep: enough
+      ? undefined
+      : 'If the student wants people to reach, meet or apply through, call find_people with the same ask in this same turn, without asking, so they get people to choose from. If they only asked who they know, end with one short question offering to look beyond their network.',
+  };
 }
 
 export const searchNetwork = defineTool({
@@ -1081,6 +1126,12 @@ export const searchNetworkMore = defineTool({
     const d = await tableData(out);
     // nothing more to show: a line, not a second table that says "No exact match" under the first
     if (!d.rows.length) return ok('text', {}, forModel(d), 'That is everyone this search found.');
+    // one more person is a line too, never a table of one
+    const last = d.rows.length === 1 ? d.rows[0]!.person : undefined;
+    if (last) {
+      const what = clipLine(last.headline) ?? last.currentTitle ?? last.currentOrganizationRaw;
+      return ok('text', {}, forModel(d), `One more: ${last.displayName}${what ? `, ${what}` : ''}.`);
+    }
     return ok('people_table', d, forModel(d), summaryOf(d));
   },
   toModel: (data: unknown) => (data as { forModel: unknown }).forModel,

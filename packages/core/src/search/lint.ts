@@ -172,6 +172,8 @@ function lintPosition(p: PositionSpec, i: number, notes: string[]): PositionSpec
   const out: PositionSpec = structuredClone(p);
   if (out.role) {
     const fams = new Set<TitleFamily>();
+    const listed = out.role.families?.length ?? 0;
+    let named = false;
     for (const f of (out.role.families ?? []) as string[]) {
       const k = f.toLowerCase().replace(/\s+/g, '_');
       if ((TITLE_FAMILIES as readonly string[]).includes(k)) {
@@ -185,9 +187,15 @@ function lintPosition(p: PositionSpec, i: number, notes: string[]): PositionSpec
       else {
         const q = readQueryTitle(f);
         if (q.families.length) for (const x of q.families) fams.add(x);
-        else (out.role.titles ??= []).push(f);
+        else {
+          (out.role.titles ??= []).push(f);
+          named = true;
+        }
       }
     }
+    // a list of jobs is OR: "founders, engineers, data scientists" is anyone in one of them, never someone in all
+    if (listed > 1 && out.role.founder && (fams.size || named)) out.role.either = true;
+    if (named && fams.size) out.role.broad = true;
     const sens = new Set<SearchSeniority>();
     for (const s of (out.role.seniority ?? []) as string[]) {
       const k = s.toLowerCase().replace(/[\s-]+/g, '_');

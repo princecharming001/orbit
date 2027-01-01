@@ -139,6 +139,7 @@ describe('the same follow-ups in a real thread', () => {
     ['who do I know at McKinsey', 'draft a message to him', 'who is the closest', 'what did he say'],
     ['PMs at Stripe', 'show more', 'why'],
     ['find people at Goldman Sachs', 'draft to the second one'],
+    ['Bankers in my network', 'show more', 'why'],
   ];
 
   beforeAll(async () => {
@@ -176,8 +177,14 @@ describe('the same follow-ups in a real thread', () => {
     expect(said!.tools).toEqual(['show_conversation']);
   });
 
+  it('after one person said in a sentence: show more looks past the network, never a list of one', () => {
+    const [first, more] = steps[2]!;
+    expect(first!.card).toMatch(/is the one person you know who fits/);
+    expect(more!.tools).toEqual(['find_people']);
+  });
+
   it('after a search table: show more answers and why points at the lines', () => {
-    const [, more, why] = steps[2]!;
+    const [, more, why] = steps[4]!;
     expect(more!.tools).toEqual(['search_network_more']);
     expect(more!.card).not.toMatch(/No exact match/);
     expect(why!.lead).toBe('The line under each name says why they are in the list.');

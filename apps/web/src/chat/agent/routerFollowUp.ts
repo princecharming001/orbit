@@ -4,6 +4,7 @@ import type { ChoiceOption } from '../types';
 import { ADD_SOMEONE, bareNewPerson, isMetStatement, isWhereMetAnswer, metNote } from './metNote';
 import type { MatchablePerson } from './people-match';
 import type { RouterIntent } from './router';
+import { kindFrom } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
 import { shortenMessage } from './shorten';
 
@@ -396,12 +397,27 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
   }
 
   // ---- "show more", "the others", "the rest", "why": about the list of people just shown ----
+  const wantsMore =
+    /^(?:and |what about |how about |show |see |give me |any )?(?:the )?(?:more|others?|rest|rest of them|remaining(?: ones)?|other ones|other people|more people|more of them)$/.test(
+      lower,
+    );
+  if (t.onlyOne && wantsMore)
+    // the search found one person: more of them are past the student's own people
+    return h.viaTool(
+      'find_people',
+      { purpose: kindFrom(t.onlyOne.ask) ?? 'advice', query: t.onlyOne.ask.slice(0, 300) },
+      undefined,
+      'find more people',
+    );
+  if (t.onlyOne && /^why(?: (?:them|him|her|this person))?$/.test(lower))
+    return h.viaTool(
+      'search_network_more',
+      { setId: t.onlyOne.setId, action: 'explain', personId: t.onlyOne.person.id },
+      undefined,
+      'say why they fit',
+    );
   if (t.table) {
-    if (
-      /^(?:and |what about |how about |show |see |give me |any )?(?:the )?(?:more|others?|rest|rest of them|remaining(?: ones)?|other ones|other people|more people|more of them)$/.test(
-        lower,
-      )
-    )
+    if (wantsMore)
       return h.viaTool(
         'search_network_more',
         { setId: t.table.setId, action: 'more' },
