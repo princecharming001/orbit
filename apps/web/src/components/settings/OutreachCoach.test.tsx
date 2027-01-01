@@ -87,13 +87,17 @@ describe('Writing style: one example, and one box to say what to change', () => 
       const before = (await db.styles.get(user.id))?.card;
       const was = body(host);
       await click(q(host, `coach-suggest-${words.toLowerCase().replace(/[^a-z]+/g, '-')}`));
-      expect(q(host, 'style-saved')?.textContent).toMatch(/^Saved: /);
       expect((await db.styles.get(user.id))!.card).not.toEqual(before);
       expect((await styleTuningLog(user.id))[0]).toMatchObject({ by: 'you' });
-      if (words !== 'Warmer') expect(body(host)).not.toBe(was);
-      await click(q(host, 'style-saved-undo'));
-      expect(q(host, 'style-saved')).toBeNull();
+      // with no Claude to write it again, a change the example cannot show is said, never passed off as done
+      const now = body(host);
+      if (now === was) expect(q(host, 'coach-note')!.textContent).toMatch(/could not be rewritten/);
+      if (words !== 'Warmer') expect(now).not.toBe(was);
+      await click(q(host, 'coach-undo'));
       expect(body(host)).toBe(was);
+      await click(q(host, 'coach-redo'));
+      expect(body(host)).toBe(now);
+      await click(q(host, 'coach-undo'));
       unmount();
     },
     30_000,
@@ -105,12 +109,12 @@ describe('Writing style: one example, and one box to say what to change', () => 
     await type(host, 'never say "circle back"');
     await click(q(host, 'coach-apply'));
     expect((await db.styles.get(user.id))!.card.avoid).toContain('circle back');
-    expect(q(host, 'style-saved')?.textContent).toContain('never say "circle back"');
     expect((q(host, 'coach-feedback-input') as HTMLInputElement).value).toBe('');
     // the same again changes nothing, and says so
     await type(host, 'never say "circle back"');
     await click(q(host, 'coach-apply'));
-    expect(q(host, 'style-saved')?.textContent).toBe('Already set that way.');
+    expect(q(host, 'coach-note')?.textContent).toMatch(/^Nothing to change there/);
+    expect((q(host, 'coach-feedback-input') as HTMLInputElement).value).toBe('never say "circle back"');
     unmount();
   }, 30_000);
 });

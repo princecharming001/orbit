@@ -47,6 +47,7 @@ import {
 import { draftPlaybookFor } from '../engine/draftKnowledge';
 import { z } from '../zod';
 import {
+  CHAT_MODEL,
   describeLlmFailure,
   hasLlm,
   LIGHT_MODEL,
@@ -131,12 +132,13 @@ async function client(): Promise<LlmClient | undefined> {
  * what the student said after a chat turn, and reading their resume. The proxy holds each to its own output limit and,
  * for resumes, its own daily count; both count against the student's daily limit like the chat.
  */
-export type SharedCall = 'memory' | 'resume' | 'rapport' | 'judge';
+export type SharedCall = 'memory' | 'resume' | 'rapport' | 'judge' | 'style';
 export const SHARED_CALL_MAX_TOKENS: Record<SharedCall, number> = {
   memory: 1024,
   resume: 8192,
   rapport: 300,
   judge: 2048,
+  style: 1500,
 };
 /** The placeholder key sent to Orbit's shared access; the server function swaps in the real one. */
 const SHARED_PLACEHOLDER = 'orbit-shared';
@@ -394,11 +396,12 @@ async function streamed<P extends Parameters<LlmClient['messages']['stream']>[0]
   c: LlmClient,
   params: P,
   onText: (raw: string) => void,
+  signal?: AbortSignal,
 ) {
   // a client that only answers whole (a test's, an older one)
   if (typeof c.messages.stream !== 'function') throw new NoStream();
   reserveRequest();
-  const stream = c.messages.stream(params);
+  const stream = c.messages.stream(params, { signal });
   stream.on('text', (_delta, snapshot) => onText(snapshot));
   try {
     return await stream.finalMessage();
@@ -452,8 +455,15 @@ async function runParse<T extends z.ZodTypeAny>(
   maxTokens: number,
   /** `shared`: without a key of their own, the call may go through Orbit's shared access; `quiet`: a failure is not
    * shown in Settings (a background pass the student did not ask for); `model`: the model on the student's own key
-   * (Orbit's shared access only serves the chat model); `onText`: the raw answer so far, as it is written */
-  opts: { shared?: SharedCall; quiet?: boolean; model?: string; onText?: (raw: string) => void } = {},
+   * (Orbit's shared access only serves the chat model); `onText`: the raw answer so far, as it is written; `signal`:
+   * the student's own Stop */
+  opts: {
+    shared?: SharedCall;
+    quiet?: boolean;
+    model?: string;
+    onText?: (raw: string) => void;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<z.infer<T> | undefined> {
   // Another tab may have removed the key, turned this feature off or used up today's budget.
   await refreshPrefs();
@@ -491,13 +501,13 @@ async function runParse<T extends z.ZodTypeAny>(
     };
     const whole = () => {
       reserveRequest();
-      return c.messages.parse(params);
+      return c.messages.parse(params, { signal: opts.signal });
     };
     const res = opts.onText
-      ? await streamed(c, params, opts.onText).catch((e: unknown) => {
+      ? await streamed(c, params, opts.onText, opts.signal).catch((e: unknown) => {
           // a stream that never started, or broke on the way (a proxy that holds it back, a lost connection), is asked
           // for once more in one piece; an answer from Claude itself (the key, a limit) is what it is
-          if (e instanceof NoStream) {
+          if (e instanceof NoStream && !opts.signal?.aborted) {
             parseError = undefined;
             return whole();
           }
@@ -512,7 +522,9 @@ async function runParse<T extends z.ZodTypeAny>(
     if (readPrefs().lastLlmError) writePrefs({ lastLlmError: undefined });
     return out as z.infer<T>;
   } catch (e) {
-    const err = toLlmError(e);
+    const err = opts.signal?.aborted
+      ? new LlmError('aborted', 'Stopped.', e instanceof Error ? e.message : undefined)
+      : toLlmError(e);
     if (!opts.quiet) recordFailure(err);
     throw err;
   }
@@ -1046,6 +1058,134 @@ export async function llmStyleFeedback(
         note: r.note,
       }
     : undefined;
+}
+
+/** What the Writing style page shows after a change: the message written again, and what every draft keeps from it. */
+export interface StyleRewrite {
+  subject: string | null;
+  body: string;
+  /** what to keep for every draft: each field is null (or empty) when the student did not ask about it */
+  reading: {
+    avgMessageWords: number | null;
+    formality: number | null;
+    contractions: boolean | null;
+    exclamations: boolean | null;
+    emoji: boolean | null;
+    greeting: string | null;
+    signoff: string | null;
+    avoid: string[];
+    note: string | null;
+  };
+  /** notes the student gave before that this one replaces, word for word */
+  dropNotes: string[];
+}
+
+/**
+ * Writing style: the example message written again the way the student asked, and the same ask as settings and a note
+ * for every draft after it. With no `ask`, the message is only brought in line with the card (a tab opened after a
+ * change made on another one). The student's own key, else Orbit's shared access; undefined when neither is there.
+ */
+export async function llmStyleRewrite(
+  input: {
+    ask?: string;
+    message: { subject?: string; body: string };
+    /** "Cold email", "LinkedIn note" */
+    kind: string;
+    maxWords?: number;
+    maxChars?: number;
+    about: string;
+    card: Pick<
+      StyleCard,
+      | 'greetingPatterns'
+      | 'signoffs'
+      | 'formality'
+      | 'avgMessageWords'
+      | 'contractions'
+      | 'exclamationsPerMessage'
+      | 'emoji'
+      | 'avoid'
+      | 'notes'
+    >;
+  },
+  opts: {
+    signal?: AbortSignal;
+    onText?: (d: { subject?: string; body?: string }) => void;
+    quiet?: boolean;
+  } = {},
+): Promise<StyleRewrite | undefined> {
+  const schema = z.object({
+    subject: z.string().nullable(),
+    body: z.string(),
+    avg_message_words: z.number().nullable(),
+    formality: z.number().nullable(),
+    contractions: z.boolean().nullable(),
+    exclamations: z.boolean().nullable(),
+    emoji: z.boolean().nullable(),
+    greeting: z.string().nullable(),
+    signoff: z.string().nullable(),
+    avoid: z.array(z.string()),
+    note: z.string().nullable(),
+    drop_notes: z.array(z.string()),
+  });
+  const limit = input.maxChars
+    ? `at most ${input.maxChars} characters in all`
+    : `at most ${input.maxWords ?? 120} words between the greeting and the sign-off`;
+  const { onText } = opts;
+  const r = await runParse(
+    'drafts',
+    [
+      'A college student is teaching Orbit how they write. They look at one example message and say what to change.',
+      'First write the message again (subject, body) so the change is plain to see, then say what to remember for every later message.',
+      input.ask
+        ? 'The rewrite: do exactly what they ask, in full, and keep everything they did not ask about. The body must differ from the current one whenever the ask calls for any change. "Shorter" means clearly fewer words than now; "warmer" means friendlier words, not only a contraction.'
+        : 'They asked for nothing new: bring the message in line with their settings and every one of their notes, and change nothing else. Return null or an empty list for every field after body.',
+      `It is a ${input.kind}: ${limit}. Plain text, paragraphs split by a blank line, the sign-off word and the name on lines of their own. Keep a subject when there is one, else null.`,
+      'Sound like a real student, never a template or a career office. No em dashes or en dashes. Never invent a fact about either person: use only the message, the facts given and what the student says about themselves in the ask.',
+      'What to remember: null (or an empty list) for what they did not ask about. avg_message_words: a target of 25 to 180. formality: 0 casual to 1 formal. greeting: a pattern with {first}, like "Hey {first},". signoff: the closing word only, like "Cheers". avoid: exact phrases they never want.',
+      'note: always set when they asked for a change. One short instruction to whoever writes their later messages, to anyone, that carries the whole ask ("Keep messages short, about 40 words.", "Sign off with Cheers."). Never name the example\'s recipient, company or post in it.',
+      'drop_notes: their existing notes, copied word for word, that the new note replaces or contradicts.',
+      'If the ask is not about how a message is written, return the message as it is and null or an empty list for everything else.',
+    ].join('\n'),
+    () =>
+      [
+        `The message now:\n${JSON.stringify({ subject: input.message.subject ?? null, body: input.message.body })}`,
+        `Who it goes to: ${input.about}`,
+        `The student's settings and notes:\n${JSON.stringify(input.card, null, 1)}`,
+        input.ask ? `What the student asks to change:\n${JSON.stringify(input.ask.slice(0, 1000))}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    schema,
+    'low',
+    1500,
+    {
+      shared: 'style',
+      // the chat's model: as good at this as the larger one, for half of what it costs
+      model: CHAT_MODEL,
+      quiet: opts.quiet,
+      signal: opts.signal,
+      onText: onText
+        ? (raw) => onText({ subject: partialField(raw, 'subject'), body: partialField(raw, 'body') })
+        : undefined,
+    },
+  );
+  if (!r) return undefined;
+  return {
+    subject: r.subject,
+    body: r.body,
+    reading: {
+      avgMessageWords: r.avg_message_words,
+      formality: r.formality,
+      contractions: r.contractions,
+      exclamations: r.exclamations,
+      emoji: r.emoji,
+      greeting: r.greeting,
+      signoff: r.signoff,
+      avoid: r.avoid,
+      note: r.note,
+    },
+    dropNotes: r.drop_notes,
+  };
 }
 
 /**

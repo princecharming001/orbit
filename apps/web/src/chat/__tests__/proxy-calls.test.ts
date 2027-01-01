@@ -181,6 +181,35 @@ describe('the proxy: memory and resume reads', () => {
   });
 });
 
+describe('the proxy: the Writing style example written again', () => {
+  const style = (extra: Record<string, unknown> = {}) => ({
+    ...read('memory'),
+    max_tokens: CALL_LIMITS.style.maxTokens,
+    ...extra,
+  });
+  it('forwards it, streamed or whole, counted in its own daily counter', async () => {
+    const { post, upstream, taken } = harness();
+    expect((await post(style(), { 'x-orbit-call': 'style' })).status).toBe(200);
+    expect((await post(style({ stream: true }), { 'x-orbit-call': 'style' })).status).toBe(200);
+    expect(upstream).toHaveLength(2);
+    expect(taken[0]!.find((b) => b.key.startsWith('orbit:style:'))!.limit).toBe(300);
+  });
+  it('refuses tools, a longer answer, and a used-up day without pausing the chat', async () => {
+    const { post, upstream } = harness({
+      take: async (bs) => {
+        const over = bs.find((b) => b.key.startsWith('orbit:style:'));
+        return over ? { allowed: false, over: over.key } : { allowed: true };
+      },
+    });
+    for (const extra of [{ tools: [{}] }, { max_tokens: CALL_LIMITS.style.maxTokens + 1 }])
+      expect((await post(style(extra), { 'x-orbit-call': 'style' })).status).toBe(400);
+    const res = await post(style(), { 'x-orbit-call': 'style' });
+    expect(res.status).toBe(429);
+    expect(res.headers.get('x-orbit-limit')).toBe('call');
+    expect(upstream).toHaveLength(0);
+  });
+});
+
 describe('the proxy: the chat fast path for small talk', () => {
   const talk = (extra: Record<string, unknown> = {}) => ({
     model: 'claude-haiku-5-5',
