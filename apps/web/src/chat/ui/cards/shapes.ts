@@ -158,8 +158,19 @@ function readAsk(d: unknown): PersonView['ask'] {
   return question && options.length ? { question, options } : undefined;
 }
 
-/** people: `{ people | recommendations | candidates }` of Person, `{ person, why }` or references; or a bare array */
-export function readPeople(d: unknown): { person: Person; why?: string; stage?: string }[] {
+/** Someone a person can be reached through. */
+export interface ViaPerson {
+  id: string;
+  name: string;
+}
+
+/**
+ * people: `{ people | recommendations | candidates }` of Person, `{ person, why }` or references; or a bare array.
+ * `via` is set on people to meet (empty when there is no way in), and missing on people the student already has.
+ */
+export function readPeople(
+  d: unknown,
+): { person: Person; why?: string; stage?: string; via?: ViaPerson[] }[] {
   const u = unpack(d);
   const o = obj(u);
   const raw = Array.isArray(u) ? u : (o.people ?? o.recommendations ?? o.candidates ?? o.thereNow);
@@ -170,10 +181,27 @@ export function readPeople(d: unknown): { person: Person; why?: string; stage?: 
       if (!person) return undefined;
       const why =
         str(r.why) ?? (strings(r.reasons).length ? strings(r.reasons).slice(0, 2).join('. ') : undefined);
-      return { person, why, stage: str(r.stage) };
+      // a list from before `via` names only who would introduce them
+      const introId = str(r.introducerId);
+      const intro = str(r.introducer);
+      const via = Array.isArray(r.via)
+        ? r.via.flatMap((v) => {
+            const id = str(obj(v).id);
+            const name = str(obj(v).name);
+            return id && name ? [{ id, name }] : [];
+          })
+        : introId && intro
+          ? [{ id: introId, name: intro }]
+          : str(r.recommendationId)
+            ? []
+            : undefined;
+      return { person, why, stage: str(r.stage), ...(via ? { via } : {}) };
     })
     .filter(present);
 }
+
+/** The heading a people list carries of its own ("People to meet"). */
+export const readPeopleTitle = (d: unknown): string | undefined => str(obj(unpack(d)).title);
 
 /** What a people list was asked for: the search words or the filter, when there were any. */
 export function readPeopleQuery(d: unknown): { query?: string; filter?: string; nameQuery: boolean } {

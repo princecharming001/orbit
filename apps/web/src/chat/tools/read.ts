@@ -2079,17 +2079,16 @@ export const listRecommendations = defineTool({
       const p = byId.get(r.personId)!;
       const cold = isColdRecommendation(p, r);
       const introId = introducerIdFor(r);
-      const why = pointCtx
-        ? whyThem(
-            whySignalsFor(
-              p,
-              r,
-              { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) },
-              introId ? byId.get(introId) : undefined,
-            ),
-            { filler: false },
-          )
-        : [];
+      const intro = introId ? byId.get(introId) : undefined;
+      const signals = pointCtx
+        ? whySignalsFor(p, r, { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) }, intro)
+        : undefined;
+      const why = signals ? whyThem(signals, { filler: false }) : [];
+      // everyone the student could go through: who would introduce them, then the people they know well who know them
+      const via = new Map<string, { id: string; name: string }>();
+      if (intro && !intro.hiddenAt) via.set(intro.id, { id: intro.id, name: intro.displayName });
+      for (const m of signals?.mutuals?.people ?? [])
+        if (m.id && !via.has(m.id)) via.set(m.id, { id: m.id, name: m.name });
       const card = whyCard(why, p.firstName);
       const summaryLine = card.summary;
       const reasons = why.length ? card.bullets.map((x) => x.text) : r.reasons.slice(0, 3).map((x) => x.text);
@@ -2104,13 +2103,14 @@ export const listRecommendations = defineTool({
         reach: Math.round(r.reachScore * 100),
         cold,
         warmUpAdvised: cold && !introId,
-        introducer: introId ? byId.get(introId)?.displayName : undefined,
+        introducer: intro?.displayName,
         introducerId: introId,
+        via: [...via.values()],
         dismissedReason: r.dismissedReason,
       };
     });
     // the reasons can carry a subject line from their mail: the model reads them wrapped
-    const forModel = list.map((x) => ({
+    const forModel = list.map(({ via: _card, ...x }) => ({
       ...x,
       why: x.why ? wrapped(ctx, 'reason', x.why, 400) : undefined,
       reasons: x.reasons.map((t) => wrapped(ctx, 'reason', t, 300)),
@@ -2118,7 +2118,13 @@ export const listRecommendations = defineTool({
     const summary = list.length
       ? `${plural(list.length, 'recommendation')}${status !== 'all' ? ` (${status})` : ''} on Discover.`
       : 'No recommendations in that list.';
-    return ok('people', { recommendations: list }, { recommendations: forModel }, summary, '/discover');
+    return ok(
+      'people',
+      { ...(status === 'dismissed' ? {} : { title: 'People to meet' }), recommendations: list },
+      { recommendations: forModel },
+      summary,
+      '/discover',
+    );
   },
   toModel,
 });
