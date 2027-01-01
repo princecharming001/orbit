@@ -153,6 +153,8 @@ function Pages({ orbi, end, stop }: Inside) {
         box: up[k]!.note.circle ? wider(up[k]!.box) : up[k]!.box,
         w: size[k]!.w,
         h: size[k]!.h,
+        // (a phone has no room there)
+        under: !phone && up[k]!.note.under,
       })),
       inked(v),
       view,

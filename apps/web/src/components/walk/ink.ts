@@ -168,7 +168,7 @@ const along = (a: Pick<Arrow, 'from' | 'c' | 'to'>, k: number): Point => {
 };
 
 export function write(
-  things: { box: Box; w: number; h: number }[],
+  things: { box: Box; w: number; h: number; under?: boolean }[],
   taken: Box[],
   view: Box,
   keep: Box[],
@@ -203,6 +203,7 @@ export function write(
         let cost = Math.abs(len - 62) * 0.4 + Math.max(0, len - 130) * 0.8 + (ar.into < 20 ? 260 : 0);
         // one that runs alongside the thing says less than one that comes at it
         cost += Math.max(0, ar.across - ar.into * 1.4) * 0.7;
+        if (t.under && note.y < t.box.y + t.box.h) cost += 400;
         for (const b of taken) cost += shared(roomy, b) * 0.22;
         for (const o of things) cost += shared(roomy, o.box) * 0.12;
         for (const k of keep) cost += shared(roomy, k) * 2;

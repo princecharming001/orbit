@@ -25,6 +25,8 @@ import { until, wait } from './run';
 export interface Note {
   on: () => HTMLElement | undefined;
   text: string;
+  /** better written under it on a wide screen: there is something to press on either side */
+  under?: boolean;
   /** only the part of it that is meant */
   part?: (whole: Box) => Box;
   /** not written until this is so */
@@ -147,7 +149,7 @@ export const SCENES: Scene[] = [
     enter: (live) => press(() => mailOf(writable()), one('draft-panel'), live),
     notes: [
       { on: message, part: body, text: 'Written from what you two share. Change anything you like' },
-      { on: one('draft-send'), text: 'Then send it from here' },
+      { on: one('draft-send'), text: 'Then send it from here', under: true },
     ],
     leave: closeDraft,
   },

@@ -39,4 +39,22 @@ describe('the arrows', () => {
           expect(a.into).toBeGreaterThan(14);
         }
     });
+
+  it('stay under a button that has others beside it, whatever else is there', () => {
+    const send = { x: 1290, y: 685, w: 130, h: 32 };
+    const beside = [
+      { x: 1428, y: 685, w: 32, h: 32 },
+      { x: 1480, y: 690, w: 110, h: 22 },
+    ];
+    for (let k = 0; k < 8; k++) {
+      const first = { box: { x: 1290, y: 300, w: 300, h: 200 + k * 20 }, w: 190, h: 70 };
+      const put = write(
+        [first, { box: send, w: 190, h: 24, under: true }],
+        beside,
+        { ...view, w: 1700, h: 836 },
+        [],
+      );
+      expect(put[1]!.y).toBeGreaterThanOrEqual(send.y + send.h);
+    }
+  });
 });
