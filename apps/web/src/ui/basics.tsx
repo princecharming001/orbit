@@ -200,9 +200,11 @@ export function Face({
         </span>
       )}
       {ring && (
+        // over the photo's edge by 1px, not only touching it: the browser rounds the two to whole pixels apart from
+        // each other, and at some zooms a sliver of the page showed between them on one side
         <span
-          className={cx('absolute inset-[-2px] border-2', round)}
-          style={{ borderColor: ring, ...(corner ? { borderRadius: corner.borderRadius + 2 } : {}) }}
+          className={cx('absolute inset-[-1px] border-2', round)}
+          style={{ borderColor: ring, ...(corner ? { borderRadius: corner.borderRadius + 1 } : {}) }}
         />
       )}
     </span>
