@@ -57,27 +57,32 @@ const seen = (page: Page, id: string) =>
     return (await db.kv.get(`tour:${id}`))?.value?.how;
   }, id);
 
-/** Does what each step asks until the lesson is over: the lit button where there is one, Next where there is not. */
-async function play(page: Page, walk: FrameLocator, lesson: number, shot: string) {
-  const root = walk.getByTestId('walk');
-  const at = () => root.getAttribute('data-at');
-  for (let i = 0; i < 14; i++) {
+/** Goes through the notes from the start with Next alone, and says which ones were read. */
+async function play(page: Page, walk: FrameLocator, shot: string) {
+  await walk.getByTestId('walk-start').click();
+  const notes = walk.getByTestId('notes');
+  const next = walk.getByTestId('walk-next');
+  const at = () =>
+    notes
+      .evaluateAll((all) => all.map((n) => `${n.getAttribute('data-at')}.${n.getAttribute('data-said')}`)[0])
+      .catch(() => undefined);
+  const read = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    await expect(walk.locator('[data-testid="notes"][data-ready], [data-testid="walk-end"]')).toBeAttached({
+      timeout: 30_000,
+    });
     const now = await at();
-    if (!now?.startsWith(`${lesson}.`)) return;
-    await expect(walk.getByTestId('walk-say')).toBeVisible({ timeout: 20_000 });
-    await expect(root).toHaveAttribute('data-ready', '', { timeout: 20_000 });
-    const next = walk.getByTestId('walk-next');
-    const press = walk.locator('[data-walk-press]');
-    await expect(next.or(press).first()).toBeVisible({ timeout: 20_000 });
-    // the words typed for the student are there before they can be sent
-    await page.waitForTimeout(now === '2.0' ? 2600 : 500);
+    if (!now) break;
+    await page.waitForTimeout(700);
+    for (const n of await walk.locator('.note[data-put]').allTextContents()) read.add(n);
     await page.screenshot({ path: `test-results/walk-${shot}-${now}.png` });
-    if (await next.isVisible()) await next.click();
-    else await press.first().click();
-    await expect.poll(at, { timeout: 40_000, message: `on from ${now}` }).not.toBe(now);
+    await next.click();
+    // on to the next note or the next page; a card that is about to move is waited for
+    await expect.poll(at, { timeout: 30_000, message: `on from ${now}` }).not.toBe(now);
   }
+  await expect(walk.getByTestId('walk-end')).toBeVisible();
+  return [...read];
 }
-
 for (const [w, h] of [
   [1280, 800],
   [390, 844],
@@ -116,15 +121,10 @@ for (const [w, h] of [
     await page.waitForTimeout(4000);
     const before = await kept(page);
     await page.screenshot({ path: `test-results/walk-${w}-hello.png` });
-    await walk.getByTestId('walk-start').click();
-    await play(page, walk, 0, String(w));
-    await expect(walk.getByTestId('walk-list')).toBeVisible();
-    await page.waitForTimeout(700);
-    await page.screenshot({ path: `test-results/walk-${w}-list.png` });
-    await walk.getByTestId('walk-item-map').click();
-    await play(page, walk, 1, String(w));
-    await walk.getByTestId('walk-item-chat').click();
-    await play(page, walk, 2, String(w));
+    const read = await play(page, walk, String(w));
+    // nothing said is missed by someone who only presses Next
+    expect(read).toHaveLength(19);
+    expect(read.some((n) => n.startsWith('Jonah just replied'))).toBe(true);
     await expect(walk.getByTestId('walk-end')).toBeVisible();
     await page.waitForTimeout(700);
     await page.screenshot({ path: `test-results/walk-${w}-end.png` });
@@ -149,9 +149,7 @@ for (const [w, h] of [
     await expect(page.getByTestId('walk-host')).toHaveCount(0);
   });
 
-test('asked for from the account menu, put away with Escape, and played again after the emails went out', async ({
-  page,
-}) => {
+test('asked for from the account menu, put away with Escape, and played again', async ({ page }) => {
   test.setTimeout(180_000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page);
@@ -165,9 +163,7 @@ test('asked for from the account menu, put away with Escape, and played again af
   let walk = page.frameLocator('[data-testid="walk-frame"]');
   await expect(walk.getByTestId('walk-hello')).toBeVisible({ timeout: 60_000 });
   await walk.getByTestId('walk-start').click();
-  await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '0.0');
-  await page.keyboard.press('Escape');
-  await expect(walk.getByTestId('walk-list')).toBeVisible();
+  await expect(walk.getByTestId('notes')).toHaveAttribute('data-at', '0');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('walk-host')).toHaveCount(0);
   expect(await seen(page, 'student-1')).toBe('skipped');
@@ -175,20 +171,25 @@ test('asked for from the account menu, put away with Escape, and played again af
   await ask();
   walk = page.frameLocator('[data-testid="walk-frame"]');
   await expect(walk.getByTestId('walk-hello')).toBeVisible({ timeout: 60_000 });
+  // back is there from the second page on
   await walk.getByTestId('walk-start').click();
-  await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '0.0');
-  // (the bar with the list steps aside on the first one, where it would cover the board)
-  await walk.getByTestId('walk').getByRole('button', { name: 'Next' }).click();
-  await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '0.1');
-  await walk.getByTestId('walk-list-open').click();
-  for (let round = 0; round < 2; round++) {
-    await walk.getByTestId('walk-item-chat').click();
-    // the second time the made-up people are put back first
-    await expect(walk.getByTestId('walk')).toHaveAttribute('data-at', '2.0', { timeout: 60_000 });
-    await play(page, walk, 2, `again${round}`);
-    await expect(walk.getByTestId('walk-list')).toBeVisible();
+  await expect(walk.getByRole('button', { name: 'Back' })).toBeDisabled();
+  await expect(walk.getByTestId('notes')).toHaveAttribute('data-said', '2', { timeout: 30_000 });
+  await walk.getByTestId('walk-next').click();
+  await expect(walk.getByTestId('notes')).toHaveAttribute('data-at', '1');
+  await walk.getByRole('button', { name: 'Back' }).click();
+  await expect(walk.getByTestId('notes')).toHaveAttribute('data-at', '0');
+  // pressed faster than anyone reads, it still gets to the end
+  for (let i = 0; i < 200 && !(await walk.getByTestId('walk-end').isVisible()); i++) {
+    await walk
+      .getByTestId('walk-next')
+      .click({ timeout: 1000 })
+      .catch(() => undefined);
+    await page.waitForTimeout(100);
   }
-  await walk.getByTestId('walk-away').click();
+  await walk.getByTestId('walk-again').click();
+  await expect(walk.getByTestId('walk-hello')).toBeVisible({ timeout: 60_000 });
+  await walk.getByTestId('walk-later').click();
   await expect(page.getByTestId('walk-host')).toHaveCount(0);
 });
 

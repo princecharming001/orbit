@@ -36,7 +36,7 @@ export function OneByOne({ children, onDone }: { children: ReactNode[]; onDone?:
 }
 
 /** the walkthrough itself: only in its own frame, or on the dev server that shows nothing else */
-const Walk = lazy(() => import('./walk/Walk'));
+const Walk = lazy(() => import('./walk/Notes'));
 /** Orbi's goal questions for students without Orbi: its window and engine load only here, after the first page */
 const GoalAskHost = lazy(() =>
   import('./GoalAskHost')

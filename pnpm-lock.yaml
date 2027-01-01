@@ -158,6 +158,9 @@ importers:
       '@fontsource-variable/inter':
         specifier: 5.2.8
         version: 5.2.8
+      '@fontsource-variable/shantell-sans':
+        specifier: 6.0.2
+        version: 6.0.2
       '@fontsource/geist-mono':
         specifier: 5.2.7
         version: 5.2.7
@@ -647,6 +650,9 @@ packages:
 
   '@fontsource-variable/inter@5.2.8':
     resolution: {integrity: sha512-kOfP2D+ykbcX/P3IFnokOhVRNoTozo5/JxhAIVYLpea/UBmCQ/YWPBfWIDuBImXX/15KH+eKh4xpEUyS2sQQGQ==}
+
+  '@fontsource-variable/shantell-sans@6.0.2':
+    resolution: {integrity: sha512-n6Q+48WmJhHHk4PT7ArI11CyZl/bg58gwHrgz6vaqPSFfEtVVqt3oTu84KF6rsW4Z45sIbCM8TUG09hQxuV9rw==}
 
   '@fontsource/geist-mono@5.2.7':
     resolution: {integrity: sha512-xVPVFISJg/K0VVd+aQN0Y7X/sw9hUcJPyDWFJ5GpyU3bHELhoRsJkPSRSHXW32mOi0xZCUQDOaPj1sqIFJ1FGg==}
@@ -2239,6 +2245,8 @@ snapshots:
     optional: true
 
   '@fontsource-variable/inter@5.2.8': {}
+
+  '@fontsource-variable/shantell-sans@6.0.2': {}
 
   '@fontsource/geist-mono@5.2.7': {}
 

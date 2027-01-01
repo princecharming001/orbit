@@ -4,7 +4,6 @@ import { useNavigate } from 'react-router-dom';
 import { useSession } from '../../state/session';
 import { Spinner } from '../../ui';
 import { tellPage } from '../../walkFrame';
-import { AGAIN_KEY, WALK_KEY } from './walking';
 
 let building: Promise<string> | undefined;
 export default function WalkStart() {
@@ -22,9 +21,8 @@ export default function WalkStart() {
     void building
       .then(async (id) => {
         if (!live) return;
-        const again = sessionStorage.getItem(AGAIN_KEY) !== null;
-        sessionStorage.setItem(WALK_KEY, again ? 'on' : 'start');
-        if (!again) sessionStorage.removeItem(`${WALK_KEY}:done`);
+        // (App.tsx sends every other address here until this is set)
+        sessionStorage.setItem('orbit:walk', 'on');
         await setUserId(id);
         nav('/', { replace: true });
       })
