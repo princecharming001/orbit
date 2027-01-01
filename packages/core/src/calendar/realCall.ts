@@ -110,7 +110,7 @@ function bookedFor(e: CalendarEvent, chats: readonly CallChat[]): CallChat | tru
 export function callStanding(e: CalendarEvent, ctx: CallContext): CallVerdict {
   const no = (why: CallNo): CallVerdict => ({ standing: 'other', no: why });
   if (e.status === 'cancelled') return no('cancelled');
-  const guests = e.attendees.filter((a) => !NOT_A_GUEST.test(a.email.trim()));
+  const guests = (e.attendees ?? []).filter((a) => !NOT_A_GUEST.test(a.email.trim()));
   const others = guests.filter((a) => !a.self);
   if (guests.some((a) => a.self && a.responseStatus === 'declined')) return no('declined');
   if (others.length && others.every((a) => a.responseStatus === 'declined')) return no('declined');

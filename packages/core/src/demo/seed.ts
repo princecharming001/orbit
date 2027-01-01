@@ -672,7 +672,8 @@ export function buildDemoDataset(
     linkedinUrl: 'https://www.linkedin.com/in/alexrivera',
     onboardingStep: 11,
     onboardingCompletedAt: createdAt,
-    createdAt,
+    // months on Orbit: what the sample history holds happened here, so it counts (medals, ELO)
+    createdAt: businessDay(now, -90, 20).toISOString(),
   };
   const settings: UserSettings = {
     userId,
