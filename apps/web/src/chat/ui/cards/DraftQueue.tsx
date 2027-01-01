@@ -12,9 +12,12 @@ import { type ReactNode, useContext, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { DraftEditor, OutboxStatus } from '../../../components/DraftEditor';
 import { db } from '../../../db/schema';
-import { Avatar, Chip, cx } from '../../../ui';
+import { needsALine } from '../../../engine/draftPicks';
+import { isScheduled } from '../../../engine/queue';
+import { Avatar, Button, Chip, cx } from '../../../ui';
 import { DraftOwnersContext, GlassCard, useFold } from './parts';
 import type { CardActions } from './ResultCard';
+import { textOf, useDraftSender } from './SendList';
 
 /** A row of the card: a draft, by its id, or something else of the day with what it opens to. */
 export interface QueueItem {
@@ -49,10 +52,14 @@ interface Row {
 
 /** The statuses a draft can still be edited and sent from. */
 const OPEN = new Set(['draft', 'failed']);
-const STATUS: Partial<Record<OutboundMessage['status'], string>> = {
-  sent: 'Sent',
-  failed: 'Not sent',
-};
+/** What a row says once its message was sent (or not); nothing while it is a draft. */
+function statusOf(d: OutboundMessage): string | undefined {
+  if (d.status === 'failed') return 'Not sent';
+  if (isScheduled(d)) return 'Scheduled';
+  // Orbit could not send it itself, so it opened where the student sends it
+  if (d.status === 'handed_off') return 'Ready to send';
+  return ['queued', 'approved', 'sending', 'sent'].includes(d.status) ? 'Sent' : undefined;
+}
 
 const WAITING = new Set<MessageKind>(['reply', 'schedule', 'forward_intro']);
 const NEW_PEOPLE = new Set<MessageKind>(['outreach', 'first_touch', 'warm_first_touch']);
@@ -76,6 +83,7 @@ export function DraftQueue({
   aside,
   kind,
   groups = GROUPS,
+  sendAll,
 }: {
   items: QueueItem[];
   /** which card this is, for the page's test ids */
@@ -87,6 +95,8 @@ export function DraftQueue({
   aside?: ReactNode;
   /** the headings, in order, when they are not the drafts' own */
   groups?: string[];
+  /** Send all at the foot of the list; 'asked' when the student asked for it in words, so its one question is open */
+  sendAll?: boolean | 'asked';
 }) {
   const draftOf = (x: QueueItem) => (x.other ? undefined : (x.draftId ?? x.id));
   const key = items.map((x) => `${draftOf(x) ?? ''}:${x.other?.personId ?? ''}`).join(',');
@@ -104,6 +114,7 @@ export function DraftQueue({
     };
   }, [key]);
   const [openId, setOpenId] = useState<string>();
+  const sender = useDraftSender(origin, actions);
   // a draft not read yet: its place is held, so the card is its full height from the first frame
   let unread = 0;
   const rows = items.flatMap((item): Row[] => {
@@ -155,6 +166,10 @@ export function DraftQueue({
       </GlassCard>
     );
   const open = ordered.find((r) => r.id === openId);
+  // what Send all takes: every draft listed that can go as it is written (one still missing a line waits for it)
+  const ready = ordered.flatMap((r) =>
+    r.draft && OPEN.has(r.draft.status) && !needsALine(r.draft) ? r.draft : [],
+  );
   return (
     <GlassCard kind={kind}>
       {open ? (
@@ -173,7 +188,14 @@ export function DraftQueue({
                 </div>
                 <ul className="divide-y divide-line-2 -mx-1.5">
                   {mine.map((r) => {
-                    const status = r.draft && STATUS[r.draft.status];
+                    const send = r.draft && sender.states[r.draft.id];
+                    // pressed: the row reads as sent at once, while the send finishes behind
+                    const status =
+                      send?.state === 'sending'
+                        ? 'Sent'
+                        : send?.state === 'failed'
+                          ? 'Not sent'
+                          : r.draft && statusOf(r.draft);
                     return (
                       <li key={r.id} data-testid={r.item.testId}>
                         <button
@@ -185,12 +207,19 @@ export function DraftQueue({
                           <Avatar name={r.name} src={r.person?.photoUrl} id={r.personId ?? r.id} size={32} />
                           <span className="min-w-0 flex-1 leading-tight">
                             <span className="block truncate font-medium">{r.name}</span>
-                            <span className="block truncate text-[12.5px] text-ink-3">
-                              {tagline(r.person)}
+                            <span
+                              className={cx(
+                                'block text-[12.5px]',
+                                send?.error ? 'text-bad' : 'truncate text-ink-3',
+                              )}
+                            >
+                              {send?.error ?? tagline(r.person)}
                             </span>
                           </span>
                           {status && (
-                            <Chip tone={r.draft?.status === 'sent' ? 'good' : 'warn'}>{status}</Chip>
+                            <Chip tone={status === 'Sent' || status === 'Scheduled' ? 'good' : 'warn'}>
+                              {status}
+                            </Chip>
                           )}
                           <span
                             aria-hidden
@@ -208,9 +237,75 @@ export function DraftQueue({
           })}
           {held}
           {fold.more}
+          {sendAll && <SendAllFoot drafts={ready} sender={sender} asked={sendAll === 'asked'} />}
         </>
       )}
     </GlassCard>
+  );
+}
+
+/**
+ * The foot of the list: one button that sends every draft listed. It asks once, in its own place, then each goes
+ * through its own approval, one after another; a row says Sent, or why it did not go.
+ */
+function SendAllFoot({
+  drafts,
+  sender,
+  asked,
+}: {
+  drafts: OutboundMessage[];
+  sender: ReturnType<typeof useDraftSender>;
+  asked: boolean;
+}) {
+  const [asking, setAsking] = useState(asked);
+  if (drafts.length < 2 || sender.busy) return null;
+  const sendAll = () => {
+    setAsking(false);
+    return sender.run(async () => {
+      const ids = drafts.map((d) => d.id);
+      sender.pressed(ids);
+      // read again at the press: a message changed in its open view goes as it was last written
+      for (const [i, now] of (await db.outbound.bulkGet(ids)).entries()) {
+        const d = now ?? drafts[i]!;
+        await sender.sendOne(d, textOf(d));
+      }
+    });
+  };
+  return (
+    <div className="mt-2 flex items-center justify-end gap-1.5 border-t border-line-2 pt-3">
+      {asking ? (
+        <>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="max-sm:min-h-11"
+            onClick={() => setAsking(false)}
+            data-testid="queue-send-all-no"
+          >
+            Not yet
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            className="max-sm:min-h-11"
+            onClick={() => void sendAll()}
+            data-testid="queue-send-all-yes"
+          >
+            Yes, send {drafts.length}
+          </Button>
+        </>
+      ) : (
+        <Button
+          variant="primary"
+          size="sm"
+          className="max-sm:min-h-11"
+          onClick={() => setAsking(true)}
+          data-testid="queue-send-all"
+        >
+          Send all {drafts.length}
+        </Button>
+      )}
+    </div>
   );
 }
 

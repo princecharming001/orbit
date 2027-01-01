@@ -186,7 +186,7 @@ describe('Find warm routes opens its panel at once', () => {
 });
 
 describe('The drafts panel', () => {
-  it('shows every draft in full to change, sends one, then the rest at once through send_draft, and keeps what is not sent', async () => {
+  it('lists every draft to open and change, and Send all sends them through send_draft after asking once', async () => {
     const engine = createChatEngine({
       registry,
       execute,
@@ -236,62 +236,43 @@ describe('The drafts panel', () => {
       </InPanel.Provider>,
     );
     await settle();
-    // every draft written out: the person linked, the message in a box to change; no link away to Drafts
-    const items = $$('[data-testid="send-list-item"]');
-    expect(items).toHaveLength(3);
-    const bodies = $$('[data-testid="send-list-body"]') as HTMLTextAreaElement[];
-    expect(bodies).toHaveLength(3);
-    for (const b of bodies) expect(b.value.length).toBeGreaterThan(20);
-    expect($$('[data-testid="send-list-to"]').map((a) => a.getAttribute('href'))).toEqual(
-      drafts.map((d) => `/people/${(people.find((p) => p.displayName === d.personName) ?? people[0]!).id}`),
-    );
+    // every draft is a row that opens in place; no link away to plan them
+    expect($$('[data-testid="queue-row"]')).toHaveLength(3);
     expect($('a[href^="/send"]')).toBeNull();
     expect(host.textContent).not.toMatch(/Review and schedule/);
-    expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 3 now');
+    expect($('[data-testid="queue-send-all"]')?.textContent).toBe('Send all 3');
 
-    // change the first one, and send it alone
-    const edited = `${bodies[0]!.value}\n\nThanks again.`;
+    // change one in its open view and go back to the list
+    await act(async () => $$('[data-testid="queue-row"]')[0]!.click());
+    await settle();
+    const box = $('[data-testid="queue-open"] textarea') as HTMLTextAreaElement;
+    const edited = `${box.value}\n\nThanks again.`;
     await act(async () => {
       const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-      set.call(bodies[0]!, edited);
-      bodies[0]!.dispatchEvent(new Event('input', { bubbles: true }));
+      set.call(box, edited);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await act(async () => ($$('[data-testid="send-list-send"]')[0] as HTMLButtonElement).click());
-    await until(() => went(drafts[0]!.id));
-    expect(calls).toEqual([{ origin, draftId: drafts[0]!.id, body: edited }]);
-    const first = await db.outbound.get(drafts[0]!.id);
-    expect($('[data-testid="send-list-error"]')?.textContent ?? '').toBe('');
-    expect(WENT).toContain(first?.status);
-    expect(first?.bodyFinal).toContain('Thanks again.');
-    // the other two were not sent: they are still drafts, in Drafts
-    expect((await db.outbound.get(drafts[1]!.id))?.status).toBe('draft');
-    expect((await db.outbound.get(drafts[2]!.id))?.status).toBe('draft');
-
-    // Send all now: the rest, one after another, at once
+    await act(async () => $('[data-testid="queue-face"][aria-pressed="true"]')!.click());
     await settle();
-    expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 2 now');
-    await act(async () => ($('[data-testid="send-list-send-all"]') as HTMLButtonElement).click());
+
     // one press asks first (CA-21): nothing has gone yet, and Not yet puts the button back
-    expect($('[data-testid="send-list-confirm"]')?.textContent).toContain('Send these 2 messages now?');
-    expect(calls).toHaveLength(1);
-    await act(async () => ($('[data-testid="send-list-send-all-no"]') as HTMLButtonElement).click());
-    expect($('[data-testid="send-list-confirm"]')).toBeNull();
-    expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 2 now');
-    await act(async () => ($('[data-testid="send-list-send-all"]') as HTMLButtonElement).click());
-    await act(async () => ($('[data-testid="send-list-send-all-yes"]') as HTMLButtonElement).click());
-    await until(() => !!$('[data-testid="send-list-done"]'));
-    expect(calls.slice(1).map((x) => x.draftId)).toEqual([drafts[1]!.id, drafts[2]!.id]);
-    for (const d of drafts.slice(1)) expect(WENT).toContain((await db.outbound.get(d.id))?.status);
-    // the summary says what happened: sent by Orbit, or opened for the student to send by hand (this copy has no
-    // Gmail to send from, so it opens the mail app)
-    const handed = (await db.outbound.bulkGet(drafts.slice(1).map((d) => d.id))).filter(
-      (o) => o?.status === 'handed_off',
-    ).length;
-    const doneText = $('[data-testid="send-list-done"]')?.textContent ?? '';
-    if (handed === 2)
-      expect(doneText).toBe('2 are ready to send where they opened; mark each sent once they are.');
-    else if (handed === 0) expect(doneText).toBe('Sent 2.');
-    else expect(doneText).toMatch(/^Sent 1\. One is ready to send/);
+    await act(async () => $('[data-testid="queue-send-all"]')!.click());
+    expect($('[data-testid="queue-send-all-yes"]')?.textContent).toBe('Yes, send 3');
+    await act(async () => $('[data-testid="queue-send-all-no"]')!.click());
+    expect(calls).toHaveLength(0);
+    await act(async () => $('[data-testid="queue-send-all"]')!.click());
+    await act(async () => $('[data-testid="queue-send-all-yes"]')!.click());
+    await until(async () => (await Promise.all(drafts.map((d) => went(d.id)))).every(Boolean));
+    expect(calls.map((x) => x.draftId).sort()).toEqual(drafts.map((d) => d.id).sort());
+    expect(calls.every((x) => x.origin === origin)).toBe(true);
+    // the change went with it
+    expect(calls.filter((x) => x.body?.includes('Thanks again.'))).toHaveLength(1);
+    // each row says what happened: sent by Orbit, or opened for the student to send by hand (this copy has no Gmail to
+    // send from, so it opens the mail app)
+    await settle();
+    for (const r of $$('[data-testid="queue-row"]'))
+      expect(r.textContent).toMatch(/(Sent|Ready to send)Open$/);
+    expect($('[data-testid="queue-send-all"]')).toBeNull();
     // nothing was ever given a time to go: no pacing, no schedule
     for (const d of drafts) {
       const o = await db.outbound.get(d.id);

@@ -42,7 +42,7 @@ const personNamed = async (name: string) =>
   (await db.people.where('userId').equals(user.id).toArray()).find((p) => p.displayName === name)!;
 
 describe('the drafts card of a request for drafts', () => {
-  it('comes open in the thread: each draft in full, the channel and kind, who was left out and why', async () => {
+  it('comes open in the thread: a row each that opens in place, Send all, who was left out and why', async () => {
     const [lucas, mei] = await Promise.all(['Lucas Khan', 'Mei Volkov'].map(personNamed));
     // Lucas was written to two days ago; Mei is not a LinkedIn connection yet
     const template = (await db.chats.where('userId').equals(user.id).first())!;
@@ -88,36 +88,19 @@ describe('the drafts card of a request for drafts', () => {
     for (let i = 0; i < 5; i++) await settle();
     // open at once: no "Review and send" step between the student and the drafts
     expect($('[data-testid="drafts-review-send"]')).toBeNull();
-    expect($('[data-testid="send-list"]')).not.toBeNull();
-    expect($$('[data-testid="send-list-item"]')).toHaveLength(2);
-    expect($$('[data-testid="send-list-to"]').map((a) => a.textContent)).toEqual([
-      'Diego Silva',
-      'Mei Volkov',
-    ]);
-    expect($('[data-testid="send-list-to"]')!.getAttribute('href')).toMatch(/^\/people\//);
-    // where each goes is the blue LinkedIn mark beside the name and on Send, not a grey line of words
-    expect($$('[data-testid="send-list-how"]').map((d) => d.textContent)).toEqual([
-      'Check-in',
-      'Connection note · First message',
-    ]);
-    expect(
-      $$('[data-testid="send-list-item"] [data-testid="draft-channel"]').map((m) =>
-        m.getAttribute('data-channel'),
-      ),
-    ).toEqual(['linkedin', 'linkedin']);
-    expect($$('[data-testid="send-list-send"]').map((b) => b.textContent)).toEqual([
-      'Send on LinkedIn',
-      'Send request',
-    ]);
-    expect(
-      $$('[data-testid="send-list-send"] [data-testid="send-via"]').map((m) =>
-        m.getAttribute('data-channel'),
-      ),
-    ).toEqual(['linkedin', 'linkedin']);
-    for (const box of $$('[data-testid="send-list-body"]') as HTMLTextAreaElement[])
-      expect(box.value.length).toBeGreaterThan(40);
-    expect($$('[data-testid="send-list-send"]')).toHaveLength(2);
-    expect($('[data-testid="send-list-send-all"]')!.textContent).toBe('Send all 2 now');
+    const rows = $$('[data-testid="queue-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain('Diego Silva');
+    expect(rows[1]!.textContent).toContain('Mei Volkov');
+    expect($('[data-testid="queue-send-all"]')!.textContent).toBe('Send all 2');
+    // a row opens in place: the person linked, what kind of message, and the whole message to change
+    await act(async () => rows[0]!.click());
+    for (let i = 0; i < 5; i++) await settle();
+    expect($('[data-testid="draft-to"]')!.getAttribute('href')).toMatch(/^\/people\//);
+    expect($('[data-testid="queue-open"]')!.textContent).toContain('Check-in');
+    expect(($('[data-testid="queue-open"] textarea') as HTMLTextAreaElement).value.length).toBeGreaterThan(
+      40,
+    );
     // who was left out, and why; their name opens their profile
     const skipped = $('[data-testid="drafts-skipped"]')!;
     expect(skipped.textContent).toMatch(
@@ -125,5 +108,5 @@ describe('the drafts card of a request for drafts', () => {
     );
     expect(skipped.querySelector('a')!.getAttribute('href')).toBe(`/people/${lucas!.id}`);
     expect(host.textContent).not.toMatch(/[—–!]/);
-  });
+  }, 20_000);
 });

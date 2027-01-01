@@ -30,7 +30,7 @@ async function followUpEach(page: Page) {
   await ask(page, 'Draft a message to each of: Hannah Brooks, Lena Novak and Maya Chen');
   const card = page.getByTestId('result-drafts').last();
   await expect(card).toBeVisible({ timeout: 30_000 });
-  await expect(card.getByTestId('send-list-item').first()).toBeVisible({ timeout: 30_000 });
+  await expect(card.getByTestId('queue-row').first()).toBeVisible({ timeout: 30_000 });
   return card;
 }
 
@@ -181,53 +181,32 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     }
   });
 
-  test('drafts to several people open in place in the thread; Send all asks once, the clock schedules them for one time', async ({
+  test('drafts to several people open in place in the thread; Send all asks once, then sends every one', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 860 });
     await home(page);
     const card = await followUpEach(page);
     const before = await turns(page).count();
-    const items = card.getByTestId('send-list-item');
-    const n = await items.count();
-    expect(n).toBe(3);
-    // each a row with its first line; one opens in place to read and change, with no new message and no panel
-    await expect(card.getByTestId('send-list-body')).toHaveCount(0);
-    await card.getByTestId('send-list-open').first().click();
-    await expect(card.getByTestId('send-list-body')).toHaveCount(1);
-    await expect(card.getByTestId('send-list-body')).not.toHaveValue('');
-    await expect(card.getByTestId('send-list-toggle').first()).toHaveAttribute('aria-expanded', 'true');
+    await expect(card.getByTestId('queue-row')).toHaveCount(3);
+    // one opens in place to read and change, with no new message and no panel; its face goes back to the list
+    await card.getByTestId('queue-row').first().click();
+    await expect(card.getByTestId('queue-open').locator('textarea').first()).not.toHaveValue('');
     await expect(panel(page)).toHaveCount(0);
     expect(await turns(page).count()).toBe(before);
     await shot(page, 'drafts');
-    // Send all: one short question, then every one goes on that press; no plan, no pace
-    const all = card.getByTestId('send-list-send-all');
-    await expect(all).toHaveText(`Send all ${n} now`);
-    await expect(card.getByTestId('send-all-plan')).toHaveCount(0);
-    await all.click();
-    await expect(card.getByTestId('send-list-confirm')).toContainText(`Send these ${n} messages now?`);
-    await card.getByTestId('send-list-send-all-no').click();
-    await expect(card.getByTestId('send-list-confirm')).toHaveCount(0);
-    // the clock beside it: every email at one time the student picks, together
-    await card.getByTestId('send-list-schedule-all').click();
-    // the picker opens on the page's floating layer, outside the card, so nothing clips it
-    const picker = page.getByTestId('send-list-schedule-all-picker');
-    await expect(picker.getByTestId('schedule-pick-tomorrow')).toBeVisible();
-    await shot(page, 'drafts-schedule-picker');
-    await picker.getByTestId('schedule-pick-tomorrow').click();
-    await expect(card.getByTestId('send-list-scheduled')).toHaveText(
-      /^Scheduled \d+ for \w{3}, \w{3} \d+, 8:00 am\./,
-      { timeout: 30_000 },
-    );
-    // each scheduled draft says when, with Change and Cancel
-    const when = card.getByTestId('scheduled-when');
-    await expect(when.first()).toHaveText(/^Scheduled for \w{3}, \w{3} \d+, 8:00 am$/);
-    await expect(card.getByTestId('scheduled-change').first()).toBeVisible();
-    await shot(page, 'drafts-scheduled');
-    // Cancel makes it a draft again
-    const scheduledBefore = await when.count();
-    await card.getByTestId('scheduled-cancel-send').first().click();
-    await expect(when).toHaveCount(scheduledBefore - 1);
+    await card.locator('[data-testid="queue-face"][aria-pressed="true"]').click();
+    // Send all: one short question, then every one goes on that press, and each row says so
+    await expect(card.getByTestId('queue-send-all')).toHaveText('Send all 3');
+    await card.getByTestId('queue-send-all').click();
+    await card.getByTestId('queue-send-all-no').click();
+    await card.getByTestId('queue-send-all').click();
+    await card.getByTestId('queue-send-all-yes').click();
+    for (const row of await card.getByTestId('queue-row').all())
+      await expect(row).toContainText(/Sent|Ready to send/, { timeout: 30_000 });
+    await expect(card).not.toContainText('Not sent');
+    await expect(card.getByTestId('queue-send-all')).toHaveCount(0);
+    await shot(page, 'drafts-sent');
     expect(await turns(page).count()).toBe(before);
   });
 
@@ -248,8 +227,8 @@ test.describe('Card buttons open beside the chat (plan 42)', () => {
     await shot(page, 'phone-routes-draft');
     await page.getByTestId('panel-close').click();
     const drafts = await followUpEach(page);
-    await drafts.getByTestId('send-list-open').first().click();
-    await expect(drafts.getByTestId('send-list-body')).toHaveCount(1);
+    await drafts.getByTestId('queue-row').first().click();
+    await expect(drafts.getByTestId('queue-open').locator('textarea').first()).toBeVisible();
     expect(await wide()).toBeLessThanOrEqual(1);
     await shot(page, 'phone-drafts');
   });

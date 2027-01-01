@@ -1,12 +1,12 @@
 /**
  * Sending many from the chat with pacing off (PACING_ENABLED in core, docs/pacing.md): "send them all" answers with
- * the drafts card and "Send all N now" already asking once; the press shows every row as sent at once and sends them
- * one after another behind, nothing paced or planned. The clock beside it schedules every email for one time the student picks, all together; LinkedIn
- * messages are never scheduled. Asked in words to schedule with no time, Orbit asks when.
+ * the drafts card and Send all already asking once; the press shows every row as sent at once and sends them one after
+ * another behind, nothing paced or planned. One that does not go says why in its row. Asked in words to schedule with
+ * no time, Orbit asks when.
  *
  * The real registry on the demo in fake-indexeddb; the sends go through a fake `sendDraft`, so nothing leaves.
  */
-import type { OutboundMessage, User } from '@orbit/core';
+import type { User } from '@orbit/core';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
@@ -14,7 +14,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { setCurrentUserId } from '../../db/currentUser';
 import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
-import { ASK_SEND_TIME, tomorrowMorning } from '../../engine/pickTime';
+import { ASK_SEND_TIME } from '../../engine/pickTime';
 import { clearPrefs } from '../../integrations/prefs';
 import { SessionProvider } from '../../state/session';
 import { execute } from '../registry';
@@ -53,6 +53,9 @@ async function until(ok: () => boolean | Promise<boolean>, ms = 8000) {
     await settle();
   }
 }
+/** how many rows carry this status */
+const rowsSaying = (word: string) =>
+  $$('[data-testid="queue-row"]').filter((r) => r.textContent?.endsWith(`${word}Open`)).length;
 const click = (sel: string) => act(async () => ($(sel) as HTMLElement).click());
 
 async function freshPeople(n: number) {
@@ -141,82 +144,57 @@ describe('"send them all" with pacing off', () => {
     });
     // no plan of days, no pace: the one question is already asked
     expect($('[data-testid="send-all-plan"]')).toBeNull();
-    expect($('[data-testid="send-list-confirm"]')?.textContent).toContain('Send these 3 messages now?');
+    expect($('[data-testid="queue-send-all-yes"]')?.textContent).toBe('Yes, send 3');
     expect(host.textContent).not.toMatch(/[—–!]|pace|spread/i);
-    await click('[data-testid="send-list-send-all-yes"]');
-    await until(() => $$('[data-testid="send-list-sent"]').length === 3);
-    for (const line of $$('[data-testid="send-list-sent"]')) expect(line.textContent).toBe('Sent');
+    await click('[data-testid="queue-send-all-yes"]');
+    await until(() => rowsSaying('Sent') === 3);
     expect(host.textContent).not.toMatch(/Sending/);
+    expect($('[data-testid="queue-send-all"]')).toBeNull();
     release();
-    await until(() => !!$('[data-testid="send-list-done"]'));
-    expect($('[data-testid="send-list-done"]')!.textContent).toBe('Sent 3.');
+    await until(() => sent.length === 3);
     expect(sent.sort()).toEqual([...ids].sort());
     for (const id of ids) expect((await db.outbound.get(id))?.sendAt).toBeUndefined();
   });
 
-  it('the clock beside Send all schedules every email for one picked time, together; each says when', async () => {
-    const { ids, env } = await madeDrafts(3);
-    await mountCard(env, 'create_drafts', async () => undefined);
-    await until(() => !!$('[data-testid="send-list-schedule-all"]'));
-    expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 3 now');
-    await click('[data-testid="send-list-schedule-all"]');
-    const picker = $('[data-testid="send-list-schedule-all-picker"]');
-    expect(picker).toBeTruthy();
-    expect($$('[data-testid^="schedule-pick-"]').map((b) => b.textContent)).toEqual([
-      'Tomorrow morningWed 8:00 am',
-      'Monday morningMon 8:00 am',
-    ]);
-    await click('[data-testid="schedule-pick-tomorrow"]');
-    await until(() => !!$('[data-testid="send-list-scheduled"]'));
-    expect($('[data-testid="send-list-scheduled"]')!.textContent).toBe(
-      'Scheduled 3 for Wed, Oct 7, 8:00 am.',
-    );
-    const at = tomorrowMorning(NOW).toISOString();
-    for (const id of ids) {
-      const o = (await db.outbound.get(id)) as OutboundMessage;
-      expect(o.status).toBe('queued');
-      expect(o.sendAt).toBe(at);
-      expect(o.pickedTime).toBe(true);
-    }
-    await until(() => $$('[data-testid="scheduled-when"]').length === 3);
-    for (const w of $$('[data-testid="scheduled-when"]'))
-      expect(w.textContent).toBe('Scheduled for Wed, Oct 7, 8:00 am');
-    // Cancel on one: a draft again
-    await act(async () => $$('[data-testid="scheduled-cancel-send"]')[0]!.click());
-    await until(() => $$('[data-testid="scheduled-when"]').length === 2);
+  it('newly written drafts: Send all at the foot asks once, and Not yet sends nothing', async () => {
+    const { env } = await madeDrafts(3);
+    const sent: string[] = [];
+    await mountCard(env, 'create_drafts', async (_origin, id) => {
+      sent.push(id);
+      return undefined;
+    });
+    expect($$('[data-testid="queue-row"]')).toHaveLength(3);
+    expect($('[data-testid="queue-send-all"]')?.textContent).toBe('Send all 3');
+    await click('[data-testid="queue-send-all"]');
+    await click('[data-testid="queue-send-all-no"]');
+    expect($('[data-testid="queue-send-all"]')?.textContent).toBe('Send all 3');
+    expect(sent).toEqual([]);
   });
 
-  it('LinkedIn messages alone: Send all sends them on the press here, and nothing offers to schedule them', async () => {
-    const people = await freshPeople(2);
-    const rows: string[] = [];
-    for (const [i, p] of people.entries()) {
-      const id = `li_manual_${i}`;
-      rows.push(id);
-      await db.outbound.put({
-        id,
-        userId: user.id,
-        personId: p.id,
-        channel: 'linkedin',
-        kind: 'outreach',
-        status: 'draft',
-        bodyDraft: `Hi ${p.firstName}, a quick hello.`,
-        generatedBy: 'template',
-        createdAt: NOW.toISOString(),
-      } as OutboundMessage);
-    }
-    const env = await execute(
-      'list_drafts',
-      { draftIds: rows, sendAll: true },
-      makeCtx(user, { caller: 'router' }),
-    );
-    await mountCard(env, 'list_drafts', async () => undefined);
-    // asked in words, the one question is open; Not yet shows the button
-    await click('[data-testid="send-list-send-all-no"]');
-    const all = $('[data-testid="send-list-send-all"]')!;
-    expect(all.textContent).toBe('Send all 2 now');
-    expect(all.getAttribute('href')).toBeNull();
-    expect($('[data-testid="send-list-schedule-all"]')).toBeNull();
-    expect($('[data-testid="send-list-schedule"]')).toBeNull();
+  it('one that does not go says why in its row; the others still go', async () => {
+    const { ids, env } = await madeDrafts(3);
+    const tried: string[] = [];
+    await mountCard(env, 'create_drafts', async (_origin, id) => {
+      tried.push(id);
+      if (id === ids[1]) return 'You are at today\u2019s limit.';
+      await db.outbound.update(id, { status: 'sent' });
+      return undefined;
+    });
+    await click('[data-testid="queue-send-all"]');
+    await click('[data-testid="queue-send-all-yes"]');
+    await until(() => tried.length === 3 && rowsSaying('Not sent') === 1);
+    expect(rowsSaying('Sent')).toBe(2);
+    expect(host.textContent).toContain('You are at today\u2019s limit.');
+    // it is still a draft, to try again on its own
+    expect((await db.outbound.get(ids[1]!))?.status).toBe('draft');
+  });
+
+  it('a draft still missing a line is left out of Send all', async () => {
+    const { ids, env } = await madeDrafts(3);
+    await db.outbound.update(ids[0]!, { bodyDraft: 'Hi {first}, hello.', bodyFinal: undefined });
+    await mountCard(env, 'create_drafts', async () => undefined);
+    expect($$('[data-testid="queue-row"]')).toHaveLength(3);
+    expect($('[data-testid="queue-send-all"]')?.textContent).toBe('Send all 2');
   });
 });
 

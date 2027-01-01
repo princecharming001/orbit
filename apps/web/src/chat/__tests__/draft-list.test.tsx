@@ -1,7 +1,6 @@
 /**
- * CH-36 and CH-38: the drafts a card wrote. A removed draft says so where it was, with its own Undo; the card's title
- * counts the drafts still there; and the message box is as tall as its text (again when its width changes), so the
- * sign-off is never cut off.
+ * The drafts a card wrote: the same list as the drafts waiting, with Send all counting what is still there. The message
+ * box is as tall as its text (again when its width changes), so the sign-off is never cut off.
  */
 import type { OutboundMessage, Person, User } from '@orbit/core';
 import { act } from 'react';
@@ -103,44 +102,19 @@ async function mountDrafts() {
   await settle();
 }
 
-describe('removing a draft from a card of drafts', () => {
-  it('says so in the row it was, with Undo beside it, and the title counts what is left', async () => {
+describe('the drafts a card wrote', () => {
+  it('are listed like the drafts waiting, and one removed elsewhere leaves the list and the count', async () => {
     await mountDrafts();
-    expect($('[data-testid="drafts"]')?.textContent ?? host.textContent).toContain('Drafted 3 messages');
-    expect($$('[data-testid="send-list-item"]')).toHaveLength(3);
-    await act(async () => $$('[data-testid="send-list-remove"]')[1]!.click());
+    expect($$('[data-testid="drafts-row"]')).toHaveLength(3);
+    expect($('[data-testid="queue-send-all"]')?.textContent).toBe('Send all 3');
+    await act(async () => void (await db.outbound.update('d1', { status: 'cancelled' })));
     await settle();
-    // the second row is now the removed line, still second, with its own Undo
-    const rows = $$('[data-testid="send-list"] > ul > li');
-    expect(rows).toHaveLength(3);
-    expect(rows[1]!.dataset.testid).toBe('send-list-removed');
-    expect(rows[1]!.textContent).toBe('Removed the draft to Lena Novak. Undo');
-    expect(rows[1]!.querySelector('a')?.getAttribute('href')).toBe('/people/p1');
-    expect(rows[0]!.dataset.testid).toBe('send-list-item');
-    expect(rows[2]!.dataset.testid).toBe('send-list-item');
-    // the title and the button agree
-    expect(host.textContent).toContain('Drafted 2 messages');
-    expect(host.textContent).not.toContain('Drafted 3 messages');
-    expect($('[data-testid="send-list-send-all"]')?.textContent).toBe('Send all 2 now');
-    expect((await db.outbound.get('d1'))?.status).toBe('cancelled');
-    // Undo puts the row back and the count with it
-    await act(async () => $('[data-testid="send-list-undo"]')!.click());
+    expect($$('[data-testid="drafts-row"]')).toHaveLength(2);
+    expect($('[data-testid="queue-send-all"]')?.textContent).toBe('Send all 2');
+    // one left: its own Send is enough
+    await act(async () => void (await db.outbound.update('d2', { status: 'cancelled' })));
     await settle();
-    expect($$('[data-testid="send-list-item"]')).toHaveLength(3);
-    expect($('[data-testid="send-list-removed"]')).toBeNull();
-    expect(host.textContent).toContain('Drafted 3 messages');
-    expect((await db.outbound.get('d1'))?.status).toBe('draft');
-  });
-
-  it('removing every draft says so in the title instead of a count', async () => {
-    await mountDrafts();
-    for (let i = 0; i < 3; i++) {
-      await act(async () => $$('[data-testid="send-list-remove"]')[0]!.click());
-      await settle();
-    }
-    expect($$('[data-testid="send-list-removed"]')).toHaveLength(3);
-    expect(host.textContent).toContain('All the drafts are removed');
-    expect(host.textContent).not.toMatch(/Drafted \d/);
+    expect($('[data-testid="queue-send-all"]')).toBeNull();
   });
 });
 
@@ -181,8 +155,9 @@ describe('the message box is as tall as its text', () => {
     );
     await mountDrafts();
     // three drafts start as rows; the first one opens in place
-    await act(async () => $('[data-testid="send-list-open"]')!.click());
-    const box = $('[data-testid="send-list-body"]') as HTMLTextAreaElement;
+    await act(async () => $('[data-testid="queue-row"]')!.click());
+    await settle();
+    const box = $('[data-testid="queue-open"] textarea') as HTMLTextAreaElement;
     expect(box.style.height).toBe(`${5 * 24 + 2}px`);
     // the panel narrows: the lines wrap onto more rows, so the box grows with them
     lines = 8;

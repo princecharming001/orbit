@@ -47,34 +47,28 @@ test.describe('a request for drafts', () => {
     await expect(turn.getByTestId('result-people')).toHaveCount(0);
     await expect(turn.getByTestId('result-draft')).toHaveCount(0);
     await expect(turn).not.toContainText(/No exact match|Closest in your network|3 matches|pulling/i);
-    // each draft in full: who (their name opens their profile) with the LinkedIn mark, the kind, the text, its own Send
-    const items = card.getByTestId('send-list-item');
-    await expect(items).toHaveCount(3);
-    await expect(card.getByTestId('send-list-to')).toHaveText(['Diego Silva', 'Lucas Khan', 'Mei Volkov']);
-    for (const how of await card.getByTestId('send-list-how').allTextContents())
-      expect(how).toMatch(/^(Connection note · )?(First message|Check-in)$/);
-    await expect(card.getByTestId('send-list-how').first()).toHaveText('Check-in');
-    await expect(items.first().getByTestId('draft-channel')).toHaveAttribute('data-channel', 'linkedin');
-    await expect(card.getByTestId('send-list-to').first()).toHaveAttribute('href', /\/people\//);
-    // three drafts start as rows, each with its first line; a row opens in place
-    await expect(card.getByTestId('send-list-body')).toHaveCount(0);
-    await expect(card.getByTestId('send-list-open')).toHaveCount(3);
-    for (const row of await card.getByTestId('send-list-open').all())
-      expect(((await row.textContent()) ?? '').length).toBeGreaterThan(20);
-    for (let i = 0; i < 3; i++) await card.getByTestId('send-list-open').first().click();
-    await expect(card.getByTestId('send-list-body')).toHaveCount(3);
-    for (const body of await card.getByTestId('send-list-body').all())
-      expect((await body.inputValue()).length).toBeGreaterThan(40);
-    // an email has a subject line; none of these does
-    await expect(card.getByTestId('send-list-subject')).toHaveCount(0);
-    await expect(card.getByTestId('send-list-send')).toHaveCount(3);
-    // all of them on one press, here, after one short question: nothing paced, nothing moved to another page
-    const all = card.getByTestId('send-list-send-all');
-    await expect(all).toHaveText('Send all 3 now');
-    expect(await all.getAttribute('href')).toBeNull();
-    // LinkedIn messages go when the student presses Send: no clock beside any of them
-    await expect(card.getByTestId('send-list-schedule')).toHaveCount(0);
-    await expect(card.getByTestId('send-list-schedule-all')).toHaveCount(0);
+    // a row each, in the same card as the drafts waiting: who and what they do; one opens in place
+    const rows = card.getByTestId('queue-row');
+    await expect(rows).toHaveCount(3);
+    for (const name of ['Diego Silva', 'Lucas Khan', 'Mei Volkov']) await expect(card).toContainText(name);
+    // all of them on one press at the foot, after one short question: nothing moved to another page
+    await expect(card.getByTestId('queue-send-all')).toHaveText('Send all 3');
+    await card.getByTestId('queue-send-all').click();
+    await expect(card.getByTestId('queue-send-all-yes')).toHaveText('Yes, send 3');
+    await card.getByTestId('queue-send-all-no').click();
+    await expect(card.getByTestId('queue-send-all')).toBeVisible();
+    await rows.first().click();
+    await expect(card.getByTestId('queue-face')).toHaveCount(3);
+    for (let i = 0; i < 3; i++) {
+      const face = card.getByTestId('queue-face').nth(i);
+      if ((await face.getAttribute('aria-pressed')) !== 'true') await face.click();
+      const open = card.getByTestId('queue-open');
+      await expect(open.getByTestId('draft-to')).toHaveAttribute('href', /\/people\//);
+      await expect(open).toContainText(/First message|Check-in/);
+      expect((await open.locator('textarea').first().inputValue()).length).toBeGreaterThan(40);
+      // an email has a subject line; none of these does
+      await expect(open.getByLabel('Subject')).toHaveCount(0);
+    }
     await expect(card).not.toContainText(/[—–!]/);
     if (SHOTS) {
       await page.waitForTimeout(400);
@@ -90,23 +84,25 @@ test.describe('a request for drafts', () => {
     const turn = page.getByTestId('turn-assistant').last();
     const card = turn.getByTestId('result-drafts');
     await expect(card).toBeVisible({ timeout: 60_000 });
-    await expect(card.getByTestId('send-list-item')).toHaveCount(3);
+    await expect(card.getByTestId('queue-row')).toHaveCount(3);
     await expect(turn).toContainText('3 LinkedIn drafts for the bankers you know, closest first.');
     const box = await card.boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     // each message, opened, is written out whole: its box grows with it, nothing scrolls inside
-    for (let i = 0; i < 3; i++) await card.getByTestId('send-list-open').first().click();
-    await expect(card.getByTestId('send-list-body')).toHaveCount(3);
-    for (const body of await card.getByTestId('send-list-body').all())
+    await card.getByTestId('queue-row').first().click();
+    for (let i = 0; i < 3; i++) {
+      const face = card.getByTestId('queue-face').nth(i);
+      if ((await face.getAttribute('aria-pressed')) !== 'true') await face.click();
+      const body = card.getByTestId('queue-open').locator('textarea').first();
+      await expect(body).toBeVisible();
       expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(2);
+    }
     if (SHOTS) {
       await page.waitForTimeout(400);
       await page.getByTestId('turn-user').last().scrollIntoViewIfNeeded();
       await page.screenshot({ path: `${SHOTS}/drafts-390.png` });
-      await card.getByTestId('send-list-item').nth(1).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `${SHOTS}/drafts-390-more.png` });
     }
   });
 

@@ -6,7 +6,14 @@
  * expect.
  */
 import type { OutboundMessage, Person, Suggestion } from '@orbit/core';
-import { CHANNEL_LABELS, MEDIUM_TIE, MESSAGE_KIND_LABELS, STAGE_LABELS, STRONG_TIE } from '@orbit/core';
+import {
+  CHANNEL_LABELS,
+  MEDIUM_TIE,
+  MESSAGE_KIND_LABELS,
+  PACING_ENABLED,
+  STAGE_LABELS,
+  STRONG_TIE,
+} from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowRight,
@@ -718,9 +725,8 @@ function DraftsCard({
       .
     </p>
   );
-  // what create_drafts wrote, or the drafts the student asked to send: one row each that opens in place to read,
-  // change and send, and Send all for the emails at Send to many's pace. Nothing moves to another page
-  if ((made || askedAll) && drafts.length)
+  // with pacing on, Send all shows its plan of days first, which the older list draws (docs/pacing.md)
+  if (PACING_ENABLED && (made || askedAll) && drafts.length)
     return (
       <GlassCard kind="drafts">
         {!inPanel && <CardHead title={title} href={askedAll ? env.href : undefined} />}
@@ -742,7 +748,8 @@ function DraftsCard({
         items={drafts.map((d) => ({ id: d.id, testId: 'drafts-row' }))}
         origin={block.toolUseId}
         actions={actions}
-        aside={<OpenInApp href={env.href} className="-my-1 -mr-1.5" />}
+        aside={<OpenInApp href={env.href ?? '/inbox'} className="-my-1 -mr-1.5" />}
+        sendAll={askedAll ? 'asked' : true}
       />
       {skippedLine}
       <NextSteps steps={steps} send={actions.send} />
