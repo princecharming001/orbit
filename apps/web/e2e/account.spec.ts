@@ -135,7 +135,7 @@ test.describe('account mode (mocked orbit-api)', () => {
     // no import card over the steps: the import is shown once, on the last screen
     await expect(page.getByTestId('ob-import-progress')).toHaveCount(0);
     // Google gave the name and the email: they are not asked again
-    await expect(page.getByRole('heading', { level: 1, name: 'Where do you study, Maya?' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Tell us about you, Maya' })).toBeVisible();
     await expect(page.getByTestId('ob-name')).toHaveCount(0);
     await expect(page.getByTestId('ob-email')).toHaveCount(0);
     await page.getByTestId('ob-year').selectOption('2027');
