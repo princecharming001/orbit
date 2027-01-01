@@ -1360,6 +1360,13 @@ async function stoppedDraft(entry: OutboxRow, e: { code: string; message: string
 
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
 const QUIET = new Set(['draft_edits', ...QUIET_TABLES]);
+/**
+ * A conversation is quiet too, but it is the student's own words: one the server refused stays queued, still with
+ * nothing said of it, and every new build sends it again (autoRetryStuck). Let go, it would live in this browser alone
+ * and be gone for good the day the browser is cleared.
+ */
+const CHAT_TABLES = new Set(['chat_conversations', 'chat_messages', 'chat_actions']);
+const letGo = (e: Pick<OutboxRow, 'table'>) => QUIET.has(e.table) && !CHAT_TABLES.has(e.table);
 
 /**
  * The server does not hold a row this change points at (a chat's person, a stage change's chat): `missing_ref`, or
@@ -1695,7 +1702,7 @@ async function pushOnce(opts: {
       const { entry } = changes[0]!;
       const now = await db.outbox.get(entry.key);
       if (now && now.updatedAt === entry.updatedAt) {
-        if (QUIET.has(entry.table)) await db.outbox.delete(entry.key);
+        if (letGo(entry)) await db.outbox.delete(entry.key);
         else {
           await db.outbox.update(entry.key, {
             stuck: 'rejected',
@@ -1754,7 +1761,7 @@ async function pushOnce(opts: {
       // already gone on the server, or bookkeeping: nothing of the student's is lost
       const nothingLost =
         (entry.op === 'delete' && res.error.code === 'not_found') ||
-        QUIET.has(entry.table) ||
+        letGo(entry) ||
         (await stoppedDraft(entry, res.error));
       if (nothingLost) {
         dropped++;

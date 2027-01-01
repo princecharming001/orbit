@@ -210,6 +210,21 @@ describe('asking the browser to keep the data', () => {
     expect(persist).toHaveBeenCalledTimes(1);
   });
 
+  it('a browser that decides by itself is asked again a week later, one that prompts never is', async () => {
+    const persist = storage(false, false);
+    await requestPersistentStorage();
+    localStorage.setItem('orbit:storage-persist', new Date(Date.now() - 8 * 86_400_000).toISOString());
+    expect(await requestPersistentStorage()).toBe('asked-before');
+    Object.defineProperty(navigator, 'userAgentData', { configurable: true, value: {} });
+    try {
+      expect(await requestPersistentStorage()).toBe('denied');
+      expect(await requestPersistentStorage()).toBe('asked-before');
+    } finally {
+      Reflect.deleteProperty(navigator, 'userAgentData');
+    }
+    expect(persist).toHaveBeenCalledTimes(2);
+  });
+
   it('is best effort where the browser has no such thing, or it throws', async () => {
     Reflect.deleteProperty(navigator, 'storage');
     expect(await requestPersistentStorage()).toBe('unsupported');
