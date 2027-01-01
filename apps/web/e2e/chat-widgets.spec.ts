@@ -23,9 +23,7 @@ const calls = (page: Page) =>
   page.evaluate(() => (window as unknown as { __fakeChat: { calls: FakeCall[] } }).__fakeChat.calls);
 
 test.describe('Chat widgets', () => {
-  test('tapping a choice sends it as the next turn, once, and the pills give way to a quiet line', async ({
-    page,
-  }) => {
+  test('tapping a choice sends it as the next turn, once, and the pills are gone', async ({ page }) => {
     await home(page);
     await ask(page, 'show choices');
     const pills = page.getByTestId('choice-pill');
@@ -38,7 +36,6 @@ test.describe('Chat widgets', () => {
     const sent = (await calls(page)).filter((c) => c.method === 'send' && c.args[1] === 'Show my pipeline');
     expect(sent).toHaveLength(1);
     await expect(page.getByTestId('choice-pill')).toHaveCount(0);
-    await expect(page.getByTestId('result-choices')).toContainText('You chose: Show my pipeline');
   });
 
   test('typing instead works and leaves no dead pills behind', async ({ page }) => {

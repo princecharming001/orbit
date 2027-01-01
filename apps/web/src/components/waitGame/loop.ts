@@ -5,7 +5,18 @@
  * page itself where it does not (and in the tests).
  */
 import { type Ctx2D, draw } from './draw';
-import { createGame, drift, type Game, HEIGHT, type Phase, pause, press, resize, step } from './game';
+import {
+  CRASH_FADE_MS,
+  createGame,
+  drift,
+  type Game,
+  HEIGHT,
+  type Phase,
+  pause,
+  press,
+  resize,
+  step,
+} from './game';
 
 /**
  * No step of a run is longer than this. Each frame's time is cut into equal steps no longer than this, so every frame
@@ -58,7 +69,10 @@ export function createLoop(
   let seenPhase: Phase | undefined;
   let seenScore = -1;
 
+  let drawnAt = 0;
+
   const render = (now: number) => {
+    drawnAt = now;
     if (host.ctx) draw(host.ctx, g, ink, now);
   };
   const sync = () => {
@@ -68,7 +82,11 @@ export function createLoop(
     host.report({ phase: g.phase, score: g.score, best: g.best });
   };
   const wantsFrames = () =>
-    alive && !hidden && (g.phase === 'running' || (g.phase === 'idle' && !opts.reduced));
+    alive &&
+    !hidden &&
+    (g.phase === 'running' ||
+      (g.phase === 'idle' && !opts.reduced) ||
+      (g.phase === 'crashed' && drawnAt - g.crashedAt < CRASH_FADE_MS));
   const tick = (now: number) => {
     raf = 0;
     if (!alive) return;

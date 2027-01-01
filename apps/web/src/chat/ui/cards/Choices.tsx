@@ -1,13 +1,11 @@
 /**
- * Tap-to-answer pills. In a chat turn the model's own suggestions are drawn by the turn, in one row with the steps
+ * Tap-to-answer bubbles. In a chat turn the model's own suggestions are drawn by the turn, in one row with the steps
  * its cards offer (Suggestions.tsx); this is the same row for a card drawn on its own, and for a question a card asks.
  *
- * Tap-to-answer pills under an assistant message. A tap sends the option's message as the student's next turn. The
- * pills wait while a turn runs; once the student has sent anything later they are gone: the option they tapped stays
- * as a quiet "You chose" line, and when they typed their own words instead nothing is left behind, so there is never
- * a dead button in the thread.
+ * They stand on the student's own side, one under another, as the words they would say. A tap sends the option's
+ * message as the student's next turn. They wait while a turn runs; once the student has sent anything later they are
+ * gone (what was tapped is the message that follows), so there is never a dead button in the thread.
  */
-import { Check } from 'lucide-react';
 import { createContext, useContext, useRef } from 'react';
 import type { ChoiceOption } from '../../types';
 import type { CardActions } from './ResultCard';
@@ -23,9 +21,11 @@ export interface ChoicesState {
   firstClarify?: string;
 }
 
-/** One suggestion pill: the model's own choices and a card's steps under a turn look the same. */
+/** One suggestion: the model's own choices and a card's steps under a turn look the same, as a reply not yet sent. */
 export const CHOICE_PILL =
-  'glass glass-hover type-chip rounded-[6px] min-h-10 px-4 text-ink-2 hover:text-ink text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none max-w-full';
+  'rounded-[20px] border border-[#cfccc6] bg-canvas min-h-11 px-4 py-2 text-[15px] leading-snug text-ink text-left transition-colors hover:bg-ink hover:border-ink hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-50 disabled:pointer-events-none max-w-full';
+/** The suggestions of one turn or card: on the student's side, one under another. */
+export const CHOICE_STACK = 'flex flex-col items-end gap-2';
 
 /** Provided by the thread for each assistant turn; the default is a live, idle thread. */
 export const ChoicesContext = createContext<ChoicesState>({ running: false });
@@ -41,22 +41,10 @@ export function Choices({
   // a second tap before the thread reports "running" must not send twice
   const sent = useRef(false);
   if (!options.length) return null;
-  if (laterUserText !== undefined) {
-    const chosen = options.find((o) => o.message.trim() === laterUserText.trim());
-    if (!chosen) return null;
-    return (
-      <div
-        className="my-1.5 flex items-center gap-1.5 text-[12.5px] text-ink-3 fade-up"
-        data-testid="result-choices"
-        data-state="answered"
-      >
-        <Check size={13} aria-hidden /> You chose: {chosen.label}
-      </div>
-    );
-  }
+  if (laterUserText !== undefined) return null;
   return (
     <div
-      className="my-2 flex flex-wrap gap-2"
+      className={`my-2 ${CHOICE_STACK}`}
       role="group"
       aria-label="Suggested replies"
       data-testid="result-choices"

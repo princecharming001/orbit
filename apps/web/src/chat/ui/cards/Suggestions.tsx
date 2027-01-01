@@ -1,14 +1,14 @@
 /**
- * What to do next, as pills under an answer. A card no longer draws its own steps: it hands them to the turn it is
- * in, and the turn shows one row of pills (the model's own suggestions first, then the cards' steps) just above the
- * copy and retry row. A step pill does what the step always did (sends a message, runs in place, opens beside the
+ * What to say or do next, as reply bubbles on the student's side under an answer. A card no longer draws its own
+ * steps: it hands them to the turn it is in, and the turn shows one stack (the model's own suggestions first, then the
+ * cards' steps) at its end, next to the message box when the chat is short. A step pill does what the step always did (sends a message, runs in place, opens beside the
  * chat) and says so once done. A card drawn outside a turn (the side panel, a preview) keeps its pills at its foot.
  */
 import { Check, Loader2 } from 'lucide-react';
 import { createContext, useContext, useId, useLayoutEffect, useRef } from 'react';
 import { cx } from '../../../ui';
 import type { ChoiceOption, ResultEnvelope, StepRun } from '../../types';
-import { CHOICE_PILL } from './Choices';
+import { CHOICE_PILL, CHOICE_STACK } from './Choices';
 import { type NextStep, StepRunnerContext } from './parts';
 import { useStepGo } from './stepGo';
 
@@ -266,8 +266,6 @@ export function planSuggestions<C extends { steps: NextStep[] }>(
   return ranked.slice(0, max);
 }
 
-const ROW = 'flex flex-wrap gap-2';
-
 /**
  * A card's step as a suggestion pill, the same look as the model's own. It waits while a turn runs. Once done it
  * says what it did: a result beside the chat opens again from the pill, and a step that ran in place is plain words
@@ -292,7 +290,7 @@ export function StepSuggestion({ step, send }: { step: NextStep; send: Send }) {
       </span>
     );
   return (
-    <span className="inline-flex max-w-full flex-col">
+    <span className="inline-flex max-w-full flex-col items-end">
       <button
         type="button"
         className={cx(CHOICE_PILL, 'inline-flex items-center gap-1.5')}
@@ -307,7 +305,7 @@ export function StepSuggestion({ step, send }: { step: NextStep; send: Send }) {
       >
         {g.state === 'running' && <Loader2 size={13} aria-hidden className="shrink-0 animate-spin" />}
         {done && g.mode !== 'send' ? g.doneLabel : step.label}
-        {reopens && <span className="text-ink-3">Open</span>}
+        {reopens && <span className="opacity-60">Open</span>}
       </button>
       {g.state === 'failed' && g.error && (
         <span className="px-1 pt-1 text-[12.5px] text-bad" data-testid="next-step-error">
@@ -323,7 +321,7 @@ export function CardSuggestions({ steps, send }: { steps: NextStep[]; send: Send
   const list = steps.slice(0, CARD_STEPS_MAX);
   if (!list.length) return null;
   return (
-    <div className={cx(ROW, 'mt-3')} role="group" aria-label="Suggestions" data-testid="next-steps">
+    <div className={cx(CHOICE_STACK, 'mt-3')} role="group" aria-label="Suggestions" data-testid="next-steps">
       {list.map((s) => (
         <StepSuggestion key={s.label} step={s} send={send} />
       ))}
@@ -372,8 +370,7 @@ function StepTrace({ step, send }: { step: NextStep; send: Send }) {
 
 /**
  * The row of suggestions under an assistant turn. Live only on the newest answer: once the student has moved on the
- * pills are gone, the one they tapped stays as a quiet "You chose" line, and a step that was done stays as a quiet
- * word, so an old turn never keeps a wall of buttons.
+ * bubbles are gone (the one they tapped is the message that follows), and a step that was done stays as a quiet word, so an old turn never keeps a wall of buttons.
  */
 export function TurnSuggestions({
   choices,
@@ -381,7 +378,6 @@ export function TurnSuggestions({
   send,
   running,
   live,
-  laterUserText,
   facts,
 }: {
   /** the model's own suggestions for this turn */
@@ -393,8 +389,6 @@ export function TurnSuggestions({
   running: boolean;
   /** this is the newest answer and the student has not said anything since */
   live: boolean;
-  /** the first thing the student said after this turn */
-  laterUserText?: string;
   /** what the turn knows that decides its live pills (the newest answer only) */
   facts?: TurnFacts;
 }) {
@@ -415,31 +409,18 @@ export function TurnSuggestions({
     </StepRunnerContext.Provider>
   );
   if (!live) {
-    const said = laterUserText?.trim();
-    const chosen = said === undefined ? undefined : list.find((s) => s.message.trim() === said);
     return (
-      <>
-        {chosen && (
-          <div
-            className="mt-2 flex items-center gap-1.5 text-[12.5px] text-ink-3 fade-up"
-            data-testid="result-choices"
-            data-state="answered"
-          >
-            <Check size={13} aria-hidden /> You chose: {chosen.label}
-          </div>
-        )}
-        <div
-          className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3 empty:hidden"
-          data-testid="turn-steps-done"
-        >
-          {list.filter((s) => s.step).map((s) => asStep(s, true))}
-        </div>
-      </>
+      <div
+        className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-ink-3 empty:hidden"
+        data-testid="turn-steps-done"
+      >
+        {list.filter((s) => s.step).map((s) => asStep(s, true))}
+      </div>
     );
   }
   return (
     <div
-      className={cx(ROW, 'mt-3 mb-1')}
+      className={cx(CHOICE_STACK, 'mt-auto pt-4 mb-1 fade-up')}
       role="group"
       aria-label="Suggestions"
       data-testid="result-choices"

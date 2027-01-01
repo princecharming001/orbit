@@ -41,6 +41,8 @@ const RAMP = 2.5;
 export const FIRST_SPAWN = 1;
 /** After a crash, presses are ignored this long, so a hop meant for the last rock does not restart at once. */
 export const CRASH_LOCK_MS = 450;
+/** After a crash the run fades out over this long, and the score comes in its place. */
+export const CRASH_FADE_MS = 350;
 const STAR_FAR = 0.03;
 const STAR_NEAR = 0.08;
 

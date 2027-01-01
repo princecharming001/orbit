@@ -12,6 +12,7 @@ import { type PanelApi, PanelProvider, usePanel } from '../panel/PanelProvider';
 import { resetPanelResultsForTests, resultHref } from '../panel/results';
 import { fixturePerson } from '../testing/fixtures';
 import { type ResultEnvelope, type StepRun, tapActionId } from '../types';
+import { CHOICE_PILL } from './cards/Choices';
 import { addTarget, writeTo } from './cards/next';
 import { ResultCard } from './cards/ResultCard';
 import {
@@ -332,7 +333,7 @@ describe('when and which suggestions a turn shows (docs/SUGGESTIONS.md)', () => 
 });
 
 describe('a card hands its steps to the turn', () => {
-  it('shows them as pills under the answer, above the copy row, and not inside the card', async () => {
+  it('shows them as pills under the answer, on their own side, and not inside the card', async () => {
     await thread([user('u1', 'who do I know at Ramp'), answer('a1', [company, person, words])]);
     const turn = $('[data-testid="turn-assistant"]')!;
     const row = turn.querySelector<HTMLElement>('[data-testid="result-choices"]')!;
@@ -343,7 +344,7 @@ describe('a card hands its steps to the turn', () => {
     // real buttons, the same look as the model's own pills
     for (const p of row.querySelectorAll<HTMLElement>('[data-suggestion]')) {
       expect(p.tagName).toBe('BUTTON');
-      expect(p.className).toMatch(/glass glass-hover type-chip rounded-\[6px\]/);
+      expect(p.className).toContain(CHOICE_PILL);
     }
     // nothing of them is left in the cards: no heading, no step, no group
     for (const kind of ['company', 'person']) {
@@ -352,11 +353,11 @@ describe('a card hands its steps to the turn', () => {
       expect(card.querySelector('[data-testid="next-steps"]')).toBeNull();
     }
     expect(host.textContent).not.toMatch(/next steps/i);
-    // after the cards and the words, before the copy and retry row
+    // after everything else of the turn, next to the message box
     const follows = (a: Element, b: Element) =>
       !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(follows($('[data-testid="result-person"]')!, row)).toBe(true);
-    expect(follows(row, turn.querySelector('[data-testid="turn-actions"]')!)).toBe(true);
+    expect(follows(turn.querySelector('[data-testid="turn-actions"]')!, row)).toBe(true);
   });
 
   it('one row with the model suggestions: its wording wins a duplicate, and three is the most', async () => {
@@ -443,7 +444,7 @@ describe('a card hands its steps to the turn', () => {
 });
 
 describe('only the newest answer keeps live pills', () => {
-  it('an older turn shows none, and the one that was tapped stays as a quiet line', async () => {
+  it('an older turn shows none, not even the one that was tapped: it is the message that follows', async () => {
     await thread([
       user('u1', 'who do I know at Ramp'),
       answer('a1', [company, words, choices([{ label: 'Show my drafts', message: 'Show my drafts' }])]),
@@ -452,9 +453,7 @@ describe('only the newest answer keeps live pills', () => {
     ]);
     const [older, newest] = $$('[data-testid="turn-assistant"]');
     expect(older!.querySelectorAll('button[data-suggestion]')).toHaveLength(0);
-    expect(older!.querySelector('[data-testid="result-choices"]')?.textContent?.trim()).toBe(
-      'You chose: Show my drafts',
-    );
+    expect(older!.querySelector('[data-testid="result-choices"]')).toBeNull();
     expect(pills(newest!)).toEqual(['Write to Omar', 'Find a warm intro']);
   });
 
@@ -551,7 +550,7 @@ describe('a card outside a chat turn', () => {
     expect(group.getAttribute('role')).toBe('group');
     expect(group.getAttribute('aria-label')).toBe('Suggestions');
     expect(pills(group)).toEqual(['Write to Priya', 'Add Ramp to targets']);
-    expect(group.querySelector('button')!.className).toMatch(/glass glass-hover type-chip/);
+    expect(group.querySelector('button')!.className).toContain(CHOICE_PILL);
     expect(host.textContent).not.toMatch(/next steps/i);
   });
 });

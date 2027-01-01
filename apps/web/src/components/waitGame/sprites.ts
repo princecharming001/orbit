@@ -41,7 +41,7 @@ export const SATELLITE: Grid = ['....#...', '...##...', '##.##.##', '########', 
 /** A comet flying left: a round head and three dotted tails. */
 export const COMET: Grid = ['.##.#.#.', '###.....', '####.#.#', '###.....', '.##.#.#.'];
 
-/** A 3 by 5 pixel font for the score: the digits, and H and I for the best ("HI"). */
+/** A 3 by 5 pixel font for the score. */
 export const GLYPHS: Record<string, Grid> = {
   '0': ['###', '#.#', '#.#', '#.#', '###'],
   '1': ['.#.', '##.', '.#.', '.#.', '###'],
@@ -53,8 +53,6 @@ export const GLYPHS: Record<string, Grid> = {
   '7': ['###', '..#', '..#', '..#', '..#'],
   '8': ['###', '#.#', '###', '#.#', '###'],
   '9': ['###', '#.#', '###', '..#', '###'],
-  H: ['#.#', '#.#', '###', '#.#', '#.#'],
-  I: ['###', '.#.', '.#.', '.#.', '###'],
 };
 
 /** The lit squares of a grid, as [column, row] pairs (worked out once per grid). */

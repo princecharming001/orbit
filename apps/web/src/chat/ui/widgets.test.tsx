@@ -24,6 +24,7 @@ import { ToastProvider } from '../../ui';
 import { ChatEngineProvider } from '../engineContext';
 import { createFakeChatEngine, type FakeChatEngine } from '../testing/fakeEngine';
 import { ChatHome } from './ChatHome';
+import { CHOICE_PILL } from './cards/Choices';
 import { getThread, resetThread, threadActions } from './threadStore';
 // the app downloads this after the first page; here it is there from the start
 import './Thread';
@@ -121,7 +122,7 @@ describe('tap-to-answer choices', () => {
     const pills = $$('[data-testid="choice-pill"]');
     expect(pills.map((p) => p.textContent)).toEqual(['Show my pipeline', 'What else can you do?']);
     // the same classes as the chips on the home
-    expect(pills[0]!.className).toMatch(/glass glass-hover type-chip rounded-\[6px\]/);
+    expect(pills[0]!.className).toContain(CHOICE_PILL);
     // two quick taps still send one turn
     await act(async () => {
       pills[0]!.click();
@@ -137,14 +138,14 @@ describe('tap-to-answer choices', () => {
     expect($('[data-testid="result-pipeline"]')).not.toBeNull();
   });
 
-  it('turns into a quiet "You chose" line once a pill was tapped, with no live buttons left', async () => {
+  it('is gone once a pill was tapped, with no live buttons left', async () => {
     await mount();
     await act(() => threadActions(engine).send('show choices'));
     await settle();
     await act(async () => $$('[data-testid="choice-pill"]')[1]!.click());
     await settle();
     expect($$('[data-testid="choice-pill"]')).toHaveLength(0);
-    expect($('[data-testid="result-choices"]')?.textContent?.trim()).toBe('You chose: What else can you do?');
+    expect($('[data-testid="result-choices"]')).toBeNull();
     expect($$('[data-testid="result-choices"] button')).toHaveLength(0);
   });
 

@@ -96,7 +96,7 @@ describe('the add card asks where they met', () => {
     const m = await mount(block, 'At a club');
     expect(m.host.textContent).not.toContain('Where did you meet');
     expect(m.host.querySelectorAll('[data-testid="choice-pill"]')).toHaveLength(0);
-    expect(m.host.textContent).toContain('You chose: Club');
+    expect(m.host.textContent).not.toContain('You chose');
     m.unmount();
   });
 

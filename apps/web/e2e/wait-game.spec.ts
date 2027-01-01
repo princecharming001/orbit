@@ -43,9 +43,7 @@ test.describe('the wait game', () => {
     expect(asked.y).toBeGreaterThanOrEqual(window.y - 1);
     expect(asked.y + asked.height).toBeLessThanOrEqual(window.y + window.height);
     await expect(game(page)).toHaveAttribute('data-phase', 'idle');
-    await expect(page.getByTestId('wait-game-caption')).toHaveText(
-      'Press Space or tap to play while Orbit works',
-    );
+    await expect(page.getByTestId('wait-game-key')).toHaveText('space');
     await expect(game(page)).toHaveAttribute(
       'aria-label',
       'Space game while Orbit works. Press Space to play.',

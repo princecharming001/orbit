@@ -141,10 +141,11 @@ export function Thread({
   );
   return (
     <DraftOwnersContext.Provider value={owners}>
-      <div className="type-body" data-testid="thread">
-        <ol className="space-y-8">
+      <div className="type-body flex-1 flex flex-col" data-testid="thread">
+        <ol className="flex-1 flex flex-col space-y-8">
           {turns.map((t, i) => (
-            <li key={t.id} className="min-w-0" data-turn-id={t.id}>
+            // the newest turn takes the room a short chat leaves, so its suggestions stand by the message box
+            <li key={t.id} className="min-w-0 last:flex-1 flex flex-col" data-turn-id={t.id}>
               {/* the day each part of the chat is from: a chat opened days later says so, instead of "Today" */}
               {(i === 0 || dayLabel(turns[i - 1]!.at) !== dayLabel(t.at)) && (
                 <div
@@ -494,7 +495,11 @@ const Assistant = memo(function Assistant({
     [running, laterUserText, askText, firstClarify],
   );
   return (
-    <div className="group min-w-0" data-testid="turn-assistant" data-status={turn.status}>
+    <div
+      className="group min-w-0 flex-1 flex flex-col"
+      data-testid="turn-assistant"
+      data-status={turn.status}
+    >
       <TurnPersonCardsContext.Provider value={personCards}>
         <div aria-live="polite" aria-busy={streaming} className="space-y-4">
           {!revealed && <TurnStatus step={activity} />}
@@ -569,20 +574,6 @@ const Assistant = memo(function Assistant({
           />
         )
       )}
-      {/* what to say or do next: the model's suggestions and the cards' steps, one row, once the answer is in */}
-      {!streaming && (
-        <ChoicesContext.Provider value={choicesState}>
-          <TurnSuggestions
-            choices={choices}
-            offers={cardSteps}
-            send={actions.send}
-            running={running}
-            live={laterUserText === undefined && !answeredAgain}
-            laterUserText={laterUserText}
-            facts={facts}
-          />
-        </ChoicesContext.Provider>
-      )}
       {!streaming && (
         <div
           className={cx(
@@ -612,6 +603,19 @@ const Assistant = memo(function Assistant({
           )}
           <TurnRating turn={turn} conversation={conversation} ordinal={ordinal} question={askText} />
         </div>
+      )}
+      {/* what to say or do next: the model's suggestions and the cards' steps, as the student's own replies, once the answer is in */}
+      {!streaming && (
+        <ChoicesContext.Provider value={choicesState}>
+          <TurnSuggestions
+            choices={choices}
+            offers={cardSteps}
+            send={actions.send}
+            running={running}
+            live={laterUserText === undefined && !answeredAgain}
+            facts={facts}
+          />
+        </ChoicesContext.Provider>
       )}
     </div>
   );

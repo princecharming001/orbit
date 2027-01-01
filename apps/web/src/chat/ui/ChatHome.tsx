@@ -401,7 +401,7 @@ function Conversation({
         data-testid="thread-scroll"
       >
         <div
-          className="@container max-w-[760px] mx-auto pt-2 pb-44"
+          className="@container max-w-[760px] mx-auto pt-2 pb-44 min-h-full flex flex-col"
           // --composer-room: how far up the message box reaches, for a bar in a card that has to stay above it
           style={
             dockHeight

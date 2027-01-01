@@ -1,6 +1,6 @@
 /**
- * The space game itself: one canvas, a ship that hops over asteroids, satellites and comets, and one quiet line of
- * words over it. Loaded on its own (see WaitGame.tsx), so it never weighs on the first page load.
+ * The space game itself: one canvas, a ship that hops over asteroids, satellites and comets, and at the start one
+ * key to press. Loaded on its own (see WaitGame.tsx), so it never weighs on the first page load.
  *
  * The frame loop follows 404game's Engine (src/core/Engine.ts of https://github.com/x1n-Q/404game, v0.1.0, commit
  * a23d0e6c36e1b4301c8d7e16828eb9b9adcc2422, MIT, see ./LICENSE): requestAnimationFrame and a canvas sized for the
@@ -12,8 +12,10 @@
  * the window; it draws one still frame under reduced motion until the student starts; it moves in small equal steps
  * every frame (see MAX_STEP); and it cleans up everything it started when it unmounts.
  */
+import { RotateCcw } from 'lucide-react';
 import {
   type KeyboardEvent,
+  type MouseEvent,
   type MutableRefObject,
   memo,
   type PointerEvent,
@@ -21,6 +23,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { END_SCORE } from './draw';
 import { HEIGHT, loadBest, type Phase, saveBest } from './game';
 import type { FromWorker, ToWorker } from './gameWorker';
 import { createLoop, type LoopState } from './loop';
@@ -73,10 +76,10 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
   const boxRef = useRef<HTMLDivElement>(null);
   const controls = useRef<{ press: () => void } | undefined>(undefined);
   const [phase, setPhase] = useState<Phase>('idle');
-  const [result, setResult] = useState<{ score: number; best: number }>();
+  const [result, setResult] = useState<{ score: number; best: number; record: boolean }>();
   const [reduced] = useState(() => matches('(prefers-reduced-motion: reduce)'));
   const [touch] = useState(() => matches('(pointer: coarse)'));
-  // filled: how many screen pixels a game pixel is, and where the drawing starts, for the caption over it
+  // filled: how many screen pixels a game pixel is, and where the drawing starts, for what is laid over it
   const [frame, setFrame] = useState({ scale: 1, top: 0 });
 
   useEffect(() => {
@@ -85,6 +88,8 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
     let alive = true;
     let shown: Phase = 'idle';
     let scoreSeen = '';
+    // the best before this run: on the page the run has saved its own by the time it reports
+    let bestBefore = loadBest();
     // the ink is read from the page only when it can change (a resize, a theme switch, the tab coming back), never once
     // a frame: reading a computed style each frame makes the browser redo the whole page's styles while the chat writes
     const readInk = () => getComputedStyle(box).color || '#0a0a0a';
@@ -101,7 +106,8 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
       shown = s.phase;
       setPhase(s.phase);
       if (s.phase === 'crashed') {
-        setResult({ score: s.score, best: s.best });
+        setResult({ score: s.score, best: s.best, record: s.best > bestBefore });
+        bestBefore = s.best;
         saveBest(s.best);
       }
     };
@@ -270,22 +276,16 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
     controls.current?.press();
   };
 
-  const caption =
-    phase === 'idle'
-      ? reduced
-        ? touch
-          ? 'Tap to play'
-          : 'Press Space to play'
-        : touch
-          ? 'Tap to play while Orbit works'
-          : 'Press Space or tap to play while Orbit works'
-      : phase === 'paused'
-        ? touch
-          ? 'Paused. Tap to go on.'
-          : 'Paused. Press Space or tap to go on.'
-        : phase === 'crashed' && result
-          ? `Score ${result.score} · Best ${result.best} · tap to go again`
-          : '';
+  const replay = (e: MouseEvent) => {
+    // a mouse or a finger already pressed through the box; this is Enter on the button
+    if (e.detail !== 0) return;
+    boxRef.current?.focus({ preventScroll: true });
+    controls.current?.press();
+  };
+  const under =
+    frame.top +
+    (END_SCORE.y + END_SCORE.px * 5) * frame.scale +
+    (frame.scale > 1 ? 22 : Math.min(16, 3 + frame.top));
 
   return (
     <div
@@ -301,15 +301,35 @@ function SpaceGame({ scoreRef, random, fill = false }: SpaceGameProps) {
       className={`relative ${fill ? 'flex h-full items-center justify-center' : 'h-[90px]'} w-full cursor-pointer touch-manipulation select-none overflow-hidden text-ink outline-none motion-safe:transition-opacity motion-safe:duration-300 starting:opacity-0`}
     >
       {/* the canvas is added by the effect: a fresh one each mount, since one handed to the game's worker stays its */}
-      {caption ? (
-        <p
-          className={`pointer-events-none absolute inset-x-2 text-center leading-tight text-ink-3 ${fill && frame.scale > 1 ? 'text-[15px]' : 'top-[26px] text-[12.5px]'}`}
-          style={fill && frame.scale > 1 ? { top: frame.top + 26 * frame.scale } : undefined}
-          aria-live="polite"
-          data-testid="wait-game-caption"
+      {phase === 'idle' || phase === 'paused' ? (
+        <kbd
+          className="pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-[7px] border border-b-[3px] border-ink bg-page px-7 py-1 font-sans text-[15px] font-medium leading-snug"
+          style={{ top: frame.top + 20 * frame.scale }}
+          data-testid="wait-game-key"
         >
-          {caption}
-        </p>
+          {touch ? 'tap' : 'space'}
+        </kbd>
+      ) : null}
+      {phase === 'crashed' && result ? (
+        <div
+          className="absolute inset-x-0 flex items-center justify-center gap-3.5 text-[16px] text-ink-2 fade-in"
+          style={{ top: under }}
+          data-testid="wait-game-end"
+        >
+          <span className="sr-only" role="status">
+            Score {result.score}
+          </span>
+          <span data-testid="wait-game-best">{result.record ? 'New best' : `Best ${result.best}`}</span>
+          <button
+            type="button"
+            className="grid size-10 place-items-center rounded-full border border-[#cfccc6] bg-page text-ink hover:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+            aria-label="Play again"
+            onClick={replay}
+            data-testid="wait-game-again"
+          >
+            <RotateCcw size={17} aria-hidden />
+          </button>
+        </div>
       ) : null}
     </div>
   );

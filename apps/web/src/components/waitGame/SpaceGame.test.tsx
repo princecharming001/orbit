@@ -78,7 +78,8 @@ async function render(random = seeded(3)) {
   return host.querySelector<HTMLElement>('[data-testid="wait-game"]')!;
 }
 
-const caption = () => host.querySelector('[data-testid="wait-game-caption"]')?.textContent ?? '';
+const startKey = () => host.querySelector('[data-testid="wait-game-key"]')?.textContent ?? '';
+const end = () => host.querySelector('[data-testid="wait-game-end"]')?.textContent ?? '';
 const key = (target: EventTarget, k = ' ') => {
   const e = new KeyboardEvent('keydown', {
     key: k,
@@ -93,13 +94,13 @@ const key = (target: EventTarget, k = ' ') => {
 };
 
 describe('the space game', () => {
-  it('mounts idle, labelled, with the quiet line, and does nothing by itself', async () => {
+  it('mounts idle, labelled, with the key to press, and does nothing by itself', async () => {
     const game = await render();
     expect(game.getAttribute('role')).toBe('application');
     expect(game.getAttribute('aria-label')).toBe(GAME_LABEL);
     expect(game.tabIndex).toBe(0);
     expect(game.dataset.phase).toBe('idle');
-    expect(caption()).toBe('Press Space or tap to play while Orbit works');
+    expect(startKey()).toBe('space');
     play(120);
     expect(game.dataset.phase).toBe('idle');
     expect(game.dataset.score).toBe('0');
@@ -136,7 +137,7 @@ describe('the space game', () => {
     });
     expect(document.activeElement).toBe(game);
     expect(game.dataset.phase).toBe('running');
-    expect(caption()).toBe('');
+    expect(startKey()).toBe('');
   });
 
   it('counts the score up while running, then a crash shows the score and the best', async () => {
@@ -152,10 +153,15 @@ describe('the space game', () => {
     play(600);
     expect(game.dataset.phase).toBe('crashed');
     const score = Number(game.dataset.score);
-    expect(caption()).toBe(`Score ${score} · Best ${score} · tap to go again`);
+    expect(end()).toBe(`Score ${score}New best`);
+    expect(startKey()).toBe('');
     expect(localStorage.getItem(BEST_KEY)).toBe(String(score));
     // the crash stops the frames
     expect(frames.size).toBe(0);
+    // Enter on the button goes again
+    act(() => host.querySelector<HTMLElement>('[data-testid="wait-game-again"]')!.click());
+    expect(game.dataset.phase).toBe('running');
+    expect(end()).toBe('');
   });
 
   it('keeps running when the page moves focus away (a panel opening), and Space still hops', async () => {
@@ -194,7 +200,7 @@ describe('the space game', () => {
       window.dispatchEvent(new Event('blur'));
     });
     expect(game.dataset.phase).toBe('paused');
-    expect(caption()).toBe('Paused. Press Space or tap to go on.');
+    expect(startKey()).toBe('space');
     const score = game.dataset.score;
     play(60);
     expect(game.dataset.score).toBe(score);
@@ -242,7 +248,7 @@ describe('the space game', () => {
       removeEventListener: () => {},
     }));
     const game = await render();
-    expect(caption()).toBe('Press Space to play');
+    expect(startKey()).toBe('space');
     expect(frames.size).toBe(0);
     game.focus();
     key(game);
@@ -290,7 +296,7 @@ describe('the space game', () => {
       expect(game.dataset.phase).toBe('running');
       expect(game.dataset.score).toBe('7');
       act(() => worker!.onmessage!({ data: { phase: 'crashed', score: 12, best: 12 } }));
-      expect(caption()).toBe('Score 12 · Best 12 · tap to go again');
+      expect(end()).toBe('Score 12New best');
       expect(localStorage.getItem(BEST_KEY)).toBe('12');
       act(() => root!.unmount());
       root = undefined;
