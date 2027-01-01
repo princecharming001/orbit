@@ -230,6 +230,7 @@ describe('the chats tool (CH-37)', () => {
       startAt: new Date(startMs).toISOString(),
       endAt: new Date(startMs + 0.5 * hour).toISOString(),
       attendeePersonIds: [personId],
+      inviteSentAt: at,
       conferenceUrl: `https://zoom.us/j/${id}`,
       createdAt: at,
       updatedAt: at,

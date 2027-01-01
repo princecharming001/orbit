@@ -30,7 +30,7 @@ import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import { savedStanding } from './community';
 import { broughtByExtension } from './linkedinExtension';
-import { markCalls } from './realCalls';
+import { joinedAt, markCalls } from './realCalls';
 import { googleSignedOut, pulledOnce } from './serverSync';
 
 export const TIER_NUM: Record<MedalTier, number> = { bronze: 1, silver: 2, gold: 3 };
@@ -134,7 +134,7 @@ export async function loadProfileInput(
   const active = (p: string) => integrations.some((i) => i.provider === p && i.status === 'active');
   const input: ProfileInput = {
     now,
-    user: { createdAt: user?.createdAt, school: user?.school, name: user?.fullName },
+    user: { createdAt: joinedAt(user), school: user?.school, name: user?.fullName },
     people: people.map((p) => ({
       id: p.id,
       name: p.displayName,

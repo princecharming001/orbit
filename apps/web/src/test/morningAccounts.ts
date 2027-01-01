@@ -392,6 +392,20 @@ export async function build(spec: Spec): Promise<Built> {
       attendees: [],
       attendeePersonIds: [p.id],
       isCoffeeChat: true,
+      inviteSentAt: iso(addH(start, -48)),
+    });
+    // and what else a calendar holds beside a booking: never a chat
+    events.push({
+      id: `${userId}-sync${i}`,
+      userId,
+      externalEventId: `sync-${i}`,
+      title: 'Team sync',
+      startAt: iso(start),
+      endAt: iso(addH(start, 0.5)),
+      status: 'confirmed',
+      attendees: [],
+      attendeePersonIds: [p.id],
+      isCoffeeChat: true,
     });
   }
   // warm-ups in progress that are not cards: a step due, or done and ready for the first message

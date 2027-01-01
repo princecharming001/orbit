@@ -163,7 +163,7 @@ describe('the morning brief on an account', () => {
     const deck = await morningDeck(user, NOW);
     expect(deck.stats.replies).toBe(1);
     expect(deck.stats.replyRate).toBe(33);
-    expect(deck.headline).toMatch(/repl/);
+    expect(deck.headline).toBe('Someone wrote back.');
   });
 
   it('counts replies from the messages alone, as an account holds them, once a person', async () => {
@@ -203,8 +203,9 @@ describe('the morning brief on an account', () => {
     expect((await morningDeck(user, NOW)).stats.replies).toBe(1);
   });
 
-  it('counts a coffee chat the server sent, which carries no coffee-chat mark', async () => {
+  it('counts a call with one person they talk to, and a booking, though the server sends no coffee-chat mark', async () => {
     await account();
+    await db.people.update('p_ana', { currentTitle: 'Analyst' });
     const event = (id: string, o: Partial<CalendarEvent>): CalendarEvent => ({
       id,
       userId: USER,

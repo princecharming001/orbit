@@ -766,7 +766,7 @@ export async function tellWarmUpDone(
   }
   await notify(user.id, 'system', title, body, `/people/${run.personId}`);
   // a pop-up is one short line, and its button already says where to go; the notification has the rest
-  const text = last?.kind === 'message' ? title : `${title} ${body}`;
+  const text = last?.kind === 'message' ? `Message to ${first} is ready.` : `${title} ${body}`;
   return {
     text,
     first,

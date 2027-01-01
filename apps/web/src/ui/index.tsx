@@ -1087,7 +1087,7 @@ function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void
   );
   return (
     <div
-      className="pointer-events-auto fade-up flex items-center gap-3 w-full md:w-[380px] max-w-full min-h-[60px] rounded-[20px] border border-line-2 bg-canvas pl-3 pr-2 py-2.5 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"
+      className="pointer-events-auto fade-up flex items-center gap-3 w-full md:w-[392px] max-w-full min-h-[60px] rounded-[20px] border border-line-2 bg-canvas pl-3 pr-2 py-2.5 shadow-[0_12px_32px_rgba(20,20,15,0.10),0_2px_6px_rgba(20,20,15,0.05)]"
       role="status"
       data-tone={t.tone ?? 'neutral'}
       onMouseEnter={() => hold('pointer', true)}
@@ -1103,6 +1103,7 @@ function ToastCard({ t, dismiss }: { t: ToastItem; dismiss: (id: number) => void
           'glass-bead shrink-0 grid place-items-center size-9 rounded-full',
           t.tone === 'bad' ? 'text-bad' : t.tone === 'good' ? 'text-accent' : 'text-ink-2',
         )}
+        data-tone={t.tone ?? 'neutral'}
         aria-hidden
       >
         {t.working ? (

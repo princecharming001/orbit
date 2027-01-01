@@ -355,7 +355,7 @@ describe('an Orbit account with LinkedIn connected', () => {
     await pullNow(user.id);
     const [toTell] = await warmUpsToTell(user.id);
     const said = await tellWarmUpDone(user, toTell!);
-    expect(said?.text).toBe('Your message to Priya is ready.');
+    expect(said?.text).toBe('Message to Priya is ready.');
     expect(said?.toSend).toBe(true);
     // the line is true: the draft is there, unsent, and nothing went out on its own
     const drafts = (await db.outbound.where('personId').equals(P).toArray()).filter(

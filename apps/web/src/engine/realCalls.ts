@@ -9,6 +9,17 @@ import { db } from '../db/schema';
 const WROTE = new Set(['email_out', 'linkedin_out']);
 const HEARD = new Set(['email_in', 'linkedin_in']);
 
+/**
+ * When the student joined. A browser they sign in on later writes its own first day as `createdAt`; the end of setup is
+ * the server's, so the earlier of the two is right on every device.
+ */
+export function joinedAt(
+  user: Partial<Pick<User, 'onboardingCompletedAt' | 'createdAt'>> | null | undefined,
+): string | undefined {
+  const [a, b] = [user?.createdAt, user?.onboardingCompletedAt];
+  return a && b ? (Date.parse(b) < Date.parse(a) ? b : a) : (a ?? b);
+}
+
 /** The local calendar day the student joined: the day after is their second day on Orbit. */
 export function firstDay(
   user: Partial<Pick<User, 'onboardingCompletedAt' | 'createdAt'>> | null | undefined,

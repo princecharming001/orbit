@@ -403,6 +403,22 @@ describe('a real account: every claim is backed by evidence', () => {
 
   it('the morning brief: chats today are coffee chats, prep names the right person, reasons still hold', async () => {
     await recommendationsRefresh(user, NOW);
+    // Chris is only a name on the calendar: Orbit cannot say who that is, so it says nothing
+    const before = await morningDeck(user, NOW);
+    expect(before.stats.chatsToday).toBe(0);
+    expect(before.moves.some((m) => m.id.startsWith('ev:'))).toBe(false);
+    // the two have written to each other: that is someone to prepare for
+    const chris = await must('Chris Ng');
+    await db.touchpoints.bulkAdd(
+      (['email_out', 'email_in'] as const).map((kind, i) => ({
+        id: `chris-${kind}`,
+        userId: user.id,
+        personId: chris.id,
+        kind,
+        occurredAt: ago(3 - i, 9),
+        weight: 1,
+      })) as never,
+    );
     const deck = await morningDeck(user, NOW);
     expect(deck.stats.chatsToday).toBe(1);
     expect(deck.moves.find((m) => m.id.startsWith('ev:'))?.text).toBe('Prep for Chris');

@@ -84,7 +84,7 @@ export function WarmUpWatch() {
         const together = ready.length > 1 ? ready : [];
         if (together.length)
           toast.push({
-            text: `Your messages to ${namesOf(together.map((x) => x.first))} are ready.`,
+            text: `Messages to ${namesOf(together.map((x) => x.first))} are ready.`,
             tone: 'good',
             ttl: 10_000,
             sticky: true,

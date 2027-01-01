@@ -175,6 +175,7 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
   const chatsToday = b.events.filter(
     (e) =>
       e.status !== 'cancelled' &&
+      e.title !== 'Team sync' &&
       localDate(new Date(e.startAt)) === localDate(b.now) &&
       e.attendeePersonIds.some((id) => people.get(id) && !people.get(id)!.hiddenAt),
   ).length;
@@ -182,33 +183,27 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
   if (deck.stats.replyRate !== undefined && (deck.stats.replyRate < 0 || deck.stats.replyRate > 100))
     problem('reply rate out of range');
 
-  // the headline says the numbers the rest of the app shows (PL-5): the messages are the Drafts badge's, the other
-  // cards are named apart
+  // the headline is one short line about the biggest thing: a chat today, then replies, then what is waiting
   const h = deck.headline;
   const n = deck.decisions.length;
   const messages = deck.messagesWaiting ?? 0;
   const others = expected.filter((s) => !isMessageSuggestion(s.kind)).length;
-  if (messages + others) {
-    if (messages && !h.includes(`${messages} message${messages === 1 ? '' : 's'} to send`))
-      problem('headline miscounts the messages', h);
-    if (!messages && /message/.test(h)) problem('headline promises messages there are none of', h);
-    if (others && !h.includes(`${others} thing${others === 1 ? '' : 's'} to decide`))
+  const { chatsToday: chats, replies: back } = deck.stats;
+  if (h.split(/\s+/).length > 6) problem('headline is long', h);
+  const says = (count: number, one: RegExp) => (count === 1 ? one.test(h) : h.includes(String(count)));
+  if (/\bchats? today/.test(h) !== chats > 0) problem('headline and chats today disagree', h);
+  if (chats && !says(chats, /a chat today/)) problem('headline miscounts chats', h);
+  if (/wrote back/.test(h) !== (!chats && back > 0)) problem('headline and replies disagree', h);
+  if (!chats && !back) {
+    if (messages && !says(messages, /^One message|^1 to send/)) problem('headline miscounts the messages', h);
+    if (!messages && /message|to send/.test(h)) problem('headline promises messages there are none of', h);
+    if (others && !says(others, /1 to decide|One quick decision/))
       problem('headline miscounts the questions', h);
-    if (!others && /to decide/.test(h)) problem('headline promises decisions there are none of', h);
+    if (!others && /deci/.test(h)) problem('headline promises decisions there are none of', h);
   }
-  if (!n && !messages && /to decide/.test(h) && !/^Nothing to decide/.test(h))
-    problem('headline promises decisions there are none of', h);
-  if ((n || messages) && /^Nothing/.test(h))
-    problem('headline says nothing is waiting while decisions are', h);
-  if (messages + others > n && !h.includes('the rest are in Drafts'))
-    problem('headline hides the cards left in Drafts', h);
-  if (/chat/.test(h) !== deck.stats.chatsToday > 0) problem('headline and chats today disagree', h);
-  if (deck.stats.chatsToday && !h.includes(`${deck.stats.chatsToday} chat`))
-    problem('headline miscounts chats', h);
-  if (/repl/.test(h) !== deck.stats.replies > 0) problem('headline and replies disagree', h);
-  if (/^Nothing is waiting/.test(h) && (n || messages || deck.stats.replies || deck.stats.chatsToday))
+  if (/^All clear/.test(h) && (n || messages || back || chats))
     problem('headline says nothing is waiting', h);
-  if (!b.people.length && !/Add a few people/.test(h))
+  if (!b.people.length && !/find your people/.test(h))
     problem('an empty account is not told how to start', h);
   const hour = b.now.getHours();
   const part = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';

@@ -16,7 +16,6 @@ import {
   markMorningSeen,
   morningDeck,
   morningDue,
-  morningSummary,
 } from '../engine/morning';
 import {
   extrasHaveNews,
@@ -342,8 +341,8 @@ export function MorningBrief() {
   }, [lineKind, stepsLeft, stepsTotal, started, replyKey]);
   if (!setUp || !user || mode !== 'open' || !brief || !slide) return null;
   const { deck, extras } = brief;
-  const summary = morningSummary(deck, {});
-  const draftsReady = summary.waitingInDrafts + deck.decisions.length;
+  // the number on Drafts in the sidebar
+  const draftsReady = deck.messagesWaiting ?? 0;
   return (
     <DeckLayer
       deckRef={ref}

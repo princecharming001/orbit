@@ -16,6 +16,7 @@ const daysAgo = (n: number, hour = 14) => {
   return d;
 };
 
+/** booked with Orbit */
 const call = (id: string, start: Date, personId = 'p1'): CalendarEvent =>
   ({
     id,
@@ -24,7 +25,7 @@ const call = (id: string, start: Date, personId = 'p1'): CalendarEvent =>
     startAt: start.toISOString(),
     endAt: new Date(start.getTime() + 30 * 60_000).toISOString(),
     status: 'confirmed',
-    isCoffeeChat: true,
+    inviteSentAt: start.toISOString(),
     attendeePersonIds: [personId],
   }) as CalendarEvent;
 
@@ -41,6 +42,9 @@ const note = (id: string, over: Partial<MeetingNote>): MeetingNote =>
 
 beforeEach(async () => {
   await wipeDatabase();
+  await db.people.bulkPut(
+    ['p1', 'p2', 'p3'].map((id) => ({ id, userId: U, isHuman: true, sources: [] })) as never,
+  );
 });
 
 describe('the calls list reaches back (PP-20)', () => {
@@ -54,6 +58,15 @@ describe('the calls list reaches back (PP-20)', () => {
     const l = await callsList(U, NOW);
     expect(l.past.map((c) => c.id)).toEqual(['e-recent', 'e-mid', 'e-old']);
     expect(l.upcoming.map((c) => c.id)).toEqual(['e-next']);
+  });
+
+  it('a team sync or a class that was on the calendar already is not one of them', async () => {
+    const next = new Date(NOW.getTime() + 86_400_000);
+    await db.events.bulkAdd([
+      { ...call('sync', next), inviteSentAt: undefined, title: 'Team sync' },
+      { ...call('class', next), inviteSentAt: undefined, externalEventId: 'x_20261007T100000Z' },
+    ] as CalendarEvent[]);
+    expect((await callsList(U, NOW)).upcoming).toEqual([]);
   });
 });
 
