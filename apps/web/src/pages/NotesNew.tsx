@@ -218,7 +218,7 @@ export function NotesNew() {
             ? { action: { label: 'Undo', onClick: () => void takeBack(existing.id) }, ttl: 10_000 }
             : {}),
         });
-        if (personId) nav(`/people/${personId}`);
+        if (personId) nav(`/people/${personId}?tab=timeline`);
         return;
       }
       // who the note is filed with: the person picked, or the one person the note names (the button says who)
@@ -250,7 +250,7 @@ export function NotesNew() {
         await keepPressed(press);
         writeNoteDraft('');
         toast.push({ text: `Saved${name ? ` for ${name}` : ''}.`, tone: 'good', about, ttl: 8000 });
-        nav(`/people/${guessed}`);
+        nav(`/people/${guessed}?tab=timeline`);
       }
       let n: Awaited<ReturnType<typeof ingestNote>>;
       try {
