@@ -95,6 +95,9 @@ const ashby = (board: string, id: string) => `https://jobs.ashbyhq.com/${board}/
 /** The coverage line's numbers for sample data (what was searched). */
 export const SAMPLE_COVERAGE = { boards: 1240, roles: 8170, linkedin: true, simplify: true } as const;
 
+/** the sample student is a junior now, so what a sample posting asks for moves with the year */
+const YEAR = new Date().getFullYear();
+
 export const SAMPLE_JOBS: SampleJob[] = [
   {
     id: 'j_stripe_swe_intern',
@@ -120,7 +123,7 @@ export const SAMPLE_JOBS: SampleJob[] = [
     ],
     education: {
       field: 'Computer Science',
-      quote: 'Pursuing a BS in Computer Science or a related field, graduating 2027 or 2028',
+      quote: `Pursuing a BS in Computer Science or a related field, graduating ${YEAR + 1} or ${YEAR + 2}`,
     },
     experienceQuote: 'You have built and shipped software in a team before, in an internship or a project',
     pay: { min: 52, max: 58, currency: 'USD', per: 'hour' },
