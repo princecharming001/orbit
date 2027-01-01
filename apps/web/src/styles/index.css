@@ -1449,14 +1449,25 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 /* a resume being read: lines of text that a soft light passes down */
 .resume-reading {
   background:
-    linear-gradient(180deg, transparent 0 35%, rgb(255 255 255 / 0.95) 50%, transparent 65%) 0 0 / 100% 200% no-repeat,
+    linear-gradient(180deg, transparent 0 35%, rgb(255 255 255 / 0.95) 50%, transparent 65%) 0 0 / 100% 200%
+    no-repeat,
     repeating-linear-gradient(180deg, #ebe9e5 0 4px, transparent 4px 13px) center / 72% 78% no-repeat;
   animation: resume-read 1.5s ease-in-out infinite;
 }
 @keyframes resume-read {
-  from { background-position: 0 100%, center; }
-  to { background-position: 0 0, center; }
+  from {
+    background-position:
+      0 100%,
+      center;
+  }
+  to {
+    background-position:
+      0 0,
+      center;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .resume-reading { animation: none; }
+  .resume-reading {
+    animation: none;
+  }
 }

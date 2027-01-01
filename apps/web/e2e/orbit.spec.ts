@@ -1066,7 +1066,8 @@ test.describe('Keyboard, dead ends and plain words', () => {
     ]) {
       await page.goto(path);
       await page.waitForLoadState('networkidle');
-      const text = await page.locator('main').innerText();
+      // a file is shown by the name the student gave it ("Alex_Rivera_Resume.pdf"), which is no code of Orbit's
+      const text = (await page.locator('main').innerText()).replace(/\S+\.(pdf|docx|txt|md)\b/gi, '');
       expect(text, path).not.toMatch(
         /\b(swe|warm_up_engage|via gmail|thank_you|family friend|long_shot|confirm stage|schedule confirm)\b|_/,
       );
