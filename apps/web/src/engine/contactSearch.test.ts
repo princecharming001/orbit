@@ -196,9 +196,11 @@ describe('the other ways to ask', () => {
     const r = await ask("investors I've talked to");
     // Omar has mail on file the server has not worked out yet: listed after them, and said so
     expect(names(r).slice(0, 2).sort()).toEqual(['Dana Lee', 'Tariq Talked']);
-    expect(r.rows.slice(2).map((x) => [x.name, x.contact])).toEqual([
-      ['Omar Old', 'Some contact, last Aug 1'],
-    ]);
+    const [omar] = r.rows.slice(2);
+    expect(r.rows).toHaveLength(3);
+    expect(omar!.name).toBe('Omar Old');
+    // the year is said too once it is not this one
+    expect(omar!.contact).toMatch(/^Some contact, last Aug 1(, 2026)?$/);
     expect(r.form.filters.reach).toBe('mine');
     expect(src.searchPeople).not.toHaveBeenCalled();
   });

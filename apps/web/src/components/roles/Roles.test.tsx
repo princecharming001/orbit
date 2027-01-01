@@ -695,7 +695,7 @@ describe('one role, opened', () => {
     expect(lines('role-panel-ask')).toEqual([
       ['Experience with Go, Java or Ruby', 'met'],
       ['Comfortable writing SQL', 'met'],
-      ['Pursuing a BS in Computer Science or a related field, graduating 2027 or 2028', 'met'],
+      [`Pursuing a BS in Computer Science or a related field, graduating ${GRAD - 1} or ${GRAD}`, 'met'],
     ]);
     expect(lines('role-panel-nice')).toEqual([
       ['Coursework in distributed systems is a plus', undefined],
@@ -1027,7 +1027,7 @@ describe('one role, opened', () => {
     await until(() => api.state.roles.state().matches[id]?.status === 'applied');
     // the day they applied comes from this browser, a moment after the status
     await until(() => /^Applied [A-Z]/.test($('role-applied-when')?.textContent ?? ''));
-    expect($('role-applied-when')!.textContent).toMatch(/^Applied [A-Z][a-z]{2} \d{1,2}$/);
+    expect($('role-applied-when')!.textContent).toMatch(/^Applied [A-Z][a-z]{2} \d{1,2}(, \d{4})?$/);
     expect($('role-applied-ask')).toBeNull();
     expect(
       [...$('role-panel')!.querySelectorAll('section')].map((x) => x.getAttribute('aria-label')).at(-1),
