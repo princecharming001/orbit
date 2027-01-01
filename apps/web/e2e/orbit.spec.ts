@@ -3069,7 +3069,7 @@ test.describe('Morning brief', () => {
     expect(steps.map((x) => order.indexOf(x))).toEqual([...steps.map((x) => order.indexOf(x))].sort());
     expect(page.url()).toBe(url);
     const done = brief.getByTestId('morning-done');
-    await expect(done).toContainText("That's your morning");
+    await expect(done).toContainText("You're all set");
     // it ends on the scene it began with, the sun now up over the hills
     await expect(brief.getByTestId('morning-sky')).toHaveAttribute('data-sun', 'up');
     // the last button puts it away for the day: a reload does not bring it back

@@ -222,7 +222,12 @@ describe('how far today has come', () => {
         createdAt: NOW.toISOString(),
         sources,
       }) as unknown as Person;
-    await db.people.put(add('x', ['linkedin_csv']));
+    // a connection, so the call with them is one to prepare for
+    await db.people.put({
+      ...add('x', ['linkedin_csv']),
+      linkedinConnectedOn: '2026-01-01',
+      currentTitle: 'Analyst',
+    });
     const g = goal({ habits: ['find', 'prep'] });
     await db.events.put({
       id: 'e',

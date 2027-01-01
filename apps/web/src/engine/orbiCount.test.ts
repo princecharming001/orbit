@@ -186,9 +186,15 @@ describe('a number a week', () => {
         createdAt,
         ...over,
       } as never);
+    // people the student is connected to: an invite with a stranger is not a call
+    for (const id of ['a', 'late', 'w', 'c', 'd', 'p', 'q'])
+      await person(id, { linkedinConnectedOn: '2026-01-01', currentTitle: 'Analyst' });
     await event('a', TODAY);
     // read the night after it was booked, once it was over
-    await event('late', '2026-12-16T07:13:00Z', { startAt: '2026-12-15T21:00:00Z' });
+    await event('late', '2026-12-16T07:13:00Z', {
+      startAt: '2026-12-15T21:00:00Z',
+      endAt: '2026-12-15T21:30:00Z',
+    });
     // a club that meets every week came in with it
     for (let i = 10; i < 20; i++)
       await event(`w_202612${i}T150000Z`, '2026-12-16T07:13:00Z', { attendeePersonIds: ['w'] });

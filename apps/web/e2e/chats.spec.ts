@@ -149,7 +149,8 @@ test.describe('Chats', () => {
       await page.setViewportSize(size);
       await loadDemo(page);
       const ev = await chatToday(page);
-      // the invite came from an address Orbit does not know: the call sits under its handle
+      // booked with Orbit, at an address Orbit does not know: the call sits under its handle (one only on the
+      // calendar, with someone unknown, is not mentioned at all)
       const real = await page.evaluate(async (id) => {
         const db = (
           window as unknown as {
@@ -198,7 +199,11 @@ test.describe('Chats', () => {
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
-        await db.events.update(id, { attendeePersonIds: ['p_handle'], chatId: undefined });
+        await db.events.update(id, {
+          attendeePersonIds: ['p_handle'],
+          chatId: undefined,
+          inviteSentAt: new Date().toISOString(),
+        });
         return { id: p.id as string, name: p.displayName as string };
       }, ev.id);
       await page.goto(`chats?call=${ev.id}`);

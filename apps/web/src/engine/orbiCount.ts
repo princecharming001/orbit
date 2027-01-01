@@ -84,7 +84,7 @@ const READ_IN = 6;
  */
 async function invited(userId: string, from: number): Promise<Did[]> {
   const madeAt = (e: CalendarEvent) => ms((e as { createdAt?: string }).createdAt);
-  const calls = await db.events
+  const all = await db.events
     .where('startAt')
     .above(new Date(from - 2 * DAY).toISOString())
     .filter(
@@ -95,11 +95,13 @@ async function invited(userId: string, from: number): Promise<Did[]> {
         e.attendeePersonIds.length === 1 &&
         !REPEATS.test(e.externalEventId ?? ''),
     )
-    .toArray()
-    .then((all) => realCalls(userId, all));
-  const seen = calls.filter(
-    (e) => !e.inviteSentAt && madeAt(e) >= from && ms(e.startAt) > madeAt(e) - 2 * DAY,
-  );
+    .toArray();
+  const calls = await realCalls(userId, all);
+  const turnedUp = (e: CalendarEvent) =>
+    !e.inviteSentAt && madeAt(e) >= from && ms(e.startAt) > madeAt(e) - 2 * DAY;
+  const seen = calls.filter(turnedUp);
+  // a calendar being read in is told by everything that came with it, calls or not
+  const arrived = all.filter(turnedUp);
   const old = seen.length
     ? (
         await db.events
@@ -113,7 +115,7 @@ async function invited(userId: string, from: number): Promise<Did[]> {
   const booked = seen.filter(
     (e) =>
       !old.some((at) => near(at, madeAt(e))) &&
-      seen.filter((x) => near(madeAt(x), madeAt(e))).length < READ_IN,
+      arrived.filter((x) => near(madeAt(x), madeAt(e))).length < READ_IN,
   );
   return [
     ...calls.filter((e) => ms(e.inviteSentAt) >= from).map((e) => ({ e, at: ms(e.inviteSentAt) })),
