@@ -7,6 +7,8 @@ export interface Placed {
   /** the arrow, and its head */
   line: string;
   head: string;
+  /** the way the arrow goes */
+  way: Pick<Arrow, 'from' | 'c' | 'to'>;
 }
 const mid = (b: Box) => ({ x: b.x + b.w / 2, y: b.y + b.h / 2 });
 const near = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -79,18 +81,27 @@ export function inked(view: Box): Box[] {
   return out;
 }
 
+type Point = { x: number; y: number };
+export interface Arrow {
+  line: string;
+  head: string;
+  from: Point;
+  c: Point;
+  to: Point;
+  into: number;
+  across: number;
+}
+
 /** From the edge of the note to the edge of the thing, a little bent, as drawn by hand. */
-function arrow(
-  note: Box,
-  thing: Box,
-  seed: number,
-): { line: string; head: string; from: { x: number; y: number }; to: { x: number; y: number } } {
+export function arrow(note: Box, thing: Box, seed: number): Arrow {
   const n = mid(note);
   const t = mid(thing);
-  // to the nearest part of something long, not always its middle
+  // to the middle of something small, and to the nearest part of something long
+  const inX = thing.w < 220 ? thing.w * 0.4 : 24;
+  const inY = thing.h < 80 ? thing.h * 0.4 : 14;
   const aim = {
-    x: near(n.x, thing.x + Math.min(24, thing.w / 2), thing.x + thing.w - Math.min(24, thing.w / 2)),
-    y: near(n.y, thing.y + Math.min(14, thing.h / 2), thing.y + thing.h - Math.min(14, thing.h / 2)),
+    x: near(n.x, thing.x + inX, thing.x + thing.w - inX),
+    y: near(n.y, thing.y + inY, thing.y + thing.h - inY),
   };
   const from = {
     x: near(aim.x, note.x + 18, note.x + note.w - 18),
@@ -104,9 +115,11 @@ function arrow(
     : { x: aim.x, y: t.y > n.y ? thing.y - 9 : thing.y + thing.h + 9 };
   const dx = to.x - from.x;
   const dy = to.y - from.y;
-  const len = Math.hypot(dx, dy) || 1;
-  const bend = near(len * 0.22, 8, 34) * (seed % 2 ? 1 : -1);
-  const c = { x: from.x + dx * 0.55 - (dy / len) * bend, y: from.y + dy * 0.55 + (dx / len) * bend };
+  // it turns on the way and comes in straight at the thing, so the head points into it whatever side it set out from
+  const sway = near(Math.hypot(dx, dy) * 0.08, 2, 7) * (seed % 2 ? 1 : -1);
+  const c = side
+    ? { x: to.x - dx * 0.62, y: to.y - dy * 0.08 + sway }
+    : { x: to.x - dx * 0.08 + sway, y: to.y - dy * 0.62 };
   const a = Math.atan2(to.y - c.y, to.x - c.x);
   const wing = (by: number, l: number) =>
     `${(to.x - Math.cos(a + by) * l).toFixed(1)} ${(to.y - Math.sin(a + by) * l).toFixed(1)}`;
@@ -114,7 +127,13 @@ function arrow(
     line: `M${from.x.toFixed(1)} ${from.y.toFixed(1)}Q${c.x.toFixed(1)} ${c.y.toFixed(1)} ${to.x.toFixed(1)} ${to.y.toFixed(1)}`,
     head: `M${wing(0.55, 12)}L${to.x.toFixed(1)} ${to.y.toFixed(1)}L${wing(-0.48, 13)}`,
     from,
+    c,
     to,
+    // how far it has to turn in, and how far it goes sideways
+    into:
+      Math.abs(side ? dx : dy) *
+      (side ? Math.sign(dx) * Math.sign(t.x - n.x) : Math.sign(dy) * Math.sign(t.y - n.y)),
+    across: Math.abs(side ? dy : dx),
   };
 }
 
@@ -142,13 +161,24 @@ export function loop(b: Box): string {
   return d;
 }
 
+/** the point `k` of the way along an arrow */
+const along = (a: Pick<Arrow, 'from' | 'c' | 'to'>, k: number): Point => {
+  const at = (q: 'x' | 'y') => (1 - k) ** 2 * a.from[q] + 2 * k * (1 - k) * a.c[q] + k * k * a.to[q];
+  return { x: at('x'), y: at('y') };
+};
+
 export function write(
   things: { box: Box; w: number; h: number }[],
   taken: Box[],
   view: Box,
   keep: Box[],
+  // the notes that are up already, with their arrows
+  before: (Placed & { w: number; h: number })[] = [],
 ): Placed[] {
-  const done: { note: Box; from: { x: number; y: number }; to: { x: number; y: number } }[] = [];
+  const done: (Placed['way'] & { note: Box })[] = before.map((b) => ({
+    ...b.way,
+    note: { x: b.x, y: b.y, w: b.w, h: b.h },
+  }));
   const out: Placed[] = [];
   for (const [i, t] of things.entries()) {
     let best: Placed | undefined;
@@ -156,7 +186,7 @@ export function write(
     let least = Number.POSITIVE_INFINITY;
     const m = mid(t.box);
     // where the note's middle may be: rings of places round the thing, wider and wider
-    for (const far of [34, 40, 64, 100, 150, 210, 280, 360])
+    for (const far of [34, 40, 50, 64, 100, 150, 210, 280, 360])
       for (let a = 0; a < 24; a++) {
         const ang = (a / 24) * Math.PI * 2;
         const cx = m.x + Math.cos(ang) * (t.box.w / 2 + t.w / 2 + far);
@@ -170,27 +200,35 @@ export function write(
         const roomy = { x: note.x - 6, y: note.y - 4, w: note.w + 12, h: note.h + 8 };
         const ar = arrow(note, t.box, i);
         const len = Math.hypot(ar.to.x - ar.from.x, ar.to.y - ar.from.y);
-        let cost = Math.abs(len - 62) * 0.4 + Math.max(0, len - 130) * 0.8 + (len < 20 ? 260 : 0);
+        let cost = Math.abs(len - 62) * 0.4 + Math.max(0, len - 130) * 0.8 + (ar.into < 20 ? 260 : 0);
+        // one that runs alongside the thing says less than one that comes at it
+        cost += Math.max(0, ar.across - ar.into * 1.4) * 0.7;
         for (const b of taken) cost += shared(roomy, b) * 0.22;
         for (const o of things) cost += shared(roomy, o.box) * 0.12;
         for (const k of keep) cost += shared(roomy, k) * 2;
-        for (const d of done) cost += shared(roomy, { ...d.note, x: d.note.x - 14, w: d.note.w + 28 }) * 2;
+        for (const d of done) {
+          cost +=
+            shared(roomy, { x: d.note.x - 14, y: d.note.y - 12, w: d.note.w + 28, h: d.note.h + 24 }) * 2;
+          // nor on the arrow of a note that is there already
+          for (let s = 1; s < 10; s++) if (shared(roomy, { ...along(d, s / 10), w: 1, h: 1 }) > 0) cost += 80;
+        }
         // the arrow runs over as little as it can, and over no other note
         for (let s = 1; s < 10; s++) {
-          const p = {
-            x: ar.from.x + ((ar.to.x - ar.from.x) * s) / 10,
-            y: ar.from.y + ((ar.to.y - ar.from.y) * s) / 10,
-            w: 1,
-            h: 1,
-          };
+          const p = { ...along(ar, s / 10), w: 1, h: 1 };
           if (taken.some((b) => shared(p, b) > 0)) cost += 5;
           if (done.some((d) => shared(p, d.note) > 0)) cost += 260;
-          if (things.some((o, j) => j !== i && o.box.w < 300 && shared(p, o.box) > 0)) cost += 30;
+          if (things.some((o, j) => j !== i && o.box.w < 300 && shared(p, o.box) > 0)) cost += 70;
         }
         if (cost < least) {
           least = cost;
-          best = { x: note.x, y: note.y, line: ar.line, head: ar.head };
-          made = { note, from: ar.from, to: ar.to };
+          best = {
+            x: note.x,
+            y: note.y,
+            line: ar.line,
+            head: ar.head,
+            way: { from: ar.from, c: ar.c, to: ar.to },
+          };
+          made = { note, from: ar.from, c: ar.c, to: ar.to };
         }
       }
     out.push(best!);

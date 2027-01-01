@@ -26,6 +26,20 @@ const same = (a: Box, b: Box) =>
 const narrow = () => window.innerWidth < 768;
 const there = (n: Note) => n.when?.() !== false && !!n.on();
 
+/** where the strip goes: in the middle, or to the side of something a note is about that is down there too */
+function stripAt(el: HTMLElement, things: Box[]): Box & { aside: number } {
+  const w = el.offsetWidth;
+  const x = (window.innerWidth - w) / 2;
+  const at = { x, y: el.offsetTop, w, h: el.offsetHeight };
+  const under = narrow()
+    ? undefined
+    : things.find((b) => b.y + b.h > at.y - 8 && b.h < 80 && b.x < x + w + 16 && b.x + b.w > x - 16);
+  if (!under) return { ...at, aside: 0 };
+  const left = under.x - 24 - w;
+  const aside = Math.round((left > 12 ? left : under.x + under.w + 24) - x);
+  return { ...at, x: x + aside, aside };
+}
+
 function Pages({ orbi, end, stop }: Inside) {
   const nav = useNavigate();
   const loc = useLocation();
@@ -128,7 +142,11 @@ function Pages({ orbi, end, stop }: Inside) {
     const view = { x: v.x + 12, y: v.y + 12, w: v.w - 24, h: v.h - 24 };
     const el = [...box.current!.querySelectorAll<HTMLElement>('.note')];
     const size = up.map((n, k) => n.put ?? { w: el[k]!.offsetWidth, h: el[k]!.offsetHeight });
-    const s = strip.current!.getBoundingClientRect();
+    const s = stripAt(
+      strip.current!,
+      up.map((n) => n.box),
+    );
+    strip.current!.style.setProperty('--aside', `${s.aside}px`);
     const fresh = up.flatMap((n, k) => (n.put ? [] : [k]));
     const put = write(
       fresh.map((k) => ({
@@ -138,10 +156,8 @@ function Pages({ orbi, end, stop }: Inside) {
       })),
       inked(v),
       view,
-      [
-        { x: s.left - 12, y: s.top - 12, w: s.width + 24, h: s.height + 24 },
-        ...up.flatMap((n) => (n.put ? [n.put] : [])),
-      ],
+      [{ x: s.x - 12, y: s.y - 12, w: s.w + 24, h: s.h + 24 }],
+      up.flatMap((n) => (n.put ? [n.put] : [])),
     );
     setUp(
       up.map((n, k) => {
@@ -177,6 +193,7 @@ function Pages({ orbi, end, stop }: Inside) {
   }, [said, scene, phone]);
 
   const go = (to: number) => {
+    strip.current?.style.removeProperty('--aside');
     setUp([]);
     setSaid(0);
     setI(to);
