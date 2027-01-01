@@ -194,6 +194,31 @@ export function eloGain(points: number, difficulty: number, elo: number): number
   return points / (1 + 10 ** ((elo - difficulty) / 400));
 }
 
+/** Whether what someone who joined at `createdAt` does now counts double. */
+export function inNewDays(createdAt: string | undefined, now: Date): boolean {
+  const joined = ms(createdAt);
+  if (!Number.isFinite(joined)) return false;
+  const until = noon(dayKey(joined));
+  until.setDate(until.getDate() + NEW_DAYS);
+  return dayKey(now.getTime()) < dayKey(until.getTime());
+}
+
+/** The most a first message, a reply and a call can each earn at this score, in whole points. */
+export function eloAtMost(elo: number, isNew: boolean): { message: number; reply: number; call: number } {
+  const most = (kind: Counted, difficulty: number) =>
+    Math.round(eloGain(ELO_RULES[kind].points, difficulty, elo) * (isNew ? NEW_TIMES : 1));
+  const hardest = TIER.stranger + SENIOR_HARDER;
+  return {
+    message: Math.round(
+      eloGain(ELO_RULES.first_message.points, ELO_RULES.first_message.difficulty!, elo) *
+        effortLeft(elo) *
+        (isNew ? NEW_TIMES : 1),
+    ),
+    reply: most('reply_earned', hardest),
+    call: most('chat_done', hardest + CHAT_HARDER),
+  };
+}
+
 /** How much of effort still counts at this score. */
 const effortLeft = (elo: number) =>
   Math.max(0, Math.min(1, (EFFORT_FADE[1] - elo) / (EFFORT_FADE[1] - EFFORT_FADE[0])));

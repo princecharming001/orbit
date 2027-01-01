@@ -3082,6 +3082,35 @@ test.describe('Morning brief', () => {
     await showBrief(page);
   });
 
+  test('the first time, the ELO is explained rank by rank, and never again', async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(() => {
+      (globalThis as { __ORBIT_ELO_INTRO__?: string }).__ORBIT_ELO_INTRO__ = 'on';
+    });
+    const brief = await demoWithMorning(page);
+    await brief.getByTestId('morning-next').click();
+    const intro = brief.getByTestId('morning-elo-intro');
+    await expect(intro).toContainText('This is your ELO');
+    const ranks: string[] = [];
+    for (let k = 0; k < 6; k++) {
+      const rank = (await intro.getAttribute('data-rank'))!;
+      ranks.push(rank);
+      if (rank === 'Black hole') break;
+      await brief.getByTestId('morning-next').click();
+      await expect(intro).not.toHaveAttribute('data-rank', rank);
+    }
+    expect(ranks.at(-1)).toBe('Black hole');
+    expect(new Set(ranks).size).toBe(ranks.length);
+    // back is one rank down
+    await page.keyboard.press('ArrowLeft');
+    await expect(intro).toHaveAttribute('data-rank', ranks.at(-2)!);
+    await putBriefAway(page);
+    await showBrief(page);
+    await brief.getByTestId('morning-next').click();
+    await expect(brief.getByTestId('morning-elo')).toBeVisible();
+    await expect(intro).toHaveCount(0);
+  });
+
   test('a laptop gets a centered dialog over a dimmed page; a phone gets a sheet from the bottom', async ({
     page,
   }, info) => {

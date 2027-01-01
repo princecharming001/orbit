@@ -8,6 +8,7 @@
  */
 import type { OutboundMessage, User } from '@orbit/core';
 import {
+  ELO_LEVELS,
   type EloDay,
   type EloItem,
   eloItemLabel,
@@ -22,6 +23,7 @@ import { db } from '../db/schema';
 import { composeDraft } from '../engine/drafts';
 import { type Dropped, type DropReason, dropPerson, undoDrop } from '../engine/dropPerson';
 import type { MorningComing, MorningReply } from '../engine/morningExtras';
+import { LEVEL_ART } from '../pages/profile/art';
 import { MedalBadge, medalTitle } from '../pages/profile/medals';
 import { Avatar, Button, ChannelMark, cx, useToast } from '../ui';
 import { RowMenu } from '../ui/RowMenu';
@@ -29,7 +31,9 @@ import { runApproval } from './approve';
 import { bubbleClass } from './Conversation';
 import { DraftEditor } from './DraftEditor';
 import { ELO_SHADES, EloChart, signed } from './EloChart';
+import type { EloIntroStep } from './eloIntro';
 import { PersonNameLink } from './MergePair';
+import { StringRanks } from './StringRanks';
 import { ThreadContext } from './ThreadContext';
 
 const reduced = () =>
@@ -54,6 +58,33 @@ function useCountUp(from: number, to: number, ms = 1100): number {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [from, to, ms]);
+  return v;
+}
+
+/** A number that counts from whatever it shows to each new `to`. */
+function useCountTo(to: number, ms: number): number {
+  const [v, setV] = useState(to);
+  const shown = useRef(to);
+  useEffect(() => {
+    const from = shown.current;
+    const put = (x: number) => {
+      shown.current = x;
+      setV(x);
+    };
+    if (reduced() || from === to) {
+      put(to);
+      return;
+    }
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.max(0, Math.min(1, (t - t0) / ms));
+      put(Math.round(from + (to - from) * (1 - (1 - k) ** 3)));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [to, ms]);
   return v;
 }
 
@@ -159,6 +190,46 @@ export function EloSlide({ elo }: { elo: PersonalElo }) {
       </div>
       <div className="mt-auto pt-6">
         <LevelBar elo={elo} />
+      </div>
+    </div>
+  );
+}
+
+const RANK_ART = ELO_LEVELS.map((l) => LEVEL_ART[l.name]!);
+
+/**
+ * The student's first look at their ELO (eloIntro.ts): one slide a rank, in place of the usual one. It stays on the
+ * page from step to step, so the string of one rank winds into the next. The words rest on the same line above the
+ * buttons on every slide, however long they are.
+ */
+export function EloIntroSlide({ step }: { step: EloIntroStep }) {
+  const shown = useCountTo(step.value, 1500);
+  return (
+    <div
+      className="flex-1 flex flex-col min-h-[440px] md:min-h-[min(540px,calc(100dvh-200px))]"
+      data-testid="morning-elo-intro"
+      data-rank={ELO_LEVELS[step.rank]!.name}
+    >
+      <div className="flex items-baseline gap-2.5 mt-2">
+        <span
+          className="text-[60px] leading-none tracking-[-0.045em] tabular font-normal"
+          data-testid="elo-intro-number"
+        >
+          <span aria-hidden>{shown}</span>
+          <span className="sr-only">{step.value}</span>
+        </span>
+        <span className="text-[19px] font-medium text-ink-3 tracking-[-0.01em]">
+          {ELO_LEVELS[step.rank]!.name}
+        </span>
+      </div>
+      <StringRanks art={RANK_ART} rank={step.rank} className="relative flex-1 min-h-[240px] mt-2" />
+      <div className="min-h-[136px] md:min-h-[104px] flex flex-col justify-end" aria-live="polite">
+        <div key={step.rank} className="fade-up">
+          <h2 className="text-[28px] font-normal tracking-[-0.03em] leading-[1.12] text-balance">
+            {step.title}
+          </h2>
+          <p className="text-[16px] text-ink-2 mt-2 text-pretty">{step.text}</p>
+        </div>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import type { OutboundMessage, Person, User } from '@orbit/core';
+import { inNewDays } from '@orbit/core/profile';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowUpRight, Check, ChevronLeft, ChevronRight, ExternalLink, Minus, X } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
@@ -25,16 +26,18 @@ import {
   NO_EXTRAS,
 } from '../engine/morningExtras';
 import { photoWanted } from '../engine/photoSignals';
+import { dismissHint } from '../engine/settings';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast } from '../ui';
 import { DeckLayer, useDeckFocus, useDeckKeys, useDeckSwipe } from '../ui/Deck';
 import { runApproval } from './approve';
 import { CompanyLogo } from './CompanyLogo';
 import { DraftEditor } from './DraftEditor';
+import { ELO_INTRO_HINT, type EloIntroStep, eloIntroSteps, wantsEloIntro } from './eloIntro';
 import { useFirstStepsDone } from './firstSteps';
 import { PersonNameLink } from './MergePair';
 import { type MorningLine, publishMorningLine } from './MorningDock';
-import { EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
+import { EloIntroSlide, EloSlide, EndSlide, MedalsSlide, RepliesSlide } from './MorningSlides';
 import { onOpenMorningBrief } from './morningAsk';
 import { useOpenPrep } from './people/PrepHost';
 
@@ -42,33 +45,46 @@ import { useOpenPrep } from './people/PrepHost';
 export const MORNING_PEOPLE = 2;
 
 type SlideKind = 'overview' | 'elo' | 'medals' | 'replies' | 'people' | 'done';
-type Slide = { kind: SlideKind };
+/** `intro`: one of the slides that say what the ELO is, the first time it is shown */
+type Slide = { kind: SlideKind; intro?: EloIntroStep };
 
 /** The deck and what the brief adds to it, read together. */
-type Brief = { deck: MorningDeck; extras: MorningExtras };
+type Brief = { deck: MorningDeck; extras: MorningExtras; eloIntro?: EloIntroStep[] };
 async function buildBrief(user: User): Promise<Brief> {
-  const [deck, extras] = await Promise.all([
+  const now = new Date();
+  const [deck, extras, settings] = await Promise.all([
     morningDeck(user),
     morningExtras(user.id).catch(() => NO_EXTRAS),
+    db.settings.get(user.id).catch(() => undefined),
   ]);
-  return { deck, extras };
+  // settled once, here: the slides stay in this brief after they are marked as seen
+  const eloIntro =
+    extras.elo && wantsEloIntro(user, settings, now)
+      ? eloIntroSteps(extras.elo.elo, inNewDays(user.createdAt, now))
+      : undefined;
+  return { deck, extras, eloIntro };
 }
 /** Two people to reach out to: someone added and not written to yet, or Discover's best picks. */
 export function peopleToReach(deck: Pick<MorningDeck, 'moves'>): MorningMove[] {
   return deck.moves.filter((m) => m.kind === 'reach_out' || m.kind === 'write').slice(0, MORNING_PEOPLE);
 }
-function slidesOf({ deck, extras }: Brief): Slide[] {
+function slidesOf({ deck, extras, eloIntro }: Brief): Slide[] {
   // an account with nobody in it has one step: what to do first
   if (deck.peopleCount === 0) return [{ kind: 'overview' }];
   return [
     { kind: 'overview' },
-    ...(extras.elo ? [{ kind: 'elo' as const }] : []),
+    // the first time, what it is and the ranks there are, in place of yesterday's change
+    ...(eloIntro?.map((intro) => ({ kind: 'elo' as const, intro })) ??
+      (extras.elo ? [{ kind: 'elo' as const }] : [])),
     ...(extras.medals.length ? [{ kind: 'medals' as const }] : []),
     ...(extras.replies.length ? [{ kind: 'replies' as const }] : []),
     ...(peopleToReach(deck).length ? [{ kind: 'people' as const }] : []),
     { kind: 'done' },
   ];
 }
+
+/** A step the line on Home counts; the ELO's first slides are one. */
+const inTheLine = (s: Slide) => s.kind !== 'overview' && s.kind !== 'done';
 
 /**
  * A deck waiting as a pill outlives a reload of the tab: which day, and which step it was on. Only this tab's session;
@@ -96,7 +112,7 @@ function writePill(x: SavedPill | undefined): void {
  * The morning brief: once a day, after the brief time, a deck in the middle of the screen (a sheet from the bottom on a
  * phone). Click, swipe or use the arrow keys to move through it, one idea a step:
  * 1. the day at a glance (the week's pace and the numbers),
- * 2. how the personal ELO moved yesterday and what moved it,
+ * 2. how the personal ELO moved yesterday and what moved it (the first time: what it is, over a few slides),
  * 3. the medals earned since yesterday,
  * 4. the people who wrote back and are waiting, each with an answer Orbit already wrote, sent right there,
  * 5. two people to reach out to, picked for the student's goal, written to right there,
@@ -296,6 +312,11 @@ export function MorningBrief() {
 
   const slide = slides[i];
   const next = () => go(i + 1);
+  // told once: the last of the ELO's first slides was reached
+  const introDone = mode === 'open' && !!slide?.intro && slide.intro === brief?.eloIntro?.at(-1);
+  useEffect(() => {
+    if (introDone && userId) void dismissHint(userId, ELO_INTRO_HINT).catch(() => undefined);
+  }, [introDone, userId]);
   useEffect(() => {
     if (mode !== 'pill' || !user || !slide) return;
     writePill({ userId: user.id, day: localDay(new Date()), step: slide.kind, away });
@@ -319,9 +340,9 @@ export function MorningBrief() {
   // how many steps the line can promise: the replies and people waiting, the ELO and medals
   const started = mode === 'pill' && i > 0;
   const stepsLeft = brief
-    ? slides.filter((s, k) => s.kind !== 'overview' && s.kind !== 'done' && (!started || k >= i)).length
+    ? new Set(slides.filter((s, k) => inTheLine(s) && (!started || k >= i)).map((s) => s.kind)).size
     : 0;
-  const stepsTotal = slides.filter((s) => s.kind !== 'overview' && s.kind !== 'done').length;
+  const stepsTotal = new Set(slides.filter(inTheLine).map((s) => s.kind)).size;
   const replyKey = brief ? brief.extras.replies.map((r) => r.personId).join(',') : '';
   useEffect(() => {
     publishMorningLine(
@@ -379,7 +400,8 @@ export function MorningBrief() {
       </header>
       <div
         className="relative px-5 md:px-6 pb-4 flex-1 min-h-0 overflow-y-auto scroll-thin flex flex-col"
-        key={i}
+        // the ELO's first slides are one scene: its string winds from rank to rank, so they stay on the page
+        key={slide.intro ? 'elo-intro' : i}
       >
         {/* every step fills the panel, so its last line sits at the bottom rather than leaving a gap */}
         <div className="fade-up flex-1 flex flex-col">
@@ -392,7 +414,8 @@ export function MorningBrief() {
               onLeave={leave}
             />
           )}
-          {slide.kind === 'elo' && extras.elo && <EloSlide elo={extras.elo} />}
+          {slide.intro && <EloIntroSlide step={slide.intro} />}
+          {slide.kind === 'elo' && !slide.intro && extras.elo && <EloSlide elo={extras.elo} />}
           {slide.kind === 'medals' && <MedalsSlide medals={extras.medals} />}
           {slide.kind === 'replies' && (
             <RepliesSlide replies={extras.replies} user={user} onSent={() => undefined} onLeave={leave} />
@@ -459,7 +482,10 @@ function Progress({ slides, i }: { slides: Slide[]; i: number }) {
       data-testid="morning-progress"
     >
       {slides.map((x, k) => (
-        <span key={x.kind} className="h-[3px] flex-1 rounded-full bg-line overflow-hidden">
+        <span
+          key={x.intro ? `elo-${x.intro.rank}` : x.kind}
+          className="h-[3px] flex-1 rounded-full bg-line overflow-hidden"
+        >
           <span
             className={cx(
               'block h-full rounded-full transition-[width] duration-500 ease-out',
