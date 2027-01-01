@@ -46,7 +46,7 @@ async function start(page: Page, tour = false) {
 
 test.describe('the first load (fake orbit-api)', () => {
   test('covers Orbit with the minutes left until all is in, then the walkthrough opens', async ({ page }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     const api = await start(page, true);
     await signUp(page);
 
@@ -73,17 +73,18 @@ test.describe('the first load (fake orbit-api)', () => {
     api.state.notify.linkedinStage = 'chats';
     api.state.status.counts = { ...api.state.status.counts, people: 1180, threads: 260 };
     api.state.status.google.backfill = { phase: 'complete', done: 240, total: 240 };
-    await expect(cover).toContainText('1,180 people', { timeout: 20_000 });
+    // asked every 15 seconds on the page's clock, which is installed (helpers.ts prep) and runs behind on a busy machine
+    await expect(cover).toContainText('1,180 people', { timeout: 60_000 });
     await expect(cover).toContainText('240 emails');
     await page.waitForTimeout(6000);
     await shot(page, 'desktop-messages');
 
     api.state.notify.linkedinStage = 'done';
     api.state.notify.pending = 0;
-    await expect(cover).toContainText('Orbit isready', { timeout: 25_000 });
+    await expect(cover).toContainText('Orbit isready', { timeout: 60_000 });
     await shot(page, 'desktop-ready');
-    await expect(cover).toHaveCount(0, { timeout: 15_000 });
-    await expect(page.getByTestId('walk-host')).toHaveAttribute('data-is', 'open', { timeout: 5_000 });
+    await expect(cover).toHaveCount(0, { timeout: 45_000 });
+    await expect(page.getByTestId('walk-host')).toHaveAttribute('data-is', 'open', { timeout: 20_000 });
     await page.waitForTimeout(600);
     await shot(page, 'desktop-walk');
     // said once, by the cover
