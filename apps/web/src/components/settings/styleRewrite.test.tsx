@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { db, wipeDatabase } from '../../db/schema';
-import { type LlmClient, setSharedLlmClientFactoryForTests } from '../../integrations/anthropic';
+import { setSharedLlmClientFactoryForTests } from '../../integrations/anthropic';
 import { writePrefs } from '../../integrations/prefs';
 import { setSharedClaudeUrlForTests } from '../../integrations/shared-claude';
 import { leaveFakeApi, signInToFakeApi } from '../../test/account';
@@ -69,7 +69,7 @@ beforeEach(async () => {
             };
           },
         },
-      }) as unknown as LlmClient,
+      }) as never,
   );
   host = document.createElement('div');
   document.body.append(host);
