@@ -77,6 +77,8 @@ const STAGE_RGB: Record<string, Rgb> = Object.fromEntries(
   Object.entries(STAGE_COLOR).map(([k, v]) => [k, parseHex(v)]),
 );
 const STAGE_FALLBACK = parseHex('#a59f97');
+/** Stages the map draws no ring for: a message sent, and a time being agreed (blue elsewhere in Orbit). */
+const NO_RING = new Set(['outreach_sent', 'scheduling']);
 const DIM = 0.16;
 const DASH: number[] = [3, 4];
 const SOLID: number[] = [];
@@ -801,7 +803,7 @@ export class OrbitScene {
       if (v.temp || !v.person) continue;
       const s = stages.get(v.pid);
       if (s === v.stage) continue;
-      const to = s ? (STAGE_RGB[s] ?? STAGE_FALLBACK) : null;
+      const to = s && !NO_RING.has(s) ? (STAGE_RGB[s] ?? STAGE_FALLBACK) : null;
       const isNew = v.appear.from === 0 && !v.appear.done(now);
       if (!animate || isNew) {
         v.stageFrom = to;

@@ -44,6 +44,7 @@ export function PeopleStep({
   error,
   onNext,
   onStep,
+  reach,
 }: {
   data: OutreachData;
   /** who is picked to begin with: the ones Orbit picked, or the ones already in the outreach */
@@ -51,7 +52,8 @@ export function PeopleStep({
   busy: boolean;
   error?: string;
   onNext: (picked: OutreachPerson[]) => void;
-  onStep?: (s: StepName) => void;
+  onStep: (s: StepName) => void;
+  reach: ReadonlySet<StepName>;
 }) {
   const { channel } = data.ask;
   const [picked, setPicked] = useState(() => new Set(start));
@@ -97,6 +99,11 @@ export function PeopleStep({
   };
   const shown = all ? rows : rows.slice(0, SHOWN);
   const others = out - noEmail;
+  const next = () => onNext(data.people.filter((p) => picked.has(p.id)));
+  const same = picked.size === start.size && [...picked].every((id) => start.has(id));
+  // picks changed here are kept before moving on, as the button does; the same people go straight to the step pressed
+  const go = (s: StepName) => (same && reach.has(s) ? onStep(s) : next());
+  const ahead = picked.size ? new Set<StepName>([...reach, 'groups']) : undefined;
   const aside = [
     `${picked.size} picked`,
     noEmail && `${noEmail} ${noEmail === 1 ? 'has' : 'have'} no email`,
@@ -105,7 +112,12 @@ export function PeopleStep({
     .filter(Boolean)
     .join(', ');
   return (
-    <Shell at="people" onStep={onStep} aside={<span data-testid="outreach-picked">{aside}</span>}>
+    <Shell
+      at="people"
+      onStep={busy ? undefined : go}
+      reach={ahead}
+      aside={<span data-testid="outreach-picked">{aside}</span>}
+    >
       <div className="px-3">
         <CompactResults
           rows={shown}
@@ -137,7 +149,7 @@ export function PeopleStep({
           variant="primary"
           disabled={!picked.size}
           loading={busy}
-          onClick={() => onNext(data.people.filter((p) => picked.has(p.id)))}
+          onClick={next}
           data-testid="outreach-choose"
         >
           Choose who gets what

@@ -8,6 +8,7 @@ import {
   docxToText,
   extractTextFromFile,
   looksBinary,
+  removeResume,
   resumeProposal,
   saveResume,
 } from './resume';
@@ -227,5 +228,40 @@ describe('the profile from the resume (plan 17 §G)', () => {
     await db.users.update(user.id, { graduationYear: 2027, degree: 'B.S.E.' });
     const { proposal } = await saveResume((await db.users.get(user.id))!, twoColumn);
     expect(proposal).toBeUndefined();
+  });
+});
+
+describe('taking the resume away', () => {
+  beforeEach(wipeDatabase);
+  const file = (n: string) =>
+    new File(['Ravi Jain\nEXPERIENCE\nIntern, Brex, 2026\n- Built a service in Go'], n, {
+      type: 'text/plain',
+    });
+
+  it('removes every version, its lines and its file, and Undo brings them back', async () => {
+    await db.users.add(user);
+    await saveResume(user, file('old.txt'));
+    await saveResume(user, file('new.txt'));
+    const counts = () => Promise.all([db.resumes.count(), db.resumeFacets.count(), db.files.count()]);
+    const before = await counts();
+    const undo = await removeResume(user.id);
+    expect(await counts()).toEqual([0, 0, 0]);
+    expect(await currentResumeFacets(user.id)).toEqual([]);
+    await undo();
+    expect(await counts()).toEqual(before);
+    expect((await db.resumes.toArray()).filter((r) => r.isCurrent).map((r) => r.filename)).toEqual([
+      'new.txt',
+    ]);
+  });
+
+  it('keeps a resume added before Undo as the one in use', async () => {
+    await db.users.add(user);
+    await saveResume(user, file('old.txt'));
+    const undo = await removeResume(user.id);
+    await saveResume(user, file('new.txt'));
+    await undo();
+    expect((await db.resumes.toArray()).filter((r) => r.isCurrent).map((r) => r.filename)).toEqual([
+      'new.txt',
+    ]);
   });
 });

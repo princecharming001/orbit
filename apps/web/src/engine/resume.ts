@@ -258,15 +258,25 @@ function employerNotSchool(f: ResumeFacet): ResumeFacet {
     : f;
 }
 
+/**
+ * Reads a resume and keeps it as the current one. `early` hears what it says about the school and year as soon as the
+ * words are out of the file, before Claude has read it, so a form beside it can fill in at once.
+ */
 export async function saveResume(
   user: User,
   file: File,
+  early?: (says: ResumeProfile) => void,
 ): Promise<{
   resume: Resume;
   facets: ResumeFacet[];
   proposal?: ResumeProfile;
 }> {
   const text = await extractTextFromFile(file);
+  early?.(
+    profileFromResume(
+      heuristicResumeParse(text, 'early', { name: user.fullName || undefined }).map(employerNotSchool),
+    ),
+  );
   const now = new Date().toISOString();
   await db.resumes.where('userId').equals(user.id).modify({ isCurrent: false });
   const resume: Resume = {
@@ -321,6 +331,43 @@ export async function saveResume(
     facets,
     proposal,
   };
+}
+
+/**
+ * Takes the student's resume away, every version and its file, here and (through the outbox) on their account. Gives
+ * back the way to undo it.
+ */
+export async function removeResume(userId: string): Promise<() => Promise<void>> {
+  const tables = [db.resumes, db.resumeFacets, db.files];
+  const held = await db.transaction('rw', tables, async () => {
+    const resumes = await db.resumes.where('userId').equals(userId).toArray();
+    const facets = await db.resumeFacets
+      .where('resumeId')
+      .anyOf(resumes.map((r) => r.id))
+      .toArray();
+    const files = await db.files
+      .where('userId')
+      .equals(userId)
+      .filter((f) => f.kind === 'resume')
+      .toArray();
+    // the lines first: a line's change sends its resume up again, and must not replace the resume's own delete
+    await db.resumeFacets.bulkDelete(facets.map((f) => f.id));
+    await db.resumes.bulkDelete(resumes.map((r) => r.id));
+    await db.files.bulkDelete(files.map((f) => f.id));
+    return { resumes, facets, files };
+  });
+  return () =>
+    db.transaction('rw', tables, async () => {
+      // another resume added since then stays the one in use
+      const newer = await db.resumes
+        .where('userId')
+        .equals(userId)
+        .filter((r) => r.isCurrent)
+        .count();
+      await db.resumes.bulkPut(newer ? held.resumes.map((r) => ({ ...r, isCurrent: false })) : held.resumes);
+      await db.resumeFacets.bulkPut(held.facets);
+      await db.files.bulkPut(held.files);
+    });
 }
 
 // ---- the profile, from the resume ----------------------------------------------------------------------------------

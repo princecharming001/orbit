@@ -10,6 +10,7 @@ import { Plus, X } from 'lucide-react';
 import { type ReactNode, useMemo, useState } from 'react';
 import { keepLinkedInPick, linkedInCompanySuggestions } from '../../components/CompanyChooser';
 import { CompanyLogo } from '../../components/CompanyLogo';
+import { GoalsResume } from '../../components/resume/GoalsResume';
 import {
   DayDots,
   GoalNumberRow,
@@ -294,6 +295,8 @@ export function GoalsPage({ goals, tcs }: { goals: RecruitingGoals; tcs: TargetC
       </GoalSection>
 
       <Companies tcs={tcs} />
+
+      <GoalsResume />
     </div>
   );
 }

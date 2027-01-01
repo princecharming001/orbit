@@ -135,7 +135,7 @@ test.describe('account mode (mocked orbit-api)', () => {
     // no import card over the steps: the import is shown once, on the last screen
     await expect(page.getByTestId('ob-import-progress')).toHaveCount(0);
     // Google gave the name and the email: they are not asked again
-    await expect(page.getByRole('heading', { level: 1, name: 'Where do you study, Maya?' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Tell us about you, Maya' })).toBeVisible();
     await expect(page.getByTestId('ob-name')).toHaveCount(0);
     await expect(page.getByTestId('ob-email')).toHaveCount(0);
     await page.getByTestId('ob-year').selectOption('2027');
@@ -401,6 +401,9 @@ test.describe('account mode (mocked orbit-api)', () => {
         ],
       });
       await page.goto(`people/${P1}`);
+      // the page opens on About; the story is under History
+      await expect(page.getByRole('tab', { name: /^About/ })).toHaveAttribute('aria-selected', 'true');
+      await page.getByRole('tab', { name: /^History/ }).click();
       const items = page.getByTestId('timeline-item');
       await expect(items.filter({ hasText: 'Email from Priya: Product role at Stripe' })).toHaveCount(1, {
         timeout: 15_000,

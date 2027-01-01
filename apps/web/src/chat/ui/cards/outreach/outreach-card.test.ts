@@ -1,7 +1,7 @@
 /** What the outreach card says and where it opens (plan 47 §0.3), apart from the page: the browser tests press through it. */
 import { describe, expect, it } from 'vitest';
 import type { BatchRow } from '../../../../db/schema';
-import { nextOf, stepOf } from './OutreachCard';
+import { nextOf, reachOf, stepOf } from './OutreachCard';
 import { safeLine, sendLabel } from './SendStep';
 import type { OutreachView } from './useOutreach';
 
@@ -87,6 +87,25 @@ describe('the step an outreach opens on', () => {
     expect(stepOf(view({ mode: 'mine' }))).toBe('send');
     for (const s of ['sent', 'requested', 'replied'])
       expect(stepOf(view({ say: 'x', sample: { approved: true }, standing: s }))).toBe('replies');
+  });
+
+  it('opens the steps ahead by name as far as their own buttons would go', () => {
+    expect([...reachOf(null)]).toEqual(['people']);
+    expect([...reachOf(view({}))]).toEqual(['people', 'groups']);
+    expect([...reachOf(view({ say: 'x' }))]).toEqual(['people', 'groups', 'samples']);
+    expect([...reachOf(view({ say: 'x', sample: { approved: false } }))]).toEqual([
+      'people',
+      'groups',
+      'samples',
+    ]);
+    expect([...reachOf(view({ say: 'x', sample: { approved: true } }))]).toEqual([
+      'people',
+      'groups',
+      'samples',
+      'send',
+    ]);
+    // nothing to sample when every word is the student's own
+    expect([...reachOf(view({ mode: 'mine' }))]).toEqual(['people', 'groups', 'send']);
   });
 
   it('goes back to what has to be done first when more is sent, never past an unread sample', () => {

@@ -9,6 +9,7 @@ import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { markContact } from './contact';
 import { starDrafts } from './draftPicks';
+import { removeResume } from './resume';
 import {
   autoRetryStuck,
   describeChange,
@@ -809,6 +810,32 @@ describe('push', () => {
     await db.resumes.delete(resumeId);
     await pushOutbox();
     expect(api.state.pushed.at(-1)).toEqual({ table: 'uploads', op: 'delete', id: serverIdOf(resumeId) });
+  });
+
+  it('a resume taken away is deleted on the account too, and Undo sends it up again', async () => {
+    const resumeId = newId('r');
+    const resume = { id: resumeId, userId: user.id, filename: 'maya.pdf', text: 'Maya Lin', isCurrent: true };
+    await db.resumes.add({ ...resume, createdAt: at, parsedAt: at } satisfies Resume);
+    await db.resumeFacets.add({
+      id: newId('f'),
+      resumeId,
+      kind: 'experience',
+      organizationName: 'Brex',
+      text: 'Intern',
+      keywords: [],
+      confirmed: false,
+    } satisfies ResumeFacet);
+    await pushOutbox();
+    const undo = await removeResume(user.id);
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)).toEqual({ table: 'uploads', op: 'delete', id: serverIdOf(resumeId) });
+    await undo();
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)).toMatchObject({
+      table: 'uploads',
+      op: 'upsert',
+      id: serverIdOf(resumeId),
+    });
   });
 
   it('a star goes up when it is set or taken off here, and comes down from another device', async () => {

@@ -109,6 +109,29 @@ for (const [size, viewport] of [
     const press = page.getByTestId('outreach-send');
     await expect(press).toBeEnabled({ timeout: 20_000 });
     await expect(press).toHaveText(/Send \d+/);
+    // the names at the top open any step that is ready, back and then ahead again
+    const step = (name: string) => page.getByTestId(`outreach-step-${name}`);
+    if (size === 'desktop') {
+      await step('people').click();
+      await expect(card(page)).toHaveAttribute('data-step', 'people');
+      await step('send').click();
+      await expect(card(page)).toHaveAttribute('data-step', 'send');
+      await step('groups').click();
+      await expect(card(page)).toHaveAttribute('data-step', 'groups');
+    } else {
+      // a phone shows the steps either side
+      await step('samples').click();
+      await expect(card(page)).toHaveAttribute('data-step', 'samples');
+      await step('groups').click();
+      await expect(card(page)).toHaveAttribute('data-step', 'groups');
+    }
+    await step('samples').click();
+    await expect(card(page)).toHaveAttribute('data-step', 'samples');
+    await fits(page);
+    await shot(page, 'e4-back');
+    await step('send').click();
+    await expect(card(page)).toHaveAttribute('data-step', 'send');
+    await expect(press).toBeEnabled({ timeout: 20_000 });
     await page.getByTestId('outreach-open').first().click();
     await shot(page, 'e5-open');
     await page.getByTestId('outreach-open').first().click();
