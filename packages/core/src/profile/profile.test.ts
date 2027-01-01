@@ -441,6 +441,7 @@ describe('medals', () => {
         startAt: at(40 + i),
         endAt: at(40 + i, 1),
         attendeePersonIds: [p.id],
+        status: 'confirmed',
         isCoffeeChat: true,
       })) as ProfileInput['events'],
       linkedinConnected: true,

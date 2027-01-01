@@ -5,7 +5,7 @@ import { type CallChat, type CallContext, type CallPerson, callStanding } from '
 const person = (id: string, o: Partial<CallPerson> = {}): CallPerson => ({
   id,
   isHuman: true,
-  sources: ['linkedin'],
+  sources: ['linkedin_csv'],
   linkedinConnectedOn: '2026-01-05',
   currentTitle: 'Analyst',
   ...o,
