@@ -475,7 +475,7 @@ test.describe('friends (plan 29 A7, fake orbit-api)', () => {
     await page.getByTestId('friend-end-confirm').click();
     await expect(page.getByTestId('friends-empty')).toBeVisible();
     await page.goto('map?reach=1&company=Stripe');
-    await expect(page.getByTestId('company-none')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ways-none')).toHaveText('No warm way in yet', { timeout: 20_000 });
     await expect(page.getByTestId('friend-ring')).toHaveCount(0);
   });
 

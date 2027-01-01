@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_BRIDGE_USES } from '../../../../supabase/functions/_shared/sourcing/warmth';
 import { type CompanyPerson, companyPeople, reachGraphFrom } from './graph';
 import { planPicks } from './targetPlan';
-import { belowWays, showMore, shownAtFirst, strongestWaysIn, WAYS_SHOWN } from './waysIn';
+import { showMore, shownAtFirst, strongestWaysIn, WAYS_SHOWN } from './waysIn';
 
 const NOW = new Date('2026-10-20T15:00:00Z');
 
@@ -262,13 +262,5 @@ describe('"Show more ways in"', () => {
     expect(showMore(3, 7)).toBe(7);
     expect(showMore(3, 8)).toBe(6);
     expect(showMore(1, 2)).toBe(2);
-  });
-});
-
-describe('the lists under the cards', () => {
-  it('whoever a card shows comes last, the rest keep their order', () => {
-    const list = ['a', 'b', 'c', 'd'].map((id) => ({ person: { id } }));
-    expect(belowWays(list, ['a', 'c']).map((d) => d.person.id)).toEqual(['b', 'd', 'a', 'c']);
-    expect(belowWays(list, []).map((d) => d.person.id)).toEqual(['a', 'b', 'c', 'd']);
   });
 });

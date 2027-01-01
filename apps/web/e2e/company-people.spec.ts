@@ -156,10 +156,10 @@ test('a company with no warm path: people there, listed without a click, added o
   expect(saved.chats).toBe(1);
   expect(saved.messages).toBe(0);
 
-  // the Map's company view: the same list, from the same kept lookup
+  // the Map's company view: the same people as the Map's own cards, from the same kept lookup
   await page.goto('map?reach=1&company=Plaid');
   const onMap = page.getByTestId('map-company-people');
-  await expect(onMap.getByTestId('company-people-row').first()).toBeVisible({ timeout: 30_000 });
+  await expect(onMap.getByTestId('cold-card').first()).toBeVisible({ timeout: 30_000 });
   await page.screenshot({ path: `${SHOTS}/map-company.png` });
 
   // the plan: nobody in the network there, so it lists the same people by itself; no Find button to press

@@ -27,13 +27,13 @@ test.describe('Drafts open over the page you are on', () => {
   }) => {
     await demo(page);
     await page.goto('map?reach=1&company=Stripe');
-    // the row is picked by who it is for (Felix, through Ines), not by its place in the list: the list puts the fewest
-    // hops first, so Maya's shorter intros come before it
-    const ask = page
-      .getByTestId('map-warm-intro')
-      .filter({ hasText: 'Ines' })
-      .filter({ hasText: 'Felix' })
-      .getByTestId('map-warm-intro-ask');
+    // the way in to Felix, through Ines, wherever it stands in the list
+    const row = page.getByTestId('way-in').filter({ hasText: 'Felix' });
+    const more = page.getByTestId('ways-more');
+    await expect(page.getByTestId('way-in').first()).toBeVisible({ timeout: 20_000 });
+    for (let i = 0; i < 8 && !(await row.count()) && (await more.count()); i++) await more.click();
+    if (!(await row.getByTestId('way-in-action').count())) await row.locator('[data-route-pick]').click();
+    const ask = row.getByTestId('way-in-action');
     await expect(ask).toHaveText('Ask Ines for an intro', { timeout: 20_000 });
     await ask.click();
     await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });

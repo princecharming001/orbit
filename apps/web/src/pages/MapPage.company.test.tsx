@@ -93,7 +93,7 @@ describe('a Map link with a company and no reach (F-17)', () => {
     expect(where).toContain('company=Nonexistent');
     // the company the link names is what the panel is about (found or not)
     const panel = host.querySelector('[data-testid="map-panel"]')!;
-    expect(panel.textContent).toMatch(/No one you know works there yet/);
+    expect(panel.textContent).toMatch(/No warm way in yet/);
     expect(panel.textContent).toContain('Nonexistent');
   });
 
@@ -149,7 +149,7 @@ describe('the company panel leads with the best ways in', () => {
   const comesBefore = (a: Element, b: Element) =>
     !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-  it('under the company name: the strongest paths, then the people lists, then Plan my way in', async () => {
+  it('under the company name: one list of the strongest paths, then Plan my way in', async () => {
     await mount('/map?reach=1&company=Google');
     await settle(60);
     const body = q('map-panel-body')!;
@@ -166,27 +166,19 @@ describe('the company panel leads with the best ways in', () => {
       ['g_shrey', 'intro'],
     ]);
     expect(cards[1]!.textContent).toContain('Yash');
-    // nobody the student is only connected to is a best way in
+    // nobody the student is only connected to is a best way in while something is warmer
     expect(ways.textContent).not.toMatch(/Stone/);
-    // the lists and the foot come after, in this order
-    const lists = [...body.querySelectorAll('[data-testid="company-list"]')];
-    // the people the student knows there are the cards above, not a second list of the same names
-    expect(lists.map((l) => l.textContent!.match(/^[A-Za-z ]+/)![0])).toEqual(['Saved to contact']);
-    expect(comesBefore(ways, lists[0]!)).toBe(true);
+    // one list: no second one under it, and nobody twice
+    expect(
+      body.querySelectorAll('[data-testid="company-list"], [data-testid="map-warm-intros"]'),
+    ).toHaveLength(0);
+    expect(body.textContent).not.toMatch(/Saved to contact|Used to work there|People you know there/);
     const plan = q('company-plan')!;
     expect(plan.textContent).toBe('Plan my way in');
-    expect(comesBefore(lists.at(-1)!, plan)).toBe(true);
+    expect(comesBefore(ways, plan)).toBe(true);
+    expect(body.children).toHaveLength(3);
     // the old section is gone: its routes are the cards above
     expect(body.textContent).not.toContain('Routes through people you know');
-  });
-
-  it('the people the student knows there are not listed a second time under the cards', async () => {
-    await mount('/map?reach=1&company=Google');
-    await settle(60);
-    expect(host.querySelector('[data-testid="ways-in"], [data-testid="way-in"]')).not.toBeNull();
-    const titles = [...host.querySelectorAll('[data-testid="company-list"]')].map((l) => l.textContent!);
-    expect(titles.some((t) => t.startsWith('People you know there'))).toBe(false);
-    expect(host.textContent).not.toContain('People you know there');
   });
 
   it('the Close ties and All connections choice sits small beside the heading, not at the top', async () => {
@@ -201,13 +193,113 @@ describe('the company panel leads with the best ways in', () => {
     );
   });
 
-  it('with only people the student never talked with: one calm line, no cards', async () => {
+  it('with only people the student barely knows: they are the ways in, by name, with their low number', async () => {
     await db.people.bulkDelete(['g_nishita', 'g_yash', 'g_shrey']);
     await db.edges.clear();
     await mount('/map?reach=1&company=Google');
     await settle(60);
-    expect(q('ways-none')!.textContent).toBe('No warm way in yet.');
-    expect(host.querySelectorAll('[data-testid="way-in"]')).toHaveLength(0);
+    expect(q('ways-none')).toBeNull();
+    const cards = [...host.querySelectorAll('[data-testid="way-in"]')];
+    expect(cards).toHaveLength(5);
+    expect(cards.map((c) => c.textContent).join(' ')).toMatch(/Ana Stone.*Ben Stone.*Eli Stone/);
     expect(q('map-panel')!.textContent).not.toMatch(/[!—–]/);
+  });
+
+  it('with no way in: the heading says so once, and who is saved there is a card to write to', async () => {
+    await db.people.bulkDelete([
+      'g_nishita',
+      'g_yash',
+      ...['ana', 'ben', 'cam', 'dee', 'eli'].map((n) => `g_${n}`),
+    ]);
+    await db.edges.clear();
+    await mount('/map?reach=1&company=Google');
+    await settle(60);
+    expect(q('ways-none')!.textContent).toBe('No warm way in yet');
+    expect(host.querySelectorAll('[data-testid="way-in"]')).toHaveLength(0);
+    const card = q('cold-card')!;
+    expect(card.textContent).toContain('Shrey Katyal');
+    expect(card.getAttribute('data-selected')).toBe('true');
+    expect(card.querySelector('[data-testid="cold-write"]')).not.toBeNull();
+    expect(q('company-plan')).not.toBeNull();
+  });
+});
+
+describe('the person panel has the same format', () => {
+  const at = (i: number, id: string, name: string, over: Record<string, unknown> = {}) => {
+    const [firstName, lastName] = name.split(' ');
+    return fixturePerson(i, {
+      id,
+      userId,
+      displayName: name,
+      firstName,
+      lastName,
+      nameNormalized: name.toLowerCase(),
+      currentOrganizationRaw: 'Figma',
+      currentTitle: 'Design Lead',
+      strength: 0,
+      linkedinConnectedOn: undefined,
+      lastInteractionAt: undefined,
+      ...over,
+    });
+  };
+  const q = (id: string) => host.querySelector(`[data-testid="${id}"]`) as HTMLElement | null;
+
+  it('no way to them: one heading, a dashed card to start from, then who can be reached at the same company', async () => {
+    await db.people.bulkPut([
+      at(40, 'f_theo', 'Theo Larsen'),
+      at(41, 'f_omar', 'Omar Aziz', { strength: 0.6, connectorReason: 'email', connectorStrength: 0.6 }),
+    ]);
+    await mount('/map?reach=f_theo');
+    await settle(80);
+    expect(q('reach-heading')!.textContent).toBe('No warm way to Theo yet');
+    const target = q('cold-target')!;
+    expect(target.textContent).toContain('Theo Larsen');
+    expect(target.textContent).toContain('Design Lead');
+    expect(target.querySelector('[data-testid="cold-write"]')).not.toBeNull();
+    const beside = [...host.querySelectorAll('[data-testid="way-beside"]')];
+    expect(beside.map((b) => b.getAttribute('data-person'))).toEqual(['f_omar']);
+    expect(beside[0]!.textContent).toContain('Also at Figma');
+    expect(q('reach-open-page')!.textContent).toBe("Open Theo's page");
+    expect(q('reach-open-page')!.getAttribute('href')).toBe('/people/f_theo');
+    expect(host.querySelectorAll('[data-testid="map-pool"]')).toHaveLength(1);
+    expect(q('map-panel')!.textContent).not.toMatch(/[!—–]|Close to/);
+    // the round button adds them, then says they are in
+    await act(async () => q('reach-add-pipeline')!.click());
+    await settle();
+    expect(q('reach-in-pipeline')).not.toBeNull();
+  });
+
+  it('with ways: closed cards are about who would be asked, and writing to them yourself is one of them', async () => {
+    await db.people.bulkPut([
+      at(50, 's_felix', 'Felix Garcia', { strength: 0.05, linkedinConnectedOn: '2026-01-10' }),
+      at(51, 's_maya', 'Maya Chen', {
+        currentOrganizationRaw: 'Ramp',
+        strength: 0.8,
+        connectorReason: 'email',
+        connectorStrength: 0.8,
+      }),
+    ]);
+    await db.edges.put({
+      id: 's_felix|s_maya',
+      userId,
+      personAId: 's_felix',
+      personBId: 's_maya',
+      type: 'co_tenure',
+      weight: 0.8,
+      confidence: 0.9,
+      kinds: ['co_tenure'],
+      evidence: {},
+    });
+    await mount('/map?reach=s_felix');
+    await settle(80);
+    expect(q('reach-heading')!.textContent).toBe('Best ways to Felix');
+    const cards = [...host.querySelectorAll<HTMLElement>('[data-testid="reach-path"]')];
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.textContent).toContain('Ask Maya for an intro');
+    expect(cards[1]!.textContent).toContain('Felix, directly');
+    expect(q('no-way-to')).toBeNull();
+    act(() => cards[1]!.querySelector<HTMLElement>('[data-route-pick]')!.click());
+    expect(cards[0]!.textContent).toContain('Maya Chen');
+    expect(cards[0]!.textContent).toMatch(/Your (strong|close) tie/);
   });
 });

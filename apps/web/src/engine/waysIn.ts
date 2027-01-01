@@ -21,10 +21,13 @@
  */
 import { MAX_BRIDGE_USES } from '../../../../supabase/functions/_shared/sourcing/warmth';
 import { KNOWN_TIE_SCORE } from './companyFinds';
-import type { CompanyPerson } from './graph';
+import type { CompanyPerson, CompanyReach } from './graph';
 
 /** How many ways in show first, and how many more each press of "Show more ways in" brings. */
 export const WAYS_SHOWN = 3;
+
+/** With nothing warm, how many of the people the student knows only slightly show first. */
+export const SLIGHT_SHOWN = 5;
 
 export interface WayIn {
   /** the person there, with the route the Map shows for them */
@@ -35,6 +38,8 @@ export interface WayIn {
   slight: boolean;
   /** 0..1, the number the route's ring shows out of 100 */
   score: number;
+  /** they used to work there: someone the student can still write to about it */
+  former?: true;
 }
 
 export interface WaysIn {
@@ -112,15 +117,40 @@ export function shownAtFirst(w: WaysIn): number {
   return Math.min(WAYS_SHOWN, w.warm);
 }
 
+/** The people who used to work there and whom the student knows, as ways in, in the order the lookup gave them. */
+export function formerWays(former: CompanyReach['former']): WayIn[] {
+  return former.flatMap(({ person, path }) =>
+    path
+      ? [
+          {
+            entry: {
+              person,
+              team: 'other',
+              alum: !!person.isAlumni,
+              route: { kind: 'direct', path, score: path.score, band: path.band, line: '' },
+              action: 'write',
+            },
+            kind: 'direct',
+            slight: path.score < KNOWN_TIE_SCORE,
+            score: path.score,
+            former: true,
+          } satisfies WayIn,
+        ]
+      : [],
+  );
+}
+
 /**
- * A list of people for under the cards: whoever a card already shows comes last, the rest keep their order. The same
- * name does not lead the panel twice.
+ * The Map's one list for a company: its strongest ways in, then the first person who used to work there, then the
+ * rest. With nothing warm the people there the student knows slightly are the ways in, with their low number.
+ * `first` is how many of them show before "Show more ways in"; 0 only when the student knows nobody there.
  */
-export function belowWays<T extends { person: { id: string } }>(
-  list: readonly T[],
-  shown: readonly string[],
-): T[] {
-  if (!shown.length) return [...list];
-  const above = new Set(shown);
-  return [...list.filter((d) => !above.has(d.person.id)), ...list.filter((d) => above.has(d.person.id))];
+export function waysList(w: WaysIn, former: readonly WayIn[] = []): { list: WayIn[]; first: number } {
+  const lead = w.warm ? shownAtFirst(w) : Math.min(SLIGHT_SHOWN, w.ways.length);
+  const there = new Set(w.ways.map((x) => x.entry.person.id));
+  const left = former.filter((f) => !there.has(f.entry.person.id));
+  return {
+    list: [...w.ways.slice(0, lead), ...left.slice(0, 1), ...w.ways.slice(lead), ...left.slice(1)],
+    first: lead + Math.min(1, left.length),
+  };
 }

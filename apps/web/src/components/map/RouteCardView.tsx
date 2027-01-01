@@ -70,6 +70,9 @@ export function RouteCardView({
   action,
   targetLine,
   fullLast,
+  lead,
+  leadName,
+  closedLine,
   captionOf,
   pickHint = 'Show it on the map',
 }: {
@@ -92,6 +95,11 @@ export function RouteCardView({
   targetLine?: string;
   /** the one-line route writes the last person's whole name: the card is about them */
   fullLast?: boolean;
+  /** the one-line route names only this person, the others are photos, so every closed card is the same height */
+  lead?: 'last' | 'first';
+  leadName?: string;
+  /** the line under a closed card's route, in place of `targetLine` (with `lead` first, how the student knows them) */
+  closedLine?: string;
   /** the card's own name for screen readers, in place of "Route 2 · 2 hops" */
   captionOf?: (hops: number) => string;
   /** what picking the route does, for screen readers */
@@ -112,6 +120,17 @@ export function RouteCardView({
         : path.friend
           ? head.text
           : undefined;
+  const line =
+    closedLine ??
+    targetLine ??
+    (lead === 'first'
+      ? (friendly ??
+        (hops > 2
+          ? `Knows ${firstOf(named(path.hops[1]!.toId))}`
+          : hops === 1 && BARE_LINKEDIN.test(head.text)
+            ? 'Connected on LinkedIn'
+            : `Your ${TIE_BAND_LABELS[tieBand(tieScore)].toLowerCase()} tie`))
+      : undefined);
   const caption = captionOf?.(hops) ?? `Route ${index + 1} · ${hops} ${hops === 1 ? 'hop' : 'hops'}`;
   const ring = (
     <button
@@ -135,7 +154,7 @@ export function RouteCardView({
   return (
     <>
       {/* after a tie the student writes to first, the routes through others are the other ways in */}
-      {path.other === 'first' && (
+      {path.other === 'first' && !lead && (
         <h3
           className="pt-1 text-[12.5px] font-medium leading-[18px] text-ink-2"
           data-testid="reach-other-ways"
@@ -264,19 +283,31 @@ export function RouteCardView({
           </>
         ) : (
           <div className="flex items-center gap-3">
-            {targetLine ? (
+            {line ? (
               <div className="min-w-0 flex-1">
-                <RouteChain hops={path.hops} named={named} fullLast={fullLast} />
+                <RouteChain
+                  hops={path.hops}
+                  named={named}
+                  fullLast={fullLast}
+                  lead={lead}
+                  leadName={leadName}
+                />
                 <div
                   className="mt-1 truncate text-[12px] leading-[16px] text-ink-3"
-                  title={targetLine}
+                  title={line}
                   data-testid="reach-target-line"
                 >
-                  {targetLine}
+                  {line}
                 </div>
               </div>
             ) : (
-              <RouteChain hops={path.hops} named={named} fullLast={fullLast} />
+              <RouteChain
+                hops={path.hops}
+                named={named}
+                fullLast={fullLast}
+                lead={lead}
+                leadName={leadName}
+              />
             )}
             {ring}
           </div>
@@ -292,7 +323,7 @@ export function RouteCardView({
 }
 
 /** The student, at the top of a timeline: a dark circle the size of the photos below it. */
-function YouDot() {
+export function YouDot() {
   return (
     <span
       className="inline-flex shrink-0 items-center justify-center w-7 h-7 rounded-full bg-ink text-white text-[10px] font-semibold"
@@ -309,33 +340,31 @@ function YouDot() {
  * at the bottom of this row and one at the top of the next, that meet at the rows' shared edge. Rows are at least
  * 48px, so photos sit 20px apart and the line between them is 12px, whatever the words do.
  */
-function TimelineRow({
+export function TimelineRow({
   first,
   last,
+  dashed,
   avatar,
   testId,
   children,
 }: {
   first: boolean;
   last: boolean;
+  /** nobody connects the two yet */
+  dashed?: boolean;
   avatar: ReactNode;
   testId?: string;
   children?: ReactNode;
 }) {
+  const line = dashed
+    ? 'bg-[repeating-linear-gradient(to_bottom,color-mix(in_srgb,var(--color-ink-3)_55%,transparent)_0_3px,transparent_3px_6px)]'
+    : 'bg-line';
   return (
     <li className="flex min-h-12 gap-2.5" data-testid={testId}>
       <span className="flex w-7 shrink-0 flex-col items-center">
-        <span
-          className={cx('w-[2px] flex-1 mb-1', first ? 'invisible' : 'bg-line')}
-          data-line="in"
-          aria-hidden
-        />
+        <span className={cx('w-[2px] flex-1 mb-1', first ? 'invisible' : line)} data-line="in" aria-hidden />
         {avatar}
-        <span
-          className={cx('w-[2px] flex-1 mt-1', last ? 'invisible' : 'bg-line')}
-          data-line="out"
-          aria-hidden
-        />
+        <span className={cx('w-[2px] flex-1 mt-1', last ? 'invisible' : line)} data-line="out" aria-hidden />
       </span>
       {children && <span className="min-w-0 flex-1 self-center py-1.5">{children}</span>}
     </li>

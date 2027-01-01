@@ -477,11 +477,12 @@ test.describe('Map motion', () => {
       'best-ways',
     );
     await expect(ways.getByTestId('way-in').first()).toBeVisible();
-    expect(await ways.getByTestId('way-in').count()).toBeLessThanOrEqual(3);
-    // strongest first: the rings' numbers never go up down the list
-    const scores = (await ways.locator('[data-route-pick] [data-score]').all()).map(async (r) =>
-      Number(await r.getAttribute('data-score')),
-    );
+    // the three strongest, and someone who used to work there after them
+    expect(await ways.getByTestId('way-in').count()).toBeLessThanOrEqual(4);
+    // strongest first: the rings' numbers never go up down the three
+    const scores = (await ways.locator('[data-route-pick] [data-score]').all())
+      .slice(0, 3)
+      .map(async (r) => Number(await r.getAttribute('data-score')));
     const read = await Promise.all(scores);
     expect(read).toEqual([...read].sort((a, b) => b - a));
     // an intro through someone the student knows is one of the ways in ("Show more ways in" brings the next ones)
@@ -977,7 +978,7 @@ test.describe('Map motion', () => {
     await mapSettled(page);
     await pauseClock(page);
     await search(page, 'Robin Okonkwo');
-    await expect(page.getByText(/no route to robin yet/i)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/no warm way to robin yet/i)).toBeVisible({ timeout: 15_000 });
     // the target's sideways wobble: how far the dot sits from where its slot puts it, frame by frame
     const slot = (await mapSlot(page, 'e2e-alone'))!;
     const offsets: number[] = [];

@@ -63,20 +63,20 @@ test.describe('Stay where you are', () => {
   }) => {
     await loadDemo(page);
     await page.goto('map?reach=1&company=Stripe');
-    await expect(page.getByTestId('map-warm-intro-ask').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('way-in').first()).toBeVisible({ timeout: 20_000 });
     await page.getByTestId('company-plan').click();
     await expect(page.getByTestId('target-plan-draft-all')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('map-plan-back')).toHaveText('Back to people at Stripe');
     await expect(page).toHaveURL(/company=Stripe&plan=1$/);
     // the link above the plan and the browser's Back both return to the company's people
     await page.getByTestId('map-plan-back').click();
-    await expect(page.getByTestId('map-warm-intro-ask').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('way-in').first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('target-plan-draft-all')).toHaveCount(0);
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
     await page.getByTestId('company-plan').click();
     await expect(page.getByTestId('target-plan-draft-all')).toBeVisible({ timeout: 30_000 });
     await page.goBack();
-    await expect(page.getByTestId('map-warm-intro-ask').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('way-in').first()).toBeVisible({ timeout: 20_000 });
 
     // Draft all: still on the plan, each drafted row offers Review, which opens the draft over the map
     await page.getByTestId('company-plan').click();
@@ -135,7 +135,7 @@ test.describe('Stay where you are', () => {
     await expect(page.getByRole('link', { name: 'Find an intro on the Map' })).toHaveCount(0);
     await page.goto('map?reach=1&q=Stripe');
     await expect(page.getByTestId('reach-input')).toHaveValue('Stripe');
-    await expect(page.getByTestId('map-warm-intro-ask').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('way-in').first()).toBeVisible({ timeout: 20_000 });
   });
 
   test('the chat keeps the conversation: no panel beside a draft card, and Chats opens beside it', async ({

@@ -158,11 +158,12 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     for (const name of names) expect(left.join(' '), `${name} again under Warm intros`).not.toContain(name);
     for (const intro of await warmRows.all())
       await expect(intro.getByTestId('warm-intro-path').getByRole('listitem').last()).toHaveText('Stripe');
-    // the intros themselves are one tap away: the card's map button lists them, each path ending at Stripe
+    // the card's map button opens the same company on the Map, its best ways in as one list
     await company.getByTestId('company-see-all').click();
-    const intros = page.getByTestId('map-warm-intros').getByTestId('map-warm-intro');
-    await expect(intros.first()).toContainText('→ Stripe', { timeout: 30_000 });
-    await expect(intros.filter({ hasText: 'Amara Adeyemi' })).not.toHaveCount(0);
+    await expect(page.getByTestId('best-ways').getByTestId('way-in').first()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(page.getByTestId('map-warm-intros')).toHaveCount(0);
     expect(external).toEqual([]);
   });
 
@@ -179,24 +180,17 @@ test.describe('Connect LinkedIn and Gmail, live LinkedIn and warm intros', () =>
     await expect(mutuals.getByTestId('person-mutual').filter({ hasText: 'Priya Ahmed' })).toBeVisible();
     // p1 is Daniel Okafor at Stripe
     await page.goto('map?reach=p1');
-    // Village's warm intros join the routes: a tag on the route through the same person, or a route of their own
+    // what the service knows is said on the route through the same person, never as a list of its own
     const tagged = page.getByTestId('reach-path').filter({ has: page.getByTestId('reach-village') });
-    const extra = page.getByTestId('map-warm-intro');
-    await expect(tagged.or(extra).first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText(/^Warm intros/)).toHaveCount(0);
-    const ask = (await tagged.count())
-      ? tagged.first().getByTestId('reach-path-action')
-      : extra.first().getByTestId('map-warm-intro-ask');
-    await ask.click();
+    await expect(tagged.first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('map-warm-intro')).toHaveCount(0);
+    if ((await tagged.first().getAttribute('data-selected')) !== 'true')
+      await tagged.first().locator('[data-route-pick]').click();
+    await page.locator('[data-testid="reach-path"][data-selected]').getByTestId('reach-path-action').click();
     // the request opens over the map, ready to read and send
     await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('next-panel-title')).toHaveText(/^Ask \w+ for an intro$/);
     await expect(page).toHaveURL(/\/map\?.*next=/);
-    await page.goto('map?reach=1&company=Stripe');
-    await expect(page.getByTestId('map-warm-intros').getByTestId('map-warm-intro').first()).toContainText(
-      '→ Stripe',
-      { timeout: 30_000 },
-    );
     expect(external).toEqual([]);
   });
 

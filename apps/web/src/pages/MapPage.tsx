@@ -7,7 +7,6 @@ import type {
   Person,
   ReachPath,
   TargetCompany,
-  WeightedGraph,
 } from '@orbit/core';
 import {
   buildIntroWeb,
@@ -21,13 +20,12 @@ import {
   orbitGroupKey,
   orgKeyResolver,
   STAGE_LABELS,
-  storedConnector,
   TIE_BAND_LABELS,
   tieBand,
   withoutRetiredTies,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Plus, X } from 'lucide-react';
 import {
   type CSSProperties,
   type RefObject,
@@ -45,37 +43,35 @@ import { AddTargetCompany, TargetToggle } from '../components/AddTargetCompany';
 import { useAskIntro } from '../components/askIntro';
 import { UnsettledCompany } from '../components/CompanyChooser';
 import { CompanyLogo, LogoText } from '../components/CompanyLogo';
-import { CompanyPeopleFound } from '../components/CompanyPeopleFound';
 import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../components/DraftDrawer';
 import { useFriendAsk, useFriendRoutes } from '../components/friends/FriendWays';
 import { LinkedInImportButton } from '../components/LinkedInImport';
-import { BestWaysIn } from '../components/map/BestWaysIn';
-import { PanelLabel, SHOW_ALL } from '../components/map/CompanyRoutes';
+import { BestWaysIn, type WayActs } from '../components/map/BestWaysIn';
+import { ColdPeople } from '../components/map/ColdPeople';
 import { LensList } from '../components/map/LensList';
 import { exampleQueries, MapExamples, topCompanies } from '../components/map/MapExamples';
 import { MapLegend, useMapLegend } from '../components/map/MapHelp';
 import { MapPersonCard } from '../components/map/MapPersonCard';
 import { type MissView, NoMatch } from '../components/map/NoMatch';
-import { ReachMutuals } from '../components/map/ReachMutuals';
+import { NoWayTo } from '../components/map/NoWayTo';
+import { QUIET } from '../components/map/quiet';
 import { ReachSearch } from '../components/map/ReachSearch';
 import { RouteCard } from '../components/map/RouteCard';
-import { RouteAvatar, useFriendRows } from '../components/map/RoutePerson';
+import { useFriendRows } from '../components/map/RoutePerson';
 import { useClosenessKey } from '../components/map/useCloseness';
 import { WarmPoolToggle } from '../components/map/WarmPoolToggle';
 import { type CardPlace, OrbitMap, useCoarsePointer } from '../components/OrbitMap';
 import type { FocusSpec, WebSpec } from '../components/orbitScene';
 import { LINEAGE } from '../components/orbitScene';
-import { StrengthDots } from '../components/people/shared';
 import { ResizeHandle, useResizableWidth } from '../components/ResizeHandle';
 import { TargetPlanCard } from '../components/TargetPlanCard';
-import { useWarmIntros, WarmIntrosPanel } from '../components/WarmIntrosPanel';
+import { useWarmIntros } from '../components/WarmIntrosPanel';
 import { loadSchoolIndex } from '../data/schoolMatch';
 import { pendingSuggestions } from '../db/reads';
 import { allCompanies, allPeople as everyoneNow, useOrgs, usePeople } from '../db/rows';
 import { db } from '../db/schema';
 import { schoolLink } from '../engine/alumni';
 import { draftMessage } from '../engine/brief';
-import { longShots } from '../engine/companyFinds';
 import { useFeature } from '../engine/features';
 import {
   friendRouteOn,
@@ -117,16 +113,20 @@ import { subscribePairNotes } from '../engine/pairNotes';
 import { addToPipeline } from '../engine/pipelineAdd';
 import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { planFromInput } from '../engine/targetPlan';
-import { introChainNote, introWay } from '../engine/warmIntros';
+import { introWay } from '../engine/warmIntros';
 import { isWarmTie } from '../engine/warmWord';
-import { belowWays, strongestWaysIn } from '../engine/waysIn';
+import { formerWays, showMore, strongestWaysIn } from '../engine/waysIn';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
 import { useViewState } from '../state/viewState';
 import { useMapWarmPool } from '../state/warmPool';
-import { Avatar, Button, Card, Chip, cx, LinkedInMark, StateCard, useToast, useWorking } from '../ui';
+import { Avatar, Button, Card, Chip, cx, StateCard, useToast, useWorking } from '../ui';
 import { useScrollFade } from '../ui/scrollFade';
+
+/** How many routes to a person show first, and the most Orbit lists. */
+const ROUTES_SHOWN = 4;
+const ROUTES_MOST = 8;
 
 type Filter = 'all' | 'targets' | 'alumni' | 'chats' | 'recent' | 'intros';
 
@@ -154,8 +154,6 @@ export const EMPTY_MAP_LINE = 'People you add show up here by city and school.';
 
 /** The side panel's width until the student drags it. */
 const PANEL_W = 432;
-/** How many people a list in the company panel shows before "Show all". */
-const LIST_SHOWN = 4;
 
 /** How many people the pending-suggestion ripple marks at most: those behind the highest-priority suggestions. */
 const RIPPLE_TOP = 3;
@@ -244,6 +242,8 @@ export function MapPage() {
   useSyncExternalStore(subscribeHopEvidence, hopEvidenceVersion, hopEvidenceVersion);
   const [choices, setChoices] = useState<ReachCandidate[]>();
   const [pathIdx, setPathIdx] = useState(0);
+  /** how many of the routes show: more after "Show more ways in" */
+  const [routesShown, setRoutesShown] = useState(ROUTES_SHOWN);
   // the company the map is turned to: set the moment the student asks, from what the map already knows
   const [companyFocus, setCompanyFocus] = useState<{ key: string; label: string }>();
   // who the student knows there, for the panel: looked up in the background, so the map never waits on it
@@ -284,8 +284,6 @@ export function MapPage() {
   };
   const say = (a: AnswerBody, q: string) =>
     setAnswer((prev) => ({ ...a, q: q.trim(), n: (prev?.n ?? 0) + 1 }) as Answer);
-  /** company lists in the panel show six people until the student asks for all of them */
-  const [showAll, setShowAll] = useState<string>();
   // a search inside the introductions view: a person or a company the map turns to
   const [webFocus, setWebFocus] = useState<{ id?: string; group?: string; label: string }>();
   const [storyHover, setStoryHover] = useState<string>();
@@ -713,17 +711,18 @@ export function MapPage() {
       setPaths(undefined);
       setPendingPaths(undefined);
       setPathIdx(0);
+      setRoutesShown(ROUTES_SHOWN);
       candidatesRef.current = [];
       // Orbit's own routes show at once; LinkedIn mutuals and Village introducers join them when they answer. With no
       // route of its own, the panel keeps saying it is looking rather than "No route found" before they have.
       const { g } = await buildReachGraph(userId);
       if (cancelled) return;
-      const local = reachPersonIn(g, p.id, 3, [], { pool });
+      const local = reachPersonIn(g, p.id, ROUTES_MOST, [], { pool });
       if (local.length) setPaths(local);
       const extra = await reachCandidates(userId, p.id);
       if (cancelled) return;
       candidatesRef.current = extra;
-      setPaths(extra.length ? reachPersonIn(g, p.id, 3, extra, { pool }) : local);
+      setPaths(extra.length ? reachPersonIn(g, p.id, ROUTES_MOST, extra, { pool }) : local);
       // plan 21: now that the student opened them, read how well the target's mutuals know them, best-first
       const mutualIds = extra.filter((c) => c.kind === 'linkedin_mutual').map((c) => c.introducerId);
       if (!user || !p.linkedinMemberId || !mutualIds.length) return;
@@ -754,7 +753,7 @@ export function MapPage() {
     const recompute = async (theirs: boolean) => {
       const { g } = await buildReachGraph(userId);
       if (!live) return;
-      const next = reachPersonIn(g, id, 3, candidatesRef.current, { pool: poolRef.current });
+      const next = reachPersonIn(g, id, ROUTES_MOST, candidatesRef.current, { pool: poolRef.current });
       setPaths((cur) => {
         if (!cur || theirs || order(cur) === order(next)) {
           setPendingPaths(undefined);
@@ -810,7 +809,6 @@ export function MapPage() {
     if (!userId) return;
     const req = ++viewReq.current;
     clearMiss();
-    setShowAll(undefined);
     setJob(undefined);
     // the map turns at once, from the layout it already has; the panel's lists arrive when the lookup is done
     const keyOf = orgKeyResolver(orgMap);
@@ -834,7 +832,6 @@ export function MapPage() {
       setParams({ reach: '1', company: label });
     companyAsked.current = { query: orgIdOrName, label };
     companyRouted.current = undefined;
-    setWaysShown([]);
     try {
       const found = await reachCompany(userId, orgIdOrName, undefined, { pool: poolRef.current });
       if (viewReq.current === req) setCompany({ ...found, label });
@@ -872,8 +869,12 @@ export function MapPage() {
         : undefined,
     [company, friendRoutes, friends, peopleById],
   );
-  /** the people the "Best ways in" cards show: the lists under them need not lead with the same names */
-  const [waysShown, setWaysShown] = useState<string[]>([]);
+  const companyFormer = useMemo(() => (company ? formerWays(company.former) : undefined), [company]);
+  /** the people saved to contact there with no way to them yet: they follow the ways in */
+  const companyCold = useMemo(() => {
+    const there = new Set(companyWays?.ways.map((w) => w.entry.person.id));
+    return (company?.saved ?? []).map((s) => s.person).filter((p) => !there.has(p.id));
+  }, [company, companyWays]);
   // "Show more ways in" at the end of the list, at a big company: routes for the next people there
   const lookDeeper = async () => {
     const asked = companyAsked.current;
@@ -1192,29 +1193,30 @@ export function MapPage() {
   const asks = useIntroAsks(user?.id);
   const { write: writeHere } = useWriteHere(user, working);
   const current = paths?.[pathIdx];
-  // Village's warm intros to the target: shown on the route through the same person, or as a route of their own
+  // Village's warm intros to the target: said on the route through the same person
   const targetIntros = useWarmIntros(user ?? undefined, target ?? undefined, undefined, pool);
   const villageFor = (personId: string) =>
     targetIntros?.find((w) => w.introducer.personId === personId && w.targetPersonId === target?.id);
-  // the stored warm-connector pool, for the Map's own lists (the routes read it through the reach graph)
-  const poolIds = useMemo(
-    () =>
-      new Set([
-        ...people.filter((p) => storedConnector(p)).map((p) => p.id),
-        ...friends.flatMap((f) => (f.personId ? [f.personId] : [])),
-      ]),
-    [people, friends],
-  );
-  // an introducer Orbit does not have yet is shown too, by name and LinkedIn; only someone Orbit has can be asked here.
-  // With close ties only (the default), warmIntrosFor has kept to them.
-  const extraIntros = (targetIntros ?? []).filter(
-    (w) =>
-      w.introducer.personId !== target?.id &&
-      !(
-        w.introducer.personId &&
-        (paths ?? []).some((p) => p.hops.length > 1 && p.hops[0]!.toId === w.introducer.personId)
-      ),
-  );
+  // what a way in to someone at a company does when pressed: a company's list and a person's colleagues share it
+  const wayActs: WayActs = {
+    named: (id) => byId.get(id) ?? peopleById.get(id) ?? standIns.get(id),
+    reasons,
+    askState: (w) => {
+      const viaFriend = friendRouteOn(w.entry.route.path);
+      if (viaFriend) return friendAsk.asked(viaFriend) ? 'asked' : undefined;
+      return asks.get(`${w.entry.route.path!.hops[0]!.toId}:${w.entry.person.id}`);
+    },
+    onAsk: (w) => {
+      const path = w.entry.route.path!;
+      const viaFriend = friendRouteOn(path);
+      if (viaFriend) return friendAsk.ask(viaFriend);
+      void askIntroVia(path.hops[0]!.toId, w.entry.person.id, path.score, path.hops);
+    },
+    asking: (w) => isAsking(w.entry.route.path!.hops[0]!.toId, w.entry.person.id),
+    onWrite: (w) => void writeHere(w.entry.person.id),
+    writing: (w) => working.isBusy(writeKey(w.entry.person.id)),
+    onOpen: (id) => setParams({ reach: id }),
+  };
   const companyKey = companyFocus?.key;
   // the legend line and the chip on the map count the same people: those in the company's wedge
   const [companyCount, warmCount] = useMemo(() => {
@@ -1232,6 +1234,13 @@ export function MapPage() {
   // something is answered: a route, a company, several matches, a plan, a role search. The first letter typed is not
   // an answer, so the heading and the lenses stay where they are until there is one (no jump at the first letter)
   const resultOpen = reachMode && !!(target || companyFocus || choices || job || answer);
+  // the strongest routes, and writing to them yourself always among them, whatever its number
+  const shownRoutes = new Set((paths ?? []).slice(0, routesShown).keys());
+  const direct = (paths ?? []).findIndex((p) => p.hops.length === 1);
+  if (direct >= routesShown) {
+    shownRoutes.delete(routesShown - 1);
+    shownRoutes.add(direct);
+  }
   // a faint tie the student has to the target, offered after the warmer routes: the panel says why it comes last
   const coldDirect = paths?.find((p, i) => i > 0 && isColdDirect(p));
   const routeIds = current
@@ -1599,9 +1608,6 @@ export function MapPage() {
           {/* beside the map the search is the first thing in the panel; on a narrow screen it is above the map */}
           {wide && searchBox}
           {wide === false && searchSlot && searchBox && createPortal(searchBox, searchSlot)}
-          {/* who may introduce the student: close ties (the default) or anyone they are connected with */}
-          {/* a company keeps the same choice small, beside "Best ways in" */}
-          {reachMode && target && <WarmPoolToggle pool={pool} onChange={setPool} />}
           {/* keyed on what the panel shows, so its cards cascade in again when the target changes; the search above
               stays the same element, so what the student types while a result lands is never lost */}
           <div
@@ -1875,19 +1881,40 @@ export function MapPage() {
                   </div>
                   {/* looking someone up adds no one: this is the one clear way to add them (People, at To contact) */}
                   {targetChat === null ? (
-                    <Button
-                      size="sm"
-                      className={cx('ml-auto shrink-0', TAP)}
+                    <button
+                      type="button"
+                      className={cx(
+                        'ml-auto size-7 shrink-0 inline-flex items-center justify-center rounded-full border border-line text-ink-2 transition-colors hover:bg-canvas-2 hover:text-ink pointer-coarse:size-11',
+                      )}
                       onClick={() => void addTargetToPipeline(target)}
+                      aria-label={`Add ${target.firstName || target.displayName} to To contact`}
+                      title="Add to To contact"
                       data-testid="reach-add-pipeline"
                     >
-                      Add to To contact
-                    </Button>
+                      <Plus size={14} aria-hidden />
+                    </button>
                   ) : targetChat ? (
-                    <span className="ml-auto shrink-0 text-[12px] text-ink-3" data-testid="reach-in-pipeline">
-                      In your pipeline
+                    <span
+                      role="img"
+                      aria-label="In your pipeline"
+                      title="In your pipeline"
+                      className="ml-auto size-7 shrink-0 inline-flex items-center justify-center rounded-full bg-accent-soft text-accent pop-in"
+                      data-testid="reach-in-pipeline"
+                    >
+                      <Check size={14} aria-hidden />
                     </span>
                   ) : null}
+                </div>
+                <div className="flex min-h-6 items-center justify-between gap-2 !mb-1.5">
+                  <h3
+                    className="min-w-0 truncate text-[12.5px] font-medium leading-[18px] text-ink-2"
+                    data-testid="reach-heading"
+                  >
+                    {paths?.length === 0
+                      ? `No warm way to ${target.firstName || target.displayName} yet`
+                      : `Best ways to ${target.firstName || target.displayName}`}
+                  </h3>
+                  <WarmPoolToggle pool={pool} onChange={setPool} compact />
                 </div>
                 {paths === undefined && (
                   <p className="text-[13px] text-ink-3" data-testid="reach-loading" aria-busy="true">
@@ -1910,183 +1937,121 @@ export function MapPage() {
                     </Chip>
                   </button>
                 )}
-                {paths?.map((p, i) => {
-                  const viaFriend = friendRouteOn(p);
-                  const first = byId.get(p.hops[0]!.toId) ?? standIns.get(p.hops[0]!.toId);
-                  // the same introducer in Village's warm intros: said on the route, never listed twice
-                  const village = p.hops.length > 1 ? villageFor(p.hops[0]!.toId) : undefined;
-                  const selected = i === pathIdx;
-                  // the person searched for need not be someone the student knows yet: their name is known from the
-                  // search, so a hop to them never waits on a placeholder
-                  const named = (id: string) =>
-                    byId.get(id) ??
-                    peopleById.get(id) ??
-                    standIns.get(id) ??
-                    (id === target.id ? target : undefined);
-                  return (
-                    <RouteCard
-                      key={i}
-                      path={p}
-                      index={i}
-                      selected={selected}
-                      onSelect={() => setPathIdx(i)}
-                      target={target}
-                      named={named}
-                      village={village ? { way: introWay(village, false) } : undefined}
-                      reasons={reasons}
-                      // plan 21: whether Orbit is still reading LinkedIn for a pair past the student's own tie
-                      reading={(from, to) =>
-                        [from?.linkedinMemberId, to?.linkedinMemberId].some((m) => {
-                          const st = checkState(m);
-                          return st === 'queued' || st === 'reading';
-                        })
-                      }
-                      action={
-                        p.hops.length > 1 ? (
-                          <Button
-                            size="sm"
-                            variant={selected ? 'primary' : 'secondary'}
-                            className={TAP}
-                            onClick={() => (viaFriend ? friendAsk.ask(viaFriend) : void askIntro(p))}
-                            loading={isAsking(p.hops[0]!.toId, target.id)}
-                            data-testid="reach-path-action"
-                          >
-                            {askLabel(
-                              viaFriend
-                                ? friendAsk.asked(viaFriend)
-                                  ? 'asked'
-                                  : undefined
-                                : asks.get(`${p.hops[0]!.toId}:${target.id}`),
-                              first?.firstName ?? 'them',
-                            )}
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant={selected ? 'primary' : 'secondary'}
-                            className={TAP}
-                            onClick={() => void writeHere(target.id)}
-                            loading={working.isBusy(writeKey(target.id))}
-                            data-testid="reach-path-action"
-                          >
-                            Write to {target.firstName} directly
-                          </Button>
-                        )
-                      }
-                    />
-                  );
-                })}
-                {/* warm intros from Village through someone no route above goes through: one more route each */}
-                {extraIntros.length > 0 && (
-                  <div className="space-y-2" data-testid="map-warm-intros">
-                    {extraIntros.map((w, j) => {
-                      // laid out like the routes above: numbered after them, one step per person, the source tagged
-                      const steps = w.hops.slice(1);
+                {!!paths?.length && (
+                  <div className="space-y-2" data-testid="reach-routes">
+                    {paths.map((p, i) => {
+                      if (!shownRoutes.has(i)) return null;
+                      const viaFriend = friendRouteOn(p);
+                      const first = byId.get(p.hops[0]!.toId) ?? standIns.get(p.hops[0]!.toId);
+                      // the same introducer in Village's warm intros: said on the route, never listed twice
+                      const village = p.hops.length > 1 ? villageFor(p.hops[0]!.toId) : undefined;
+                      const selected = i === pathIdx;
+                      // the person searched for need not be someone the student knows yet: their name is known from the
+                      // search, so a hop to them never waits on a placeholder
+                      const named = (id: string) =>
+                        byId.get(id) ??
+                        peopleById.get(id) ??
+                        standIns.get(id) ??
+                        (id === target.id ? target : undefined);
                       return (
-                        <div
-                          key={`${w.introducer.name}:${w.hops.join('>')}`}
-                          className="border border-line rounded-[12px] p-3 hover:bg-canvas-2 transition-colors"
-                          data-testid="map-warm-intro"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[12px] font-medium">
-                              Route {(paths?.length ?? 0) + j + 1} · {steps.length} hop
-                              {steps.length > 1 ? 's' : ''}
-                            </span>
-                            {/* quiet words like the routes' meter, never coloured badges */}
-                            <span className="text-[11.5px] text-ink-3" data-testid="map-warm-intro-source">
-                              {/* said in words, not in a hover title: a service that knows connections your own
-                                  email and LinkedIn do not show */}
-                              Warm-intro service · {introWay(w, !target).toLowerCase()}
-                            </span>
-                          </div>
-                          <ol className="mt-2 space-y-1.5 text-[13px]">
-                            {steps.map((name, k) => (
-                              <li key={`${name}-${k}`} className="flex items-start gap-2">
-                                <span className="text-ink-3 tabular w-4">{k + 1}.</span>
-                                <span>
-                                  <span
-                                    className="font-medium"
-                                    title={k === steps.length - 1 ? w.note : undefined}
-                                  >
-                                    {name}
-                                  </span>
-                                  {reasons && k === steps.length - 1 && w.note ? (
-                                    <>
-                                      <br />
-                                      <span className="text-ink-3">{w.note}</span>
-                                    </>
-                                  ) : null}
-                                </span>
-                              </li>
-                            ))}
-                          </ol>
-                          {w.introducer.personId && w.targetPersonId ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              className={cx('mt-2', TAP)}
-                              onClick={() =>
-                                askIntroVia(
-                                  w.introducer.personId!,
-                                  w.targetPersonId!,
-                                  w.warmth,
-                                  undefined,
-                                  introChainNote(w, false),
-                                )
-                              }
-                              loading={isAsking(w.introducer.personId, w.targetPersonId)}
-                              data-testid="map-warm-intro-ask"
-                            >
-                              {askLabel(
-                                asks.get(`${w.introducer.personId}:${w.targetPersonId}`),
-                                w.introducer.name.split(' ')[0] ?? 'them',
-                              )}
-                            </Button>
-                          ) : (
-                            <p
-                              className="mt-2 text-[12px] text-ink-3 flex items-center gap-1.5"
-                              data-testid="map-warm-intro-outside"
-                            >
-                              {w.introducer.linkedinUrl &&
-                                /linkedin\.com/i.test(w.introducer.linkedinUrl) && (
-                                  <LinkedInMark url={w.introducer.linkedinUrl} name={w.introducer.name} />
+                        <RouteCard
+                          key={i}
+                          path={p}
+                          index={[...shownRoutes].indexOf(i)}
+                          selected={selected}
+                          onSelect={() => setPathIdx(i)}
+                          target={target}
+                          named={named}
+                          village={village ? { way: introWay(village, false) } : undefined}
+                          reasons={reasons}
+                          // closed, a card is about who would be asked, and how the student knows them
+                          lead="first"
+                          leadName={
+                            p.hops.length === 1
+                              ? `${target.firstName || target.displayName}, directly`
+                              : undefined
+                          }
+                          // plan 21: whether Orbit is still reading LinkedIn for a pair past the student's own tie
+                          reading={(from, to) =>
+                            [from?.linkedinMemberId, to?.linkedinMemberId].some((m) => {
+                              const st = checkState(m);
+                              return st === 'queued' || st === 'reading';
+                            })
+                          }
+                          action={
+                            p.hops.length > 1 ? (
+                              <Button
+                                size="sm"
+                                variant={selected ? 'primary' : 'secondary'}
+                                className={TAP}
+                                onClick={() => (viaFriend ? friendAsk.ask(viaFriend) : void askIntro(p))}
+                                loading={isAsking(p.hops[0]!.toId, target.id)}
+                                data-testid="reach-path-action"
+                              >
+                                {askLabel(
+                                  viaFriend
+                                    ? friendAsk.asked(viaFriend)
+                                      ? 'asked'
+                                      : undefined
+                                    : asks.get(`${p.hops[0]!.toId}:${target.id}`),
+                                  first?.firstName ?? 'them',
                                 )}
-                              {w.introducer.name.split(' ')[0]} is not in your Orbit yet; reach them on
-                              LinkedIn.
-                            </p>
-                          )}
-                        </div>
+                              </Button>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant={selected ? 'primary' : 'secondary'}
+                                className={TAP}
+                                onClick={() => void writeHere(target.id)}
+                                loading={working.isBusy(writeKey(target.id))}
+                                data-testid="reach-path-action"
+                              >
+                                Write to {target.firstName} directly
+                              </Button>
+                            )
+                          }
+                        />
                       );
                     })}
+                    {paths.length > shownRoutes.size && (
+                      <button
+                        type="button"
+                        className={cx(QUIET, TAP, 'inline-flex items-center gap-1')}
+                        onClick={() => setRoutesShown((n) => showMore(n, paths.length))}
+                        data-testid="reach-more"
+                      >
+                        Show more ways in
+                        <ChevronDown size={13} className="text-ink-3" aria-hidden />
+                      </button>
+                    )}
                   </div>
                 )}
                 {coldDirect && reasons && (
                   <p className="text-[12.5px] text-ink-3" data-testid="reach-cold-note">
-                    Route {paths!.indexOf(coldDirect) + 1} is writing to {target.firstName} yourself.{' '}
-                    {coldDirect.hops[0]!.text}, a faint tie, so the routes through people you know come first.
+                    Route {[...shownRoutes].indexOf(paths!.indexOf(coldDirect)) + 1} is writing to{' '}
+                    {target.firstName} yourself. {coldDirect.hops[0]!.text}, a faint tie, so the routes
+                    through people you know come first.
                   </p>
                 )}
-                {/* the people closest to the target, whether or not the student knows them, past who the routes
-                  show: whether or not a route clears the bar, and for someone the student knows too */}
-                {user && (
-                  <ReachMutuals
+                {paths?.length === 0 && user && (
+                  <NoWayTo
+                    key={target.id}
                     user={user}
                     target={target}
-                    onAsk={(personId, score) => void askIntroVia(personId, target.id, score)}
-                    isAsking={(personId) => isAsking(personId, target.id)}
-                    // no route at all: what LinkedIn says about who knows them is then the panel's one answer ("No
-                    // route to Peter yet", why, and what to do), never a loose line above a second one
-                    noRoute={paths?.length === 0 && extraIntros.length === 0}
-                    onDirect={() => nav(`/people/${target.id}?draft=outreach`)}
-                    pool={pool === 'close' ? poolIds : undefined}
-                    // who the routes and Village's extra routes already show is never listed again under them
-                    exclude={[
-                      ...routePeople,
-                      ...extraIntros.flatMap((w) => (w.introducer.personId ? [w.introducer.personId] : [])),
-                    ]}
+                    pool={pool}
+                    warming={!!targetChat?.warmUp && targetChat.stage === 'warming'}
+                    onWriteTarget={() => void writeHere(target.id)}
+                    writingTarget={working.isBusy(writeKey(target.id))}
+                    {...wayActs}
                   />
                 )}
+                <Link
+                  to={`/people/${target.id}`}
+                  className={cx('inline-flex items-center pt-1 text-[13px] text-ink-2 hover:text-ink', TAP)}
+                  data-testid="reach-open-page"
+                >
+                  Open {target.firstName || target.displayName}'s page
+                </Link>
               </>
             )}
             {friendAsk.panel}
@@ -2146,102 +2111,42 @@ export function MapPage() {
                     />
                   )}
                 </div>
-                {/* first: the three strongest paths in, writing to someone close or an intro, in one ranked list */}
-                {companyWays && (
+                {/* the one list: the strongest paths in, whoever used to work there, and, with no way in, who to write to */}
+                {companyWays && user && (
                   <BestWaysIn
                     key={pool}
                     ways={companyWays}
-                    named={(id) => byId.get(id) ?? peopleById.get(id) ?? standIns.get(id)}
-                    reasons={reasons}
-                    askState={(w) => {
-                      const viaFriend = friendRouteOn(w.entry.route.path);
-                      if (viaFriend) return friendAsk.asked(viaFriend) ? 'asked' : undefined;
-                      return asks.get(`${w.entry.route.path!.hops[0]!.toId}:${w.entry.person.id}`);
-                    }}
-                    onAsk={(w) => {
-                      const path = w.entry.route.path!;
-                      const viaFriend = friendRouteOn(path);
-                      if (viaFriend) return friendAsk.ask(viaFriend);
-                      void askIntroVia(path.hops[0]!.toId, w.entry.person.id, path.score, path.hops);
-                    }}
-                    asking={(w) => isAsking(w.entry.route.path!.hops[0]!.toId, w.entry.person.id)}
-                    onWrite={(w) => void writeHere(w.entry.person.id)}
-                    writing={(w) => working.isBusy(writeKey(w.entry.person.id))}
-                    onOpen={(id) => setParams({ reach: id })}
-                    onShown={setWaysShown}
+                    former={companyFormer}
                     why={reasons ? WARMER_ROUTES_WHY : undefined}
                     toggle={<WarmPoolToggle pool={pool} onChange={setPool} compact />}
-                    none={
-                      company.direct.length === 0 ? (
-                        <span data-testid="company-none">No one you know works there yet.</span>
-                      ) : undefined
-                    }
-                    // nothing warm: the people Orbit finds there on LinkedIn, without being asked
                     fallback={
-                      <CompanyPeopleFound
+                      <ColdPeople
+                        user={user}
                         company={company.org?.name ?? company.label}
-                        longShots={longShots(company)}
-                        testId="map-company-people"
+                        saved={companyCold}
+                        onWrite={(id) => void writeHere(id)}
+                        writing={(id) => working.isBusy(writeKey(id))}
                       />
+                    }
+                    // after the last way in: who is saved there, and with nothing warm who Orbit finds on LinkedIn
+                    others={
+                      companyCold.length || !companyWays.warm ? (
+                        <ColdPeople
+                          user={user}
+                          company={company.org?.name ?? company.label}
+                          saved={companyCold}
+                          look={!companyWays.warm}
+                          after
+                          onWrite={(id) => void writeHere(id)}
+                          writing={(id) => working.isBusy(writeKey(id))}
+                        />
+                      ) : undefined
                     }
                     deeper={{
                       left: company.people.filter((c) => c.route.unrouted).length,
                       run: lookDeeper,
                     }}
-                  />
-                )}
-                {/* the people you know there are the cards above: no second list of the same names */}
-                {(
-                  [
-                    ['Saved to contact', company.saved],
-                    ['Used to work there', company.former],
-                  ] as const
-                )
-                  // a list with no one in it is left out, not shown as an empty heading
-                  .filter(([, list]) => list.length > 0)
-                  .map(([title, all]) => {
-                    // whoever a card above already shows comes last here: the same name does not lead twice
-                    const list = belowWays(all, waysShown);
-                    return (
-                      <div key={title} data-testid="company-list" data-count={list.length}>
-                        <PanelLabel title={title} count={list.length} />
-                        <ul className="space-y-1.5">
-                          {(showAll === title ? list : list.slice(0, LIST_SHOWN)).map((d) => (
-                            <li key={d.person.id} className="flex items-center gap-2 text-[13px]">
-                              <RouteAvatar person={d.person} id={d.person.id} size={22} />
-                              <button
-                                className={cx('hover:underline truncate text-left', TAP)}
-                                onClick={() => setParams({ reach: d.person.id })}
-                              >
-                                {d.person.displayName}
-                              </button>
-                              {d.person.isAlumni && <Chip>Alum</Chip>}
-                              <span className="ml-auto">
-                                <StrengthDots v={d.strength} />
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                        {list.length > LIST_SHOWN && showAll !== title && (
-                          <button
-                            className={cx(SHOW_ALL, TAP)}
-                            onClick={() => setShowAll(title)}
-                            data-testid="company-show-all"
-                          >
-                            Show all {list.length}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                {/* the sample student's intros from the Warm-intro service: under the student's own ways in */}
-                {user && (
-                  <WarmIntrosPanel
-                    user={user}
-                    company={company.org?.name ?? company.label}
-                    onAsk={askIntroVia}
-                    isAsking={isAsking}
-                    pool={pool}
+                    {...wayActs}
                   />
                 )}
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
@@ -2259,10 +2164,7 @@ export function MapPage() {
                   {company.org && (
                     <Link
                       to={`/companies/${company.org.id}`}
-                      className={cx(
-                        'text-[13px] text-ink-2 hover:text-ink underline decoration-[#cfcdc9] underline-offset-4 hover:decoration-ink',
-                        TAP,
-                      )}
+                      className={cx('text-[13px] text-ink-2 hover:text-ink', TAP)}
                     >
                       {/* says which page: the company's own, with its people by team and its plan */}
                       Open {company.org.name}'s page

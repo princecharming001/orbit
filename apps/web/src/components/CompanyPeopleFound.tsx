@@ -276,17 +276,20 @@ interface Address {
   confidence?: Exclude<Person['emailConfidence'], 'invalid'>;
 }
 
-function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak?: boolean }) {
+const firstNameOf = (f: CompanyFind) => f.name.trim().split(/\s+/)[0] ?? f.name;
+
+/**
+ * The one step a person found at a company starts (`start`: a warm-up or a first message; `askThrough`: the intro
+ * through the connection the two share), and who is waiting on it (`pending`, by `cf:` and their member id).
+ */
+export function useFindSteps(user: User) {
   const nav = useNavigate();
   const toast = useToast();
   const working = useWorking();
   const { ask } = useAskIntro(user, working);
   const { start: startWarmUp } = useStartWarmUp();
-  const [all, setAll] = useState(false);
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const inFlight = useRef(new Set<string>());
-  const shown = all ? found.people : found.people.slice(0, SHOWN);
-  const first = (f: CompanyFind) => f.name.trim().split(/\s+/)[0] ?? f.name;
   // each row runs on its own: a press answers in that row at once, and the other rows stay pressable meanwhile.
   // `quiet`: one of several started together (the pick menu), which says how they all went in one line at the end
   const run = async <T,>(key: string, fn: () => Promise<T>, quiet = false): Promise<T | undefined> => {
@@ -323,7 +326,7 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
       if (r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
       else
         toast.push({
-          text: `Warm-up started for ${first(f)}. The first step is in Drafts.`,
+          text: `Warm-up started for ${firstNameOf(f)}. The first step is in Drafts.`,
           tone: 'good',
         });
     });
@@ -338,6 +341,15 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
     }
     await ask(via, r.personId, 0.5);
   };
+  return { pending, inFlight, run, start, askThrough };
+}
+
+function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak?: boolean }) {
+  const toast = useToast();
+  const [all, setAll] = useState(false);
+  const { pending, inFlight, run, start, askThrough } = useFindSteps(user);
+  const shown = all ? found.people : found.people.slice(0, SHOWN);
+  const first = firstNameOf;
 
   // ---- picking several, and the menu that acts on them (the one Find people has) --------------------------------
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());

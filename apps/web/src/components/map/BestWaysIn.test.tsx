@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompanyPerson, WarmReachPath } from '../../engine/graph';
-import { strongestWaysIn, type WaysIn } from '../../engine/waysIn';
+import { formerWays, strongestWaysIn, type WaysIn } from '../../engine/waysIn';
 import { BestWaysIn } from './BestWaysIn';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -77,7 +77,7 @@ describe('BestWaysIn', () => {
     host.remove();
   });
 
-  const handlers = () => ({ onAsk: vi.fn(), onWrite: vi.fn(), onOpen: vi.fn(), onShown: vi.fn() });
+  const handlers = () => ({ onAsk: vi.fn(), onWrite: vi.fn(), onOpen: vi.fn() });
   const show = async (
     ways: WaysIn,
     h = handlers(),
@@ -135,11 +135,18 @@ describe('BestWaysIn', () => {
     act(() => write.click());
     expect(h.onWrite).toHaveBeenCalledTimes(1);
     expect(h.onWrite.mock.calls[0]![0].entry.person.id).toBe('p_nishita');
-    // the intro under it is one line: the people in order, the last by whole name, with their title there
+    // the intro under it is always two lines: the people in order, all but the last as photos (named for a screen
+    // reader), then their title there and who is asked
     expect(second!.querySelector('[data-testid="reach-timeline"]')).toBeNull();
-    expect(names(second!).map((n) => n.textContent)).toEqual(['Yash', 'Shrey Katyal']);
+    expect(names(second!).map((n) => n.dataset.name)).toEqual(['Yash Mehta', 'Shrey Katyal']);
+    expect(names(second!)[1]!.textContent).toBe('Shrey Katyal');
+    expect(names(second!)[0]!.querySelector('.sr-only')!.textContent).toBe('Yash Mehta');
+    expect(names(second!)[1]!.querySelector('.sr-only')).toBeNull();
+    expect(second!.querySelector('[data-testid="route-chain"]')!.className).not.toContain('flex-wrap');
     expect(names(second!).map((n) => n.getAttribute('href'))).toEqual(['/people/p_yash', '/people/p_shrey']);
-    expect(second!.querySelector('[data-testid="reach-target-line"]')!.textContent).toBe('Software Engineer');
+    expect(second!.querySelector('[data-testid="reach-target-line"]')!.textContent).toBe(
+      'Software Engineer · through Yash',
+    );
   });
 
   it('an intro card opens on a click, with Ask for the intro and a way to see it on the map', async () => {
@@ -167,7 +174,7 @@ describe('BestWaysIn', () => {
     const warm = Array.from({ length: 8 }, (_, i) =>
       at(person(`p_w${i}`, `Warm ${i} Stone`), [], 0.9 - i * 0.05),
     );
-    const h = await show(strongestWaysIn(warm));
+    await show(strongestWaysIn(warm));
     expect(cards()).toHaveLength(3);
     expect(q('ways-done')).toBeNull();
     expect(q('ways-more')!.textContent).toBe('Show more ways in');
@@ -178,8 +185,6 @@ describe('BestWaysIn', () => {
     expect(cards()).toHaveLength(8);
     expect(q('ways-more')).toBeNull();
     expect(q('ways-done')!.textContent).toBe('That is every way in Orbit found.');
-    // the lists under the cards are told who the cards show
-    expect(h.onShown).toHaveBeenLastCalledWith(warm.map((w) => w.person.id));
   });
 
   it('a faint tie is not one of the three, and comes only with "Show more ways in"', async () => {
@@ -191,24 +196,58 @@ describe('BestWaysIn', () => {
     expect(q('ways-done')).not.toBeNull();
   });
 
-  it('with three ways or fewer and no more, there is no button, and it says that is all', async () => {
+  it('with three ways or fewer and no more, nothing stands under the cards', async () => {
     await show(strongestWaysIn([nishita, shrey]));
     expect(cards()).toHaveLength(2);
     expect(q('ways-more')).toBeNull();
-    expect(q('ways-done')).not.toBeNull();
+    expect(q('ways-done')).toBeNull();
   });
 
-  it('nothing warm: one calm line and the people to write to directly, no cards', async () => {
+  it('nothing warm: the heading says so once, over the people to write to directly', async () => {
     await show(strongestWaysIn([faint(1), faint(2)]));
     expect(cards()).toHaveLength(0);
-    expect(q('ways-none')!.textContent).toBe('No warm way in yet.');
+    expect(q('ways-none')!.textContent).toBe('No warm way in yet');
+    expect(q('best-ways')!.textContent).not.toContain('Best ways in');
     expect(q('people-found')).not.toBeNull();
     expect(q('ways-more')).toBeNull();
     expect(q('ways-done')).toBeNull();
-    // nobody at all reads the same way, with the line the page gives
-    await show(strongestWaysIn([]), handlers(), { none: 'No one you know works there yet.' });
-    expect(q('ways-none')!.textContent).toBe('No one you know works there yet.');
-    expect(q('people-found')).not.toBeNull();
+  });
+
+  it('on the Map, people known only slightly are the ways in when nothing is warmer, each by name', async () => {
+    await show(strongestWaysIn([1, 2, 3, 4, 5, 6, 7].map(faint)), handlers(), { former: [] });
+    expect(q('best-ways')!.textContent).toContain('Best ways in');
+    expect(cards()).toHaveLength(5);
+    expect(q('people-found')).toBeNull();
+    expect(names(cards()[1]!).map((n) => n.textContent)).toEqual(['Faint 2 Stone']);
+    // with no title, the line says how well the student knows them: never a card of one line
+    expect(cards()[1]!.querySelector('[data-testid="reach-target-line"]')!.textContent).toBe(
+      'Your faint tie',
+    );
+  });
+
+  it('on the Map, someone who used to work there is in the same list, after the strongest', async () => {
+    const marcus = { ...person('p_marcus', 'Marcus Alvarez', 'Founder'), isAlumni: true } as Person;
+    const former = formerWays([
+      { person: marcus, strength: 0.05, path: at(marcus, [], 0.12).route.path },
+      // never connected: no way in through them
+      { person: person('p_old', 'Old Timer'), strength: 0 },
+    ]);
+    await show(strongestWaysIn([nishita, shrey]), handlers(), { former });
+    expect(who()).toEqual(['p_nishita', 'p_shrey', 'p_marcus']);
+    expect(cards()[2]!.querySelector('[data-testid="reach-target-line"]')!.textContent).toBe(
+      'Used to work there · Alum',
+    );
+  });
+
+  it('the people with no way to them yet follow the last way in, when asked for', async () => {
+    await show(strongestWaysIn([nishita]), handlers(), {
+      former: [],
+      others: <p data-testid="the-others" />,
+    });
+    expect(q('the-others')).toBeNull();
+    act(() => q('ways-others')!.click());
+    expect(q('the-others')).not.toBeNull();
+    expect(q('ways-others')).toBeNull();
   });
 
   it('at the end of the list, with people not looked at yet, the button looks further with the loader in place', async () => {
@@ -227,7 +266,6 @@ describe('BestWaysIn', () => {
     await show(strongestWaysIn([nishita, shrey, sree]), handlers(), { deeper: { left: 0, run } });
     expect(q('ways-looking')).toBeNull();
     expect(who()).toEqual(['p_nishita', 'p_sree', 'p_shrey']);
-    expect(q('ways-done')).not.toBeNull();
   });
 
   it('holds the small Close ties and All connections choice beside its heading', async () => {

@@ -787,7 +787,12 @@ export interface CompanyReach {
   /** people there now saved to contact (added by hand or from a LinkedIn search) with no history yet: not "known" */
   saved: { person: Person; strength: number }[];
   /** left the company within the last five years; weighted down the longer ago they left */
-  former: { person: Person; strength: number; endedAt?: string }[];
+  former: {
+    person: Person;
+    strength: number;
+    endedAt?: string /** the student's own tie to them, when there is one */;
+    path?: WarmReachPath;
+  }[];
   /** alumni among `direct` (same people; the map shows them as a badge rather than a second list) */
   alumni: { person: Person; strength: number }[];
   /** the three strongest routes through someone closer to people there the student knows only slightly, or not yet */
@@ -1070,7 +1075,13 @@ export async function reachCompany(
       factor = 0.6 * (1 - yearsAgo / 10);
     }
     const endedAt = end !== undefined ? new Date(end).toISOString().slice(0, 10) : undefined;
-    former.push({ person: p, strength: p.strength * factor, endedAt });
+    const tied = !!g.adj.get(USER_NODE)?.get(p.id);
+    former.push({
+      person: p,
+      strength: p.strength * factor,
+      endedAt,
+      ...(tied ? { path: toReachPath(g, [USER_NODE, p.id]) as WarmReachPath } : {}),
+    });
   }
   const connected = (p: Person) =>
     p.linkedinConnectedOn ? new Date(p.linkedinConnectedOn).getTime() || 0 : 0;

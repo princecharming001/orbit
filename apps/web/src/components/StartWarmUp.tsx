@@ -149,25 +149,9 @@ export function StartWarmUpButton({
   );
 }
 
-/**
- * "Warm up" beside Write on a person's page, for someone a first message should start with a warm-up (known only
- * from LinkedIn, never talked to) when Orbit can run it: one press and it is under way. Nothing shows for someone
- * Orbit knows is not active on LinkedIn (core `warmUpPressLabel` says "Connect" for them): a warm-up is not worth it,
- * and the page's own Connect button (components/ConnectComposer.tsx) sends that request, so there is one Connect and
- * never two. Nothing shows for anyone else either, or once a warm-up is on.
- */
-export function StartWarmUpOffer({
-  personId,
-  chat,
-}: {
-  personId: string;
-  chat?: Pick<CoffeeChat, 'stage' | 'warmUp'> | null;
-}) {
-  const { user } = useSession();
+/** Whether Orbit can start this person with a warm-up now; `on`: one is running already, so nothing is asked. */
+export function useWarmUpFits(userId: string | undefined, personId: string, on: boolean): boolean {
   const [fits, setFits] = useState(false);
-  const person = useLiveQuery(() => db.people.get(personId), [personId]);
-  const on = !!chat?.warmUp && chat.stage === 'warming';
-  const userId = user?.id;
   useEffect(() => {
     let alive = true;
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -189,6 +173,27 @@ export function StartWarmUpOffer({
       for (const t of timers) clearTimeout(t);
     };
   }, [userId, personId, on]);
+  return fits;
+}
+
+/**
+ * "Warm up" beside Write on a person's page, for someone a first message should start with a warm-up (known only
+ * from LinkedIn, never talked to) when Orbit can run it: one press and it is under way. Nothing shows for someone
+ * Orbit knows is not active on LinkedIn (core `warmUpPressLabel` says "Connect" for them): a warm-up is not worth it,
+ * and the page's own Connect button (components/ConnectComposer.tsx) sends that request, so there is one Connect and
+ * never two. Nothing shows for anyone else either, or once a warm-up is on.
+ */
+export function StartWarmUpOffer({
+  personId,
+  chat,
+}: {
+  personId: string;
+  chat?: Pick<CoffeeChat, 'stage' | 'warmUp'> | null;
+}) {
+  const { user } = useSession();
+  const person = useLiveQuery(() => db.people.get(personId), [personId]);
+  const on = !!chat?.warmUp && chat.stage === 'warming';
+  const fits = useWarmUpFits(user?.id, personId, on);
   if (!fits || on || warmUpPressLabel(person) !== 'Warm up') return null;
   return (
     <StartWarmUpButton

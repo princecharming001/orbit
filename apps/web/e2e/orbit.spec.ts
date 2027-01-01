@@ -369,7 +369,7 @@ test.describe('Orbit demo flow', () => {
     await expect(
       page
         .getByRole('button', { name: /write to|ask .* for an intro/i })
-        .or(page.getByText(/no route to \S+ yet/i))
+        .or(page.getByText(/no warm way to \S+ yet/i))
         .first(),
     ).toBeVisible({ timeout: 15_000 });
     await page.getByTestId('reach-input').fill('Stripe');
@@ -523,7 +523,7 @@ test.describe('Map readability', () => {
       const w = window as unknown as { __sawNoRoute: boolean };
       w.__sawNoRoute = false;
       new MutationObserver(() => {
-        if (document.body.innerText.includes('No route to')) w.__sawNoRoute = true;
+        if (document.body.innerText.includes('No warm way to')) w.__sawNoRoute = true;
       }).observe(document.body, {
         subtree: true,
         childList: true,
@@ -615,28 +615,14 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
       route.getByTestId('reach-hop').first().locator('img, span.rounded-full').first(),
     ).toBeVisible();
     await expect(route.getByTestId('reach-hop-name').first()).toHaveAttribute('href', /\/people\//);
-    await expect(page.getByText(/no route to \S+ yet/i)).toHaveCount(0);
-    // under the routes: the people closest to Kenji, each with a reason, and never someone a route already shows
-    const panel = page.getByTestId('reach-mutuals');
-    await expect(panel.getByTestId('reach-mutuals-title')).toHaveText('Close to Kenji');
-    await expect(panel).not.toContainText('People who know');
-    const rows = panel.getByTestId('reach-mutual');
-    await expect(rows.first()).toBeVisible();
-    const onRoutes = new Set(
-      await page
-        .getByTestId('reach-path')
-        .getByTestId('reach-hop-name')
-        .evaluateAll((els) => els.map((e) => e.getAttribute('data-name') ?? '')),
-    );
-    const listed = (await rows.locator('a.font-medium').allInnerTexts()).map((t) => t.trim());
-    expect(listed.length).toBeGreaterThan(0);
-    for (const name of listed) expect(onRoutes.has(name), `${name} is listed once`).toBe(false);
-    for (const reason of await panel.getByTestId('reach-mutual-closeness').allInnerTexts())
-      expect(reason.trim()).toMatch(/Kenji/);
-    // where the list came from is an explanation: hidden unless the student turned explanations on
-    await expect(panel).not.toContainText('You need not know them.');
+    await expect(page.getByText(/no warm way to \S+ yet/i)).toHaveCount(0);
+    // one list of cards and nothing under it: who else is close to Kenji is no section of its own
+    await expect(page.getByTestId('reach-heading')).toHaveText('Best ways to Kenji');
+    const panel = page.getByTestId('reach-routes');
+    await expect(page.getByText('Close to Kenji')).toHaveCount(0);
+    await expect(page.getByTestId('reach-open-page')).toHaveText("Open Kenji's page");
     await panel.scrollIntoViewIfNeeded();
-    await test.info().attach('reach-mutuals', {
+    await test.info().attach('reach-routes', {
       body: await page.screenshot(),
       contentType: 'image/png',
     });
@@ -653,11 +639,8 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     await expect(route.locator('[data-route-pick]')).toHaveAttribute('aria-pressed', 'true');
     await expect(route.getByTestId('pair-note-open')).toHaveCount(0);
     for (const hop of await route.getByTestId('reach-hop').allInnerTexts()) expect(hop).not.toMatch(/…/);
-    // asking someone on the list goes through the same intro draft as a route, opened over the map, ready to send;
-    // with no close tie on the list, the route's own ask does
-    const ask = panel.getByTestId('reach-mutual-ask').first();
-    if (await ask.count()) await ask.click();
-    else await route.getByTestId('reach-path-action').click();
+    // the ask opens over the map, ready to send
+    await route.getByTestId('reach-path-action').click();
     await expect(page.getByTestId('next-panel')).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId('next-panel-title')).toHaveText(/^Ask \w+ for an intro$/);
     await expect(page).toHaveURL(/\/map\?.*next=/);
