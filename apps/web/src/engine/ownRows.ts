@@ -515,6 +515,14 @@ export function placed(here: ChatMessage[], arrived: ChatMessage[]): ChatMessage
   return [...arrived.filter((m) => m.seq < clash), ...first.map((m, i) => ({ ...m, seq: clash + i }))];
 }
 
+/** A card of the warm-up that is gone: a step of it has nothing to do, a first message that waited for it is just ready. */
+function retiredCard(r: Row): void {
+  if (r.kind === 'warm_up_engage' && (r.status === 'pending' || r.status === 'snoozed'))
+    Object.assign(r, { status: 'expired', expiredReason: 'superseded' });
+  if (r.kind === 'new_outreach' && /warm-up/i.test(String(r.reasonText ?? '')))
+    r.reasonText = 'Your first message is ready.';
+}
+
 /**
  * Rows of one of these tables from the server, written here. `waiting`: the rows with a change still to go up, which
  * are left alone. Returns how many rows really changed.
@@ -558,6 +566,7 @@ export async function writeOwn(
     for (const [i, r] of rows.entries()) {
       const old = had[i];
       const out = downRow(table, r, book, old, userId);
+      if (table === 'suggestions') retiredCard(out);
       if (waiting(out.id)) continue;
       // held here: the words as they were said here, and what was approved or run here
       if (isBulk(table) && old && !old.away) continue;

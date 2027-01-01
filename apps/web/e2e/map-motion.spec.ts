@@ -1119,9 +1119,9 @@ test.describe('Map motion', () => {
         },
         [maya, stage],
       );
-    // first a stage of another colour (first message sent, blue), so the crossfade to green shows
-    await setStage('outreach_sent');
-    await stepUntil(page, async () => (await mapStageColor(page, maya)) === 'rgb(43,89,255)');
+    // first a stage of another colour (declined, red), so the crossfade to green shows
+    await setStage('declined');
+    await stepUntil(page, async () => (await mapStageColor(page, maya)) === 'rgb(198,42,31)');
     await stepUntilSettled(page, 3000);
     const before = await mapStageColor(page, maya);
     const rest = (await mapDots(page, [maya]))[maya]!.r;

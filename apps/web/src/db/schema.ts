@@ -1003,6 +1003,12 @@ export class OrbitDB extends Dexie {
             if (e.toStage === 'warming') e.toStage = 'identified';
           });
         await tx.table('suggestions').where('kind').equals('warm_up_engage').delete();
+        await tx
+          .table('suggestions')
+          .where('kind')
+          .equals('new_outreach')
+          .filter((s: { reasonText?: string }) => /warm-up/i.test(s.reasonText ?? ''))
+          .modify({ reasonText: 'Your first message is ready.' });
         // a press of Warm up that had not finished (engine/pressed.ts): nothing is left to finish
         await tx
           .table('kv')

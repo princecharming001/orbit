@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import type { Suggestion, User } from '@orbit/core';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
-import { upsertSuggestions } from './brief';
+import { revalidateSuggestions, upsertSuggestions } from './brief';
 import { loadDemo } from './demo';
 import { dismissSuggestion } from './send';
 
@@ -28,5 +28,55 @@ describe('a card dismissed while the day is being worked out', () => {
     spy.mockRestore();
     expect((await db.suggestions.get(card.id))!.status).toBe('dismissed');
     expect(raised).toEqual([]);
+  });
+});
+
+describe('a first message that had waited for a warm-up (retired in January 2027)', () => {
+  it('stays in Drafts as one the student started, though no rule makes its card any more', async () => {
+    const chat = (await db.chats.toArray()).find((c) => c.stage === 'identified')!;
+    const now = new Date();
+    const at = now.toISOString();
+    const card = (id: string, dedupeKey: string) => ({
+      id,
+      userId: user.id,
+      kind: 'new_outreach',
+      personId: chat.personId,
+      chatId: chat.id,
+      dedupeKey,
+      status: 'pending',
+      reasonText: 'Your first message is ready.',
+      signals: {},
+      payload: { channel: 'linkedin' },
+      outboundMessageId: `out-${id}`,
+      carriedOver: 0,
+      priorityScore: 1,
+      createdAt: at,
+      expiresAt: at,
+    });
+    const draft = (id: string) => ({
+      id: `out-${id}`,
+      userId: user.id,
+      personId: chat.personId,
+      chatId: chat.id,
+      suggestionId: id,
+      kind: 'outreach',
+      channel: 'linkedin',
+      status: 'draft',
+      bodyOriginal: 'Hi',
+      bodyFinal: 'Hi, my own words',
+      createdAt: at,
+    });
+    await db.suggestions.bulkAdd([
+      card('was-warm', `new:${chat.personId}:${chat.id}`),
+      // a week's own first-message card still goes with its draft, as before
+      card('weekly', `new:${chat.personId}:2026-12-28`),
+    ] as never);
+    await db.outbound.bulkAdd([draft('was-warm'), draft('weekly')] as never);
+    await revalidateSuggestions(user.id, [], now);
+    expect((await db.suggestions.get('was-warm'))!.status).toBe('expired');
+    const kept = (await db.outbound.get('out-was-warm'))!;
+    expect(kept).toMatchObject({ status: 'draft', bodyFinal: 'Hi, my own words' });
+    expect(kept.suggestionId).toBeUndefined();
+    expect((await db.outbound.get('out-weekly'))!.status).toBe('cancelled');
   });
 });

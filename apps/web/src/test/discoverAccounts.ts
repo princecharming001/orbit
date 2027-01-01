@@ -308,6 +308,12 @@ const iso = (d: Date) => d.toISOString();
 const daysAgo = (n: number) => iso(new Date(SIM_NOW.getTime() - n * 86_400_000));
 
 /** Hundreds of students of every shape. */
+/** One draw that decides nothing any more: taken all the same, so the accounts made after it stay the same people. */
+const skipDraw = (r: ReturnType<typeof rng>) => {
+  r.chance(0.8);
+  return r;
+};
+
 export function discoverSpecs(): DiscoverSpec[] {
   const out: DiscoverSpec[] = [];
   const goals = Object.keys(GOALS) as Goal[];
@@ -326,7 +332,7 @@ export function discoverSpecs(): DiscoverSpec[] {
           linkedin,
           network,
           found: linkedin ? r.pick([12, 30, 60]) : 0,
-          resume: r.chance(0.6),
+          resume: skipDraw(r).chance(0.6),
         });
   // a few very large networks
   for (const goal of ['pm', 'swe', 'ib'] as Goal[])
@@ -352,7 +358,7 @@ export function discoverSpecs(): DiscoverSpec[] {
       linkedin: r.chance(0.7),
       network: r.pick([0, 3, 12, 60, 200, 400]),
       found: r.pick([0, 8, 25, 50]),
-      resume: r.chance(0.5),
+      resume: skipDraw(r).chance(0.5),
     });
   for (const s of out) if (!s.linkedin) s.found = 0;
   return out;
@@ -579,6 +585,7 @@ export async function buildDiscover(spec: DiscoverSpec): Promise<DiscoverBuilt> 
               userId,
               personId: p.id,
               stage: r.pick([
+                'identified',
                 'identified',
                 'outreach_sent',
                 'replied',

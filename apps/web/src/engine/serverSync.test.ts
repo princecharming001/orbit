@@ -1147,10 +1147,30 @@ describe('push', () => {
       createdAt: at,
       updatedAt: at,
     };
+    const card = {
+      userId: user.id,
+      personId: P1,
+      chatId: chat.id,
+      status: 'pending',
+      reasonText: 'Orbit finished the warm-up. Send Priya your message.',
+      signals: {},
+      payload: {},
+      createdAt: at,
+      expiresAt: at,
+    };
     const move = { userId: user.id, chatId: chat.id, actor: 'user', status: 'applied', createdAt: at };
     api.state.pages.push({
       changes: {
         chats: [chat],
+        suggestions: [
+          {
+            ...card,
+            id: 'd0000000-0000-4000-8000-000000000001',
+            kind: 'warm_up_engage',
+            dedupeKey: 'warm:1',
+          },
+          { ...card, id: 'd0000000-0000-4000-8000-000000000002', kind: 'new_outreach', dedupeKey: 'new:1' },
+        ],
         stage_events: [
           {
             ...move,
@@ -1174,6 +1194,12 @@ describe('push', () => {
       ['identified', 'identified'],
       ['identified', 'outreach_sent'],
     ]);
+    // a step's card has nothing to do, and a first message that waited for it says it is ready
+    expect((await db.suggestions.get('d0000000-0000-4000-8000-000000000001'))?.status).toBe('expired');
+    expect(await db.suggestions.get('d0000000-0000-4000-8000-000000000002')).toMatchObject({
+      status: 'pending',
+      reasonText: 'Your first message is ready.',
+    });
     // the request that is out stays on it
     expect(await db.chats.get(chat.id)).toMatchObject({ stage: 'identified', connectionRequestedAt: at });
   });

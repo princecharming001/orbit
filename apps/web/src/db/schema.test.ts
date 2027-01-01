@@ -106,7 +106,14 @@ describe('the browser database upgrade to version 29 (LinkedIn warm-ups are gone
     ]);
     await old.table('suggestions').bulkAdd([
       { id: 's1', userId: 'u1', status: 'pending', kind: 'warm_up_engage', personId: 'p1' },
-      { id: 's2', userId: 'u1', status: 'pending', kind: 'new_outreach', personId: 'p2' },
+      {
+        id: 's2',
+        userId: 'u1',
+        status: 'pending',
+        kind: 'new_outreach',
+        personId: 'p2',
+        reasonText: 'Orbit finished the warm-up. Send Sam your message.',
+      },
     ]);
     const other = { draft: 'intro_request', route: { line: 'through Maya' } };
     await old.table('targetPlans').bulkAdd([
@@ -137,7 +144,9 @@ describe('the browser database upgrade to version 29 (LinkedIn warm-ups are gone
       ['identified', 'outreach_sent'],
       ['outreach_sent', 'replied'],
     ]);
-    expect((await db.suggestions.toArray()).map((s) => s.id)).toEqual(['s2']);
+    expect((await db.suggestions.toArray()).map((s) => [s.id, s.reasonText])).toEqual([
+      ['s2', 'Your first message is ready.'],
+    ]);
     expect((await db.targetPlans.get('t1'))?.steps).toEqual([
       { draft: 'outreach', route: { line: 'on LinkedIn' } },
       other,

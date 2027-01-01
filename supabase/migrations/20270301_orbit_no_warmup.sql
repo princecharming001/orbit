@@ -15,3 +15,12 @@ end
 $$;
 
 update orbit.chats set stage = 'identified' where stage = 'warming';
+
+-- The cards of a warm-up's steps have nothing to do any more. A first message that waited for one is just ready: the
+-- browser keeps its draft (engine/brief.ts revalidateSuggestions).
+update orbit.suggestions
+   set status = 'expired', expired_reason = 'superseded', decided_at = now()
+ where kind = 'warm_up_engage' and status in ('pending', 'snoozed');
+update orbit.suggestions
+   set reason_text = 'Your first message is ready.'
+ where kind = 'new_outreach' and status in ('pending', 'snoozed') and reason_text ilike '%warm-up%';
