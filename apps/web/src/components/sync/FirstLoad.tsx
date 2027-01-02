@@ -32,6 +32,7 @@ import { walkSeenKey } from '../firstSteps';
 import { GmailIcon, LinkedInIcon } from '../landing/AppIcons';
 import { Body } from '../mascot/Body';
 import type { Mood } from '../mascot/Face';
+import { Say } from '../mascot/Say';
 import { heldBack as walkHeldBack } from '../tour/automated';
 import { drawPeople } from './peopleDots';
 import './first-load.css';
@@ -312,9 +313,7 @@ export default function FirstLoad({ userId, onOver }: { userId: string; onOver: 
       </div>
       <div className="fl-orbi">
         {phase === 'wait' && answered && !broken && (
-          <p className="mascot-glass mascot-say" data-side="left" data-testid="first-load-orbi">
-            <span className="words">{orbiLine(view?.notify)}</span>
-          </p>
+          <Say key={orbiLine(view?.notify)} id="first-load-orbi" side="left" text={orbiLine(view?.notify)} />
         )}
         <Body ref={null} mood={mood} id="first-load-bot" />
       </div>

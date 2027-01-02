@@ -885,7 +885,7 @@ test.describe('Manual onboarding', () => {
     await expect(page).toHaveURL(/\/onboarding\/5$/);
     await expect(page.getByTestId('ob-progress')).toHaveCount(0);
     await expect(page.getByTestId('ob-ready-linkedin')).toHaveAttribute('data-status', 'done');
-    await expect(page.getByTestId('ob-ready-linkedin')).toContainText('2 added.');
+    await expect(page.getByTestId('ob-ready-linkedin')).toHaveText('2 connections in your network');
     await expect(page.getByTestId('ob-ready-words')).toHaveCount(0);
     await expect(page.getByTestId('ob-ready-gmail')).toHaveCount(0);
     await page.getByTestId('ob-ready-open').click();

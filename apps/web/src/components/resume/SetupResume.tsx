@@ -70,7 +70,7 @@ export function SetupResume({ onSays }: { onSays: (says: ResumeProfile) => void 
           onClick={() => input.current?.click()}
           aria-label={has ? 'Use another resume' : r.reading ? 'Reading your resume' : 'Drop your resume'}
           className={cx(
-            'relative block overflow-hidden rounded-[6px] bg-white shadow-[0_0_0_1px_rgba(20,18,15,0.07),0_2px_4px_rgba(20,18,15,0.04),0_18px_40px_-12px_rgba(20,18,15,0.18)] transition-transform duration-300 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ink/10',
+            'group relative block overflow-hidden rounded-[6px] bg-white shadow-[0_0_0_1px_rgba(20,18,15,0.07),0_2px_4px_rgba(20,18,15,0.04),0_18px_40px_-12px_rgba(20,18,15,0.18)] transition-transform duration-300 hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.96] active:duration-100 motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ink/10',
             over && 'scale-[1.04] -rotate-1',
           )}
           style={{ width: WIDTH, height: Math.round(WIDTH * 1.294) }}
@@ -84,7 +84,9 @@ export function SetupResume({ onSays }: { onSays: (says: ResumeProfile) => void 
               <span
                 className={cx(
                   'grid size-11 place-items-center rounded-full transition-colors',
-                  over ? 'bg-ink text-white' : 'bg-canvas-2 text-ink',
+                  over
+                    ? 'bg-ink text-white'
+                    : 'bg-canvas-2 text-ink group-active:bg-ink group-active:text-white',
                 )}
               >
                 <ArrowUp size={19} strokeWidth={1.8} aria-hidden />

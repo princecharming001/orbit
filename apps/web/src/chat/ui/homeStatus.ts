@@ -108,7 +108,19 @@ export function useHomeStatus(): HomeStatus {
   // the Drafts badge's own number, live: today's cards are built after the home opens, and the line under the greeting
   // has to follow the badge, never stay on what the first read saw (audit V-3)
   const waitingNow = useLiveQuery(async () => (userId ? waitingCount(userId) : 0), [userId]);
-  // on mount, each time a turn ends or the history changes, and whenever the number that is waiting changes
+  // whether anybody is in yet, live: a new student's people arrive after the home is already open
+  const somebody = useLiveQuery(
+    async () =>
+      !!userId &&
+      !!(await db.people
+        .where('userId')
+        .equals(userId)
+        .filter((p) => p.isHuman && !p.hiddenAt)
+        .first()),
+    [userId],
+  );
+  // on mount, each time a turn ends or the history changes, whenever the number that is waiting changes, and when the
+  // first person comes in
   useEffect(() => {
     if (!userId || thread.running) return;
     let live = true;
@@ -121,6 +133,6 @@ export function useHomeStatus(): HomeStatus {
     return () => {
       live = false;
     };
-  }, [userId, thread.running, thread.historyVersion, waitingNow]);
+  }, [userId, thread.running, thread.historyVersion, waitingNow, somebody]);
   return status;
 }

@@ -4,6 +4,7 @@ import { db, wipeDatabase } from '../db/schema';
 import type { AccountUser } from '../integrations/orbitApi';
 import { createLocalUser, ONBOARDING_DONE_STEP } from './account';
 import { AFTER_GOOGLE_STEP, adoptAccountUser } from './accountMode';
+import { setFeatureForTests } from './features';
 
 const account = (patch: Partial<AccountUser> = {}): AccountUser => ({
   id: '11111111-1111-4111-8111-111111111111',
@@ -31,6 +32,15 @@ describe('logging in with Google', () => {
     const u = await adoptAccountUser(account());
     expect(u.onboardingCompletedAt).toBeUndefined();
     expect(u.onboardingStep).toBe(AFTER_GOOGLE_STEP);
+  });
+
+  it('a new account lands on Welcome, with its Gmail and Calendar buttons, where logging in connects neither', async () => {
+    setFeatureForTests('google_via_composio', true);
+    try {
+      expect((await adoptAccountUser(account())).onboardingStep).toBe(1);
+    } finally {
+      setFeatureForTests('google_via_composio', undefined);
+    }
   });
 
   it('an account that finished setup on another device goes straight to Orbit', async () => {

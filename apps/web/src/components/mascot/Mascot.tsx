@@ -133,6 +133,7 @@ import {
 } from './readLocally';
 import { known, mentioned, named, whoFor } from './readSearch';
 import { listen, type Reply, replyOf, sentWords } from './reply';
+import { Say } from './Say';
 import { leftToday, readStatus, type Status } from './status';
 import { fill, send, until } from './typeInto';
 import { lastSeen, reduced, useMotion } from './useMotion';
@@ -2304,16 +2305,6 @@ function looksFor(href: string, names: string[]): Look[] {
   return [...(spot ? settingLooks(spot).filter((l) => !l.title) : []), ...names.map((words) => ({ words }))];
 }
 
-const Words = ({ text, from = 0 }: { text: string; from?: number }) => (
-  <>
-    {text.split(' ').map((w, i) => (
-      <span key={i} className="w" style={{ '--i': i + from } as React.CSSProperties}>
-        {w}{' '}
-      </span>
-    ))}
-  </>
-);
-
 /** One thing said in the talk. What can be pressed about it is there only while it is the newest. */
 function Said({ line, last, children }: { line: Line; last: boolean; children?: ReactNode }) {
   if (line.mine)
@@ -2387,36 +2378,32 @@ function SayLine({ line }: { line: Line }) {
       </div>
     );
   return (
-    <div className="mascot-glass mascot-say" data-face={!!line.person} data-testid="mascot-line">
-      {line.person && (
-        <Avatar name={line.person.displayName} src={line.person.photoUrl} id={line.person.id} size={28} />
-      )}
-      <span className="words">
-        <Words text={line.text} />
-        {line.quote && (
-          <span className="quote">
-            <Words text={line.quote} from={line.text.split(' ').length} />
-          </span>
-        )}
-      </span>
-      {line.acts.length > 0 && (
-        <span className="acts">
-          {line.acts.map((a) => (
-            <button
-              key={a.label}
-              type="button"
-              className={line.busy ? 'mascot-key' : 'mascot-act'}
-              data-quiet={!!a.quiet}
-              data-kind={line.busy ? 'stop' : undefined}
-              aria-label={a.label}
-              onClick={a.run}
-            >
-              {line.busy ? <Square size={12} fill="currentColor" aria-hidden /> : a.label}
-            </button>
-          ))}
-        </span>
-      )}
-    </div>
+    <Say
+      id="mascot-line"
+      text={line.text}
+      quote={line.quote}
+      face={
+        line.person && (
+          <Avatar name={line.person.displayName} src={line.person.photoUrl} id={line.person.id} size={28} />
+        )
+      }
+      acts={
+        line.acts.length > 0 &&
+        line.acts.map((a) => (
+          <button
+            key={a.label}
+            type="button"
+            className={line.busy ? 'mascot-key' : 'mascot-act'}
+            data-quiet={!!a.quiet}
+            data-kind={line.busy ? 'stop' : undefined}
+            aria-label={a.label}
+            onClick={a.run}
+          >
+            {line.busy ? <Square size={12} fill="currentColor" aria-hidden /> : a.label}
+          </button>
+        ))
+      }
+    />
   );
 }
 

@@ -106,6 +106,28 @@ describe('what is missing', () => {
   });
 });
 
+describe('Welcome, once signed in', () => {
+  const state = (id: string) => q(id)?.dataset.state;
+
+  it('has a button for Gmail and one for Calendar, connects nothing by itself, and goes on without them', async () => {
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    await mount('/onboarding/0');
+    expect(document.body.querySelector('h1')!.textContent).toBe('Welcome to Orbit');
+    expect([state('ob-gmail'), state('ob-calendar')]).toEqual(['todo', 'later']);
+    expect(calls('/google/connect/start')).toEqual([]);
+    await click('ob-gmail');
+    expect(calls('/google/connect/start')[0]!.body).toEqual({ from: 'welcome' });
+  });
+
+  it('is come back to, with a tick on what was connected', async () => {
+    api.state.googleConnect = { status: 'connected', next: 'calendar' };
+    await mount('/onboarding/0?connect=w1&status=success');
+    expect(where).toBe('/onboarding/0');
+    expect([state('ob-gmail'), state('ob-calendar')]).toEqual(['done', 'todo']);
+  });
+});
+
 describe('the connect screen of setup', () => {
   const state = (id: string) => q(id)?.dataset.state;
 

@@ -40,11 +40,11 @@ test.describe('where setup stands (plan 40, fake orbit-api)', () => {
     api.state.status.google.backfill = { phase: 'recent', done: 0, total: null };
     await signUp(page);
 
-    // the last setup screen is one calm holding screen while the import runs: no list, no button, and how they will hear
+    // the last setup screen is one calm holding screen while the import runs: no list, no button, nothing more to read
     const ready = page.getByTestId('ob-ready');
     await expect(ready).toHaveAttribute('data-holding', 'true');
     await expect(ready.getByTestId('ready-checklist')).toHaveCount(0);
-    await expect(ready.getByTestId('ready-notify')).toContainText(`email you at ${api.state.user.email}`);
+    await expect(ready.getByTestId('ready-notify')).toHaveCount(0);
     await expect(ready.getByRole('button', { name: /^open orbit$/i })).toHaveCount(0);
     await ready.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toBeVisible({ timeout: 30_000 });

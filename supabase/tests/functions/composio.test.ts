@@ -582,7 +582,7 @@ describe('connecting', () => {
     expect(await sqlVault(t.db).get(before.token_secret_id)).toBe('refresh-old');
   });
 
-  describe('signing in through Composio', () => {
+  describe('the way to Google and back with the browser checked', () => {
     beforeEach(async () => {
       await launch(true);
       await t.db
@@ -595,130 +595,30 @@ describe('connecting', () => {
     type H = Awaited<ReturnType<typeof harness>>;
     const get = (h: H, path: string, cookie?: string) =>
       h.handler(new Request(`${BASE}${path}`, { headers: cookie ? { cookie } : {} }));
-    /** Leaves for Google: the cookie this browser now has, and the one-time session the consenting browser will get. */
-    async function leave(h: H, who: { sub: string; email: string; scope?: string }) {
-      const res = await get(h, `/auth/google/start?redirect=${APP}`);
-      const link = res.headers.get('location')!;
-      const id = link.split('/').at(-1)!;
-      const made = h.c.calls.filter((x) => x.url.endsWith('/connected_accounts/link')).at(-1)!;
-      h.c.connections[id] = { scope: FULL, ...who };
-      const session = `session-${id}`;
-      h.c.held[session] = { id, owner: JSON.parse(made.body).user_id };
-      return { link, id, session, cookie: res.headers.get('set-cookie')!.split(';')[0]!, res, made };
-    }
     const land = async (h: H, session?: string, cookie?: string) => {
       const res = await get(h, `/auth/composio/callback${session ? `?session_uri=${session}` : ''}`, cookie);
       const to = new URL(res.headers.get('location')!);
       return { to, f: new URLSearchParams(to.hash.slice(1)), res };
     };
-    const users = async (sub: string) =>
-      (await t.db.sql<any>`select id, email, full_name from orbit.users where google_sub = ${sub}`)[0];
 
-    it('signs a new student in and connects their Gmail on one screen, with nothing read before they pay', async () => {
+    it('asks who they are and nothing more when they sign in, and connects nothing', async () => {
       const h = await harness();
-      const a = await leave(h, { sub: 'sub-new', email: 'new@example.com' });
-      expect(a.link).toContain('connect.composio.dev');
-      expect(a.res.headers.get('set-cookie')).toMatch(/HttpOnly; Secure; SameSite=Lax/);
-      // what Composio's page can show says nothing that would let someone else finish
-      expect(a.made.body).not.toContain(a.cookie.split('=')[1]!);
-      // this database makes everyone a member; this student has not paid
-      await t.db.sql`
-        create or replace function pg_temp.nobody() returns trigger language plpgsql as
-          $$ begin delete from orbit.memberships where user_id = new.id; return null; end $$`;
-      await t.db
-        .sql`create trigger zz_unpaid after insert on orbit.users for each row execute function pg_temp.nobody()`;
-      const { to, f, res } = await land(h, a.session, a.cookie).finally(
-        () => t.db.sql`drop trigger zz_unpaid on orbit.users`,
-      );
-      expect(to.origin + to.pathname).toBe(`${APP}/auth/done`);
-      expect(res.headers.get('set-cookie')).toContain('Max-Age=0');
-      const session = await h.handler(
-        new Request(`${BASE}/auth/session`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ code: f.get('code') }),
-        }),
-      );
-      expect(((await session.json()) as any).user).toMatchObject({
-        email: 'new@example.com',
-        fullName: 'Ada Example',
-      });
-      const u = await users('sub-new');
-      const saved = await row(u.id);
-      expect(saved).toMatchObject({ via: 'composio', status: 'active', connection_ids: { mail: a.id } });
-      expect(saved.scopes).toContain(`${G}gmail.send`);
-      expect(await jobs()).toEqual([]);
-      // the day they pay, the same connection is what gets read
-      expect(await queueFirstImport(t.db, u.id)).toBe(true);
-      // Composio knows the connection by the name it was made under, not by the student's Orbit id
-      const token = await source().accessToken(u.id);
-      await composioFetch(h.c.fetch, { apiKey: KEY })(
-        'https://gmail.googleapis.com/gmail/v1/users/me/profile',
-        {
-          headers: { authorization: `Bearer ${token}` },
-        },
-      );
-      expect(h.c.proxied().at(-1)!.user_id).toBe(JSON.parse(a.made.body).user_id);
+      const res = await get(h, `/auth/google/start?redirect=${APP}`);
+      const to = new URL(res.headers.get('location')!);
+      expect(to.host).toBe('accounts.google.com');
+      expect(to.searchParams.get('scope')).toBe('openid email profile');
+      expect(h.c.calls).toEqual([]);
     });
 
-    it('lets nobody in on a link someone else finished', async () => {
+    it('comes back to Welcome when it was started there', async () => {
       const h = await harness();
-      const a = await leave(h, { sub: 'sub-victim', email: 'victim@example.com' });
-      // the victim's browser comes back from a copied link without the cookie: refused, and the session is not spent
-      expect((await land(h, a.session)).f.get('error')).toBe('invalid_state');
-      expect(h.c.held[a.session]).toBeDefined();
-      // the one who sent it has the cookie and never the session
-      const guess = await land(h, undefined, a.cookie);
-      expect(guess.f.get('code')).toBeNull();
-      // that was their one try
-      expect((await land(h, a.session, a.cookie)).f.get('error')).toBe('invalid_state');
-      // another trip's session under this cookie is not theirs either
-      const b = await leave(h, { sub: 'sub-victim', email: 'victim@example.com' });
-      const mine = await leave(h, { sub: 'sub-thief', email: 'thief@example.com' });
-      expect((await land(h, b.session, mine.cookie)).f.get('code')).toBeNull();
-      expect(await users('sub-victim')).toBeUndefined();
-      expect(await users('sub-thief')).toBeUndefined();
-    });
-
-    it('signs in once for each trip, and not after it is too old', async () => {
-      const h = await harness();
-      const a = await leave(h, { sub: 'sub-once', email: 'once@example.com' });
-      expect((await land(h, a.session, a.cookie)).f.get('code')).toBeTruthy();
-      expect((await land(h, a.session, a.cookie)).f.get('error')).toBe('invalid_state');
-      const b = await leave(h, { sub: 'sub-once', email: 'once@example.com' });
-      await t.db.sql`update orbit.oauth_states set expires_at = now() - interval '1 minute'`;
-      expect((await land(h, b.session, b.cookie)).f.get('error')).toBe('invalid_state');
-    });
-
-    it('renews the mail of someone who comes back, and lets the old connection go', async () => {
-      const h = await harness();
-      const one = await leave(h, { sub: 'sub-again', email: 'again@example.com' });
-      await land(h, one.session, one.cookie);
-      const u = await users('sub-again');
-      await t.db
-        .sql`update orbit.integration_accounts set connection_ids = connection_ids || '{"calendar":"ca_cal"}'::jsonb
-                      where user_id = ${u.id}::uuid`;
-      h.c.connections.ca_cal = {};
-      const two = await leave(h, { sub: 'sub-again', email: 'again@example.com' });
-      await land(h, two.session, two.cookie);
-      expect((await row(u.id)).connection_ids).toMatchObject({ mail: two.id, calendar: 'ca_cal' });
-      expect(h.c.deleted).toEqual([one.id]);
-      expect(h.c.revoked).toEqual([]);
-      expect((await users('sub-again')).id).toBe(u.id);
-    });
-
-    it('lets in someone who left the Gmail boxes unticked, and leaves mail that already works alone', async () => {
-      const h = await harness();
-      const a = await leave(h, { sub: 'sub-shy', email: 'shy@example.com', scope: 'openid email' });
-      expect((await land(h, a.session, a.cookie)).f.get('code')).toBeTruthy();
-      expect(h.c.deleted).toEqual([a.id]);
-      expect((await row((await users('sub-shy')).id)).via).toBe('google');
-
-      const old = await student('direct', ['openid', `${G}gmail.readonly`, `${G}gmail.send`]);
-      const before = await row(old.userId);
-      const b = await leave(h, { sub: old.sub, email: old.email });
-      expect((await land(h, b.session, b.cookie)).f.get('code')).toBeTruthy();
-      expect(await row(old.userId)).toEqual(before);
+      const s = await student('welcome');
+      const started = await h.post('/google/connect/start', s.token, { from: 'welcome' });
+      const res = await get(h, `/auth/composio/go${new URL(started.body.url).search}`);
+      const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
+      expect((await land(h, undefined, cookie)).to.pathname).toBe('/onboarding/0');
+      // a browser without the cookie is not the one that left
+      expect((await land(h, 'sess')).f.get('error')).toBe('invalid_state');
     });
 
     it('connects from inside the app by the same way back', async () => {
@@ -759,15 +659,6 @@ describe('connecting', () => {
         group: 'stanford',
       });
       expect(h.c.deleted).toEqual([id]);
-    });
-
-    it('falls back to Orbit’s own name-only screen when Composio cannot make a link', async () => {
-      const h = await harness({ env: { composioMailConfig: 'ac_mail' } });
-      h.c.down = true;
-      const res = await get(h, `/auth/google/start?redirect=${APP}`);
-      const to = new URL(res.headers.get('location')!);
-      expect(to.host).toBe('accounts.google.com');
-      expect(to.searchParams.get('scope')).toBe('openid email profile');
     });
   });
 

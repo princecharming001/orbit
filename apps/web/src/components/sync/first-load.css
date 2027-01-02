@@ -117,7 +117,7 @@
   bottom: max(20px, env(safe-area-inset-bottom));
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   max-width: calc(100vw - 32px);
 }
 .fl-orbi .mascot-bot {
@@ -126,8 +126,6 @@
 }
 .fl-orbi .mascot-say {
   min-width: 0;
-  max-width: 330px;
-  font-size: 15px;
 }
 /* room under the counts for Orbi's words, where they would meet */
 @media (max-width: 1199.98px), (max-height: 699.98px) {

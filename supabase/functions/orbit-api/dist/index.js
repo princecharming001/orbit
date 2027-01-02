@@ -42428,6 +42428,7 @@ async function primary(ctx, userId = ctx.userId) {
   if (!acct) throw new HttpError(409, "not_connected", "Sign in with Google first.");
   return acct;
 }
+var BACK = { welcome: "/onboarding/0", onboarding: "/onboarding/mail" };
 async function connectStart(ctx) {
   const body2 = await readJson(ctx.req, { optional: true });
   const cfg = await allowed(ctx);
@@ -42442,7 +42443,7 @@ async function connectStart(ctx) {
     if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
       throw new HttpError(409, "full", "Connecting Gmail is full right now. Try again in a few days.");
   }
-  const back2 = body2.from === "onboarding" ? "/onboarding/mail" : "/settings/integrations";
+  const back2 = typeof body2.from === "string" && BACK[body2.from] || "/settings/integrations";
   return open(ctx, cfg, { service, back: back2 });
 }
 async function schoolStart(ctx, cfg, slug) {
@@ -42629,7 +42630,6 @@ var googleConnectRoutes = {
 };
 
 // supabase/functions/orbit-api/routes/composioSignIn.ts
-var SIGN_IN = "composio_sign_in";
 var TTL_MS = 15 * 6e4;
 var COOKIE = "__Host-orbit-google";
 var setCookie = (value, seconds) => ({
@@ -42648,34 +42648,6 @@ var withCookie = (res, cookie) => {
   for (const [k, v] of Object.entries(cookie)) headers2.set(k, v);
   return new Response(res.body, { status: res.status, headers: headers2 });
 };
-async function signInStart(ctx) {
-  const cfg = composioConfigOf(ctx.services().env);
-  const on = !!cfg && await featureOffered(ctx.db, "google_via_composio", ctx.env.features ?? []) && await verifierOn(ctx);
-  if (!cfg || !on) return googleStart(ctx);
-  const target = safeRedirect(ctx.url.searchParams.get("redirect"), ctx.env.appUrl);
-  if (!target) return done(ctx.env.appUrl, { error: "bad_redirect" });
-  const owner2 = `signin-${randomToken(16)}`;
-  const service = cfg.googleConfig ? "google" : "mail";
-  let made;
-  try {
-    made = await startConnection(cfg, ctx.fetch, {
-      userId: owner2,
-      service,
-      callbackUrl: `${ctx.env.functionsUrl}/orbit-api/auth/composio/callback`
-    });
-  } catch (e) {
-    console.error("[composio] sign-in link", e instanceof Error ? e.message : "failed");
-    return googleStart(ctx);
-  }
-  const state2 = randomToken(32);
-  const now = ctx.now();
-  const details = { service, connectionId: made.connectionId, owner: owner2 };
-  await ctx.db.sql`
-    insert into orbit.oauth_states (state, code_verifier, redirect_to, scopes, purpose, details, created_at, expires_at)
-    values (${state2}, '', ${target}, ${[]}::text[], ${SIGN_IN}, ${details}::jsonb, ${now}::timestamptz,
-            ${new Date(now.getTime() + TTL_MS)}::timestamptz)`;
-  return redirect(made.url, setCookie(state2, TTL_MS / 1e3));
-}
 async function go(ctx) {
   const state2 = ctx.url.searchParams.get("state") ?? "";
   const [st] = await ctx.db.sql`
@@ -42693,63 +42665,15 @@ async function callback(ctx) {
   const [st] = await ctx.db.sql`
     select purpose, user_id, redirect_to, details from orbit.oauth_states
      where state = ${state2} and expires_at > ${ctx.now()}::timestamptz`;
-  if (!st || st.purpose !== SIGN_IN && st.purpose !== PURPOSE) return lost();
+  if (st?.purpose !== PURPOSE) return lost();
   const attempt = st.details;
   const session2 = ctx.url.searchParams.get("session_uri");
   const owner2 = attempt.owner ?? st.user_id;
-  const confirm = async () => !!session2 && !!owner2 && await completeAuth(cfg.apiKey, ctx.fetch, session2, owner2).catch(() => void 0) === attempt.connectionId;
-  if (st.purpose === PURPOSE) {
-    await confirm();
-    return out(redirect(`${ctx.env.appUrl}${st.redirect_to}?connect=${encodeURIComponent(state2)}`));
-  }
-  const [mine] = await ctx.db.sql`
-    delete from orbit.oauth_states where state = ${state2} returning state`;
-  if (!mine) return lost();
-  const back2 = (f3) => out(done(st.redirect_to, f3));
-  const letGo = () => deleteConnection(cfg.apiKey, ctx.fetch, attempt.connectionId).catch(() => false);
-  if (!await confirm()) {
-    await letGo();
-    return back2({ error: "sign_in_failed" });
-  }
-  try {
-    const id = await whose(ctx, cfg.apiKey, attempt, true);
-    if (!id?.sub || !id.email) {
-      await letGo();
-      return back2({ error: id?.sub ? "email_unverified" : "sign_in_failed" });
-    }
-    const { sub, email: email2 } = id;
-    const userId = await ctx.db.begin(
-      (tx) => upsertGoogleUser(tx, {
-        sub,
-        email: email2,
-        name: id.name,
-        givenName: id.givenName,
-        familyName: id.familyName,
-        picture: id.picture,
-        scopes: ["openid", "email", "profile"],
-        nameOnly: true
-      })
-    );
-    if (!userId) {
-      await letGo();
-      return back2({ error: "account_deleted" });
-    }
-    const [acct] = await ctx.db.sql`
-      select via, status, scopes from orbit.integration_accounts
-       where user_id = ${userId}::uuid and provider = 'google' and external_account_id = ${sub}`;
-    const works = acct?.via !== "composio" && acct?.status === "active" && hasMail(acct.scopes ?? []);
-    if (works || !hasMail(id.scopes)) await letGo();
-    else await attachConnection(ctx, cfg, userId, attempt, id.scopes);
-    return back2({ code: await createLoginCode(ctx.db, userId, ctx.now()) });
-  } catch (e) {
-    await letGo();
-    if (e instanceof SignupsClosed) return back2({ error: "signups_closed", message: SIGNUPS_CLOSED_TEXT });
-    console.error("[composio] sign-in", e instanceof Error ? e.name : "failed");
-    return back2({ error: "sign_in_failed" });
-  }
+  if (session2 && owner2) await completeAuth(cfg.apiKey, ctx.fetch, session2, owner2).catch(() => void 0);
+  return out(redirect(`${ctx.env.appUrl}${st.redirect_to}?connect=${encodeURIComponent(state2)}`));
 }
 var composioSignInRoutes = {
-  "/auth/google/start": { method: "GET", auth: false, google: true, run: signInStart },
+  "/auth/google/start": { method: "GET", auth: false, google: true, run: googleStart },
   "/auth/composio/go": { method: "GET", auth: false, run: go },
   "/auth/composio/callback": { method: "GET", auth: false, run: callback }
 };

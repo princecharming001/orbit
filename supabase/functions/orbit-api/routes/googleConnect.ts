@@ -91,6 +91,9 @@ async function primary(ctx: Ctx, userId = ctx.userId!): Promise<GoogleAccountRow
   return acct;
 }
 
+/** The page each place that connects is on, to come back to: setup's Welcome, setup's connect screen. */
+const BACK: Record<string, string> = { welcome: '/onboarding/0', onboarding: '/onboarding/mail' };
+
 export async function connectStart(ctx: Ctx): Promise<Response> {
   const body = (await readJson(ctx.req, { optional: true })) as {
     from?: unknown;
@@ -108,7 +111,7 @@ export async function connectStart(ctx: Ctx): Promise<Response> {
     if (Number(n?.n ?? 0) >= (Number.isFinite(max) && max > 0 ? max : DEFAULT_MAX_STUDENTS))
       throw new HttpError(409, 'full', 'Connecting Gmail is full right now. Try again in a few days.');
   }
-  const back = body.from === 'onboarding' ? '/onboarding/mail' : '/settings/integrations';
+  const back = (typeof body.from === 'string' && BACK[body.from]) || '/settings/integrations';
   return open(ctx, cfg, { service, back });
 }
 

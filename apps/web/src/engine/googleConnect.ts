@@ -117,7 +117,7 @@ export function finishSchoolCheck(state: string): Promise<{ group?: SchoolGroupS
   return run;
 }
 
-export function useGoogleConnect(from: 'onboarding' | 'settings') {
+export function useGoogleConnect(from: 'welcome' | 'onboarding' | 'settings') {
   const [status, setStatus] = useState(() => syncStatusNow());
   const [params, setParams] = useSearchParams();
   const [busy, setBusy] = useState(false);

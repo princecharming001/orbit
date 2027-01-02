@@ -328,7 +328,7 @@ describe('the LinkedIn step', () => {
       connectedAt: '2026-01-01T00:00:00.000Z',
     });
     await settle();
-    expect(ready.q('ob-ready-linkedin')?.textContent).toContain('8 added, 1 skipped (no name).');
+    expect(ready.q('ob-ready-linkedin')?.textContent).toBe('8 connections in your network');
     ready.done();
   });
 
@@ -364,9 +364,7 @@ describe('the LinkedIn step', () => {
       connectedAt: '2026-01-01T00:00:00.000Z',
     });
     await settle();
-    expect(ready.q('ob-ready-linkedin')?.textContent).toContain(
-      '4 added, 2 hidden because they have no usable name.',
-    );
+    expect(ready.q('ob-ready-linkedin')?.textContent).toBe('4 connections in your network');
     ready.done();
   });
 
@@ -1256,7 +1254,9 @@ describe('the last screen of setup (F-22)', () => {
 
   it('does not say "Nobody yet" for a moment before it has read the people it was given', async () => {
     const { host, seen, done } = await readyWith(undefined, true);
-    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent).toContain('5 added');
+    expect(host.querySelector('[data-testid="ob-ready-linkedin"]')?.textContent).toBe(
+      '5 connections in your network',
+    );
     expect(seen.length).toBeGreaterThan(0);
     for (const t of seen) expect(t).not.toMatch(/Nobody yet/);
     done();

@@ -41,7 +41,7 @@ export interface GoogleDisconnectRequest {
 }
 /** POST /google/connect/start: mail and calendar through Composio; `from` is where Google's screen comes back to */
 export interface GoogleConnectStartRequest {
-  from?: 'onboarding' | 'settings';
+  from?: 'welcome' | 'onboarding' | 'settings';
   /**
    * A school group to join by proving an address at the school, with any Google account rather than the one signed in
    * with. Only the address is read, and the connection is let go as soon as it is.

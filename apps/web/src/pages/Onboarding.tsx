@@ -33,7 +33,6 @@ import { PayFeatures, PayPlans } from '../components/onboarding/PayOffer';
 import { useAgeTerms } from '../components/onboarding/useAgeTerms';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
 import { SetupResume } from '../components/resume/SetupResume';
-import { NotifyLine } from '../components/sync/ReadyChecklist';
 import { WEEKLY_TARGET_DEFAULT } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
 import { companyNote as companyNoteFor, splitCompanyInput, unknownCompanies } from '../data/companyInput';
@@ -241,7 +240,12 @@ export function Onboarding() {
   let body: (opened: boolean) => ReactNode = () => null;
   if (step === STEP.welcome)
     body = () => (
-      <StepWelcome accountMode={account.mode} signedIn={signedIn} onNext={() => go(after(STEP.welcome))} />
+      <StepWelcome
+        accountMode={account.mode}
+        signedIn={signedIn}
+        google={signedIn && google}
+        onNext={() => go(after(STEP.welcome))}
+      />
     );
   else if (step === STEP.you) body = () => <StepYou signedIn={signedIn} onNext={() => go(after(STEP.you))} />;
   else if (step === STEP.goals)
@@ -305,17 +309,25 @@ function StepWelcome({
   onNext,
   accountMode,
   signedIn,
+  google,
 }: {
   onNext: () => void;
   /** this build has an Orbit server: Google sign-in is the way on */
   accountMode?: boolean;
   signedIn?: boolean;
+  /** signed in: Gmail and Calendar are connected here, each by its own button */
+  google?: boolean;
 }) {
   const offerGoogle = accountMode && !signedIn;
   const terms = useAgeTerms(useSession().user!.id);
   return (
     <div className="text-center" data-testid="ob-welcome">
       <ObHeader title="Welcome to Orbit" />
+      {google && (
+        <div className="mb-5 space-y-2.5">
+          <GoogleRows from="welcome" />
+        </div>
+      )}
       {terms.box && <div className="mb-4 flex justify-center">{terms.box}</div>}
       {offerGoogle ? (
         <ObPrimary
@@ -945,10 +957,11 @@ function ConnectRow({
 
 /**
  * Gmail and Calendar, connected through Composio. The student leaves for Google's screen and comes back here; the
- * calendar is an approval of its own, asked for once the mail is in. Signing in usually brought the mail already.
+ * calendar is an approval of its own, asked for once the mail is in. Signing in brings neither. On Welcome first, and
+ * on the connect screen for whoever went on without them.
  */
-function GoogleRows() {
-  const c = useGoogleConnect('onboarding');
+function GoogleRows({ from }: { from: 'welcome' | 'onboarding' }) {
+  const c = useGoogleConnect(from);
   const mailIn = c.known && c.next !== 'mail' && c.next !== 'google';
   // an account on Orbit's own Google app is asked for nothing more, whatever it gave
   const calendarIn = mailIn && c.next !== 'calendar';
@@ -1071,7 +1084,7 @@ function StepConnect({
         }
       />
       <div className="space-y-2.5 empty:hidden">
-        {google && <GoogleRows />}
+        {google && <GoogleRows from="onboarding" />}
         {!showUpload && (
           <ConnectRow
             mark={<LinkedInMark />}
@@ -1414,8 +1427,8 @@ function StepPay({
 const LOOK_MS = 2500;
 
 /**
- * The last screen: the star has opened into the student's own rings, with their name on it and one way on. While the
- * first import still runs it says how they will hear, and opens the app by itself once everything is in.
+ * The last screen: the star has opened into the student's own rings, with their name on it and one way on. It opens
+ * the app by itself once a first import that is still running has everything in.
  */
 function StepReady({
   opened,
@@ -1454,18 +1467,16 @@ function StepReady({
   }, [user.id]);
   const first = user.fullName.trim().split(/\s+/)[0];
   const people = info?.people ?? 0;
+  // LinkedIn can say how many there are before they are here
+  const network = people || ((info?.linkedin?.syncState as { rows?: number } | undefined)?.rows ?? 0);
   // until what was saved is read the line says nothing: "Nobody yet" for a moment, then the real line, is wrong
   const line = !info
     ? '\u00a0'
-    : info.linkedin?.provider === 'linkedin_csv'
-      ? linkedinLine(info.linkedin)
-      : people
-        ? `${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'}${importing ? ', and more on the way' : ''}`
-        : info.linkedin
-          ? linkedinLine(info.linkedin)
-          : importing
-            ? 'Your people are on their way'
-            : 'Nobody yet';
+    : network
+      ? `${network.toLocaleString('en-US')} ${network === 1 ? 'connection' : 'connections'} in your network`
+      : importing || info.linkedin
+        ? 'Your connections are on their way'
+        : 'Nobody yet';
   const empty = !!info && !people && !info.linkedin && !importing;
   return (
     <div
@@ -1487,9 +1498,6 @@ function StepReady({
       >
         {line}
       </p>
-      {importing && live ? (
-        <NotifyLine notify={live.notify} readiness={live.readiness} addPhone={false} />
-      ) : null}
       <div className="mx-auto mt-5 max-w-[260px]">
         <ObPrimary
           disabled={busy}

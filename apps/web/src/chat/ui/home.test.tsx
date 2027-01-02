@@ -159,6 +159,16 @@ describe('the home: gentle for an empty account, the full set once there are peo
     expect($('[data-testid="chat-home"]')?.textContent).not.toMatch(/waiting for you|can make mistakes/);
   });
 
+  it('drops the empty line by itself when the first people arrive while the home is open', async () => {
+    await mount();
+    expect($('[data-testid="home-empty"]')).not.toBeNull();
+    await connectBoth();
+    await db.people.bulkPut([0, 1].map((i) => fixturePerson(i, { userId })));
+    await settle(40);
+    expect($('[data-testid="home-empty"]')).toBeNull();
+    expect(chipIds()).toEqual(['chip-who-today', 'chip-thank-you', 'chip-route', 'chip-pipeline']);
+  });
+
   it('switches from the starter chips to the full set after a turn ends', async () => {
     await mount();
     expect(chipIds()).toHaveLength(3);

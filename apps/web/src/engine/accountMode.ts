@@ -9,12 +9,15 @@ import { getCurrentUserId, setCurrentUserId } from '../db/repo';
 import { db } from '../db/schema';
 import { type AccountUser, callApi, clearSession, isAccountMode, isSignedIn } from '../integrations/orbitApi';
 import { createLocalUser, deleteAllData, ONBOARDING_DONE_STEP } from './account';
+import { featureOn } from './features';
 import { isBrowserOnly } from './ownProfile';
 import { resetSyncState } from './serverSync';
 import { saveGoals } from './settings';
 
 /** The step setup goes to after Google: You, with the name and email Google gave already filled in. */
 export const AFTER_GOOGLE_STEP = 2;
+/** The same where signing in connects nothing: Welcome, which has the buttons for Gmail and Calendar. */
+const CONNECT_FIRST_STEP = 1;
 
 /**
  * Make the signed-in account the current local user. A fresh profile made by "Get started" (no people, setup not
@@ -59,7 +62,11 @@ export async function adoptAccountUser(a: AccountUser, now = new Date()): Promis
       graduationYear: a.gradYear ?? previous?.graduationYear,
       timezone: a.timezone || previous?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       avatarUrl: a.avatarUrl ?? undefined,
-      onboardingStep: doneAt ? ONBOARDING_DONE_STEP : AFTER_GOOGLE_STEP,
+      onboardingStep: doneAt
+        ? ONBOARDING_DONE_STEP
+        : featureOn('google_via_composio', a.id)
+          ? CONNECT_FIRST_STEP
+          : AFTER_GOOGLE_STEP,
       onboardingCompletedAt: doneAt,
       createdAt: now.toISOString(),
     });

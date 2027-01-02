@@ -146,9 +146,9 @@ test.describe('Setup', () => {
     await expect(page.getByTestId('ob-linkedin-done')).toHaveText(line);
     await page.getByRole('button', { name: /^continue$/i }).click();
 
-    // the last screen says the same
+    // the last screen says only how many
     await expect(page).toHaveURL(/\/onboarding\/5$/);
-    await expect(page.getByTestId('ob-ready-linkedin')).toContainText(line);
+    await expect(page.getByTestId('ob-ready-linkedin')).toHaveText('7 connections in your network');
     await page.getByTestId('ob-ready-open').click();
     await expect(page.getByTestId('greeting')).toContainText(/Hey Sam/, { timeout: 30_000 });
     // People shows the five it can show: 7 added, 2 hidden
