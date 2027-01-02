@@ -133,9 +133,9 @@ describe('Not a networking chat, then Undo (PP-01, PP-07)', () => {
 describe('Move to, then Undo (PP-01, PP-07)', () => {
   it('Undo of a stage move gives the days in stage back', async () => {
     const chat = await chatIn('outreach_sent');
-    await moveChatGuarded(user, (await db.chats.get(chat.id))!, 'warming', 'user:move');
+    await moveChatGuarded(user, (await db.chats.get(chat.id))!, 'identified', 'user:move');
     const moved = (await db.chats.get(chat.id))!;
-    expect(moved.stage).toBe('warming');
+    expect(moved.stage).toBe('identified');
     expect(moved.stageEnteredAt).not.toBe(chat.stageEnteredAt);
     await undoStageMove(chat.id, 'outreach_sent');
     const back = (await db.chats.get(chat.id))!;

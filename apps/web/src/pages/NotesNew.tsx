@@ -218,7 +218,7 @@ export function NotesNew() {
             ? { action: { label: 'Undo', onClick: () => void takeBack(existing.id) }, ttl: 10_000 }
             : {}),
         });
-        if (personId) nav(`/people/${personId}`);
+        if (personId) nav(`/people/${personId}?tab=timeline`);
         return;
       }
       // who the note is filed with: the person picked, or the one person the note names (the button says who)
@@ -250,7 +250,7 @@ export function NotesNew() {
         await keepPressed(press);
         writeNoteDraft('');
         toast.push({ text: `Saved${name ? ` for ${name}` : ''}.`, tone: 'good', about, ttl: 8000 });
-        nav(`/people/${guessed}`);
+        nav(`/people/${guessed}?tab=timeline`);
       }
       let n: Awaited<ReturnType<typeof ingestNote>>;
       try {
@@ -327,7 +327,8 @@ export function NotesNew() {
       // the person page shows the thank-you draft at its top, so the student lands on it; a note filed to nobody
       // stays open here, where who it was with can be picked
       if (guessed) return;
-      if (n.personIds[0]) nav(`/people/${n.personIds[0]}${facts && !thanks ? '?tab=facts' : ''}`);
+      if (n.personIds[0])
+        nav(`/people/${n.personIds[0]}${facts && !thanks ? '?tab=facts' : '?tab=timeline'}`);
       else nav(`/notes/new?note=${n.id}`, { replace: true });
     } finally {
       setBusy(false);

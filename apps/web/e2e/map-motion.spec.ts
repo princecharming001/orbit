@@ -1119,15 +1119,15 @@ test.describe('Map motion', () => {
         },
         [maya, stage],
       );
-    // first a stage of another colour (warming up, amber), so the crossfade to green shows
-    await setStage('warming');
-    await stepUntil(page, async () => (await mapStageColor(page, maya)) === 'rgb(192,122,20)');
+    // first a stage of another colour (to contact, grey), so the crossfade to green shows
+    await setStage('identified');
+    await stepUntil(page, async () => (await mapStageColor(page, maya)) === 'rgb(165,159,151)');
     await stepUntilSettled(page, 3000);
     const before = await mapStageColor(page, maya);
     const rest = (await mapDots(page, [maya]))[maya]!.r;
     expect((await mapSnapshot(page)).phase).toBe('idle');
     await setStage('scheduled');
-    // the warming change logged a 'stage' too, so wait for a new one after the idle
+    // that change logged a 'stage' too, so wait for a new one after the idle
     await stepUntil(page, async () => (await mapSnapshot(page)).phaseLog.at(-1) === 'stage');
     await expect(mapCanvas(page)).toHaveAttribute('data-animating', 'true');
     // half way: the ring is between the two colours, and the dot has lifted for the burst

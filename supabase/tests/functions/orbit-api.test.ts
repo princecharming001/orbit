@@ -525,7 +525,7 @@ describe('/sync/pull', () => {
     await t.db.sql`insert into orbit.ties (user_id, a_person_id, b_person_id, kind, weight, confidence)
       values (${userId}::uuid, ${a}::uuid, ${b}::uuid, 'email_exchange', 0.6, 0.5)`;
     await t.db.sql`insert into orbit.chats (user_id, person_id, stage, data)
-      values (${userId}::uuid, ${a}::uuid, 'warming', ${{ nextStep: 'send note', stage: 'ignored' }}::jsonb)`;
+      values (${userId}::uuid, ${a}::uuid, 'identified', ${{ nextStep: 'send note', stage: 'ignored' }}::jsonb)`;
     const r = (await (await handler(req('/sync/pull', { token, body: {} }))).json()) as {
       changes: Record<string, Record<string, unknown>[]>;
     };
@@ -544,7 +544,7 @@ describe('/sync/pull', () => {
       rawWeight: 0.6,
     });
     expect(r.changes.ties![0]!.weight).toBeCloseTo(0.3);
-    expect(r.changes.chats![0]).toMatchObject({ nextStep: 'send note', stage: 'warming', personId: a });
+    expect(r.changes.chats![0]).toMatchObject({ nextStep: 'send note', stage: 'identified', personId: a });
   });
 
   it('never returns another user’s rows, and rejects a bad cursor or table', async () => {

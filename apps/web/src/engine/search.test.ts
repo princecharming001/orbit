@@ -8,7 +8,6 @@ import {
   filterCounts,
   filterPeople,
   lastTouch,
-  lastWarmUpStep,
   linkedInConnectedWords,
   matchesQuery,
   rankPeople,
@@ -221,7 +220,7 @@ describe('the best match first (PP-02)', () => {
   });
 });
 
-describe('what a LinkedIn connect date says (NU-13) and a stopped warm-up leaves (PL-24)', () => {
+describe('what a LinkedIn connect date says (NU-13)', () => {
   it('a connect date is "Connected on LinkedIn in March 2024", whatever the time zone', () => {
     expect(linkedInConnectedWords({ linkedinConnectedOn: '2024-03-27' })).toBe(
       'Connected on LinkedIn in March 2024',
@@ -252,21 +251,6 @@ describe('what a LinkedIn connect date says (NU-13) and a stopped warm-up leaves
       strengthBreakdown: { counts: {}, lastConversationAt: undefined },
     } as unknown as Person;
     expect(lastTouch(withBreakdown)).toBeUndefined();
-  });
-
-  it('the newest warm-up step that was done, in plain words', () => {
-    const chat = {
-      warmUp: {
-        actions: [
-          { kind: 'view_profile', doneAt: '2026-11-10T12:00:00.000Z' },
-          { kind: 'react_post', doneAt: '2026-11-12T12:00:00.000Z' },
-          { kind: 'follow' },
-        ],
-      },
-    };
-    expect(lastWarmUpStep(chat)).toEqual({ words: 'Liked their post', at: '2026-11-12T12:00:00.000Z' });
-    expect(lastWarmUpStep({ warmUp: { actions: [{ kind: 'follow' }] } })).toBeUndefined();
-    expect(lastWarmUpStep(undefined)).toBeUndefined();
   });
 });
 

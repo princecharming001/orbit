@@ -1,5 +1,5 @@
 /**
- * Unipile for the automated LinkedIn warm-up (packages/core/src/warmup/auto.ts), always through one student's own
+ * Unipile for LinkedIn posts (reading, liking, commenting and searching them), always through one student's own
  * LinkedIn account: every call names that account's id and nothing here lists, reads or changes any other account or
  * any webhook on the key (the key is shared with another product).
  *
@@ -36,7 +36,7 @@ import { normTarget, type TargetTake } from '../linkedinTargets';
 import { query, trimBase } from './request';
 import { z } from './zod';
 
-export type WarmupFailureKind =
+export type PostsFailureKind =
   /** no Unipile key or base URL */
   | 'unconfigured'
   /** the owner switched LinkedIn calls off (switches.ts): no call was made */
@@ -56,9 +56,9 @@ export type WarmupFailureKind =
   /** an answer that could not be read */
   | 'invalid';
 
-export interface WarmupFailure {
+export interface PostsFailure {
   ok: false;
-  kind: WarmupFailureKind;
+  kind: PostsFailureKind;
   status?: number;
   /** Unipile's error type, e.g. "errors/invalid_post" */
   type?: string;
@@ -69,9 +69,9 @@ export interface WarmupFailure {
   ambiguous?: boolean;
 }
 
-export type WarmupResult<T> = { ok: true; value: T } | WarmupFailure;
+export type PostsResult<T> = { ok: true; value: T } | PostsFailure;
 
-export interface WarmupProfile {
+export interface PostsProfile {
   /** LinkedIn's internal id ("ACo…"), what the posts route needs */
   memberId?: string;
   slug?: string;
@@ -79,7 +79,7 @@ export interface WarmupProfile {
   distance?: string;
 }
 
-export interface WarmupPost {
+export interface LinkedInPost {
   /** the `social_id`: what a like or a comment is sent to */
   id: string;
   url?: string;
@@ -89,22 +89,18 @@ export interface WarmupPost {
   isRepost: boolean;
 }
 
-export interface UnipileWarmup {
+export interface UnipilePosts {
   readonly configured: boolean;
   /** The person's profile. `visible: true` leaves a visit they can see; false reads without one. */
-  profile(
-    accountId: string,
-    identifier: string,
-    o: { visible: boolean },
-  ): Promise<WarmupResult<WarmupProfile>>;
+  profile(accountId: string, identifier: string, o: { visible: boolean }): Promise<PostsResult<PostsProfile>>;
   /** Their latest posts, newest first. `memberId` is the internal id from `profile`. */
-  posts(accountId: string, memberId: string, o?: { limit?: number }): Promise<WarmupResult<WarmupPost[]>>;
+  posts(accountId: string, memberId: string, o?: { limit?: number }): Promise<PostsResult<LinkedInPost[]>>;
   /** A like on a post. `already`: LinkedIn says the account had reacted to it before. */
-  react(accountId: string, postId: string): Promise<WarmupResult<{ already: boolean }>>;
+  react(accountId: string, postId: string): Promise<PostsResult<{ already: boolean }>>;
   /** One comment on a post, with exactly `text`. */
-  comment(accountId: string, postId: string, text: string): Promise<WarmupResult<{ commentId?: string }>>;
+  comment(accountId: string, postId: string, text: string): Promise<PostsResult<{ commentId?: string }>>;
   /** Whether a comment with exactly this text is already on the post. */
-  hasComment(accountId: string, postId: string, text: string): Promise<WarmupResult<boolean>>;
+  hasComment(accountId: string, postId: string, text: string): Promise<PostsResult<boolean>>;
   /**
    * Plan 46: public posts that match some words, newest first (LinkedIn's own post search, through the student's own
    * account). One page; `cursor` asks for the next.
@@ -112,7 +108,7 @@ export interface UnipileWarmup {
   searchPosts(
     accountId: string,
     o: PostSearchOptions,
-  ): Promise<WarmupResult<{ posts: SearchedPost[]; cursor?: string }>>;
+  ): Promise<PostsResult<{ posts: SearchedPost[]; cursor?: string }>>;
   /**
    * LinkedIn's ids for a company or school name (what the post search filters on), best match first. One call to
    * `GET /api/v1/linkedin/search/parameters`; Orbit keeps the answer (orbit.linkedin_ids) so a name is asked once.
@@ -121,7 +117,7 @@ export interface UnipileWarmup {
     accountId: string,
     type: 'COMPANY' | 'SCHOOL',
     keywords: string,
-  ): Promise<WarmupResult<{ id: string; name: string }[]>>;
+  ): Promise<PostsResult<{ id: string; name: string }[]>>;
 }
 
 export interface PostSearchOptions {
@@ -165,7 +161,7 @@ export interface SearchedPost {
   };
 }
 
-export interface UnipileWarmupOptions {
+export interface UnipilePostsOptions {
   fetch: typeof fetch;
   apiKey?: string;
   baseUrl?: string;
@@ -300,16 +296,12 @@ const errorSchema = z.looseObject({ type: z.string().nullish(), title: z.string(
 /** How many comments are read to look for one already posted (one page, newest first). */
 export const COMMENT_CHECK_LIMIT = 100;
 
-export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
+export function createUnipilePosts(opts: UnipilePostsOptions): UnipilePosts {
   const configured = !!opts.apiKey && !!opts.baseUrl;
   const base = trimBase(opts.baseUrl ?? '');
   const timeoutMs = opts.timeoutMs ?? 20_000;
 
-  const fail = (
-    kind: WarmupFailureKind,
-    message: string,
-    more: Partial<WarmupFailure> = {},
-  ): WarmupFailure => ({
+  const fail = (kind: PostsFailureKind, message: string, more: Partial<PostsFailure> = {}): PostsFailure => ({
     ok: false,
     kind,
     message: `unipile: ${message}`,
@@ -335,7 +327,7 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
   async function call(
     path: string,
     init: { method: 'GET' | 'POST'; json?: unknown; form?: FormData },
-  ): Promise<{ ok: true; body: unknown } | WarmupFailure> {
+  ): Promise<{ ok: true; body: unknown } | PostsFailure> {
     const ctrl = new AbortController();
     let timedOut = false;
     const timer = setTimeout(() => {
@@ -397,7 +389,7 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
   return {
     configured,
     async profile(accountId, identifier, o) {
-      const no = await blocked(accountId, { id: identifier, caller: 'warmup' });
+      const no = await blocked(accountId, { id: identifier, caller: 'posts' });
       if (no) return no;
       const r = await call(
         `/api/v1/users/${id(identifier)}${query({ account_id: accountId, notify: o.visible ? 'true' : 'false' })}`,
@@ -416,7 +408,7 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
       };
     },
     async posts(accountId, memberId, o = {}) {
-      const no = await blocked(accountId, { id: memberId, caller: 'warmup' });
+      const no = await blocked(accountId, { id: memberId, caller: 'posts' });
       if (no) return no;
       const r = await call(
         `/api/v1/users/${id(memberId)}/posts${query({ account_id: accountId, limit: o.limit ?? 10 })}`,
@@ -425,7 +417,7 @@ export function createUnipileWarmup(opts: UnipileWarmupOptions): UnipileWarmup {
       if (!r.ok) return r;
       const p = postsSchema.safeParse(r.body);
       if (!p.success) return fail('invalid', 'unexpected posts');
-      const out: WarmupPost[] = [];
+      const out: LinkedInPost[] = [];
       for (const it of p.data.items) {
         // only a post with a social id can be liked or commented on
         if (!it.social_id) continue;

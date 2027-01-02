@@ -20,24 +20,22 @@ describe('boardOrder', () => {
 });
 
 describe('the folded columns', () => {
-  it('shows warm-ups in To contact, scheduling in Replied and check-ins in Thanked', () => {
-    expect(columnOf('warming')).toBe('identified');
+  it('shows scheduling in Replied and check-ins in Thanked', () => {
     expect(columnOf('scheduling')).toBe('replied');
     expect(columnOf('nurturing')).toBe('followed_up');
     expect(columnOf('scheduled')).toBe('scheduled');
-    expect(boardColumns(STAGE_ORDER)).not.toContain('warming');
     expect(boardColumns(STAGE_ORDER)).not.toContain('scheduling');
     expect(boardColumns(STAGE_ORDER)).not.toContain('nurturing');
-    expect(boardColumns(STAGE_ORDER)).toHaveLength(STAGE_ORDER.length - 3);
+    expect(boardColumns(STAGE_ORDER)).toHaveLength(STAGE_ORDER.length - 2);
   });
 
   it('reads a folded card where the board draws it, newest first among the column it sits in', () => {
     const got = boardOrder([
-      card('contact-old', 'identified', '2026-12-01T00:00:00Z'),
-      card('warm-new', 'warming', '2026-12-20T00:00:00Z'),
-      card('sent', 'outreach_sent', '2026-12-25T00:00:00Z'),
-      card('warm-old', 'warming', '2026-11-01T00:00:00Z'),
+      card('replied-old', 'replied', '2026-12-01T00:00:00Z'),
+      card('scheduling-new', 'scheduling', '2026-12-20T00:00:00Z'),
+      card('booked', 'scheduled', '2026-12-25T00:00:00Z'),
+      card('scheduling-old', 'scheduling', '2026-11-01T00:00:00Z'),
     ]).map((c) => c.id);
-    expect(got).toEqual(['warm-new', 'contact-old', 'warm-old', 'sent']);
+    expect(got).toEqual(['scheduling-new', 'replied-old', 'scheduling-old', 'booked']);
   });
 });

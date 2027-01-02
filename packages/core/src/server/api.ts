@@ -1060,11 +1060,6 @@ export interface ProfileSettingsRequest {
   emails?: EmailChoice;
   /** Find people shows only those who posted in the last year (users.settings.only_active_linkedin); off by default */
   onlyActiveOnLinkedIn?: boolean;
-  /**
-   * "Run warm-ups for me": Orbit does the LinkedIn warm-up steps from the student's account after they approve the
-   * plan (users.settings.warmup_auto); on unless turned off, and turning it off stops the warm-ups under way
-   */
-  warmUpAuto?: boolean;
   /** the student's own daily limits, when lower than the cap table (users.settings.daily_send_cap_gmail, _linkedin) */
   dailySendCapGmail?: number;
   dailySendCapLinkedin?: number;

@@ -22,16 +22,16 @@ import {
   splitSignature,
   stripQuotedReply,
 } from '../text/email';
-import { buildWarmUpPlan, warmUpProgress } from '../warmup/rules';
 
 describe('transitions', () => {
   it('reads a time proposed before the student wrote (an intro answered first) as their reply (L9)', () => {
-    for (const from of ['identified', 'warming'] as const)
-      for (const signal of ['scheduling_proposal', 'scheduling_confirmation'])
-        expect(decideTransition(from, { type: 'inbound_signal', signal, confidence: 0.85 })).toMatchObject({
-          to: 'replied',
-          reason: `inbound_signal:${signal}`,
-        });
+    for (const signal of ['scheduling_proposal', 'scheduling_confirmation'])
+      expect(
+        decideTransition('identified', { type: 'inbound_signal', signal, confidence: 0.85 }),
+      ).toMatchObject({
+        to: 'replied',
+        reason: `inbound_signal:${signal}`,
+      });
     expect(
       decideTransition('outreach_sent', {
         type: 'inbound_signal',
@@ -43,9 +43,6 @@ describe('transitions', () => {
 
   it('follows the table', () => {
     expect(decideTransition('identified', { type: 'outbound_sent', kind: 'outreach' })).toMatchObject({
-      to: 'outreach_sent',
-    });
-    expect(decideTransition('warming', { type: 'outbound_sent', kind: 'outreach' })).toMatchObject({
       to: 'outreach_sent',
     });
     expect(
@@ -1222,29 +1219,6 @@ describe('note extraction', () => {
     expect(r.facts.some((f) => f.type === 'advice')).toBe(true);
     expect(r.facts.some((f) => f.type === 'hook')).toBe(true);
     expect(r.facts.some((f) => f.type === 'personal')).toBe(true);
-  });
-});
-
-describe('warm-up', () => {
-  it('plans three steps and the request, which is offered on day 2 once the steps are resolved', () => {
-    const start = new Date('2026-10-01T10:00:00Z');
-    const plan = buildWarmUpPlan('priya-patel', start, 'UTC');
-    expect(plan.actions.length).toBe(4);
-    expect(plan.actions[1]!.url).toContain('recent-activity');
-    expect(plan.actions[3]!.kind).toBe('connect');
-    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').ready).toBe(false);
-    plan.actions[0]!.doneAt = '2026-10-01T11:00:00Z';
-    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').nextAction?.id).toBe('w2');
-    plan.actions[1]!.doneAt = '2026-10-01T12:00:00Z';
-    plan.actions[2]!.skippedAt = '2026-10-02T09:00:00Z';
-    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').ready).toBe(true);
-    expect(warmUpProgress(plan, new Date('2026-10-02T10:00:00Z'), 'UTC').total).toBe(3);
-  });
-
-  it('counts calendar days: a step can fall on a weekend (the owner asked for two days, no more)', () => {
-    const plan = buildWarmUpPlan('x', new Date(2026, 9, 2, 10)); // Friday Oct 2, local time
-    expect(new Date(plan.actions[2]!.dueAt).getDate()).toBe(3); // Saturday
-    expect(new Date(plan.readyAt).getDate()).toBe(3);
   });
 });
 

@@ -8,7 +8,6 @@ import * as notes from './notes';
 import { finishPressed, keepPressed, type Pressed, resumePressed } from './pressed';
 
 const AT = '2026-10-06T15:00:00.000Z';
-const NOW = new Date('2026-10-06T15:01:00.000Z');
 const user = { ...student, id: 'u1', onboardingCompletedAt: '2026-10-01T12:00:00.000Z' };
 const sarah = {
   id: 'p1',
@@ -55,14 +54,14 @@ beforeEach(async () => {
 describe('a press whose page went away in the middle', () => {
   it('a note is finished at the next start, with its thank-you, and only once', async () => {
     await keepPressed(press);
-    await resumePressed(user, NOW);
+    await resumePressed(user);
     expect(await db.notes.toArray()).toMatchObject([{ id: 'n_press', personIds: ['p1'] }]);
     expect(await db.suggestions.where('personId').equals('p1').toArray()).toEqual(
       expect.arrayContaining([expect.objectContaining({ kind: 'thank_you', status: 'pending' })]),
     );
     expect(await kept()).toBe(0);
     expect(said.map((n) => n.text)).toEqual(['Your note on Sarah is saved.']);
-    await resumePressed(user, NOW);
+    await resumePressed(user);
     expect(await db.notes.count()).toBe(1);
   });
 
@@ -75,7 +74,7 @@ describe('a press whose page went away in the middle', () => {
       todo: await db.actionItems.count(),
     };
     await keepPressed(press);
-    await resumePressed(user, NOW);
+    await resumePressed(user);
     expect(await db.notes.count()).toBe(1);
     expect({
       facts: await db.facts.count(),
@@ -89,7 +88,7 @@ describe('a press whose page went away in the middle', () => {
     vi.spyOn(db.notes, 'put').mockRejectedValue(new Error('no room'));
     writeNoteDraft('Another note');
     await keepPressed(press);
-    await resumePressed(user, NOW);
+    await resumePressed(user);
     expect(readNoteDraft()).toBe(`Another note\n\n${press.input.text}`);
     expect(said[0]).toMatchObject({ tone: 'bad', link: { to: '/notes/new' } });
   });
@@ -98,27 +97,11 @@ describe('a press whose page went away in the middle', () => {
     await keepPressed(press);
     let end = () => {};
     const work = finishPressed(press, () => new Promise<void>((r) => (end = r)));
-    await resumePressed(user, NOW);
+    await resumePressed(user);
     expect(await db.notes.count()).toBe(0);
     expect(await kept()).toBe(1);
     end();
     await work;
     expect(await kept()).toBe(0);
-  });
-
-  it('a warm-up pressed long ago is not started late on its own: the student is told', async () => {
-    await keepPressed({
-      kind: 'warmup',
-      id: 'warmup:p1',
-      userId: 'u1',
-      at: AT,
-      who: 'Sarah',
-      personId: 'p1',
-      source: 'manual',
-    });
-    await resumePressed(user, new Date('2026-10-06T18:00:00.000Z'));
-    await expect.poll(() => said.length).toBe(1);
-    expect(await kept()).toBe(0);
-    expect(said[0]!.text).toContain('before the warm-up with Sarah started');
   });
 });

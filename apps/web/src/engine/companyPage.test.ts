@@ -122,7 +122,7 @@ describe('the company list (plan 23 §4.2)', () => {
     expect(s.route).toMatchObject({ kind: 'cold', score: 0 });
     expect(s.action).toBe('save');
     const withLinkedIn = companyPeople(g, [{ ...sam, linkedinSlug: 'sam-lee' }])[0]!;
-    expect(withLinkedIn.action).toBe('warm_up');
+    expect(withLinkedIn.action).toBe('write');
   });
 
   it('never writes a dash', () => {

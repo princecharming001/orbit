@@ -162,17 +162,11 @@ export const THREADS: Thread[] = [
       expect: { tool: ['list_pipeline', 'create_draft'] },
     },
   ]),
-  T(
-    'linkedin-only-stranger',
-    'student',
-    'drafts',
-    'write to a LinkedIn-only stranger, then a warm-up instead',
-    [
-      // the message at once: a warm-up is the student's own ask, never put in its place
-      { say: 'write to Sofia Rossi', expect: { tool: 'create_draft', draftFor: 'Sofia Rossi' } },
-      { say: 'warm up Sofia first', expect: { tool: 'create_draft' } },
-    ],
-  ),
+  T('linkedin-only-stranger', 'student', 'drafts', 'write to a LinkedIn-only stranger, then a shorter one', [
+    // the message at once
+    { say: 'write to Sofia Rossi', expect: { tool: 'create_draft', draftFor: 'Sofia Rossi' } },
+    { say: 'make it shorter', expect: { tool: 'update_draft_body' } },
+  ]),
   T('hide-unhide', 'student', 'people', 'hide Tom, then bring him back', [
     { say: 'hide Tom Becker', expect: { tool: 'hide_person', pending: true } },
     { approve: true, expect: {} },
@@ -298,9 +292,9 @@ export const THREADS: Thread[] = [
     { say: 'snooze Sofia for a week', expect: { tool: 'manage_suggestion' } },
     { say: "what's on today", expect: { tool: 'get_today_brief' } },
   ]),
-  T('demo-noah-warmup', 'demo', 'drafts', 'write to Noah, then a warm-up instead', [
+  T('demo-noah-write', 'demo', 'drafts', 'write to Noah, then a shorter one', [
     { say: 'write to Noah', expect: { tool: 'create_draft' } },
-    { say: 'warm up Noah first', expect: { tool: 'create_draft' } },
+    { say: 'make it shorter', expect: { tool: 'update_draft_body' } },
   ]),
   // CH-21: a move carries Undo first; with no time set there is no Prep to offer yet
   T('demo-move-scheduling', 'demo', 'pipeline', 'move Hannah to scheduled, then take it back', [

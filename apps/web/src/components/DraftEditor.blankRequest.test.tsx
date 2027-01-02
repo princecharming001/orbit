@@ -189,10 +189,10 @@ describe('a free LinkedIn account out of notes', () => {
     expect(ui.text()).not.toContain('Not sent');
     expect(await db.outbound.get(draftId)).toMatchObject({ status: 'draft', error: DRAFT_AFTER_ACCEPT });
     expect((await db.outbound.get(draftId))?.afterAccept?.hash).toBe(afterAcceptHash(follow));
-    // the card moved to Warming up, with the request on it
+    // the card waits in To contact, with the request on it
     await until(() => !!ui.text(), 'settled');
     const chat = await db.chats.get(CHAT);
-    expect(chat?.stage).toBe('warming');
+    expect(chat?.stage).toBe('identified');
     expect(chat?.connectionRequestedAt).toBeTruthy();
     ui.unmount();
   });
@@ -240,7 +240,7 @@ describe('a free LinkedIn account out of notes', () => {
   });
 
   it('a request already out: the card says so and keeps the note, and no second request goes', async () => {
-    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'warming' });
+    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'identified' });
     api.state.linkedin.connects = [PERSON];
     const ui = await mount();
     expect(ui.q('draft-request-line')!.textContent).toBe(
@@ -360,7 +360,7 @@ describe('the follow-up after the request', () => {
   });
 
   it('words changed while it waits: it asks again, and "Send it on its own" approves the new words', async () => {
-    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'warming' });
+    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'identified' });
     api.state.linkedin.connects = [PERSON];
     const ui = await mount();
     await click(ui.button(/^Save for when Jane accepts$/));
@@ -390,7 +390,7 @@ describe('the follow-up after the request', () => {
 
 describe('the person page card', () => {
   it('words changed while it waits: one choice, On its own or I send it, and On its own approves the new words', async () => {
-    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'warming' });
+    await db.chats.update(CHAT, { connectionRequestedAt: '2026-11-25T12:00:00.000Z', stage: 'identified' });
     api.state.linkedin.connects = [PERSON];
     const ui = await mount(false, true);
     // the head says who and how, with the close mark; no To line in the message, no Close under it

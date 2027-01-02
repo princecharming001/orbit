@@ -183,7 +183,7 @@ Hey Hi Hello Good Morning Afternoon Evening Monday Tuesday Wednesday Thursday Fr
 April May June July August September October November December Jan Feb Mar Apr Jun Jul Aug Sep Sept Oct Nov Dec Mon Tue Wed
 Thu Fri Sat Sun ET PT CT MT UTC AM PM Zoom Meet Mail Contacts Export Import CSV ZIP PDF Word URL OK Stage Stages Chat Chats
 Coffee Card Cards Brief Strength Score Closeness Close Tie Ties Pick Skip Snooze Dismiss Undo Move Moved Moving First Message
-Messages Bump Nudge Referral Intro Introduction Introductions Warm-up Warm-intro Warm Up Research Dossier Sources Memory Autonomy Level
+Messages Bump Nudge Referral Intro Introduction Introductions Warm-intro Warm Research Dossier Sources Memory Autonomy Level
 Smart Quick New Next Last Not Now Yes No Done Later More Less All None Everything Some Any Each Both Top Plus Name Email Phone
 Title Company Companies Role School University College Student Students Recruiter Recruiting Internship Internships Job Jobs
 Product Manager Engineer Designer Analyst Associate Partner Founder Director Head Lead Senior Staff Principal Intern APM PM SWE

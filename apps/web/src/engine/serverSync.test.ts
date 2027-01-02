@@ -9,6 +9,7 @@ import { leaveFakeApi, signInToFakeApi } from '../test/account';
 import type { FakeOrbitApi } from '../test/fakeOrbitApi';
 import { markContact } from './contact';
 import { starDrafts } from './draftPicks';
+import { removeResume } from './resume';
 import {
   autoRetryStuck,
   describeChange,
@@ -811,6 +812,32 @@ describe('push', () => {
     expect(api.state.pushed.at(-1)).toEqual({ table: 'uploads', op: 'delete', id: serverIdOf(resumeId) });
   });
 
+  it('a resume taken away is deleted on the account too, and Undo sends it up again', async () => {
+    const resumeId = newId('r');
+    const resume = { id: resumeId, userId: user.id, filename: 'maya.pdf', text: 'Maya Lin', isCurrent: true };
+    await db.resumes.add({ ...resume, createdAt: at, parsedAt: at } satisfies Resume);
+    await db.resumeFacets.add({
+      id: newId('f'),
+      resumeId,
+      kind: 'experience',
+      organizationName: 'Brex',
+      text: 'Intern',
+      keywords: [],
+      confirmed: false,
+    } satisfies ResumeFacet);
+    await pushOutbox();
+    const undo = await removeResume(user.id);
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)).toEqual({ table: 'uploads', op: 'delete', id: serverIdOf(resumeId) });
+    await undo();
+    await pushOutbox();
+    expect(api.state.pushed.at(-1)).toMatchObject({
+      table: 'uploads',
+      op: 'upsert',
+      id: serverIdOf(resumeId),
+    });
+  });
+
   it('a star goes up when it is set or taken off here, and comes down from another device', async () => {
     const D = 'd0000000-0000-4000-8000-000000000002';
     const row = {
@@ -1108,12 +1135,81 @@ describe('push', () => {
     expect(await db.outbox.count()).toBe(1);
   });
 
+  it('a chat the server still has in the stage that is gone (Warming up) comes in at To contact', async () => {
+    const chat = {
+      id: 'c0000000-0000-4000-8000-000000000008',
+      userId: user.id,
+      personId: P1,
+      stage: 'warming',
+      stageEnteredAt: at,
+      connectionRequestedAt: at,
+      bumpCount: 0,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const card = {
+      userId: user.id,
+      personId: P1,
+      chatId: chat.id,
+      status: 'pending',
+      reasonText: 'Orbit finished the warm-up. Send Priya your message.',
+      signals: {},
+      payload: {},
+      createdAt: at,
+      expiresAt: at,
+    };
+    const move = { userId: user.id, chatId: chat.id, actor: 'user', status: 'applied', createdAt: at };
+    api.state.pages.push({
+      changes: {
+        chats: [chat],
+        suggestions: [
+          {
+            ...card,
+            id: 'd0000000-0000-4000-8000-000000000001',
+            kind: 'warm_up_engage',
+            dedupeKey: 'warm:1',
+          },
+          { ...card, id: 'd0000000-0000-4000-8000-000000000002', kind: 'new_outreach', dedupeKey: 'new:1' },
+        ],
+        stage_events: [
+          {
+            ...move,
+            id: 'e0000000-0000-4000-8000-000000000001',
+            fromStage: 'identified',
+            toStage: 'warming',
+          },
+          {
+            ...move,
+            id: 'e0000000-0000-4000-8000-000000000002',
+            fromStage: 'warming',
+            toStage: 'outreach_sent',
+          },
+        ],
+      },
+    });
+    await pullNow(user.id);
+    // and so does its history, so an Undo never goes back to a stage that is gone
+    const moves = await db.stageEvents.where('chatId').equals(chat.id).toArray();
+    expect(moves.map((e) => [e.fromStage, e.toStage]).sort()).toEqual([
+      ['identified', 'identified'],
+      ['identified', 'outreach_sent'],
+    ]);
+    // a step's card has nothing to do, and a first message that waited for it says it is ready
+    expect((await db.suggestions.get('d0000000-0000-4000-8000-000000000001'))?.status).toBe('expired');
+    expect(await db.suggestions.get('d0000000-0000-4000-8000-000000000002')).toMatchObject({
+      status: 'pending',
+      reasonText: 'Your first message is ready.',
+    });
+    // the request that is out stays on it
+    expect(await db.chats.get(chat.id)).toMatchObject({ stage: 'identified', connectionRequestedAt: at });
+  });
+
   it('an edit made while a pull is being written stays: someone taken off the pipeline just then is not put back', async () => {
     const chat = {
       id: 'c0000000-0000-4000-8000-000000000009',
       userId: user.id,
       personId: P1,
-      stage: 'warming',
+      stage: 'outreach_sent',
       stageEnteredAt: at,
       bumpCount: 0,
       createdAt: at,
@@ -1121,7 +1217,7 @@ describe('push', () => {
     };
     api.state.pages.push({ changes: { chats: [chat] } });
     await pullNow(user.id);
-    expect((await db.chats.get(chat.id))?.stage).toBe('warming');
+    expect((await db.chats.get(chat.id))?.stage).toBe('outreach_sent');
     // the next page has a new person and the chat as the server still knows it; the student takes them off the
     // pipeline while the person is being written, after the pull looked at what was waiting to go up
     let removed: Promise<unknown> | undefined;

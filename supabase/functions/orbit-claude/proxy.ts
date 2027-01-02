@@ -66,8 +66,16 @@ export const MAX_TOKENS = 16_000;
 export const MAX_BODY_BYTES = 1_500_000;
 
 /** The kinds of call the proxy forwards: the chat, and small structured reads. */
-export type CallType = 'chat' | 'memory' | 'resume' | 'rapport' | 'judge' | 'smalltalk';
-export const CALL_TYPES: readonly CallType[] = ['chat', 'memory', 'resume', 'rapport', 'judge', 'smalltalk'];
+export type CallType = 'chat' | 'memory' | 'resume' | 'rapport' | 'judge' | 'style' | 'smalltalk';
+export const CALL_TYPES: readonly CallType[] = [
+  'chat',
+  'memory',
+  'resume',
+  'rapport',
+  'judge',
+  'style',
+  'smalltalk',
+];
 /** Per call type: the largest max_tokens and request body allowed (the chat keeps MAX_TOKENS and MAX_BODY_BYTES). */
 export const CALL_LIMITS: Record<Exclude<CallType, 'chat'>, { maxTokens: number; maxBytes: number }> = {
   memory: { maxTokens: 1024, maxBytes: 60_000 },
@@ -76,6 +84,9 @@ export const CALL_LIMITS: Record<Exclude<CallType, 'chat'>, { maxTokens: number;
   rapport: { maxTokens: 300, maxBytes: 24_000 },
   // network search (plan 32 §6.6): whether up to a dozen people meet an ask, with the words it rests on
   judge: { maxTokens: 2048, maxBytes: 60_000 },
+  // Writing style: the example message written again the way the student asked, and what to remember from it
+  // (the model thinks a little first, and that counts)
+  style: { maxTokens: 3000, maxBytes: 40_000 },
   // the chat's fast path for small talk: the student's context, a few recent lines and a one or two sentence answer
   smalltalk: { maxTokens: 400, maxBytes: 40_000 },
 };
@@ -97,6 +108,7 @@ export const DEFAULT_CALL_PER_DAY: Record<Exclude<CallType, 'chat'>, number> = {
   resume: 50,
   rapport: 3000,
   judge: 5000,
+  style: 300,
   smalltalk: 3000,
 };
 /**
@@ -767,7 +779,7 @@ export function makeHandler(deps: ProxyDeps): (req: Request) => Promise<Response
         ? 'minute'
         : verdict.over?.includes(':global:')
           ? 'global'
-          : /^orbit:(?:memory|resume|rapport|judge|smalltalk):/.test(verdict.over ?? '')
+          : /^orbit:(?:memory|resume|rapport|judge|style|smalltalk):/.test(verdict.over ?? '')
             ? 'call'
             : 'day';
       const message =

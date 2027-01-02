@@ -1,11 +1,11 @@
 /**
  * "Not interested" and "A bot or selling to me", said about someone who wrote: one word from the student and they are
- * gone from everything Orbit brings up. Their pipeline card goes (a warm-up stops with it), what was waiting to be
+ * gone from everything Orbit brings up. Their pipeline card goes, what was waiting to be
  * sent to them is held back, and they are hidden: off Today, People, Drafts, Messages, the map and Discover, never
  * suggested, and Orbit refuses to write to them. Someone selling is also marked as that, for good.
  *
  * Nothing is deleted: they are under Hidden in People, and Undo puts back the card, the mark and the person. A message
- * that was held back stays a draft and a stopped warm-up stays stopped, so nothing goes out because of an Undo.
+ * that was held back stays a draft, so nothing goes out because of an Undo.
  */
 import {
   type ChatStage,

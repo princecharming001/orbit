@@ -12,7 +12,7 @@
  * - Difficulty uses only what was true before the message: whether they were already connected or had talked, and how
  *   senior the person is. The strength of a tie is left out: it rises when someone answers, and would make the win that
  *   raised it look easy.
- * - Effort (messages, requests, warm-up steps) has a daily and a weekly limit, and fades to nothing between EFFORT_FADE
+ * - Effort (messages, requests, LinkedIn comments) has a daily and a weekly limit, and fades to nothing between EFFORT_FADE
  *   and Galaxy: no amount of sending gets there without anyone answering.
  * - One reply per person counts in REPLY_AGAIN_DAYS: a second one is an ordinary conversation.
  * - Nobody loses points for not being answered. Only going quiet costs, only from Solar system up, and only after
@@ -57,7 +57,7 @@ export type EloKind =
   | 'follow_up'
   | 'answered'
   | 'connect'
-  | 'warm_up'
+  | 'comment'
   | 'reply_earned'
   | 'chat_booked'
   | 'chat_done'
@@ -101,7 +101,14 @@ export const ELO_RULES: Record<Counted, EloRule> = {
     one: 'connection request',
     many: 'connection requests',
   },
-  warm_up: { points: 4, cap: 4, week: 10, difficulty: 800, one: 'warm-up step', many: 'warm-up steps' },
+  comment: {
+    points: 4,
+    cap: 4,
+    week: 10,
+    difficulty: 800,
+    one: 'LinkedIn comment',
+    many: 'LinkedIn comments',
+  },
   intro_asked: {
     points: 10,
     cap: 3,
@@ -321,9 +328,8 @@ export function personalElo(input: ProfileInput, stats: ProfileStats): PersonalE
   }
   // a message sent outside Orbit that the touches show but `sent` does not know is still effort: LinkedIn comments
   for (const [, touches] of f.touchesByPerson)
-    for (const t of touches) if (t.kind === 'linkedin_comment_out') add(ms(t.occurredAt), 'warm_up');
+    for (const t of touches) if (t.kind === 'linkedin_comment_out') add(ms(t.occurredAt), 'comment');
   for (const at of input.connectRequests ?? []) add(ms(at), 'connect');
-  for (const at of input.warmupSteps ?? []) add(ms(at), 'warm_up');
 
   // what came of it. `replies` is oldest first
   const lastReply = new Map<string, number>();

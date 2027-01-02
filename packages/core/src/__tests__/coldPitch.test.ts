@@ -445,8 +445,6 @@ describe('a flagged person is never followed up', () => {
     perPersonCooldownHours: 72,
     maxBumps: 2,
     tonePreset: 'warm' as const,
-    warmUpEnabled: true,
-    warmUpDays: 4,
   };
   const person = (id: string, extra: Partial<Person> = {}): Person =>
     ({

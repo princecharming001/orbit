@@ -1,5 +1,4 @@
 import type { Resume, User, RecruitingGoals as UserGoals } from '@orbit/core';
-import { AUTO_WARMUP_ENABLED } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Blocks,
@@ -74,7 +73,6 @@ import { saveResume } from '../engine/resume';
 import {
   googleSignedOut,
   googleStatus,
-  pullNow,
   refreshSyncStatus,
   subscribeSyncStatus,
   syncStatusNow,
@@ -88,10 +86,8 @@ import {
   updateLimits,
   updateProfile,
 } from '../engine/settings';
-import { tickDemoWarmUps } from '../engine/warmupAuto';
 import { fmtFailureTime } from '../integrations/anthropic';
 import { currentGoogleToken, googleClientId } from '../integrations/google';
-import { usesMockConnectors } from '../integrations/mockFlag';
 import {
   callApi,
   googleRows,
@@ -133,7 +129,7 @@ const INTEGRATIONS_LABEL = 'Integrations';
  * One job each. Settings hold what Orbit cannot decide for the student (who they are, what they are
  * going for, how much it lines up for them to send, what is connected, how they write, their account); everything else
  * is a default. Goals holds what they are going for, the pace (first messages a
- * week, follow-ups) and the morning brief; Integrations holds the LinkedIn warm-ups in LinkedIn's panel; Writing holds how drafts sound and what Orbit learned of their voice. What Orbit
+ * week, follow-ups) and the morning brief; Writing holds how drafts sound and what Orbit learned of their voice. What Orbit
  * remembers from chats works behind the scenes and is not a page here. Orbit never sends on its own, so there is
  * nothing to set about it.
  */
@@ -181,8 +177,6 @@ const SECTION_ALIASES: Record<string, string> = {
   pace: 'goals',
   account: 'privacy',
   data: 'privacy',
-  'warm-ups': 'integrations',
-  warmups: 'integrations',
   linkedin: 'integrations',
   google: 'integrations',
   connectors: 'integrations',
@@ -200,12 +194,9 @@ const SECTION_ALIASES: Record<string, string> = {
 };
 
 /**
- * An old address that named one setting opens at it: the warm-ups open in LinkedIn's panel, the sending limits at
- * their card in Goals, the AI in its panel.
+ * An old address that named one setting opens at it: the sending limits at their card in Goals, the AI in its panel.
  */
 const ALIAS_SPOT: Record<string, string> = {
-  'warm-ups': 'warm-ups',
-  warmups: 'warm-ups',
   ...Object.fromEntries(['ai', 'claude', 'usage', 'ai-usage', 'api-key'].map((k) => [k, 'ai-usage'])),
   // every old address that lands in Goals was for the pace or the limits
   ...Object.fromEntries(
@@ -1115,7 +1106,7 @@ function ReplyToneRow() {
 
 /**
  * Integrations, four groups of tiles: the network, call notes, booking, and Orbit's AI. A link to a setting kept in
- * an app's panel (`#warm-ups`, `#booking-link`, `#claude`) opens that panel.
+ * an app's panel (`#booking-link`, `#claude`) opens that panel.
  */
 function Integrations() {
   const user = useSession().user!;
@@ -1162,7 +1153,6 @@ function IntegrationsList({ user, google }: { user: User; google?: IntegrationAc
             user={user}
             settings={
               <>
-                <LinkedInWarmUps />
                 <LinkedInProfiles />
               </>
             }
@@ -1440,56 +1430,8 @@ function useLimitSettings() {
   const upd = async (p: Partial<NonNullable<typeof settings>>) => {
     if ('schedulingLink' in p) await setSchedulingLink(user.id, p.schedulingLink);
     else await updateLimits(user.id, p);
-    // "Run warm-ups for me" turned off stops the warm-ups under way: show that now, not at the next sync
-    if (p.warmUpAuto === false) {
-      if (usesMockConnectors(user.id)) void tickDemoWarmUps(user).catch(() => undefined);
-      else if (isServerUser(user.id)) void pullNow(user.id).catch(() => undefined);
-    }
   };
   return { user, settings, upd };
-}
-
-/**
- * LinkedIn warm-ups, in LinkedIn's panel: whether a stranger is warmed up before the message, and whether Orbit runs
- * the steps the student approved (the warm-up they start with one tap).
- */
-function LinkedInWarmUps() {
-  const { user, settings, upd } = useLimitSettings();
-  if (!settings) return null;
-  return (
-    <PanelSection title="Warm-ups" testId="settings-warmups">
-      <div className="divide-y divide-line-2">
-        <PanelRow
-          label="Warm up before connecting with strangers"
-          description="Two days at most: a profile view and a like, then the connection request."
-          control={
-            <Switch
-              checked={settings.warmUpEnabled}
-              onChange={(on) => upd({ warmUpEnabled: on })}
-              label="Warm up before connecting with strangers on LinkedIn"
-            />
-          }
-        />
-        {/* shown where Orbit can run a warm-up: an Orbit account, or the sample student (AUTO_WARMUP_ENABLED in core) */}
-        {AUTO_WARMUP_ENABLED &&
-          settings.warmUpEnabled &&
-          (isServerUser(user.id) || usesMockConnectors(user.id)) && (
-            <PanelRow
-              label="Run warm-ups for me"
-              description="One press of Warm up and Orbit runs it from your LinkedIn, the request included. Off, the steps are yours."
-              control={
-                <Switch
-                  checked={settings.warmUpAuto !== false}
-                  onChange={(on) => upd({ warmUpAuto: on })}
-                  label="Run warm-ups for me"
-                  data-testid="settings-warmup-auto"
-                />
-              }
-            />
-          )}
-      </div>
-    </PanelSection>
-  );
 }
 
 /**

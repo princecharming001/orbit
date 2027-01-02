@@ -14,7 +14,6 @@ import {
   CLOSED_STAGES,
   conflictingFacts,
   describeIntroChain,
-  draftWarmUpComment,
   FACT_TYPE_LABELS,
   FUNCTION_LABELS,
   findPlaybookSection,
@@ -35,7 +34,6 @@ import {
   STAGE_ORDER,
   TARGET_STATUS_LABELS,
   TOUCHPOINT_LABELS,
-  warmUpProgress,
   whyCard,
   whyThem,
   withoutRetiredTies,
@@ -211,18 +209,6 @@ async function cardDetail(ctx: ToolContext, s: Suggestion, people: Map<string, P
       typeof s.payload.otherPersonId === 'string' ? people.get(s.payload.otherPersonId) : undefined;
     extra.otherPerson = other ? personRef(other) : undefined;
   }
-  if (s.kind === 'warm_up_engage' && s.chatId) {
-    const chat = await db.chats.get(s.chatId);
-    const action = chat?.warmUp?.actions.find((a) => a.id === s.payload.actionId);
-    if (action)
-      extra.warmUpStep = {
-        actionId: action.id,
-        kind: action.kind,
-        label: action.label,
-        url: action.url,
-        dueAt: action.dueAt,
-      };
-  }
   if (s.kind === 'action_item_reminder' && typeof s.payload.actionItemId === 'string') {
     const item = await db.actionItems.get(s.payload.actionItemId);
     if (item)
@@ -240,7 +226,7 @@ export const getTodayBrief = defineTool({
   name: 'get_today_brief',
   kind: 'read',
   description:
-    "Call this when the student asks what is on their plate, what they should do today, who is waiting on them, how their week is going, or opens the chat with no question. Returns today's cards (with ids for the other tools), the cards that can wait, who wrote and waits on an answer (wroteToYou, with a gist of what they said; cold pitches are never in it), chats coming up this week, chats that went quiet, messages opened but not confirmed sent, drafts they started, people they added but never wrote to, this week's numbers and any integration problem. Pass cardId to read one card in detail (its evidence email, the merge candidates, the warm-up step).",
+    "Call this when the student asks what is on their plate, what they should do today, who is waiting on them, how their week is going, or opens the chat with no question. Returns today's cards (with ids for the other tools), the cards that can wait, who wrote and waits on an answer (wroteToYou, with a gist of what they said; cold pitches are never in it), chats coming up this week, chats that went quiet, messages opened but not confirmed sent, drafts they started, people they added but never wrote to, this week's numbers and any integration problem. Pass cardId to read one card in detail (its evidence email, the merge candidates).",
   input: z.object({
     cardId: z
       .string()
@@ -253,7 +239,6 @@ export const getTodayBrief = defineTool({
     'badge_pending_count',
     'daily_maintenance_auto',
     'card_review_draft',
-    'card_warmup_open_linkedin',
     'today_write_to_added_person',
     'today_continue_draft',
     'today_open_prep',
@@ -403,24 +388,6 @@ export const getTodayBrief = defineTool({
     // drafts the student started, a Send to many batch's own drafts left out (they are one item, the batch)
     const started = waiting.started;
     const toWrite = notYetWritten(people, chats, outbound, suggestions, now).slice(0, 3);
-    const warming = chats
-      .filter((c) => c.stage === 'warming' && c.warmUp && !keptOutOfSuggestions(byId.get(c.personId)))
-      .map((c) => {
-        const prog = warmUpProgress(c.warmUp!, now, ctx.user.timezone);
-        const next = prog.ready ? undefined : c.warmUp!.actions.find((a) => !a.doneAt && !a.skippedAt);
-        return {
-          chatId: c.id,
-          person: byId.get(c.personId)?.displayName,
-          personId: c.personId,
-          done: prog.done,
-          total: prog.total,
-          ready: prog.ready,
-          readyFrom: fmtDay(prog.readyFrom, ctx),
-          nextStep: next
-            ? { actionId: next.id, label: next.label, url: next.url, dueAt: fmtDay(next.dueAt, ctx) }
-            : undefined,
-        };
-      });
     const replies = await newestRepliesByPerson(userId, new Date(now.getTime() - 30 * 86_400_000));
     const funnel = await outreachFunnel(userId, now).catch(() => undefined);
     const week = weekStats(
@@ -461,7 +428,6 @@ export const getTodayBrief = defineTool({
       handedOff,
       started,
       toWrite,
-      warming,
       week,
       problems,
       badge,
@@ -501,7 +467,6 @@ export const getTodayBrief = defineTool({
       openedNotMarkedSent: handedOff.map((o) => draftRef(o, byId.get(o.personId))),
       draftsYouStarted: started.slice(0, 5).map((o) => draftRef(o, byId.get(o.personId))),
       peopleToWriteTo: toWrite.map((p) => personRef(p)),
-      warmUps: warming,
       thisWeek: week,
       problems,
       draftsBadge: badge,
@@ -637,9 +602,6 @@ export const listPipeline = defineTool({
           : chat.stage === 'scheduled'
             ? 'time not set'
             : undefined,
-        warmUp: chat.warmUp
-          ? `${chat.warmUp.actions.filter((a) => a.doneAt).length} of ${chat.warmUp.actions.length} steps`
-          : undefined,
         nextCard: next
           ? {
               id: next.id,
@@ -863,7 +825,7 @@ export const getPerson = defineTool({
   name: 'get_person',
   kind: 'read',
   description:
-    'Call this when the student asks about one person: who they are, what Orbit knows about them, when they last talked, their chat stage and booked time, what they wrote and what the student wrote back (conversation: the latest email and LinkedIn messages, for drafting; to show the student what someone said, "what did she say?", use show_conversation instead), their drafts, who they know, their warm-up, their promises, or prep for a chat with them (goal, ask, questions, logistics, a 30 second intro, and with prep what their research brief says they did lately and its openers). Needs a personId from search_people. Facts and prep help most with writing. Prep asks: the app prints the questions; never list.',
+    'Call this when the student asks about one person: who they are, what Orbit knows about them, when they last talked, their chat stage and booked time, what they wrote and what the student wrote back (conversation: the latest email and LinkedIn messages, for drafting; to show the student what someone said, "what did she say?", use show_conversation instead), their drafts, who they know, their promises, or prep for a chat with them (goal, ask, questions, logistics, a 30 second intro, and with prep what their research brief says they did lately and its openers). Needs a personId from search_people. Facts and prep help most with writing. Prep asks: the app prints the questions; never list.',
   input: z.object({
     personId: z.string().describe('The person id (from search_people).'),
     include: z
@@ -936,24 +898,6 @@ export const getPerson = defineTool({
       talkingPoints: (person.summary ? person.talkingPoints : live?.talkingPoints)?.map((t) =>
         wrapped(ctx, 'talking_point', t, 200),
       ),
-      warmUp: chat?.warmUp
-        ? {
-            chatId: chat.id,
-            readyAt: fmtDay(chat.warmUp.readyAt, ctx),
-            // Orbit runs the steps from the student's LinkedIn (running), has finished them (done), or stopped and
-            // handed the rest back (stopped); unset: the student does each step
-            ...(chat.warmUp.auto ? { orbitRunsIt: chat.warmUp.auto.status } : {}),
-            steps: chat.warmUp.actions.map((a) => ({
-              actionId: a.id,
-              kind: a.kind,
-              label: a.label,
-              url: a.url,
-              dueAt: fmtDay(a.dueAt, ctx),
-              done: !!a.doneAt,
-              skipped: !!a.skippedAt,
-            })),
-          }
-        : undefined,
       cards: waiting.map((s) => ({ ...cardRef(s, person), kindLabel: SUGGESTION_KIND_LABELS[s.kind].label })),
     };
     const out: Record<string, unknown> = { ...header };
@@ -2013,7 +1957,7 @@ export const listRecommendations = defineTool({
   name: 'list_recommendations',
   kind: 'read',
   description:
-    "Call this when the student asks who they should meet next, why someone is recommended, for their saved recommendations, the match or reach score of a person, or to search their network for someone to write to. Returns Discover's list: person, reasons, match and reach out of 100, whether a warm-up is advised and who could introduce them.",
+    "Call this when the student asks who they should meet next, why someone is recommended, for their saved recommendations, the match or reach score of a person, or to search their network for someone to write to. Returns Discover's list: person, reasons, match and reach out of 100, and who could introduce them.",
   input: z.object({
     status: z
       .enum(['new', 'saved', 'dismissed', 'all'])
@@ -2079,17 +2023,16 @@ export const listRecommendations = defineTool({
       const p = byId.get(r.personId)!;
       const cold = isColdRecommendation(p, r);
       const introId = introducerIdFor(r);
-      const why = pointCtx
-        ? whyThem(
-            whySignalsFor(
-              p,
-              r,
-              { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) },
-              introId ? byId.get(introId) : undefined,
-            ),
-            { filler: false },
-          )
-        : [];
+      const intro = introId ? byId.get(introId) : undefined;
+      const signals = pointCtx
+        ? whySignalsFor(p, r, { ...pointCtx, dossier: pointCtx.dossiers.get(p.id) }, intro)
+        : undefined;
+      const why = signals ? whyThem(signals, { filler: false }) : [];
+      // everyone the student could go through: who would introduce them, then the people they know well who know them
+      const via = new Map<string, { id: string; name: string }>();
+      if (intro && !intro.hiddenAt) via.set(intro.id, { id: intro.id, name: intro.displayName });
+      for (const m of signals?.mutuals?.people ?? [])
+        if (m.id && !via.has(m.id)) via.set(m.id, { id: m.id, name: m.name });
       const card = whyCard(why, p.firstName);
       const summaryLine = card.summary;
       const reasons = why.length ? card.bullets.map((x) => x.text) : r.reasons.slice(0, 3).map((x) => x.text);
@@ -2103,14 +2046,14 @@ export const listRecommendations = defineTool({
         match: Math.round(r.fitScore * 100),
         reach: Math.round(r.reachScore * 100),
         cold,
-        warmUpAdvised: cold && !introId,
-        introducer: introId ? byId.get(introId)?.displayName : undefined,
+        introducer: intro?.displayName,
         introducerId: introId,
+        via: [...via.values()],
         dismissedReason: r.dismissedReason,
       };
     });
     // the reasons can carry a subject line from their mail: the model reads them wrapped
-    const forModel = list.map((x) => ({
+    const forModel = list.map(({ via: _card, ...x }) => ({
       ...x,
       why: x.why ? wrapped(ctx, 'reason', x.why, 400) : undefined,
       reasons: x.reasons.map((t) => wrapped(ctx, 'reason', t, 300)),
@@ -2118,7 +2061,13 @@ export const listRecommendations = defineTool({
     const summary = list.length
       ? `${plural(list.length, 'recommendation')}${status !== 'all' ? ` (${status})` : ''} on Discover.`
       : 'No recommendations in that list.';
-    return ok('people', { recommendations: list }, { recommendations: forModel }, summary, '/discover');
+    return ok(
+      'people',
+      { ...(status === 'dismissed' ? {} : { title: 'People to meet' }), recommendations: list },
+      { recommendations: forModel },
+      summary,
+      '/discover',
+    );
   },
   toModel,
 });
@@ -2279,7 +2228,7 @@ export const getSettings = defineTool({
   name: 'get_settings',
   kind: 'read',
   description:
-    'Call this when the student asks about their profile, goals, target companies, writing style, weekly goal, daily limits, scheduling link, warm-up settings, which integrations are connected (Google, LinkedIn import, resume on file, Claude key), what Orbit stores, their setup progress, or whether they are in the demo. Returns the current values by section.',
+    'Call this when the student asks about their profile, goals, target companies, writing style, weekly goal, daily limits, scheduling link, which integrations are connected (Google, LinkedIn import, resume on file, Claude key), what Orbit stores, their setup progress, or whether they are in the demo. Returns the current values by section.',
   input: z.object({
     section: z.enum(SETTINGS_SECTIONS).optional().describe('One section, or all (default).'),
   }),
@@ -2349,8 +2298,6 @@ export const getSettings = defineTool({
             dailySendCapGmail: settings.dailySendCapGmail,
             dailySendCapLinkedin: settings.dailySendCapLinkedin,
             maxBumps: settings.maxBumps,
-            warmUpEnabled: settings.warmUpEnabled,
-            warmUpAuto: settings.warmUpAuto !== false,
             schedulingLink: settings.schedulingLink,
             briefTimeLocal: settings.briefTimeLocal,
             dismissedHints: settings.dismissedHints ?? [],
@@ -2711,42 +2658,6 @@ export const openPage = defineTool({
   toModel,
 });
 
-export const draftWarmupComment = defineTool({
-  name: 'draft_warmup_comment',
-  kind: 'read',
-  description:
-    "Call this when the student asks for a LinkedIn comment for a warm-up step, or help commenting on someone's post. Needs what the post says (at least a short clause); an optional line of the student's own experience makes it specific. Returns the comment text to copy; nothing is posted.",
-  input: z.object({
-    postClaim: z
-      .string()
-      .min(8)
-      .describe('What the post said, in a clause ("new analysts should ship something in week one").'),
-    ownExperience: z
-      .string()
-      .optional()
-      .describe("One line of the student's own related experience, optional."),
-    seed: z.string().optional().describe('Any string: a different seed gives a different wording.'),
-  }),
-  capabilities: ['card_warmup_comment_draft'],
-  progress: 'Writing a comment',
-  async execute(input) {
-    const r = draftWarmUpComment(input.postClaim, {
-      seed: input.seed ?? input.postClaim.length.toString(),
-      ownExperience: input.ownExperience || undefined,
-    });
-    return ok(
-      'text',
-      { comment: r.text },
-      { comment: r.text },
-      r.text
-        ? 'A comment to paste under their post. Read it once before posting.'
-        : 'Say what the post is about first.',
-      '/inbox',
-    );
-  },
-  toModel,
-});
-
 export const readTools: AnyTool[] = [
   getTodayBrief,
   listPipeline,
@@ -2764,7 +2675,6 @@ export const readTools: AnyTool[] = [
   explainStage,
   lookupPlaybook,
   openPage,
-  draftWarmupComment,
 ];
 
 // re-exported for the write tools' summaries

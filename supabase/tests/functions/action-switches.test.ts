@@ -3,8 +3,7 @@
  * orbit_private.provider_switches (20261217_orbit_action_switches.sql), read through `actionOn`, flipped by the owner
  * from PUT /admin/switches/:name with no deploy. One test per gate: every send (`sends`) and new accounts
  * (`signups`). `auto_sends` is still a row, but Orbit never sends on its own: the code refuses such a send whether the
- * switch is on or off, which the tests below show. The
- * warm-up gate (`warmups`) is tested beside the warm-up's own fakes in warmup-auto.test.ts. Gmail, Unipile, Google and
+ * switch is on or off, which the tests below show. Gmail, Unipile, Google and
  * Claude are fakes: nothing here reaches a provider.
  */
 import { messageHash } from '@orbit/core/safety/rules';
@@ -147,7 +146,7 @@ function ownerApi(ownerId: string | undefined, net = fakeNet()) {
 }
 
 describe('the switches themselves', () => {
-  it('ship as four rows that are on, read with the provider switches and kept half a minute', async () => {
+  it('ship as three rows that are on, read with the provider switches and kept half a minute', async () => {
     const rows = await t.db.sql<{ provider: string; enabled: boolean }>`
       select provider, enabled from orbit_private.provider_switches
        where provider = any(${[...ACTION_SWITCHES]}::text[]) order by provider`;
@@ -155,13 +154,12 @@ describe('the switches themselves', () => {
       { provider: 'auto_sends', enabled: true },
       { provider: 'sends', enabled: true },
       { provider: 'signups', enabled: true },
-      { provider: 'warmups', enabled: true },
     ]);
     for (const name of ACTION_SWITCHES) expect(await actionOn(t.db, name)).toBe(true);
 
     // the setter says how the switch stood, and takes no name that is not a switch name
     const [was] = await t.db.sql<{ was: boolean }>`
-      select public.orbit_provider_switch_set('warmups', false, 'test') as was`;
+      select public.orbit_provider_switch_set('signups', false, 'test') as was`;
     expect(was!.was).toBe(true);
     await expect(
       t.db.sql`select public.orbit_provider_switch_set('Robert; drop', false, null::text)`,
@@ -170,15 +168,15 @@ describe('the switches themselves', () => {
     // the cached copy holds for ACTION_TTL_MS, then the flip is seen with no deploy
     let clock = 1_000_000;
     forgetSwitches(t.db);
-    await t.db.sql`update orbit_private.provider_switches set enabled = true where provider = 'warmups'`;
-    expect(await actionOn(t.db, 'warmups', () => clock)).toBe(true);
-    await t.db.sql`update orbit_private.provider_switches set enabled = false where provider = 'warmups'`;
+    await t.db.sql`update orbit_private.provider_switches set enabled = true where provider = 'signups'`;
+    expect(await actionOn(t.db, 'signups', () => clock)).toBe(true);
+    await t.db.sql`update orbit_private.provider_switches set enabled = false where provider = 'signups'`;
     clock += ACTION_TTL_MS - 1;
-    expect(await actionOn(t.db, 'warmups', () => clock)).toBe(true);
+    expect(await actionOn(t.db, 'signups', () => clock)).toBe(true);
     clock += 2;
-    expect(await actionOn(t.db, 'warmups', () => clock)).toBe(false);
-    // a provider switch that is off is not mistaken for a stop button, and the other three stay on
-    expect([...(await actionsOff(t.db, () => clock))]).toEqual(['warmups']);
+    expect(await actionOn(t.db, 'signups', () => clock)).toBe(false);
+    // a provider switch that is off is not mistaken for a stop button, and the others stay on
+    expect([...(await actionsOff(t.db, () => clock))]).toEqual(['signups']);
     expect(await actionOn(t.db, 'sends', () => clock)).toBe(true);
   });
 
@@ -201,7 +199,6 @@ describe('the switches themselves', () => {
     expect(list.body.switches).toEqual([
       { name: 'sends', on: true, held: 0 },
       { name: 'auto_sends', on: true, held: 0 },
-      { name: 'warmups', on: true, held: 0 },
       { name: 'signups', on: true, held: 0 },
     ]);
     expect((await call('PUT', '/admin/switches/nope', owner.token, { on: false })).status).toBe(404);
@@ -209,19 +206,19 @@ describe('the switches themselves', () => {
     // a provider's switch is not flipped from here
     expect((await call('PUT', '/admin/switches/anthropic', owner.token, { on: false })).status).toBe(404);
 
-    const off = await call('PUT', '/admin/switches/warmups', owner.token, { on: false });
+    const off = await call('PUT', '/admin/switches/signups', owner.token, { on: false });
     expect(off).toEqual({ status: 200, body: { ok: true, resumed: 0 } });
     // in effect for this server at once (its cached copy is dropped)
-    expect(await actionOn(t.db, 'warmups')).toBe(false);
+    expect(await actionOn(t.db, 'signups')).toBe(false);
     const after = await call('GET', '/admin/switches', owner.token);
-    expect(after.body.switches.find((s: { name: string }) => s.name === 'warmups')).toMatchObject({
+    expect(after.body.switches.find((s: { name: string }) => s.name === 'signups')).toMatchObject({
       on: false,
     });
     const audit = await t.db.sql<{ action: string; target_id: string; details: Record<string, unknown> }>`
       select action, target_id, details from orbit.audit_log
        where user_id = ${owner.userId}::uuid and action like 'switch.%' order by id`;
     expect(audit).toEqual([
-      { action: 'switch.off', target_id: 'warmups', details: { on: false, was: true } },
+      { action: 'switch.off', target_id: 'signups', details: { on: false, was: true } },
     ]);
   });
 });

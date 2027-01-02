@@ -161,7 +161,6 @@ export async function todayCards(db: Db, userId: string, w: World, now: Date): P
     perPersonCooldownHours: 72,
     maxBumps: typeof own.max_bumps === 'number' ? own.max_bumps : 2,
     tonePreset: 'warm',
-    warmUpEnabled: true,
   } as UserSettings;
   const byPerson = new Map(inbound.map((m) => [m.fromPersonId, m]));
   const lastInboundByChat = new Map<string, EmailMessage>();

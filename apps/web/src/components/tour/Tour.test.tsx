@@ -204,7 +204,6 @@ describe('the Get started checklist', () => {
     expect(await startedProgress(u.id)).toEqual({
       people: false,
       linkedin: false,
-      warmup: false,
       sent: false,
     });
     await db.people.put({

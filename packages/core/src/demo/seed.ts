@@ -22,7 +22,6 @@ import type {
   User,
   UserSettings,
 } from '../types';
-import { buildWarmUpPlan } from '../warmup/rules';
 
 /*
  * The demo is one junior's recruiting season. The parts the user reads (the showcase threads, notes and
@@ -686,7 +685,6 @@ export function buildDemoDataset(
     perPersonCooldownHours: 72,
     maxBumps: 2,
     tonePreset: 'warm',
-    warmUpEnabled: true,
   };
   const goals: RecruitingGoals = {
     userId,
@@ -2034,26 +2032,15 @@ export function buildDemoDataset(
     });
     ev.chatId = c.id;
   }
-  // 13. Warming up a cold LinkedIn target at a priority-1 company: day 2 of the two-day warm-up (doc 13). The
-  //     profile was looked at yesterday; today the react is still open, then the connection request.
+  // 13. A cold LinkedIn target at a priority-1 company: the connection request went yesterday and is still waiting.
   {
-    const started = new Date(now.getTime() - 24 * 3_600_000);
-    const today = new Date(now.getTime() - 3_600_000).toISOString();
-    const plan = buildWarmUpPlan(noah.linkedinSlug!, started);
-    addChat(noah, 'warming', {
+    const asked = new Date(now.getTime() - 24 * 3_600_000).toISOString();
+    addChat(noah, 'identified', {
       outreachChannel: 'linkedin',
       source: 'recommendation',
-      createdAt: started.toISOString(),
-      stageEnteredAt: started.toISOString(),
-      warmUp: {
-        ...plan,
-        readyAt: today,
-        actions: plan.actions.map((a) =>
-          a.id === 'w1'
-            ? { ...a, dueAt: started.toISOString(), doneAt: addMinutes(started, 20).toISOString() }
-            : { ...a, dueAt: today },
-        ),
-      },
+      createdAt: asked,
+      stageEnteredAt: asked,
+      connectionRequestedAt: asked,
     });
   }
 

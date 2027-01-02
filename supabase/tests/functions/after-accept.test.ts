@@ -381,7 +381,7 @@ describe('what stops it', () => {
     await t.db
       .sql`update orbit.chats set stage = 'archived', archived_at = now() where person_id = ${s2.personId}::uuid`;
     await t.db
-      .sql`update orbit.chats set stage = 'warming', archived_at = null where person_id = ${s2.personId}::uuid`;
+      .sql`update orbit.chats set stage = 'identified', archived_at = null where person_id = ${s2.personId}::uuid`;
     const [r2] = await s2.accept(new Date());
     expect(r2!.sendAt).toBeDefined();
     expect(await notes(s2.userId)).toHaveLength(1);

@@ -1,4 +1,4 @@
-import { countryForTimeZone, isPersonalEmailDomain } from '@orbit/core';
+import { countryForTimeZone, isPersonalEmailDomain, type ResumeProfile } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Check, Plus, Upload, X } from 'lucide-react';
 import {
@@ -32,6 +32,7 @@ import {
 import { PayFeatures, PayPlans } from '../components/onboarding/PayOffer';
 import { useAgeTerms } from '../components/onboarding/useAgeTerms';
 import { PhoneField, type PhoneValue } from '../components/PhoneField';
+import { SetupResume } from '../components/resume/SetupResume';
 import { NotifyLine } from '../components/sync/ReadyChecklist';
 import { WEEKLY_TARGET_DEFAULT } from '../components/WeeklyTargetSlider';
 import { suggestCompanies } from '../data/companies';
@@ -418,6 +419,7 @@ function StepYou({ onNext, signedIn }: { onNext: () => void; signedIn?: boolean 
     await draft.discard();
     onNext();
   };
+  const resumeSaid = useRef<{ school?: string; graduationYear?: string }>({});
   // a school email with the school still empty: the school it belongs to is filled in, once, and can be changed
   const schoolFilled = useRef(false);
   useEffect(() => {
@@ -431,8 +433,8 @@ function StepYou({ onNext, signedIn }: { onNext: () => void; signedIn?: boolean 
   // seniors and recent graduates are here too, and so are the years a master's or a PhD runs to
   const degree = user.degree || undefined;
   const years = gradYearChoices(now, degree, Number(f.graduationYear) || undefined);
-  // the cursor starts in the first empty field, so someone at a keyboard can type at once (a phone is left alone: the
-  // keyboard would cover the page before it was read)
+  // the cursor starts in an empty name or email, so someone at a keyboard can type at once (a phone is left alone: the
+  // keyboard would cover the page before it was read). Never the school: its list would open, and a resume can fill it
   const focused = useRef(false);
   useEffect(() => {
     if (!draft.ready || focused.current) return;
@@ -441,16 +443,31 @@ function StepYou({ onNext, signedIn }: { onNext: () => void; signedIn?: boolean 
     const first = [
       ['ob-name', f.fullName],
       ['ob-email', f.email],
-      ['ob-school', f.school],
     ].find(([, v]) => !v?.trim());
     if (first) document.getElementById(first[0]!)?.focus({ preventScroll: true });
   }, [draft.ready]);
   if (!draft.ready) return null;
+  // the resume fills what is still empty, or what it filled itself; what the student typed or picked stays
+  const fromResume = (says: ResumeProfile) => {
+    draft.touch.onInputCapture();
+    const was = resumeSaid.current;
+    const year = says.graduationYear ? String(says.graduationYear) : '';
+    resumeSaid.current = { school: says.school || was.school, graduationYear: year || was.graduationYear };
+    setF((cur) => ({
+      ...cur,
+      school: says.school && (!cur.school.trim() || cur.school === was.school) ? says.school : cur.school,
+      graduationYear:
+        year && (!cur.graduationYear || cur.graduationYear === was.graduationYear)
+          ? year
+          : cur.graduationYear,
+    }));
+  };
   const nameLength = Array.from(f.fullName).length;
   const first = f.fullName.trim().split(/\s+/)[0];
   return (
     <form onSubmit={save} noValidate {...draft.touch}>
-      <ObHeader title={known.name ? `Where do you study, ${first}?` : 'Tell us about you'} />
+      <ObHeader title={known.name ? `Tell us about you, ${first}` : 'Tell us about you'} />
+      <SetupResume onSays={fromResume} />
       <div className="space-y-2.5">
         {known.name ? null : (
           <div>

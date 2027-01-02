@@ -34,7 +34,7 @@ interface Shown {
   match: number;
   reach: number;
   odds?: number;
-  action: 'intro' | 'warm_up' | 'write' | 'save';
+  action: 'intro' | 'write' | 'save';
   /** the one line a pick shows */
   pickLine?: string;
   distance?: number;

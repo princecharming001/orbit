@@ -307,7 +307,7 @@ async function peopleIn(
     }
     case 'text': {
       const t = readText(d);
-      const p = t.warmUpFor ?? t.wait?.person;
+      const p = t.writeTo ?? t.wait?.person;
       if (p) return { one: ref(p) };
       const only = onlyOneOf(d);
       if (only) return { one: only.person };

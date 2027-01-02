@@ -60,7 +60,7 @@ export interface WaitingOnYou {
   /** the different people those are for (never more than `count`) */
   people: number;
   /**
-   * Today's cards that are not messages: a stage to confirm, an introduction, a chat to prep, a warm-up step. They are
+   * Today's cards that are not messages: a stage to confirm, an introduction, a chat to prep. They are
    * not in Drafts and not in `count`; every screen that names them says "things to decide", with this number.
    */
   decisions: Suggestion[];

@@ -254,7 +254,6 @@ const KEPT = [
   'recommendations',
   'facts',
   'chatActions',
-  'warmups',
 ] as const;
 
 async function keep(): Promise<() => Promise<void>> {
@@ -561,7 +560,7 @@ describe('the brief card', () => {
     // the questions come first, and every thing to decide is a row (Drafts does not list them)
     expect(rows[0]!.getAttribute('data-testid')).toBe('suggestion-needs_you');
     const isMessageRow = (r: Element) =>
-      !/(needs_you|-confirm_|prep_brief|warm_up|book_call|action_item|new_person|intro)/.test(
+      !/(needs_you|-confirm_|prep_brief|book_call|action_item|new_person|intro)/.test(
         r.getAttribute('data-testid') ?? '',
       );
     const messageRows = rows.filter(isMessageRow);

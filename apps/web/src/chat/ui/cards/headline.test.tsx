@@ -226,7 +226,7 @@ describe('other people searches', () => {
     expect(host.textContent).not.toContain('Invests in climate software companies');
   });
 
-  it('search_people: each tile says who the person says they are', async () => {
+  it('search_people: each row says who the person says they are', async () => {
     await render(
       {
         kind: 'people',
@@ -252,7 +252,7 @@ describe('other people searches', () => {
     );
     expect($$('[data-testid="known-person-line"]').map((l) => l.textContent)).toEqual([
       'Payments infra at Stripe. Cornell 24',
-      'Analyst',
+      'Analyst at Ramp',
     ]);
   });
 });

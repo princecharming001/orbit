@@ -38,11 +38,10 @@ const CHANNEL_NAME: Record<ConversationItem['channel'], string> = {
   linkedin: 'LinkedIn',
 };
 
-/** Cards that are a reply in this conversation; a first message and a warm-up step keep their own card. */
+/** Cards that are a reply in this conversation; a first message keeps its own card. */
 export const composesHere = (s: Pick<Suggestion, 'kind' | 'status'>) =>
   (s.status === 'pending' || s.status === 'snoozed') &&
   s.kind !== 'new_outreach' &&
-  s.kind !== 'warm_up_engage' &&
   isMessageSuggestion(s.kind);
 
 /** The one reply shown for someone when several wait: the newest, everywhere it is named. */

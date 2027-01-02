@@ -21,7 +21,6 @@ const DO: Record<string, string> = {
   report_back: 'Tell them how it went',
   action_item_reminder: 'Reminder',
   prep_brief: 'Prepare for the call',
-  warm_up_engage: 'Warm up',
   confirm_stage: 'Confirm where things stand',
 };
 

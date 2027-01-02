@@ -22,7 +22,7 @@ import {
   draftMessage,
   evaluateImmediateSuggestions,
   generateBrief,
-  startWarmUpOrOutreach,
+  startOutreach,
 } from './brief';
 import { ingestEmails } from './ingest';
 import {
@@ -540,7 +540,7 @@ describe('approval ordering and idempotency (SND-04, SND-06)', () => {
 describe('writing again and declined rules (SND-05, SND-13)', () => {
   async function sentOutreach(hoursAgo: number) {
     const p = await freshPerson(user, { email: true });
-    const { draft } = await startWarmUpOrOutreach(user, p.id, 'gmail');
+    const { draft } = await startOutreach(user, p.id, 'gmail');
     const at = new Date(Date.now() - hoursAgo * 3_600_000).toISOString();
     const chat: CoffeeChat = {
       id: newId('c'),
@@ -596,7 +596,7 @@ describe('writing again and declined rules (SND-05, SND-13)', () => {
       createdAt: '2025-02-01T10:00:00.000Z',
       updatedAt: '2025-03-01T10:00:00.000Z',
     });
-    const { chat, draft } = await startWarmUpOrOutreach(user, p.id, 'gmail');
+    const { chat, draft } = await startOutreach(user, p.id, 'gmail');
     // the old declined chat is not reused, and no new one opens until the message goes out
     expect(chat).toBeUndefined();
     const body = draft!.bodyDraft.replace(/\[[^\]]+\]/g, 'we both studied at Michigan');

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { responsePrior } from '../recommend/score';
 import type { Person } from '../types';
-import { linkedinActivityMark, quietForAYear } from '../warmup/activity';
+import { linkedinActivityMark, quietForAYear } from './activity';
 import {
   blankHeadline,
   lastPostOf,

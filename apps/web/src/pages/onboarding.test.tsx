@@ -913,10 +913,50 @@ describe('About you: the name, the email and the resume', () => {
     done();
   });
 
-  it('does not ask for a resume, and carries no note about where it goes', async () => {
+  const RESUME = [
+    'Sam Lee',
+    'EDUCATION',
+    'Cornell University, Ithaca, NY',
+    'B.S. Computer Science, May 2028',
+    'EXPERIENCE',
+    'Software Engineering Intern, Brex, Jun 2026 - Aug 2026',
+    '- Built a reconciliation service in Go that cut mismatches by 30%',
+  ].join('\n');
+  const drop = async (text: string, name = 'sam.txt') => {
+    const e = new Event('drop', { bubbles: true, cancelable: true });
+    Object.assign(e, {
+      dataTransfer: { types: ['Files'], files: [new File([text], name, { type: 'text/plain' })] },
+    });
+    await act(async () => void window.dispatchEvent(e));
+    await settle();
+  };
+  const value = (el: HTMLElement | null) => (el as HTMLInputElement | HTMLSelectElement).value;
+
+  it('takes a resume on the same page, and fills the school and the year that are still empty from it', async () => {
+    const { q, done } = await renderSetup('/onboarding/1', 2);
+    await act(async () => type(q('ob-school') as HTMLInputElement, ''));
+    expect(q('ob-resume')?.dataset.state).toBe('empty');
+    await drop(RESUME);
+    await vi.waitFor(() => expect(q('ob-resume')?.dataset.state).toBe('read'));
+    expect(value(q('ob-school'))).toBe('Cornell University');
+    expect(value(q('ob-year'))).toBe('2028');
+    done();
+  });
+
+  it('leaves a school the student typed as it is', async () => {
+    const { q, done } = await renderSetup('/onboarding/1', 2);
+    await act(async () => type(q('ob-school') as HTMLInputElement, 'Rice University'));
+    await drop(RESUME);
+    await vi.waitFor(() => expect(q('ob-resume')?.dataset.state).toBe('read'));
+    expect(value(q('ob-school'))).toBe('Rice University');
+    done();
+  });
+
+  it('says so when a file cannot be read, and stays ready for another', async () => {
     const { q, host, done } = await renderSetup('/onboarding/1', 2);
-    expect(host.querySelector('input[type="file"]')).toBeNull();
-    expect(q('ob-note')).toBeNull();
+    await drop('x', 'sam.pages');
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/PDF/));
+    expect(q('ob-resume')?.dataset.state).toBe('empty');
     done();
   });
 });
@@ -1307,7 +1347,7 @@ describe('About you after Google sign-in', () => {
 
   it('asks only for the school and the year: Google gave the name and the email', async () => {
     const { host, q, done } = await renderSetup('/onboarding/1', 2, { account: true });
-    expect(host.querySelector('h1')?.textContent).toMatch(/^Where do you study, \w+\?$/);
+    expect(host.querySelector('h1')?.textContent).toMatch(/^Tell us about you, \w+$/);
     expect(q('ob-name')).toBeNull();
     expect(q('ob-email')).toBeNull();
     expect(q('ob-school')).not.toBeNull();

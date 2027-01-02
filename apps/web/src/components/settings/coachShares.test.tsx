@@ -54,7 +54,7 @@ it('gives the server each change, and what Undo went back to', async () => {
   await press('coach-suggest-shorter');
   const shorter = (await db.styles.get(user.id))!.card.avgMessageWords;
   expect(given().at(-1)!.avgMessageWords).toBe(shorter);
-  await press('style-saved-undo');
+  await press('coach-undo');
   expect(given().at(-1)!.avgMessageWords).toBeGreaterThan(shorter);
 }, 30_000);
 

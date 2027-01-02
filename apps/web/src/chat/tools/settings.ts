@@ -569,14 +569,6 @@ const LIMIT_WORDS: Record<string, (v: number | boolean) => [ask: string, done: s
       : `Send up to ${v} follow-ups when someone does not reply`,
     v === 0 ? 'Orbit sends no follow-ups.' : `Orbit sends up to ${v} follow-ups when someone does not reply.`,
   ],
-  warmUpEnabled: (v) => [
-    v ? 'Turn warm-ups on' : 'Turn warm-ups off',
-    v ? 'Warm-ups are on.' : 'Warm-ups are off.',
-  ],
-  warmUpAuto: (v) => [
-    v ? 'Let Orbit run warm-ups for you' : 'Stop Orbit running warm-ups for you, so you do each step',
-    v ? 'Orbit runs warm-ups for you.' : 'You do each warm-up step yourself.',
-  ],
   llmDailyRequestCap: (v) => [
     `Allow at most ${v} AI requests a day`,
     `Orbit uses at most ${v} AI requests a day.`,
@@ -588,29 +580,16 @@ export const updateLimitsTool = defineTool({
   name: 'update_limits',
   kind: 'risky',
   description:
-    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), warm-ups on or off and whether Orbit runs them itself (a warm-up is always two days at most), or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
+    "Call this only when the student asks to change how much Orbit lets them write: first messages a week (1 to 350), emails per day (1 to 15), LinkedIn messages per day (1 to 10), follow-ups when no reply (0 to 2), or the daily Claude request and token caps. These change what can go out, so they need the student's approval.",
   input: z.object({
     weeklyOutreachTarget: z.number().int().optional().describe('First messages a week, 1 to 350.'),
     dailySendCapGmail: z.number().int().optional().describe('Emails per day, at most.'),
     dailySendCapLinkedin: z.number().int().optional().describe('LinkedIn messages per day, at most.'),
     maxBumps: z.number().int().optional().describe('Follow-ups when someone has not replied (0 to 2).'),
-    warmUpEnabled: z.boolean().optional().describe('Warm up before messaging strangers on LinkedIn.'),
-    warmUpAuto: z
-      .boolean()
-      .optional()
-      .describe(
-        'Run warm-ups for me: with an Orbit account and LinkedIn connected, Orbit does the warm-up steps itself after the student approves the plan and the comment. False: Orbit only reminds, and the student does each step.',
-      ),
     llmDailyRequestCap: z.number().int().min(0).optional().describe('Claude requests per day.'),
     llmDailyTokenCap: z.number().int().min(0).optional().describe('Claude tokens per day.'),
   }),
-  capabilities: [
-    'limits_weekly_target',
-    'limits_daily_caps',
-    'limits_max_bumps',
-    'limits_warmup_toggle',
-    'claude_caps_set',
-  ],
+  capabilities: ['limits_weekly_target', 'limits_daily_caps', 'limits_max_bumps', 'claude_caps_set'],
   progress: 'Saving your limits',
   async summarizeIntent(input) {
     const parts = Object.entries(input)
@@ -641,8 +620,6 @@ export const updateLimitsTool = defineTool({
             dailySendCapGmail: settings.dailySendCapGmail,
             dailySendCapLinkedin: settings.dailySendCapLinkedin,
             maxBumps: settings.maxBumps,
-            warmUpEnabled: settings.warmUpEnabled,
-            warmUpAuto: settings.warmUpAuto !== false,
           }
         : undefined,
       claudeCaps: {

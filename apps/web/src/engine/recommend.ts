@@ -79,7 +79,7 @@ export async function restoreRecommendation(id: string): Promise<boolean> {
 
 /**
  * A cold recommendation: someone known only from LinkedIn, never talked to, and not pointed to by anyone or in the
- * student's own club. Discover suggests a warm-up (or an intro, when someone on the best route knows them).
+ * student's own club. Discover suggests an intro when someone on the best route knows them, else a first message.
  */
 export function isColdRecommendation(
   person: Pick<Person, 'strength' | 'primaryEmail'>,

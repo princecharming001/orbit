@@ -54,7 +54,6 @@ describe('the drafts card of a request for drafts', () => {
       stage: 'outreach_sent',
       stageEnteredAt: twoDaysAgo,
       threadId: undefined,
-      warmUp: undefined,
       lastOutboundAt: twoDaysAgo,
       lastInboundAt: undefined,
       outOfOfficeUntil: undefined,

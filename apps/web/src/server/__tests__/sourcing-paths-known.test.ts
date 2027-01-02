@@ -29,8 +29,8 @@ const saum: WarmContact = { personId: 'saum', name: 'Saum Rao', score: 55, org: 
 const ana: WarmContact = { personId: 'ana', name: 'Ana Ruiz', score: 30, org: 'Ramp' };
 
 describe('who a path may start with', () => {
-  it('a contact being warmed up is never the way in, however high the score', () => {
-    // Saum: warm-up views and likes, a request not yet accepted. Not in the set of people the student really knows
+  it('someone asked on LinkedIn who has not accepted is never the way in, however high the score', () => {
+    // Saum: looked at and asked on LinkedIn, the request not yet accepted. Not in the set of people the student really knows
     const really = new Set<string>();
     const w = warmthOf(cand('Lee Park', 'Ramp'), {
       student,

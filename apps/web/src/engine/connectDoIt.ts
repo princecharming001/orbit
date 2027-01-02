@@ -2,23 +2,19 @@
  * "Do it" on a LinkedIn connection request card (the suggestion strip, engine/nextActions.ts), done on the card itself:
  * nothing opens and nobody is taken to a page.
  *
- *   1. `connectOffer`: a quiet "Warm up first?" only when a warm-up makes sense (a stranger known only from LinkedIn
- *      who has never been warmed up, with warm-ups offered for them). Otherwise straight to step 2.
- *   2. `sendConnectionRequestNow`: the student's own press sends the request with its note (at most
+ * `sendConnectionRequestNow`: the student's own press sends the request with its note (at most
  *      LINKEDIN_NOTE_TARGET characters) and approves the follow-up that goes about 5 to 15 minutes after they accept
  *      (engine/afterAccept.ts: the same press approves its exact words). Both are written for them; the follow-up is
  *      the same default the two-step draft card shows. Nothing goes without this press, and nothing else goes.
  *
  * When the request cannot go, the answer is one plain line and the one useful step (Connect LinkedIn, Write a
- * message), never a dead end. The warm-up start itself is the existing one (components/StartWarmUp.tsx).
+ * message), never a dead end.
  */
 import {
   DRAFT_AFTER_ACCEPT,
   fitNote,
   LINKEDIN_NOTE_TARGET,
-  linkedinActivityOf,
   type OutboundMessage,
-  type Person,
   type User,
 } from '@orbit/core';
 import { db } from '../db/schema';
@@ -37,7 +33,6 @@ import {
 } from './linkedinSendWords';
 import { type ConnectPress, finishPressed, keepPressed } from './pressed';
 import { approveAndSend, UNDO_WINDOW_MS } from './send';
-import { orbitRunsWarmUp } from './warmupAuto';
 
 /**
  * Whether this person can be messaged on LinkedIn right now, so a connection request is not what to send: they are a
@@ -52,36 +47,6 @@ export function canMessageDirectly(person: Parameters<typeof messageableOnLinked
 async function requestWaiting(personId: string): Promise<boolean> {
   const chats = await db.chats.where('personId').equals(personId).toArray();
   return chats.some((c) => !!c.connectionRequestedAt && !c.archivedAt);
-}
-
-/** How active someone is on LinkedIn: frequent recent posts (`active`), few or none (`quiet`), or not known. */
-export type LinkedInActivity = 'active' | 'quiet' | 'unknown';
-
-/**
- * The ONE place the card reads how active a person is on LinkedIn: the warm-up rule's shared reader
- * (`linkedinActivityOf` in core warmup/activity.ts), which reads the verdict Orbit stored when it last read their posts
- * and answers `unknown` when it never read them, or too long ago.
- */
-export function linkedinActivityNow(person: object, now: Date = new Date()): LinkedInActivity {
-  return linkedinActivityOf(person as Pick<Person, 'linkedinActivity'>, now);
-}
-
-/**
- * What Do it does first: `warm_up_first` shows the quiet "Warm up first?" line, `send` goes straight to the request.
- * A warm-up is worth offering only for someone known to be active on LinkedIn (`linkedinActivityNow`: unknown and
- * quiet go straight to the request), not warmed up before (no warm-up running or done), when Orbit offers one for
- * them: the same test the Warm up button on their page uses (`orbitRunsWarmUp`).
- */
-export async function connectOffer(
-  user: Pick<User, 'id'>,
-  personId: string,
-): Promise<'warm_up_first' | 'send'> {
-  const person = await db.people.get(personId);
-  if (!person || (await canMessageDirectly(person)) || (await requestWaiting(personId))) return 'send';
-  if (linkedinActivityNow(person) !== 'active') return 'send';
-  const chats = await db.chats.where('personId').equals(personId).toArray();
-  if (chats.some((c) => !!c.warmUp || c.stage === 'warming')) return 'send';
-  return (await orbitRunsWarmUp(user, personId).catch(() => false)) ? 'warm_up_first' : 'send';
 }
 
 /** The one step a refused card offers. */
@@ -162,7 +127,6 @@ export async function prepareConnectionRequest(user: User, personId: string): Pr
 
   const composed = await composeDraft(user, personId, 'outreach', {
     channel: 'linkedin',
-    skipWarmUp: true,
   });
   if (composed.kind === 'no_way_to_reach' || composed.kind === 'no_person')
     return refuse(`Orbit has no LinkedIn page for ${first}.`) as Prepared;

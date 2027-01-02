@@ -135,7 +135,7 @@ test.describe('account mode (mocked orbit-api)', () => {
     // no import card over the steps: the import is shown once, on the last screen
     await expect(page.getByTestId('ob-import-progress')).toHaveCount(0);
     // Google gave the name and the email: they are not asked again
-    await expect(page.getByRole('heading', { level: 1, name: 'Where do you study, Maya?' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Tell us about you, Maya' })).toBeVisible();
     await expect(page.getByTestId('ob-name')).toHaveCount(0);
     await expect(page.getByTestId('ob-email')).toHaveCount(0);
     await page.getByTestId('ob-year').selectOption('2027');
@@ -401,6 +401,9 @@ test.describe('account mode (mocked orbit-api)', () => {
         ],
       });
       await page.goto(`people/${P1}`);
+      // the page opens on About; the story is under History
+      await expect(page.getByRole('tab', { name: /^About/ })).toHaveAttribute('aria-selected', 'true');
+      await page.getByRole('tab', { name: /^History/ }).click();
       const items = page.getByTestId('timeline-item');
       await expect(items.filter({ hasText: 'Email from Priya: Product role at Stripe' })).toHaveCount(1, {
         timeout: 15_000,
@@ -759,7 +762,7 @@ test.describe('account mode (mocked orbit-api)', () => {
       expect(api.calls.filter((c) => c.route === '/source/add').map((c) => c.body)).toContainEqual({
         recommendationIds: ['rec_c'],
       });
-      // the row opens their page, and the pipeline has the request in Warming up, never "To contact"
+      // the row opens their page
       await rhea.getByRole('link', { name: 'Request sent, open' }).click();
       await expect(page).toHaveURL(/people\/[0-9a-f-]{36}$/);
       await expect(page.getByTestId('person-header')).toContainText('Rhea Kapoor');
@@ -848,14 +851,11 @@ test.describe('account mode (mocked orbit-api)', () => {
       await expect(page.getByTestId('find-write-picked')).toHaveCount(0);
       await expect(page.getByTestId('find-download')).toHaveCount(0);
       await page.getByTestId('find-act').click();
-      // what can be done with them, and how many each takes where that is not everyone. Warm up is back: the owner
-      // changed the rule, so one press starts the warm-up Orbit runs for the picked who are on LinkedIn (a profile
-      // view, a like, then the connection request)
+      // what can be done with them, and how many each takes where that is not everyone
       await expect(page.getByRole('menuitem')).toHaveText([
         'Add to To contact',
         'Message on LinkedIn3 of 4',
         'Email1 of 4, 2 to look up',
-        'Warm up3 of 4',
         'Export CSV',
       ]);
       // Add to To contact: everyone at To contact (saving and adding to the pipeline are one thing), the new ones saved

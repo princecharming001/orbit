@@ -25,8 +25,8 @@ export interface StripItem {
   action: string;
   onDo: () => void;
   /**
-   * The whole inside of the card, when the action is done right here on it (a connection request: a quiet "Warm up
-   * first?", then the request, then "Request sent"). Built with `TileBody`; it lives as long as the card does.
+   * The whole inside of the card, when the action is done right here on it (a connection request: the
+   * request, then "Request sent"). Built with `TileBody`; it lives as long as the card does.
    */
   custom?: ReactNode;
   /** the press is working (an intro ask being drafted) */

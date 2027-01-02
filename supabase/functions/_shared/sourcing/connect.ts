@@ -3,7 +3,7 @@
  *
  * The student pressed Connect on a row. That click is their approval of one thing: one LinkedIn connection request,
  * with no note, from their own LinkedIn. So this saves the person to People exactly as /source/add does (`addSourced`),
- * sends that one request, and puts their chat in Warming up with the request on it (`connectionRequestedAt`): no
+ * sends that one request, and puts the request on their chat, which stays at To contact (`connectionRequestedAt`): no
  * message has gone, so it is not "First message sent". Nothing else goes: no message, no draft, no follow-up. A
  * request is not a message, so the chat gets no `lastOutboundAt`, which is what the bump and "no response" timers
  * count from.
@@ -468,33 +468,19 @@ async function audit(
 }
 
 /**
- * The chat after a request went: Warming up when it stood at "to contact" (a chat further on stays where it is: a
- * request is not a message, so it is not "First message sent", and no bump timer starts), LinkedIn as its channel,
- * and when the request went (kept from the first time, for a request that was already out).
+ * The chat after a request went: it stays where it is (a request is not a message, so it is not "First message sent",
+ * and no bump timer starts), with LinkedIn as the channel of a chat still at "to contact", and when the request went (kept from the first time, for a request that was already out).
  */
 export async function afterRequest(s: Services, userId: string, chatId: string, now: Date) {
   const db = s.db;
   const [c] = await db.sql<{ stage: string; data: Partial<CoffeeChat> | null }>`
     select stage, data from orbit.chats where id = ${chatId}::uuid and user_id = ${userId}::uuid`;
   if (!c) return;
-  const early = ['identified', 'warming'].includes(c.stage);
+  const early = c.stage === 'identified';
   const data: Partial<CoffeeChat> = {
     ...(c.data ?? {}),
     connectionRequestedAt: c.data?.connectionRequestedAt ?? now.toISOString(),
     ...(early || !c.data?.outreachChannel ? { outreachChannel: 'linkedin' as const } : {}),
   };
-  if (c.stage !== 'identified') {
-    await db.sql`update orbit.chats set data = ${data}::jsonb where id = ${chatId}::uuid`;
-    return;
-  }
-  // the request on the chat and the move to Warming up, in one write with its history line
-  await db.sql`
-    with moved as (
-      update orbit.chats set data = ${data}::jsonb, stage = 'warming', stage_entered_at = ${now}::timestamptz
-       where id = ${chatId}::uuid and user_id = ${userId}::uuid and stage = 'identified'
-      returning id)
-    insert into orbit.stage_events (user_id, chat_id, from_stage, to_stage, status, actor, reason, decided_at)
-    select ${userId}::uuid, moved.id, 'identified', 'warming', 'applied', 'user', 'connection request sent',
-           ${now}::timestamptz
-      from moved`;
+  await db.sql`update orbit.chats set data = ${data}::jsonb where id = ${chatId}::uuid`;
 }

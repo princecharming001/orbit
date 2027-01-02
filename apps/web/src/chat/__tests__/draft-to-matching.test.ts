@@ -229,7 +229,6 @@ async function chatWith(
     stage,
     stageEnteredAt: at(days.out ?? 1),
     threadId: undefined,
-    warmUp: undefined,
     lastOutboundAt: days.out === undefined ? undefined : at(days.out),
     lastInboundAt: days.inbound === undefined ? undefined : at(days.inbound),
     outOfOfficeUntil: undefined,

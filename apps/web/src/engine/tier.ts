@@ -37,7 +37,7 @@ export function isFreeStudent(): boolean {
 
 /** The server's paid routes that only ever answer a press; any other paid route a page may ask by itself. */
 const PRESSED =
-  /^\/(drafts\/(compose|words|approve)|replies\/(draft|answer)|intros\/ask|source\/(search|add|connect|email)|warmups\/(go|now|words|start|comment)|(google|linkedin|zoom|meet)\/connect\/start|google\/accounts\/add\/start|linkedin\/sync|research\/person|calendar\/(book|invite)|discover\/refresh|outreach\/split|voice\/relearn|connect\/sends\/approve|friends\/asks\/send|friends\/bounties\/chat\/send|friends\/groups\/(join|leave|bounty(\/[a-z]+)?|forum\/(post|vote|edit|delete|report))|comments\/act|roles\/act|people\/merge|memory\/add)$/;
+  /^\/(drafts\/(compose|words|approve)|replies\/(draft|answer)|intros\/ask|source\/(search|add|connect|email)|(google|linkedin|zoom|meet)\/connect\/start|google\/accounts\/add\/start|linkedin\/sync|research\/person|calendar\/(book|invite)|discover\/refresh|outreach\/split|voice\/relearn|connect\/sends\/approve|friends\/asks\/send|friends\/bounties\/chat\/send|friends\/groups\/(join|leave|bounty(\/[a-z]+)?|forum\/(post|vote|edit|delete|report))|comments\/act|roles\/act|people\/merge|memory\/add)$/;
 
 /** The pages a free student has whole: there a refusal of something else is never the page's own. */
 const FREE_PAGES = /^\/(friends|map|people|companies)(\/|$)/;

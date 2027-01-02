@@ -5,11 +5,9 @@
  */
 import type { Person, User } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { carryFindPeople, FindPeople, type FindSeed } from '../../../components/account/FindPeople';
-import { PersonCompanyLogo } from '../../../components/CompanyLogo';
 import { writeEmailTo } from '../../../components/search/actOnPicked';
 import { CompactResults } from '../../../components/search/CompactResults';
 import { db } from '../../../db/schema';
@@ -24,12 +22,12 @@ import { Avatar, cx, PickCircle, useToast } from '../../../ui';
 import { usePanel } from '../../panel/PanelProvider';
 import type { ResultEnvelope } from '../../types';
 import type { ToolBlock } from '../threadStore';
-import { addPicked, type Picked, routesToEach, writeTo, writeToEach } from './next';
+import { addPicked, type Picked, routesToEach, writeToEach } from './next';
 import { GlassCard, type NextStep, OpenInApp } from './parts';
 import { PeopleFooter, PeopleShell, usePickSet, useRowFold } from './people';
-import { type ListRow, readPeople } from './shapes';
-import { useStepGo } from './stepGo';
+import { type ListRow, readPeople, readPeopleTitle, type ViaPerson } from './shapes';
 import { cardSteps } from './steps';
+import { ViaFaces } from './ViaFaces';
 
 type CardActions = { send: (text: string) => Promise<void> | void };
 
@@ -288,11 +286,17 @@ export function FoundPeopleCard({
   );
 }
 
-/** People the student already has: each row opens their page; picked ones get routes or a draft together. */
+/** People a list shows before the rest fold under "4 more". */
+const LIST_SHOWN = 6;
+
+/**
+ * People to meet, and people the student already has: one line each under the name, and on the right who they can be
+ * reached through (people to meet) or how well the student knows them. Picked ones get routes or a draft together.
+ */
 export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
   const people = readPeople(env.data);
   const picked = usePickSet();
-  const fold = useRowFold(people);
+  const fold = useRowFold(people, LIST_SHOWN);
   const canPick = people.length > 1;
   const chosenPeople = people.filter((p) => picked.has(p.person.id));
   const names = chosenPeople.map((p) => p.person.displayName);
@@ -302,30 +306,33 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
   );
   // the line under each name: a reason only when the rows give different ones, else who they say they are
   const whyShared = sharedByAll(people.map((p) => p.why));
+  const meet = readPeopleTitle(env.data);
   // a name that fits several people: the thread's own line above asks which one, so the card only counts them
-  const title = firstSentence(env.summary).replace(/, including .*$/, '');
-  // everyone the same faint word: said once under the title, not on every tile (audit F-21)
-  const same = sameFaintWord(people.map((p) => (p.stage ? undefined : tileTag(p.person).text)));
+  const title = (people.length > 0 && meet) || firstSentence(env.summary).replace(/, including .*$/, '');
+  // everyone the same faint word: said once under the title, not on every row (audit F-21)
+  const same = sameFaintWord(people.map((p) => (p.stage || p.via ? undefined : faintWord(p.person))));
+  const more = people.slice(LIST_SHOWN);
   return (
     <PeopleShell
       testId="result-people"
       title={title}
-      aside={<OpenInApp href={env.href} className="shrink-0 -mr-1.5" />}
+      aside={<OpenInApp href={env.href} className="shrink-0 -mr-2" />}
     >
       {same && (
-        <p className="px-3.5 pb-1 text-[12.5px] text-ink-3" data-testid="known-people-same">
+        <p className="px-4 pb-1 text-[12.5px] text-ink-3" data-testid="known-people-same">
           {sameLine(same, people.length)}.
         </p>
       )}
-      {/* two columns (one on a narrow chat): who, where, how close, and one thing to do. One surface: the people sit
-          on the card itself, set apart by space, not each in a box of its own */}
-      <ul className="grid grid-cols-1 @md:grid-cols-2 gap-1 px-1.5 pb-1.5" data-testid="known-people-grid">
-        {fold.shown.map(({ person, why, stage }) => (
-          <PersonTile
+      <ul className="px-4 pb-2" data-testid="known-people-list">
+        {fold.shown.map(({ person, why, stage, via }) => (
+          <PersonRow
             key={person.id}
             person={person}
-            line={(whyShared ? undefined : why) ?? personLine(person)}
-            tag={stage}
+            // people to meet: who they are, the way in beside it says the rest
+            line={(via || whyShared ? undefined : why) ?? personLine(person)}
+            hint={via ? why : undefined}
+            stage={stage}
+            via={via}
             quiet={!!same}
             pick={
               canPick
@@ -336,13 +343,35 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
                   }
                 : undefined
             }
-            write={writeTo(person.displayName, undefined, person.id)}
-            send={actions.send}
           />
         ))}
       </ul>
+      {fold.folds && (
+        <button
+          type="button"
+          className="mx-4 flex min-h-12 w-[calc(100%-2rem)] items-center gap-3 border-t border-line-2 text-left text-[13.5px] text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+          aria-expanded={fold.open}
+          onClick={fold.toggle}
+          data-testid="show-all"
+        >
+          {!fold.open && (
+            <span className="flex" aria-hidden>
+              {more.slice(0, 4).map(({ person }, i) => (
+                <span
+                  key={person.id}
+                  className="relative flex rounded-full ring-2 ring-canvas"
+                  style={{ marginLeft: i ? -8 : 0, zIndex: 4 - i }}
+                >
+                  <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={28} />
+                </span>
+              ))}
+            </span>
+          )}
+          {fold.open ? 'Show fewer' : `${more.length} more${meet ? ' to meet' : ''}`}
+        </button>
+      )}
       <PeopleFooter
-        fold={fold}
+        fold={{ ...fold, folds: false }}
         total={people.length}
         picked={names.length}
         onClear={picked.clear}
@@ -354,9 +383,9 @@ export function KnownPeopleCard({ env, actions }: { env: ResultEnvelope; actions
   );
 }
 
-/** A tile's line: their headline, else their title (the company has a line of its own under it). */
+/** The line under a name: their headline, else their job and where. */
 function personLine(p: Person): string | undefined {
-  return taglineOf({ headline: p.headline, title: p.currentTitle });
+  return taglineOf({ headline: p.headline, title: p.currentTitle, company: p.currentOrganizationRaw });
 }
 
 /** How close the student is to someone, 0 to 100: the tie score, else the strength (0 to 1). Never outside 0 to 100. */
@@ -365,23 +394,18 @@ export function closenessOf(p: Pick<Person, 'tieScore' | 'strength'>): number {
   return Math.min(100, Math.max(0, Math.round(raw)));
 }
 
-/** The word on the tile's corner: the stage, an alum, or how close. */
-function tileTag(p: Person, stage?: string): { text: string; tone: 'good' | 'warn' | 'accent' | 'quiet' } {
-  if (stage) return { text: stage, tone: 'accent' };
+/** How close, as the word a card can say once for everyone. */
+function faintWord(p: Person): string {
   const c = closenessOf(p);
-  if (c >= 60) return { text: 'Strong', tone: 'good' };
-  if (p.isAlumni) return { text: 'Alum', tone: 'accent' };
-  if (c >= 35) return { text: 'Possible', tone: 'warn' };
+  if (c >= 60) return 'Strong';
+  if (p.isAlumni) return 'Alum';
+  if (c >= 35) return 'Possible';
   // a score above zero can come from a LinkedIn connection alone: say that, never "met" (audit NU-13)
-  if (c > 0)
-    return {
-      text: lastTouch(p) ? 'Barely' : p.linkedinConnectedOn ? 'On LinkedIn' : 'Barely',
-      tone: 'quiet',
-    };
-  return { text: 'New', tone: 'quiet' };
+  if (c > 0) return !lastTouch(p) && p.linkedinConnectedOn ? 'On LinkedIn' : 'Barely';
+  return 'New';
 }
 
-/** The faint word every tile of a card would carry, when it is the same on all of them (two or more tiles). */
+/** The faint word every row of a card would carry, when it is the same on all of them (two or more rows). */
 function sameFaintWord(words: (string | undefined)[]): 'Barely' | 'On LinkedIn' | 'New' | undefined {
   const w = words[0];
   if (words.length < 2 || !words.every((x) => x === w)) return undefined;
@@ -395,14 +419,7 @@ function sameLine(word: 'Barely' | 'On LinkedIn' | 'New', n: number): string {
   return n === 2 ? 'You have not been in touch with either' : 'You have not been in touch with any of them';
 }
 
-const TONE = {
-  good: 'bg-good-soft text-good',
-  warn: 'bg-warn-soft text-warn',
-  accent: 'bg-accent-soft text-accent',
-  quiet: 'bg-canvas-2 text-ink-2',
-} as const;
-
-/** How well the student knows someone, as a word (never a score): the same words the tile's corner uses. */
+/** How well the student knows someone, as a word (never a score). */
 export function knowsWord(value: number): string {
   // "Met once" claimed a meeting a LinkedIn connection or one email never was (audit NU-13)
   return value >= 60 ? 'Close' : value >= 35 ? 'Warm' : value > 0 ? 'Barely' : 'New';
@@ -431,107 +448,73 @@ export function ClosenessSignal({ value, bare }: { value: number; bare?: boolean
   );
 }
 
-export function PersonTile({
+function PersonRow({
   person,
   line,
-  tag,
+  hint,
+  stage,
+  via,
   quiet,
   pick,
-  write,
-  send,
-  href,
 }: {
   person: Person;
   line?: string;
-  tag?: string;
-  /** the card says the faint word once for everyone: this tile carries neither the corner word nor the closeness word */
+  /** why they are suggested, on hover */
+  hint?: string;
+  /** where a chat with them stands */
+  stage?: string;
+  /** people to meet: who they can be reached through, strongest first; nothing when there is no way in */
+  via?: ViaPerson[];
+  /** the card says the faint word once for everyone: this row draws only the bars */
   quiet?: boolean;
-  /** where the tile opens; their page unless given (the company card opens the Map at the warmest way in) */
-  href?: string;
   pick?: { picking: boolean; picked: boolean; onPick: (on: boolean) => void };
-  /** the tile's one action: a draft to them, opened beside the chat */
-  write: NextStep;
-  send: (text: string) => Promise<void> | void;
 }) {
-  const t = tileTag(person, tag);
-  const first = person.firstName || person.displayName.split(' ')[0];
   return (
-    <li
-      className="group/tile relative list-none rounded-[6px] px-2.5 py-3 transition-colors hover:bg-canvas-2/70"
-      data-testid="known-person"
-    >
-      <Link
-        to={href ?? `/people/${person.id}`}
-        className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
-        aria-label={`Open ${person.displayName}`}
-      />
-      <div className="flex items-start justify-between gap-2">
-        <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={40} />
-        <span className="flex items-center gap-2">
-          {pick && (
-            <PickCircle
-              checked={pick.picked}
-              onChange={pick.onPick}
-              label={`Pick ${person.displayName}`}
-              className={cx(
-                'z-10 transition-opacity',
-                pick.picking
-                  ? 'opacity-100'
-                  : 'opacity-0 group-hover/tile:opacity-100 focus-within:opacity-100',
-              )}
-            />
-          )}
-          {!quiet && (
-            <span className={cx('rounded-full px-2.5 py-0.5 text-[12px] font-medium', TONE[t.tone])}>
-              {t.text}
-            </span>
-          )}
+    <li className="group/person relative flex list-none items-center gap-3 py-2" data-testid="known-person">
+      <span className="relative flex shrink-0">
+        <Avatar name={person.displayName} src={person.photoUrl} id={person.id} size={48} />
+        {pick && (
+          <PickCircle
+            checked={pick.picked}
+            onChange={pick.onPick}
+            label={`Pick ${person.displayName}`}
+            className={cx(
+              '!absolute -right-1 -bottom-1 z-10 rounded-full bg-canvas transition-opacity',
+              pick.picking
+                ? 'opacity-100'
+                : 'opacity-0 group-hover/person:opacity-100 focus-within:opacity-100',
+            )}
+          />
+        )}
+      </span>
+      <span className="min-w-0 flex-1 leading-snug">
+        {/* the whole row opens them; the photos on the right sit above it with links of their own */}
+        <Link
+          to={`/people/${person.id}`}
+          className="block truncate text-[15.5px] font-medium underline-offset-2 after:absolute after:inset-0 after:rounded-[6px] hover:underline focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent/40"
+          data-testid="known-person-link"
+        >
+          {person.displayName}
+        </Link>
+        <span
+          className="block truncate text-[13.5px] text-ink-3"
+          title={hint ?? line}
+          data-testid="known-person-line"
+        >
+          {line ?? ''}
         </span>
-      </div>
-      <div className="mt-3 text-[14.5px] font-medium leading-snug truncate">{person.displayName}</div>
-      <div className="text-[13px] text-ink-3 truncate" title={line} data-testid="known-person-line">
-        {line ?? person.currentTitle ?? ''}
-      </div>
-      {person.currentOrganizationRaw && (
-        <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-ink-2 min-w-0">
-          <PersonCompanyLogo person={person} size={15} />
-          <span className="truncate">{person.currentOrganizationRaw}</span>
-        </div>
+      </span>
+      {via ? (
+        <ViaFaces people={via} />
+      ) : stage ? (
+        <span className="shrink-0 text-[13px] text-ink-3" data-testid="known-person-stage">
+          {stage}
+        </span>
+      ) : (
+        <span className="shrink-0">
+          <ClosenessSignal value={closenessOf(person)} bare={quiet} />
+        </span>
       )}
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <ClosenessSignal value={closenessOf(person)} bare={quiet} />
-        <TileWrite step={write} send={send} first={first ?? person.displayName} />
-      </div>
     </li>
-  );
-}
-
-/** A tile's "Write to Dana": the draft opens beside the chat; once written, the button opens it again. */
-function TileWrite({
-  step,
-  send,
-  first,
-}: {
-  step: NextStep;
-  send: (text: string) => Promise<void> | void;
-  first: string;
-}) {
-  const g = useStepGo(step, send);
-  const done = g.state === 'done' && g.mode !== 'send';
-  return (
-    <button
-      type="button"
-      className="relative z-10 -mr-1.5 inline-flex h-8 items-center gap-1.5 px-2 rounded-[6px] text-[13px] font-medium text-accent hover:bg-canvas hover:text-accent-2 disabled:opacity-60"
-      onClick={g.go}
-      disabled={g.blocked || g.state === 'running'}
-      aria-busy={g.state === 'running'}
-      data-testid="known-person-write"
-      data-state={g.state}
-      data-mode={g.mode}
-      title={g.mode === 'panel' ? 'Opens beside the chat' : undefined}
-    >
-      {g.state === 'running' && <Loader2 size={13} className="animate-spin" aria-hidden />}
-      {done ? 'Open draft' : `Write to ${first}`}
-    </button>
   );
 }

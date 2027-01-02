@@ -1,7 +1,7 @@
 /**
  * Hundreds of morning briefs, built from made-up accounts of every shape (empty, one person, hundreds; every card kind
  * alone and mixed; drafts with and without a body; duplicates with and without LinkedIn; stage questions, intros,
- * warm-ups, chats today; long names, no photos, weekends, nothing due, fifty cards at once), each checked against what
+ * chats today; long names, no photos, weekends, nothing due, fifty cards at once), each checked against what
  * a student should be able to trust: the counts are right, nothing shows twice, every decision can be finished in the
  * deck, the words match the data, and the last slide adds up.
  */
@@ -9,7 +9,7 @@ import type { Suggestion } from '@orbit/core';
 import { differentLinkedInProfiles } from '@orbit/core';
 import { describe, expect, it } from 'vitest';
 import { type Built, build, KINDS, localDate, readAccount, rng, specs } from '../test/morningAccounts';
-import { isMessageSuggestion, needsWarmUp } from './brief';
+import { isMessageSuggestion } from './brief';
 import { loadDemo } from './demo';
 import {
   decisionActions,
@@ -95,38 +95,28 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
   for (const s of deck.decisions) {
     const p = s.personId ? people.get(s.personId) : undefined;
     const draft = s.outboundMessageId ? b.outbound.find((o) => o.id === s.outboundMessageId) : undefined;
-    const coldStart =
-      s.kind === 'new_outreach' &&
-      !s.chatId &&
-      !!p &&
-      !p.primaryEmail &&
-      needsWarmUp(p, 'linkedin', b.settings.warmUpEnabled, false);
     const stageEvent = b.stageEvents.find((e) => e.id === s.payload.stageEventId);
-    for (const opened of [false, true]) {
-      const actions = decisionActions(s, {
-        firstName: p?.firstName,
-        hasDraft: !!draft,
-        coldStart,
-        toStage: stageEvent?.toStage,
-        openedLinkedIn: opened,
-      });
-      if (!actions.length) problem('a decision with no actions', s.kind);
-      if (actions.filter((a) => a.primary).length !== 1)
-        problem('a decision without exactly one primary', s.kind);
-      if (!actions.some((a) => ['resolve', 'compose', 'snooze'].includes(a.effect)))
-        problem('a decision that cannot be finished inside the deck', s.kind);
-      const primary = actions.find((a) => a.primary);
-      if (primary?.effect === 'page' && !['prep_brief', 'confirm_note_match'].includes(s.kind))
-        problem('a primary action that leaves the deck', s.kind);
-      if (primary?.effect === 'compose' && !p) problem('a message to write with nobody to write to', s.kind);
-      for (const a of actions) {
-        if (!a.label.trim() || BANNED.test(a.label) || BANNED.test(a.hint))
-          problem('an action label with bad text', a.label);
-        if (a.effect === 'page' && !/^(Open|Pick)\b/.test(a.label))
-          problem('a page action that does not say it opens a page', a.label);
-      }
-      if (new Set(actions.map((a) => a.id)).size !== actions.length) problem('an action shows twice', s.kind);
+    const actions = decisionActions(s, {
+      firstName: p?.firstName,
+      hasDraft: !!draft,
+      toStage: stageEvent?.toStage,
+    });
+    if (!actions.length) problem('a decision with no actions', s.kind);
+    if (actions.filter((a) => a.primary).length !== 1)
+      problem('a decision without exactly one primary', s.kind);
+    if (!actions.some((a) => ['resolve', 'compose', 'snooze'].includes(a.effect)))
+      problem('a decision that cannot be finished inside the deck', s.kind);
+    const primary = actions.find((a) => a.primary);
+    if (primary?.effect === 'page' && !['prep_brief', 'confirm_note_match'].includes(s.kind))
+      problem('a primary action that leaves the deck', s.kind);
+    if (primary?.effect === 'compose' && !p) problem('a message to write with nobody to write to', s.kind);
+    for (const a of actions) {
+      if (!a.label.trim() || BANNED.test(a.label) || BANNED.test(a.hint))
+        problem('an action label with bad text', a.label);
+      if (a.effect === 'page' && !/^(Open|Pick)\b/.test(a.label))
+        problem('a page action that does not say it opens a page', a.label);
     }
+    if (new Set(actions.map((a) => a.id)).size !== actions.length) problem('an action shows twice', s.kind);
     if (s.kind === 'confirm_merge') {
       const other = people.get(s.payload.otherPersonId as string);
       if (!other || !p) problem('a possible duplicate without both records');
@@ -147,14 +137,6 @@ function check(b: Built, deck: MorningDeck, problem: (what: string, detail?: str
     if (m.kind === 'prep') {
       const e = b.events.find((x) => `ev:${x.id}` === m.id);
       if (!e || new Date(e.startAt) <= b.now) problem('prep for a chat that already started', m.sub);
-    }
-    if (m.kind === 'warm_up') {
-      const c = b.chats.find((x) => x.id === m.chatId);
-      const a = c?.warmUp?.actions.find((x) => x.id === m.actionId);
-      if (!a || a.doneAt || a.skippedAt || !m.url) problem('a warm-up move that cannot be done in place');
-      const card = b.suggestions.find((s) => s.dedupeKey === `warm:${m.chatId}:${m.actionId}`);
-      if (card?.status === 'snoozed' && card.snoozedUntil && new Date(card.snoozedUntil) > b.now)
-        problem('a warm-up step put off until tomorrow shows again today');
     }
     if (m.kind === 'reach_out') {
       const rec = b.recs.find((x) => x.id === m.recommendationId);

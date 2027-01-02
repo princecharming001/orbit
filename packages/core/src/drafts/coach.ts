@@ -272,7 +272,9 @@ export type StyleChange =
   | { kind: 'greeting'; pattern: string }
   | { kind: 'signoff'; word: string }
   | { kind: 'avoid'; phrase: string }
-  | { kind: 'note'; text: string };
+  | { kind: 'note'; text: string }
+  /** a note the student gave before, replaced by what they say now */
+  | { kind: 'drop_note'; text: string };
 
 export const toneWord = (f: number) =>
   f >= 0.75 ? 'formal' : f >= 0.5 ? 'polite' : f >= 0.3 ? 'friendly' : 'casual';
@@ -282,6 +284,8 @@ const greetingLabel = (p: string | undefined) => (p ?? 'Hi {first},').replace('{
 const signWordOf = (s: string | undefined) => (s ?? '').split('\n')[0]!.replace(/,$/, '').trim();
 const signNameOf = (s: string | undefined, firstName: string) =>
   (s ?? '').split('\n').slice(1).join('\n').trim() || firstName;
+/** the most a card's notes may hold (the server refuses a card past 4,000 characters) */
+const NOTES_MAX = 3800;
 const clampWords = (n: number) => Math.max(25, Math.min(200, Math.round(n)));
 
 export interface AppliedChange {
@@ -338,7 +342,7 @@ export function applyStyleChange(
       const p = change.pattern.trim();
       if (!p || card.greetingPatterns[0] === p) return undefined;
       return {
-        patch: { greetingPatterns: [p, ...card.greetingPatterns.filter((g) => g !== p)] },
+        patch: { greetingPatterns: [p, ...card.greetingPatterns.filter((g) => g !== p)].slice(0, 6) },
         summary: `greeting "${greetingLabel(p)}", was "${greetingLabel(card.greetingPatterns[0])}"`,
       };
     }
@@ -365,8 +369,18 @@ export function applyStyleChange(
       const text = change.text.trim();
       const lines = (card.notes ?? '').split('\n').map((l) => l.trim());
       if (!text || lines.some((l) => l.toLowerCase() === text.toLowerCase())) return undefined;
-      const notes = [card.notes?.trim(), text].filter(Boolean).join('\n');
+      // the oldest notes make room: a card past the server's limit would be refused whole
+      const kept = lines.filter(Boolean);
+      while (kept.length && [...kept, text].join('\n').length > NOTES_MAX) kept.shift();
+      const notes = [...kept, text].join('\n');
       return { patch: { notes }, summary: `note for drafts: "${text}"` };
+    }
+    case 'drop_note': {
+      const t = change.text.trim().toLowerCase();
+      const lines = (card.notes ?? '').split('\n');
+      const kept = lines.filter((l) => l.trim().toLowerCase() !== t);
+      if (!t || kept.length === lines.length) return undefined;
+      return { patch: { notes: kept.join('\n').trim() }, summary: `no longer: "${change.text.trim()}"` };
     }
   }
 }
@@ -397,6 +411,11 @@ export function revertStyleChange(
         .join('\n')
         .trim(),
     };
+  }
+  if (change.kind === 'drop_note') {
+    const t = change.text.trim();
+    const has = (card.notes ?? '').split('\n').some((l) => l.trim().toLowerCase() === t.toLowerCase());
+    return has ? {} : { notes: [t, card.notes?.trim()].filter(Boolean).join('\n') };
   }
   return before;
 }

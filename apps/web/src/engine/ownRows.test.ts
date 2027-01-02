@@ -241,7 +241,11 @@ describe('what is sent', () => {
     await push();
     expect((await stuckChanges()).map((e) => e.id)).toEqual([a.id]);
     expect(await describeChange({ table: 'action_items', id: a.id, op: 'upsert' })).toBe('a reminder');
-    expect((await db.outbox.toArray()).map((e) => e.id)).toEqual([a.id]);
+    // the chat waits too, kept for the next build, and is not on the student's list
+    expect((await db.outbox.toArray()).map((e) => e.table).sort()).toEqual([
+      'action_items',
+      'chat_conversations',
+    ]);
     expect(await db.chatConversations.count()).toBe(1);
   });
 });
@@ -391,6 +395,44 @@ describe('conversations', () => {
     await push();
     expect(sent().map((c) => c.table)).toEqual(['chat_conversations', 'chat_messages', 'chat_messages']);
     expect(sent()[1]!.row!.conversationId).toBe(sent()[0]!.id);
+  });
+
+  it('a chat the server refuses stays queued, says nothing, and goes again with the next build', async () => {
+    const store = new ChatStore();
+    const c = await store.createConversation({ userId: user.id, model: 'm', temporary: false });
+    await store.append(c.id, { role: 'user', content: 'hello' });
+    answer = () => ({ error: { code: 'invalid', message: 'no' } });
+    await push();
+    await push();
+    expect((await db.outbox.toArray()).map((e) => [e.table, e.stuck]).sort()).toEqual([
+      ['chat_conversations', 'rejected'],
+      ['chat_messages', 'rejected'],
+    ]);
+    expect(await stuckChanges()).toEqual([]);
+    // not sent over and over meanwhile
+    const before = sent().length;
+    await push();
+    expect(sent()).toHaveLength(before);
+    answer = () => undefined;
+    await autoRetryStuck('next build');
+    await push();
+    expect(
+      sent()
+        .slice(before)
+        .map((x) => x.table),
+    ).toEqual(['chat_conversations', 'chat_messages']);
+    expect(await db.outbox.count()).toBe(0);
+  });
+
+  it('one chat refused does not hold back another', async () => {
+    const store = new ChatStore();
+    const bad = await store.createConversation({ userId: user.id, model: 'm', temporary: false });
+    answer = (x) => (x.id === bare(bad.id) ? { error: { code: 'invalid', message: 'no' } } : undefined);
+    await push();
+    const good = await store.createConversation({ userId: user.id, model: 'm', temporary: false });
+    await store.append(good.id, { role: 'user', content: 'hello' });
+    await push();
+    expect((await db.outbox.toArray()).map((e) => e.id)).toEqual([bad.id]);
   });
 
   it('a long history goes in requests the server takes', async () => {

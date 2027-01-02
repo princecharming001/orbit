@@ -13,10 +13,8 @@ import {
   introTo,
   prepFor,
   showDrafts,
-  warmUpFirst,
   whoKnows,
   whoWentQuiet,
-  writeNow,
   writeTo,
   writeToEach,
 } from './next';
@@ -102,11 +100,6 @@ describe('next-step chips route to the tool they mean', () => {
     routes(addTarget('Stripe'), 'manage_target_company', { action: 'add', names: 'Stripe' });
     routes(whoWentQuiet, 'list_pipeline', { quietOnly: true });
     routes(showDrafts, 'list_drafts', { list: 'to_send' });
-  });
-
-  it('a warm-up first, or writing now, for a LinkedIn-only stranger', () => {
-    routes(warmUpFirst('Noah Kim'), 'create_draft', { personId: 'p4', warmUp: 'start' });
-    routes(writeNow('Noah Kim'), 'create_draft', { personId: 'p4', warmUp: 'skip' });
   });
 
   it('after a chat moves', () => {

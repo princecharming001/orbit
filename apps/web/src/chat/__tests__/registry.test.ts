@@ -31,7 +31,6 @@ async function demoIds() {
   const byId = new Map(people.map((p) => [p.id, p]));
   const pending = suggestions.filter((s) => s.status === 'pending');
   const thankYou = pending.find((s) => s.kind === 'thank_you' && s.outboundMessageId)!;
-  const warming = chats.find((c) => c.stage === 'warming' && c.warmUp)!;
   // a chat the example can really move to Replied (one already there is an unchanged move, with nothing to undo)
   const replied = chats.find((c) => c.stage === 'outreach_sent')!;
   const noChat = people.find(
@@ -61,7 +60,6 @@ async function demoIds() {
     person: byId.get(thankYou.personId!)!,
     thankYou,
     draft: outbound.find((o) => o.id === thankYou.outboundMessageId)!,
-    warming,
     replied,
     noChat,
     confirmStage,
@@ -128,7 +126,6 @@ describe('every tool parses and executes its example input against the demo', ()
         ],
       },
       show_setup: { what: 'claude_key' },
-      draft_warmup_comment: { postClaim: 'new analysts should ship something in week one' },
       ensure_card_drafts: { scope: 'today_more' },
       manage_suggestion: { suggestionId: ids.snoozable.id, action: 'snooze', days: 3 },
       answer_stage_question: ids.confirmStage
@@ -138,12 +135,6 @@ describe('every tool parses and executes its example input against the demo', ()
       answer_intro_question: ids.confirmIntro
         ? { suggestionId: ids.confirmIntro.id, yes: false }
         : { threadId: 'none', yes: false },
-      mark_warmup_step: {
-        chatId: ids.warming.id,
-        actionId: ids.warming.warmUp!.actions[0]!.id,
-        done: true,
-        note: 'their post about onboarding',
-      },
       complete_action_item: { actionItemId: ids.item?.id ?? 'none' },
       add_reminder: { text: 'follow up', personId: ids.person.id, when: 'Monday' },
       process_outbox: {},

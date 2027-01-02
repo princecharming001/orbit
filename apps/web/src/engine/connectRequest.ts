@@ -11,9 +11,7 @@
  * `connectWords` fills both at once from the template (the same words a first LinkedIn draft to them starts with,
  * engine/brief.ts `connectionNoteDraft`, and the follow-up from engine/afterAccept.ts `defaultFollowUp`), so the boxes
  * never wait; `betterConnectWords` asks the model path when there is one, and the composer swaps it in only when the
- * student has not started typing. A warm-up's request takes its note from the same place (`connectNoteFor`) and its
- * follow-up from the same sentence (core `followUpWords`, which also names the post the warm-up liked), so the
- * words match.
+ * student has not started typing.
  *
  * `sendConnectRequest` is the press. It sends nothing on its own and every check that holds for a LinkedIn send holds
  * here (do not contact, a request already out, the day's limits, LinkedIn not connected, the server's own stops).
@@ -204,10 +202,7 @@ async function followUpWith(user: User, person: Person | undefined, first: strin
   return writeFollowUp(user, person, { note: outOfNotes ? '' : note });
 }
 
-/**
- * The note alone, from the template: what the Note box starts with. A warm-up writes its request's note here too
- * (engine/warmupSend.ts `warmUpWords`), so Connect and Warm up say the same thing to the same person.
- */
+/** The note alone, from the template: what the Note box starts with. */
 export async function connectNoteFor(user: User, person: Person): Promise<string> {
   // someone the student already writes to or has met is not introduced to them again
   if (await talkedAlready(user.id, person).catch(() => false)) return knownNote(user, firstOf(person));
@@ -376,16 +371,6 @@ async function bareRequest(
       outreachChannel: chat.outreachChannel ?? 'linkedin',
       updatedAt: now.toISOString(),
     });
-    if (chat.stage === 'identified') {
-      const { applyStage } = await import('./stages');
-      await applyStage(
-        { ...chat, connectionRequestedAt: now.toISOString() },
-        'warming',
-        'user',
-        'connection request sent',
-        { now },
-      ).catch(() => undefined);
-    }
   }
   await audit(user.id, 'linkedin.invite', {
     objectTable: 'people',

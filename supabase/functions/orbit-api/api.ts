@@ -94,7 +94,6 @@ import { sourceRoutes } from './routes/source.ts';
 import { sourcesPatternRoute, sourcesRoutes } from './routes/sources.ts';
 import { textsRoutes } from './routes/texts.ts';
 import { voiceRoutes } from './routes/voice.ts';
-import { warmupRoutes } from './routes/warmups.ts';
 import { xRoutes } from './routes/x.ts';
 import { syncPull, syncPush, syncStatus } from './sync.ts';
 
@@ -312,7 +311,6 @@ export const ROUTES: Record<string, Route> = {
   ...rolesRoutes,
   ...commentsRoutes,
   ...membershipRoutes,
-  ...warmupRoutes,
   // Orbit inside other assistants: the connect page, the connected apps, the page that approves a send
   ...connectRoutes,
   // the Chrome extension: its own sign-in, the import it sends, and the ways in to the profile on screen

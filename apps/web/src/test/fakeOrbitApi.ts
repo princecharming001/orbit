@@ -45,14 +45,10 @@ import type {
   VoiceNote,
   WarmHop,
   WarmPath,
-  WarmUpRefusal,
-  WarmUpRun,
 } from '@orbit/core';
 import {
   afterAcceptEarliest,
   afterAcceptHash,
-  approvedCommentError,
-  autoWarmUpSchedule,
   DRAFT_ACCEPTED,
   DRAFT_AFTER_ACCEPT,
   readiness,
@@ -262,8 +258,6 @@ export interface FakeState {
     meetingLink?: 'zoom' | 'none';
     /** the student's own words (plan 24), as users.settings.about keeps them */
     about?: Record<string, unknown> | null;
-    /** "Run warm-ups for me" (users.settings.warmup_auto): false is off, unset is on */
-    warmUpAuto?: boolean;
     /** "Email me about bounty chats" (users.settings.bounty_emails): false is off, unset is on */
     bountyEmails?: boolean;
     /** "Email me about inviting friends" (users.settings.friends_emails): false is off, unset is on */
@@ -276,40 +270,6 @@ export interface FakeState {
   /** what /goals/infer proposes */
   proposals: ProposedGoal[];
   due: DueItem[];
-  /**
-   * The automated LinkedIn warm-up. `post` and `comment` are what the next /warmups/preview or /warmups/go makes
-   * (post null: the person has no recent post); `refuse` answers a refusal instead (`refuseOnce`: the next call only,
-   * then it goes through); `failOnce` answers the next call with that HTTP status; `started` keeps the comment each
-   * Start arrived with, exactly (undefined: none sent, it waits for the OK); `approved` keeps each OK of a comment;
-   * `runs` are the runs as the server holds them (advanceWarmup moves one and sends it down the pull).
-   * `activity`: what the person's posts say (unset: active with a post, quiet without); `went` keeps what each
-   * /warmups/go arrived with, `words` each change of the note or follow-up, `nows` each "Send request now".
-   * `legacy`: runs are made in the shape from before the request was the last step (view, like, comment).
-   */
-  warmups: {
-    post: { url?: string; excerpt: string } | null;
-    comment: string | null;
-    activity?: 'active' | 'quiet' | 'unknown';
-    legacy?: boolean;
-    went: {
-      personId: string;
-      source?: string;
-      note?: string | null;
-      followUp?: string | null;
-      needsRequest?: boolean;
-    }[];
-    words: { warmupId: string; note?: string | null; followUp?: string | null }[];
-    nows: string[];
-    refuse?: WarmUpRefusal;
-    refuseOnce?: WarmUpRefusal;
-    failOnce?: number;
-    previews: Map<string, { personId: string; hasPost: boolean }>;
-    started: { warmupId: string; personId: string; comment?: string | null }[];
-    approved: { warmupId: string; comment: string | null }[];
-    stopped: string[];
-    told: string[];
-    runs: WarmUpRun[];
-  };
   /** what the Chrome extension brought; undefined is a server that does not say */
   extension?: { connections: number; lastImportAt: string | null } | null;
   /** /membership offers going on without paying */
@@ -611,22 +571,6 @@ export function createFakeOrbitApi(
     opens: 0,
     rejectPush: new Map(),
     clientErrors: [],
-    warmups: {
-      post: {
-        url: 'https://www.linkedin.com/posts/priya-rao_onboarding-activity-7332661864792854528-hcGT',
-        excerpt: 'New analysts should ship something real in their first week.',
-      },
-      comment: 'Did the week one rule hold once the team passed twenty people?',
-      went: [],
-      words: [],
-      nows: [],
-      previews: new Map(),
-      started: [],
-      approved: [],
-      stopped: [],
-      told: [],
-      runs: [],
-    },
     notify: {
       phone: null,
       country: null,
@@ -808,81 +752,6 @@ export function createFakeOrbitApi(
     return { memory: m, deduped: false };
   };
 
-  /**
-   * Start a preview of the fake's warm-ups, as the server's startWarmup: `comment` approved (text, or null to leave it
-   * out), or undefined to leave the drafted comment waiting for the student's OK.
-   */
-  const startFake = (
-    id: string,
-    comment: string | null | undefined,
-    words: { note?: string | null; followUp?: string | null; needsRequest?: boolean } = {},
-  ) => {
-    const w = state.warmups;
-    const pre = w.previews.get(id)!;
-    const decided = comment !== undefined;
-    const withComment = !!w.legacy && pre.hasPost && (decided ? comment !== null : !!w.comment);
-    const activity = w.activity ?? (pre.hasPost ? 'active' : 'quiet');
-    const active = activity === 'active';
-    const needsRequest = words.needsRequest !== false;
-    const sched = autoWarmUpSchedule({
-      now: new Date(clock),
-      tz: state.profile.timezone,
-      hasPost: pre.hasPost && active,
-      needsRequest,
-      active,
-      random: () => 0,
-    });
-    if (w.legacy) {
-      // a run from before the request was its last step: the view, the like, and a comment the day after
-      sched.steps = sched.steps.filter((x) => x.kind !== 'connect' && x.kind !== 'message');
-      if (withComment) {
-        const last = sched.steps[sched.steps.length - 1]!;
-        sched.steps.push({
-          id: `w${sched.steps.length + 1}`,
-          seq: sched.steps.length + 1,
-          kind: 'comment_post',
-          dueAt: new Date(Date.parse(last.dueAt) + 86_400_000).toISOString(),
-        });
-      }
-      sched.readyAt = sched.steps[sched.steps.length - 1]!.dueAt;
-    }
-    const tidy = (v: string | null | undefined) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-    const run: WarmUpRun = {
-      id,
-      userId: state.user.id,
-      personId: pre.personId,
-      status: 'running',
-      ...(pre.hasPost && active && w.post
-        ? { post: { ...w.post, topic: 'new analysts shipping in week one' } }
-        : {}),
-      comment: decided && w.legacy ? comment : null,
-      ...(decided && w.legacy ? { commentApprovedAt: iso(clock) } : {}),
-      ...(!decided && withComment && w.comment ? { commentDraft: w.comment } : {}),
-      ...(w.legacy
-        ? {}
-        : {
-            note: needsRequest ? tidy(words.note) : null,
-            followUp: needsRequest ? tidy(words.followUp) : null,
-            activity,
-          }),
-      steps: sched.steps.map((x) => ({
-        id: uuid(),
-        seq: x.seq,
-        kind: x.kind,
-        dueAt: x.dueAt,
-        status: 'pending' as const,
-        attempts: 0,
-      })),
-      startedAt: iso(clock),
-      readyAt: sched.readyAt,
-      updatedAt: iso(clock),
-    };
-    w.previews.delete(id);
-    w.started.push({ warmupId: id, personId: pre.personId, ...(decided ? { comment } : {}) });
-    w.runs.push(run);
-    return { ok: true as const, run };
-  };
-
   const handle = async (route: string, body: Record<string, unknown>, req: Request): Promise<Response> => {
     if (state.unconfigured.has(route))
       return json(
@@ -1062,7 +931,7 @@ export function createFakeOrbitApi(
     const adminSwitch = route.match(/^\/admin\/switches\/([^/]+)$/);
     if (route === '/admin/switches' || adminSwitch) {
       if (!state.isOwner) return error(403, 'forbidden', 'Only the owner of this Orbit can do this.');
-      const names = ['sends', 'auto_sends', 'warmups', 'signups'];
+      const names = ['sends', 'auto_sends', 'signups'];
       if (route === '/admin/switches')
         return json(200, {
           switches: names.map((name) => ({
@@ -2111,7 +1980,7 @@ export function createFakeOrbitApi(
         if (state.linkedin.connectError) return no(state.linkedin.connectError);
         state.linkedin.connects.push(recId);
         const at = iso(clock);
-        // the chat stands where a sent request belongs: Warming up, the request on it (no message has gone)
+        // the chat stays at To contact with the request on it (no message has gone)
         state.pages.push({
           changes: {
             chats: [
@@ -2119,7 +1988,7 @@ export function createFakeOrbitApi(
                 id: person!.chatId,
                 userId: state.user.id,
                 personId: person!.id,
-                stage: 'warming',
+                stage: 'identified',
                 stageEnteredAt: at,
                 outreachChannel: 'linkedin',
                 connectionRequestedAt: at,
@@ -2574,13 +2443,6 @@ export function createFakeOrbitApi(
         if ('about' in body)
           state.profile.about =
             body.about && typeof body.about === 'object' ? (body.about as Record<string, unknown>) : null;
-        if (typeof body.warmUpAuto === 'boolean') {
-          state.profile.warmUpAuto = body.warmUpAuto ? undefined : false;
-          // off stops the warm-ups under way, as the server does
-          if (!body.warmUpAuto)
-            for (const r of state.warmups.runs.filter((x) => x.status === 'running'))
-              advanceWarmup({ state } as FakeOrbitApi, r.id, { stop: 'setting_off', at: iso(clock) });
-        }
         if (typeof body.bountyEmails === 'boolean')
           state.profile.bountyEmails = body.bountyEmails ? undefined : false;
         if (typeof body.friendsEmails === 'boolean')
@@ -2591,191 +2453,6 @@ export function createFakeOrbitApi(
       }
       case '/cadence/due':
         return json(200, { items: state.due });
-      // the automated LinkedIn warm-up (supabase/functions/orbit-api/routes/warmups.ts): /warmups/go and Start
-      // share one start, where a comment not sent waits for the student's OK
-      case '/warmups/preview':
-      case '/warmups/go': {
-        const w = state.warmups;
-        const personId = String(body.personId ?? '');
-        if (w.failOnce) {
-          const status = w.failOnce;
-          w.failOnce = undefined;
-          return error(status, 'unavailable', 'upstream_timeout at warmup.go()');
-        }
-        if (w.refuseOnce) {
-          const reason = w.refuseOnce;
-          w.refuseOnce = undefined;
-          return json(200, { ok: false, reason });
-        }
-        if (!w.refuse && state.profile.warmUpAuto === false) return json(200, { ok: false, reason: 'off' });
-        if (!w.refuse && state.linkedin.status !== 'active')
-          return json(200, {
-            ok: false,
-            reason: state.linkedin.status === 'needs_reauth' ? 'sign_in' : 'not_connected',
-          });
-        if (w.refuse) return json(200, { ok: false, reason: w.refuse });
-        const running = w.runs.find((r) => r.personId === personId && r.status === 'running');
-        if (running)
-          return json(
-            200,
-            route === '/warmups/go'
-              ? { ok: true, run: running, already: true }
-              : { ok: false, reason: 'running', run: running },
-          );
-        const id = uuid();
-        w.previews.set(id, { personId, hasPost: !!w.post });
-        if (route === '/warmups/go') {
-          const words = {
-            ...('note' in body ? { note: body.note as string | null } : {}),
-            ...('followUp' in body ? { followUp: body.followUp as string | null } : {}),
-            ...(typeof body.needsRequest === 'boolean' ? { needsRequest: body.needsRequest } : {}),
-          };
-          w.went.push({
-            personId,
-            ...(typeof body.source === 'string' ? { source: body.source } : {}),
-            ...words,
-          });
-          return json(200, startFake(id, undefined, words));
-        }
-        const activity = w.activity ?? (w.post ? 'active' : 'quiet');
-        const sched = autoWarmUpSchedule({
-          now: new Date(clock),
-          tz: state.profile.timezone,
-          hasPost: !!w.post && activity === 'active',
-          needsRequest: body.needsRequest !== false,
-          active: activity === 'active',
-          random: () => 0,
-        });
-        return json(200, {
-          ok: true,
-          preview: {
-            id,
-            personId,
-            post: w.post,
-            comment: w.post ? w.comment : null,
-            steps: sched.steps,
-            timezone: state.profile.timezone,
-          },
-        });
-      }
-      case '/warmups/start': {
-        const w = state.warmups;
-        let id = String(body.warmupId ?? '');
-        const comment = 'comment' in body ? (body.comment as string | null) : undefined;
-        if (comment !== undefined && comment !== null && typeof comment !== 'string')
-          return error(400, 'bad_request', 'comment is the text to post, or null to leave it out');
-        const done = w.runs.find((r) => r.id === id);
-        if (done?.status === 'running') return json(200, { ok: true, run: done });
-        let pre = w.previews.get(id);
-        if (!pre) {
-          // the preview is gone: made again for the person, as the server does
-          if (typeof body.personId !== 'string')
-            return error(404, 'not_found', 'That warm-up plan is gone. Start it again.');
-          id = uuid();
-          pre = { personId: body.personId, hasPost: !!w.post };
-          w.previews.set(id, pre);
-          return json(200, startFake(id, undefined));
-        }
-        if (comment && !pre.hasPost) return error(400, 'bad_request', 'There is no post to comment on.');
-        if (comment && approvedCommentError(comment))
-          return error(400, 'bad_request', approvedCommentError(comment)!);
-        return json(200, startFake(id, comment));
-      }
-      case '/warmups/comment': {
-        const w = state.warmups;
-        const run = w.runs.find((r) => r.id === body.warmupId);
-        if (!run) return json(200, { ok: false, reason: 'gone' });
-        const comment = body.comment as string | null;
-        if (comment !== null && typeof comment !== 'string')
-          return error(400, 'bad_request', 'comment is the text to post, or null to skip it');
-        if (comment !== null && approvedCommentError(comment))
-          return error(400, 'bad_request', approvedCommentError(comment)!);
-        const step = run.steps.find((x) => x.kind === 'comment_post');
-        if (run.status !== 'running' || !step || step.status !== 'pending' || Date.parse(step.dueAt) <= clock)
-          return json(200, { ok: false, reason: 'too_late', run });
-        if (run.commentApprovedAt)
-          return json(
-            200,
-            run.comment === comment ? { ok: true, run } : { ok: false, reason: 'decided', run },
-          );
-        run.commentApprovedAt = iso(clock);
-        run.comment = comment;
-        run.commentDraft = undefined;
-        if (comment === null)
-          run.steps = run.steps.map((x) =>
-            x.id === step.id ? { ...x, status: 'skipped' as const, note: 'left_out', ranAt: iso(clock) } : x,
-          );
-        run.updatedAt = iso(clock);
-        w.approved.push({ warmupId: run.id, comment });
-        return json(200, { ok: true, run });
-      }
-      case '/warmups/words': {
-        const w = state.warmups;
-        const run = w.runs.find((r) =>
-          body.warmupId ? r.id === body.warmupId : r.personId === body.personId && r.status === 'running',
-        );
-        if (!run) return json(200, { ok: false, reason: 'gone' });
-        const send = run.steps.find((x) => x.kind === 'connect' || x.kind === 'message');
-        if (run.status !== 'running' || !send || send.status !== 'pending')
-          return json(200, { ok: false, reason: 'too_late', run });
-        if (typeof body.note === 'string' && body.note.trim().length > 200)
-          return json(200, { ok: false, reason: 'too_long', run });
-        const tidy = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
-        if ('note' in body) run.note = tidy(body.note);
-        if ('followUp' in body) run.followUp = tidy(body.followUp);
-        run.updatedAt = iso(clock);
-        w.words.push({
-          warmupId: run.id,
-          ...('note' in body ? { note: run.note } : {}),
-          ...('followUp' in body ? { followUp: run.followUp } : {}),
-        });
-        return json(200, { ok: true, run });
-      }
-      case '/warmups/now': {
-        const w = state.warmups;
-        const run = w.runs.find((r) =>
-          body.warmupId ? r.id === body.warmupId : r.personId === body.personId && r.status === 'running',
-        );
-        if (!run) return json(200, { ok: false, reason: 'gone' });
-        const send = run.steps.find((x) => x.kind === 'connect' || x.kind === 'message');
-        if (run.status !== 'running' || !send || send.status !== 'pending')
-          return json(200, { ok: false, reason: 'too_late', run });
-        const at = iso(clock);
-        run.steps = run.steps.map((x) =>
-          x.status !== 'pending'
-            ? x
-            : x === send
-              ? { ...x, dueAt: x.dueAt < at ? x.dueAt : at }
-              : { ...x, status: 'skipped' as const, note: 'sent_sooner', ranAt: at },
-        );
-        run.readyAt = run.readyAt < at ? run.readyAt : at;
-        run.updatedAt = at;
-        w.nows.push(run.id);
-        return json(200, { ok: true, run });
-      }
-      case '/warmups/stop': {
-        const w = state.warmups;
-        const run = w.runs.find(
-          (r) =>
-            (body.warmupId ? r.id === body.warmupId : r.personId === body.personId) && r.status === 'running',
-        );
-        if (!run) return json(200, { stopped: false });
-        run.status = 'stopped';
-        run.stopReason = 'cancelled';
-        run.finishedAt = iso(clock);
-        run.steps = run.steps.map((x) =>
-          x.status === 'pending' ? { ...x, status: 'skipped' as const, note: 'stopped' } : x,
-        );
-        w.stopped.push(run.id);
-        return json(200, { stopped: true, run });
-      }
-      case '/warmups/told': {
-        const run = state.warmups.runs.find((r) => r.id === body.warmupId);
-        if (!run || run.toldAt) return json(200, { ok: false });
-        run.toldAt = iso(clock);
-        state.warmups.told.push(run.id);
-        return json(200, { ok: true });
-      }
       default:
         return error(404, 'not_found', 'no such route');
     }
@@ -2886,8 +2563,6 @@ function connectKept(state: FakeState, body: Record<string, unknown>, clock: num
         chats: [
           {
             ...chat,
-            stage: chat.stage === 'identified' ? 'warming' : chat.stage,
-            stageEnteredAt: chat.stage === 'identified' ? at : chat.stageEnteredAt,
             outreachChannel: chat.outreachChannel ?? 'linkedin',
             connectionRequestedAt: chat.connectionRequestedAt ?? at,
             updatedAt: at,
@@ -2925,79 +2600,6 @@ function draftRow(
     createdAt: iso(clock),
     updatedAt: iso(clock),
   };
-}
-
-/**
- * Stand in for the worker: run the next `n` steps of a warm-up (or skip them with a note, or stop the run) and send
- * the run down the next /sync/pull, with the "changed" mark moved so the browser pulls. Returns the run as it now is.
- */
-export function advanceWarmup(
-  api: FakeOrbitApi,
-  runId: string,
-  o: { steps?: number; skip?: string; stop?: string; at?: string } = {},
-): WarmUpRun {
-  const run = api.state.warmups.runs.find((r) => r.id === runId);
-  if (!run) throw new Error(`no warm-up ${runId} in the fake`);
-  const at = o.at ?? new Date().toISOString();
-  let keptDraft: ServerDraft | undefined;
-  if (o.stop) {
-    run.status = 'stopped';
-    run.stopReason = o.stop;
-    run.finishedAt = at;
-    run.steps = run.steps.map((x) =>
-      x.status === 'pending' ? { ...x, status: 'skipped' as const, note: 'stopped' } : x,
-    );
-  } else {
-    let left = o.steps ?? 1;
-    run.steps = run.steps.map((x) => {
-      if (x.status !== 'pending' || left <= 0) return x;
-      left--;
-      // the comment goes only with the student's OK of its words: none by its time, and it is skipped
-      if (x.kind === 'comment_post' && !run.comment && !o.skip)
-        return {
-          ...x,
-          status: 'skipped' as const,
-          note: run.commentApprovedAt ? 'left_out' : 'not_approved',
-          ranAt: at,
-        };
-      return o.skip
-        ? { ...x, status: 'skipped' as const, note: o.skip, ranAt: at, attempts: 2 }
-        : x.kind === 'message'
-          ? { ...x, status: 'done' as const, ranAt: at, attempts: 0, note: 'message_ready' }
-          : { ...x, status: 'done' as const, ranAt: at, attempts: 1 };
-    });
-    if (run.steps.every((x) => x.status !== 'pending')) {
-      run.status = 'done';
-      run.finishedAt = at;
-    }
-    // the request went: the server keeps the run's follow-up as the draft that waits for their accept, approved by
-    // the press of Warm up (request.ts keepFollowUp)
-    const sent = run.steps.some((x) => x.kind === 'connect' && x.status === 'done');
-    const kept = [...api.state.drafts.values()].some(
-      (d) => d.personId === run.personId && d.channel === 'linkedin' && d.error === DRAFT_AFTER_ACCEPT,
-    );
-    if (sent && run.followUp?.trim() && !kept) {
-      const d = draftRow(crypto.randomUUID(), run.personId, 'linkedin', run.followUp.trim(), Date.parse(at));
-      Object.assign(d, {
-        kind: 'outreach',
-        error: DRAFT_AFTER_ACCEPT,
-        afterAccept: { hash: afterAcceptHash(run.followUp.trim()), approvedAt: run.startedAt },
-      });
-      api.state.drafts.set(d.id, d);
-      keptDraft = d;
-    }
-  }
-  run.updatedAt = at;
-  api.state.pages.push({
-    changes: {
-      warmups: [JSON.parse(JSON.stringify(run))],
-      // the kept follow-up reaches the browser with the next pull, as any draft of the server's does
-      ...(keptDraft ? { drafts: [JSON.parse(JSON.stringify(keptDraft))] } : {}),
-    },
-  });
-  const marks = api.state.status.marks ?? { changed: null, linkedin: null };
-  api.state.status.marks = { ...marks, changed: `${at}#${api.state.pages.length}` };
-  return run;
 }
 
 /** A ready dossier for a person, with two sources. */

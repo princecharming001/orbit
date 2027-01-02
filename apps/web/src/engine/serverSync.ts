@@ -110,7 +110,6 @@ import {
   someTabLeads,
   tellTabs,
 } from './tabLeader';
-import { mirrorWarmUpRuns } from './warmupMirror';
 
 export { isUuid, serverIdOf } from './syncIds';
 
@@ -144,8 +143,6 @@ export const PULL_TARGETS: { table: string; dexie: string }[] = [
   { table: 'social_links', dexie: 'socialLinks' },
   { table: 'social_match_asks', dexie: 'socialAsks' },
   { table: 'social_lookups', dexie: 'socialLookups' },
-  // the automated LinkedIn warm-ups Orbit runs, each with its steps (engine/warmupMirror.ts copies them onto chats)
-  { table: 'warmups', dexie: 'warmups' },
   // the next actions put away from the suggestion strip on Drafts (engine/nextActions.ts)
   { table: 'action_dismissals', dexie: 'actionDismissals' },
   // the Profile page's marks: medals first seen earned, pins, self-reported moments, unlocks already shown
@@ -332,6 +329,10 @@ function withDefaults(table: string, row: Record<string, unknown>, userId: strin
       source: 'user',
       ...stripNulls(r),
     };
+  // a stage that is gone: someone there is still to be written to
+  if (table === 'chats' && r.stage === 'warming') r.stage = 'identified';
+  if (table === 'stage_events')
+    for (const k of ['fromStage', 'toStage']) if (r[k] === 'warming') r[k] = 'identified';
   if (table === 'tie_labels' || table === 'tie_scores') return { updatedAt: new Date().toISOString(), ...r };
   // a day of texts is keyed by its person and day on the server: one id here, which the server's deletions use too
   if (table === 'text_days')
@@ -814,9 +815,6 @@ export function pullNow(
       ]);
       more = !!hasMore;
       again = !!r.value.again;
-      // a warm-up Orbit runs moved (a step ran, it finished or stopped), or its chat arrived: the chat's plan follows
-      if (!more && (tables.has('warmups') || tables.has('chats')))
-        await mirrorWarmUpRuns(userId).catch((e) => console.warn('[orbit sync] warm-ups', e));
     }
     return { ok: true, changed, pages, tables: [...tables], more, ...(again ? { again } : {}) };
   }).finally(() => {
@@ -1360,6 +1358,13 @@ async function stoppedDraft(entry: OutboxRow, e: { code: string; message: string
 
 /** Bookkeeping the student never sees or misses: a refusal of one of these is dropped, not reported. */
 const QUIET = new Set(['draft_edits', ...QUIET_TABLES]);
+/**
+ * A conversation is quiet too, but it is the student's own words: one the server refused stays queued, still with
+ * nothing said of it, and every new build sends it again (autoRetryStuck). Let go, it would live in this browser alone
+ * and be gone for good the day the browser is cleared.
+ */
+const CHAT_TABLES = new Set(['chat_conversations', 'chat_messages', 'chat_actions']);
+const letGo = (e: Pick<OutboxRow, 'table'>) => QUIET.has(e.table) && !CHAT_TABLES.has(e.table);
 
 /**
  * The server does not hold a row this change points at (a chat's person, a stage change's chat): `missing_ref`, or
@@ -1695,7 +1700,7 @@ async function pushOnce(opts: {
       const { entry } = changes[0]!;
       const now = await db.outbox.get(entry.key);
       if (now && now.updatedAt === entry.updatedAt) {
-        if (QUIET.has(entry.table)) await db.outbox.delete(entry.key);
+        if (letGo(entry)) await db.outbox.delete(entry.key);
         else {
           await db.outbox.update(entry.key, {
             stuck: 'rejected',
@@ -1754,7 +1759,7 @@ async function pushOnce(opts: {
       // already gone on the server, or bookkeeping: nothing of the student's is lost
       const nothingLost =
         (entry.op === 'delete' && res.error.code === 'not_found') ||
-        QUIET.has(entry.table) ||
+        letGo(entry) ||
         (await stoppedDraft(entry, res.error));
       if (nothingLost) {
         dropped++;

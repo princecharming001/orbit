@@ -10,12 +10,9 @@ come back with one change.
 
 ```ts
 export const PACING_ENABLED = false;
-export const AUTO_WARMUP_ENABLED = true;
 ```
 
-`PACING_ENABLED` covers every kind of pacing below. `AUTO_WARMUP_ENABLED` is separate and is on: Orbit running a
-warm-up the student started (profile view, like, and its connection request) from the student's LinkedIn. See
-"Warm-ups" below.
+`PACING_ENABLED` covers every kind of pacing below.
 
 ## What pacing did
 
@@ -67,7 +64,7 @@ Every place reads `PACING_ENABLED` (search for it). With it off:
    `supabase/tests/functions/linkedin-paced.test.ts`). The tests for the switch off (`scheduleSend.test.ts`,
    `send-all-manual.test.tsx`, `supabase/tests/functions/manual-sends.test.ts`) then need the mock the other way. The
    e2e specs for Send to many with pacing are in git history (`git log -- apps/web/e2e/send-many.spec.ts`, the
-   version before this change, and `apps/web/e2e/warmup-auto.spec.ts` likewise for Orbit's own warm-ups).
+   version before this change).
 
 ## Schedule send (kept either way)
 
@@ -122,56 +119,11 @@ and only because the student approved its exact words when they sent the request
   one found more than 10 minutes after its time is a draft again. If the app was closed when they accepted, it waits
   as a draft that asks: "Bach accepted. Send it now?"
 
-## Warm-ups
+## What LinkedIn sends on its own
 
 The rule, as the owner set it:
 
-> LinkedIn never sends on its own, except Connect on click, the warm-up the student started (profile view, like, and
-> its connection request), the follow-up 5 to 15 minutes after an accept, and student-approved paced sends.
+> LinkedIn never sends on its own, except Connect on click, the follow-up 5 to 15 minutes after an accept, and
+> student-approved paced sends.
 
-`AUTO_WARMUP_ENABLED` is on. One press of "Warm up" starts the run at once: no dialog, no approval step, nothing for
-the student to do afterwards. The press is the student's approval of the run, of the connection note and of the
-follow-up, which are drafted when the run starts and stay theirs to change (an edit before the request goes is the
-approval of the new words) or to stop.
-
-**The shape: two calendar days at most, in the student's time zone, ending with the connection request.**
-
-- Day 1: Orbit views the profile and likes one recent post (no post to like: that step is left out and the run goes
-  on). A public comment is never posted by a run.
-- Day 2: Orbit sends the connection request with the note (200 characters at most). The follow-up goes 5 to 15
-  minutes after the accept, on the existing after-accept path. The note is the one a press of Connect starts with
-  (`connectNoteFor` in `apps/web/src/engine/connectRequest.ts`); when this month's notes on LinkedIn are used up the
-  request goes without one.
-- Someone already messageable (a connection, or anyone with an open LinkedIn conversation) gets no request: the run
-  ends on day 2 by putting the direct message in Drafts for the student's own press. `needsConnectionRequest` in
-  `apps/web/src/engine/warmupSend.ts` is the one function a warm-up asks, and it answers from the one LinkedIn rule
-  (`canMessageOnLinkedIn` in `packages/core/src/linkedin/reach.ts`).
-- There is no warm-up length setting any more. A stored `warmUpDays` is ignored.
-
-**Is a warm-up worth it.** `warmUpWorthIt` in `packages/core/src/warmup/activity.ts`: a person is active with at
-least 2 posts of their own in the last 30 days, the newest within 21 days (a bare repost does not count; a repost
-with their own words does). Anyone else, or someone whose posts could not be read, gets one profile view and then the
-request the same day, 30 to 90 minutes later (a late press: the next morning). The verdict is kept on the person for
-14 days and read with `linkedinActivityOf(person)`; the thresholds are `WARMUP_ACTIVITY`, next to the caps.
-
-**Limits, in one place** (`WARMUP_AUTO_CAPS` in `packages/core/src/warmup/auto.ts`): 15 profile views, 10 likes and
-10 connection requests a day, 60 requests a week, 2 actions per person a day, between 9:00 and 17:00 in the
-student's time zone, at least 90 seconds apart with a random gap on top, the like at least 30 minutes after the view.
-A limit that moves the request past day 2 is said on the card with the new day. Every existing send check still
-applies: never to someone marked do not contact, hidden, or a cold pitch, never a second request while one is
-pending. A LinkedIn restriction or a logged-out account stops the run with one plain line.
-
-**Where Orbit cannot run it** (the local copy, the sample student's by-hand plans, or no LinkedIn connected): "Warm
-up" starts the same two-day plan with the steps as the student's to do, and says "Connect LinkedIn and Orbit runs
-this for you." By-hand plans that already exist are never turned into runs silently: the Warming up column says
-"Orbit can run these for you" with "Run all", and each plan has "Run it".
-
-**Old plans.** A plan from before this shape is put into it when it is read (`replanWarmUp` in
-`packages/core/src/warmup/rules.ts`); nothing is migrated. A server run from before keeps its steps and ends as it
-would have.
-
-To switch Orbit's runs off again, set `AUTO_WARMUP_ENABLED = false`, rebuild and deploy the functions: the setting
-and every "Run it" are hidden, `/warmups/*` answer `off`, a run still going stops at its next due step (`by_hand`) and
-its steps are handed back to the student. The tests that pinned "Orbit never sends a connection request" were
-changed with the rule above and say so in a comment (`supabase/tests/functions/manual-sends.test.ts`,
-`apps/web/src/engine/warmupByHand.test.ts`).
+Warm-ups (Orbit viewing a profile, liking a post and then sending the request) were removed in January 2027.

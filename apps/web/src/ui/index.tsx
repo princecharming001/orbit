@@ -949,7 +949,7 @@ interface ToastItem {
   /** keep the toast when the page changes (it announces what the new page shows) */
   sticky?: boolean;
   /**
-   * What the toast is about ("draft:abc", "warm-up:abc"). A newer toast about the same thing replaces the earlier one,
+   * What the toast is about ("draft:abc"). A newer toast about the same thing replaces the earlier one,
    * even one with an Undo button: two Undo buttons for one action are a question (audit PL-23).
    */
   about?: string;

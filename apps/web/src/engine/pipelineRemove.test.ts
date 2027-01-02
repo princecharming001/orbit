@@ -1,6 +1,6 @@
 /**
- * "Remove from pipeline": the card goes from any stage and the person stays; what would still reach them (a warm-up
- * Orbit runs, a message waiting for its time) stops; Orbit does not open a card for them again by itself; Undo, or
+ * "Remove from pipeline": the card goes from any stage and the person stays; what would still reach them (a
+ * message waiting for its time) is held back; Orbit does not open a card for them again by itself; Undo, or
  * adding them again, puts things back.
  */
 import type { CoffeeChat, OutboundMessage, User } from '@orbit/core';
@@ -11,17 +11,15 @@ import { detectionBlocked } from './notNetworking';
 import { addToPipeline } from './pipelineAdd';
 import { putBackOnPipeline, takeOffPipeline } from './pipelineRemove';
 
-const stop = vi.hoisted(() => ({ calls: 0, ok: true }));
-vi.mock('./warmupAuto', async (original) => ({
-  ...(await original<typeof import('./warmupAuto')>()),
-  stopWarmUp: async (_: unknown, id: string) => {
-    stop.calls++;
-    if (!stop.ok) return { ok: false, message: 'Orbit could not stop the warm-up.' };
-    const { db: d } = await import('../db/schema');
-    await d.chats.update(id, { stage: 'identified', warmUp: undefined });
-    return { ok: true };
-  },
-}));
+// a message that cannot be held back: the server did not answer, or would not let go of it
+const hold = vi.hoisted(() => ({ refuse: false }));
+vi.mock('./send', async (original) => {
+  const real = await original<typeof import('./send')>();
+  return {
+    ...real,
+    undoQueued: async (u: User, id: string) => (hold.refuse ? false : real.undoQueued(u, id)),
+  };
+});
 
 const NOW = new Date('2026-10-05T16:00:00Z');
 const ENTERED = '2026-09-28T15:00:00.000Z';
@@ -58,8 +56,7 @@ const message = (id: string, over: Partial<OutboundMessage>) =>
 
 beforeEach(async () => {
   await wipeDatabase();
-  stop.calls = 0;
-  stop.ok = true;
+  hold.refuse = false;
   const ds = buildDemoDataset({ now: NOW });
   user = ds.user;
   await db.users.put(user);
@@ -73,7 +70,7 @@ describe('takeOffPipeline', () => {
       await db.stageEvents.clear();
       await chat({ stage, archivedAt: undefined });
       const r = await takeOffPipeline(user, 'c1', NOW);
-      expect(r).toEqual({ ok: true, from: stage, stopped: false, held: 0 });
+      expect(r).toEqual({ ok: true, from: stage, held: 0 });
       expect((await db.chats.get('c1'))?.stage).toBe('archived');
       expect(await db.people.get('p1')).toBeDefined();
       await putBackOnPipeline(user, { id: 'c1', personId: 'p1' }, stage);
@@ -105,23 +102,18 @@ describe('takeOffPipeline', () => {
     expect((await db.outbound.get('now'))?.status).toBe('queued');
   });
 
-  it('stops a warm-up Orbit runs first; when it cannot be stopped the card stays and says why', async () => {
-    const warmUp = { auto: { status: 'running', runId: 'r1' }, steps: [] } as unknown as CoffeeChat['warmUp'];
-    await chat({ stage: 'warming', warmUp });
-    stop.ok = false;
+  it('a waiting message that cannot be held back: the card stays and says why, and goes once it can', async () => {
+    await chat();
+    await message('later', { sendAt: '2026-10-06T16:00:00.000Z' });
+    hold.refuse = true;
     expect(await takeOffPipeline(user, 'c1', NOW)).toEqual({
       ok: false,
-      message: 'Orbit could not stop the warm-up.',
+      message: 'A message to them is still waiting to send. Cancel it, then remove them.',
     });
-    expect((await db.chats.get('c1'))?.stage).toBe('warming');
-    stop.ok = true;
-    // Undo goes back to To contact: a stopped warm-up is not picked up again
-    expect(await takeOffPipeline(user, 'c1', NOW)).toMatchObject({
-      ok: true,
-      stopped: true,
-      from: 'identified',
-    });
-    expect(stop.calls).toBe(2);
+    expect((await db.chats.get('c1'))?.stage).toBe('replied');
+    expect(await detectionBlocked(user.id, { personId: 'p1' })).toBe(false);
+    hold.refuse = false;
+    expect(await takeOffPipeline(user, 'c1', NOW)).toMatchObject({ ok: true, from: 'replied', held: 1 });
     expect((await db.chats.get('c1'))?.stage).toBe('archived');
   });
 });

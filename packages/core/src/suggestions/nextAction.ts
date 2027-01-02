@@ -415,7 +415,7 @@ export function introducerOf(rec: Pick<Recommendation, 'bestPath'> | undefined):
 
 /** Card kinds that already stand for each action: one of these covers it, a recent dismissal of one holds it. */
 const CARD_KINDS: Record<'first' | 'follow_up' | 'thank_you', Suggestion['kind'][]> = {
-  first: ['new_outreach', 'warm_up_engage', 'intro_request'],
+  first: ['new_outreach', 'intro_request'],
   follow_up: ['follow_up_bump'],
   thank_you: ['thank_you'],
 };

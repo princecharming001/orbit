@@ -1,17 +1,15 @@
 /**
- * Coming up, beside Drafts: the calls of the next seven days, the warm-ups under way and the requests waiting on an
+ * Coming up, beside Drafts: the calls of the next seven days and the requests waiting on an
  * answer, one raised tab each with the photo, the name and one line. The whole tab is pressed: a call opens its Prep,
- * a warm-up its plan (where Stop is), a request the person. The title opens Chats, where the week's calls have Join,
+ * a request the person. The title opens Chats, where the week's calls have Join,
  * Prep and what came back (plan 23 §4.4).
  */
-import type { CalendarEvent, CoffeeChat, OutboundMessage, Person, User } from '@orbit/core';
+import type { CalendarEvent, OutboundMessage, Person } from '@orbit/core';
 import { CalendarDays, ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { openWarmUpPlan } from '../state/warmUpPlan';
 import { Avatar, Card } from '../ui';
 import { calendarDaysBetween } from '../ui/basics';
 import { PrepLink } from './people/PrepHost';
-import { warmUpStatusLine } from './WarmUpTimeline';
 
 /** "Today, 5:00 PM", "Tomorrow, 5:00 PM", "Thursday, 11:30 AM". */
 export function callTime(startAt: string, now: Date): string {
@@ -48,16 +46,12 @@ function Face({ person, title, line }: { person?: Person; title: string; line: s
 }
 
 export function ComingUp({
-  user,
   events,
-  warming,
   requests = [],
   byId,
   now,
 }: {
-  user: User | undefined;
   events: CalendarEvent[];
-  warming: { chat: CoffeeChat }[];
   /** messages kept for after a LinkedIn request, one per person: "Request sent" until they accept */
   requests?: OutboundMessage[];
   byId: ReadonlyMap<string, Person>;
@@ -73,7 +67,7 @@ export function ComingUp({
         Coming up
         <ChevronRight size={15} strokeWidth={2.4} className="text-ink-3" aria-hidden />
       </Link>
-      {!events.length && !warming.length && !requests.length && (
+      {!events.length && !requests.length && (
         <p className="mt-2 text-[13px] text-ink-3">No calls in the next 7 days.</p>
       )}
       <ul className="mt-3 space-y-3 empty:hidden">
@@ -104,26 +98,6 @@ export function ComingUp({
               </li>
             );
           })}
-        {warming.map(({ chat }) => {
-          const p = byId.get(chat.personId)!;
-          return (
-            <li key={chat.id} data-testid="upcoming-warmup">
-              <button
-                type="button"
-                className={tab}
-                onClick={() => openWarmUpPlan({ chatId: chat.id })}
-                title="See the plan"
-                data-testid="upcoming-warmup-open"
-              >
-                <Face
-                  person={p}
-                  title={p.displayName}
-                  line={warmUpStatusLine({ chat, person: p, now, tz: user?.timezone })}
-                />
-              </button>
-            </li>
-          );
-        })}
         {requests.map((o) => {
           const p = byId.get(o.personId)!;
           return (

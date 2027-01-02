@@ -2,7 +2,7 @@ import type { User } from '@orbit/core';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { wentQuiet } from '../components/people/shared';
 import { db } from '../db/schema';
-import { buildDraftContext, findReferrerFor, regenerateDraft, startWarmUpOrOutreach } from './brief';
+import { buildDraftContext, findReferrerFor, regenerateDraft, startOutreach } from './brief';
 import { loadDemo } from './demo';
 import { addPersonByHand } from './people';
 import { approveAndSend, confirmHandoff } from './send';
@@ -20,8 +20,8 @@ describe('usability round 5 (engine)', () => {
       company: 'Lazard',
       email: 'ana@lazard.com',
     }))!;
-    const a = await startWarmUpOrOutreach(user, r.person.id, 'gmail', 'recommendation');
-    const b = await startWarmUpOrOutreach(user, r.person.id, 'gmail', 'recommendation');
+    const a = await startOutreach(user, r.person.id, 'gmail');
+    const b = await startOutreach(user, r.person.id, 'gmail');
     expect(a.draft?.id).toBeTruthy();
     expect(b.draft?.id).toBe(a.draft?.id);
     const drafts = await db.outbound
@@ -53,7 +53,7 @@ describe('usability round 5 (engine)', () => {
       name: 'Cara Diaz',
       linkedinUrl: 'https://www.linkedin.com/in/cara-diaz-gs',
     }))!;
-    const s = await startWarmUpOrOutreach(user, r.person.id, 'linkedin', 'manual', { skipWarmUp: true });
+    const s = await startOutreach(user, r.person.id, 'linkedin');
     const d = s.draft!;
     // a draft saved by an older version, with the bracketed gap still in the student's edited text
     const mine = `Hi Cara,\n\n[Why them: one line only true of Cara] I'm a junior at Cornell. MYEDIT`;
@@ -144,7 +144,7 @@ describe('a First message card started from Discover', () => {
     await db.suggestions.add(s as never);
     const d = (await draftForSuggestion(user, s as never))!;
     await db.outbound.update(d.id, { bodyFinal: `${d.bodyDraft} MINE` });
-    const started = await startWarmUpOrOutreach(user, r.person.id, 'gmail', 'recommendation');
+    const started = await startOutreach(user, r.person.id, 'gmail');
     expect(started.draft?.id).toBe(d.id);
     const kept = (await db.outbound.get(d.id))!;
     expect(kept.status).toBe('draft');

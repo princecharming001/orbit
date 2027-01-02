@@ -15,11 +15,9 @@ describe('capability manifest', () => {
     // autopilot's seven are gone (the mode, its status, hold, the batch tap, its pause, autonomy, the trust ladder)
     // and one more: what someone actually said, as a thread (show_conversation)
     // and one more: drafts to the people who fit a description (draft_to_matching)
-    // and one fewer: the warm-up length is no longer a setting (a warm-up is two days at most), so
-    // limits_warmup_days is gone
-    expect(CAPABILITIES).toHaveLength(226);
-    expect(CAPABILITY_IDS.size).toBe(226);
-    expect(CAPABILITY_IDS.has('limits_warmup_days')).toBe(false);
+    // and LinkedIn warm-ups are gone: their card buttons, starting one, and both settings
+    expect(CAPABILITIES).toHaveLength(220);
+    expect(CAPABILITY_IDS.size).toBe(220);
     for (const gone of [
       'autopilot_mode',
       'autopilot_status',
@@ -28,6 +26,13 @@ describe('capability manifest', () => {
       'autopilot_pause',
       'autonomy_set',
       'trust_ladder',
+      'limits_warmup_days',
+      'limits_warmup_toggle',
+      'card_start_warmup',
+      'card_warmup_open_linkedin',
+      'card_warmup_done',
+      'card_warmup_skip',
+      'card_warmup_comment_draft',
     ])
       expect(CAPABILITY_IDS.has(gone), gone).toBe(false);
     for (const c of CAPABILITIES) expect(`${c.title} ${c.utterances.join(' ')}`).not.toMatch(/auto-?pilot/i);
@@ -86,8 +91,9 @@ describe('registry coverage', () => {
     // plan 44: find_roles; then show_conversation (what someone said, as a thread)
     // then draft_to_matching: a request for drafts to people who fit a description, answered in one call
     // then outreach (plan 47): what /email and /linkedin run; the model is never offered it
-    expect(names.length).toBe(115);
-    expect(names.length).toBeLessThanOrEqual(115);
+    // the two warm-up tools are gone with the warm-up
+    expect(names.length).toBe(113);
+    expect(names.length).toBeLessThanOrEqual(113);
     for (const gone of [
       'set_autopilot_mode',
       'autopilot_status',
@@ -97,6 +103,8 @@ describe('registry coverage', () => {
       'set_autonomy',
       'social_status',
       'check_social_paths',
+      'draft_warmup_comment',
+      'mark_warmup_step',
     ])
       expect(registry.has(gone), gone).toBe(false);
     for (const t of tools) expect(t.description, t.name).not.toMatch(/auto-?pilot/i);

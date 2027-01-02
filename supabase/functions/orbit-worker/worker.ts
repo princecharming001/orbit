@@ -200,9 +200,6 @@ export const RESERVE_MS: Readonly<Record<string, number>> = {
   // plan 46: a look is up to three searches (20 s each at worst) and a few model calls; a post is two calls
   'comments.look': 100_000,
   'comments.post': 45_000,
-  // one LinkedIn action, or a look for a comment and then the comment: two calls of up to 20 s each. Never started
-  // with less, so a like or a comment is not cut off between the request and its answer
-  'warmup.step': 45_000,
 };
 export const DEFAULT_RESERVE_MS = 8_000;
 

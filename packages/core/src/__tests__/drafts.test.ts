@@ -8,7 +8,6 @@ import {
   contextText,
   type DraftContext,
   deriveConnection,
-  draftWarmUpComment,
   fitNote,
   generateDraft,
   LINKEDIN_NOTE_TARGET,
@@ -120,11 +119,7 @@ describe('sector and seniority', () => {
 });
 
 describe('connection derivation', () => {
-  it('prefers referral, then event, warm-up, alumni, shared employer, transition, hook', () => {
-    // a completed warm-up (a post the student engaged with) beats a shared school
-    expect(
-      deriveConnection(base({ chat: { warmUpNote: 'migrating off a monolith', warmUpDone: 3 } }))!.kind,
-    ).toBe('warmup');
+  it('prefers referral, then event, alumni, shared employer, transition, hook', () => {
     expect(deriveConnection(base({ chat: { referrerName: 'Mei Chen' } }))!.kind).toBe('referral');
     expect(
       deriveConnection(
@@ -135,14 +130,6 @@ describe('connection derivation', () => {
       )!.kind,
     ).toBe('event');
     expect(deriveConnection(base())!.kind).toBe('alumni');
-    expect(
-      deriveConnection(
-        base({
-          person: { ...base().person, isAlumni: false },
-          chat: { warmUpNote: 'migrating off a monolith', warmUpDone: 2 },
-        }),
-      )!.kind,
-    ).toBe('warmup');
     expect(
       deriveConnection(
         base({
@@ -678,12 +665,6 @@ describe('other kinds', () => {
     expect(rb.body).toMatch(
       /thank you for the intro to Lucas Fischer\. We spoke on Tuesday he walked me through|We spoke on Tuesday\. he walked|We spoke on Tuesday/,
     );
-  });
-  it('warm-up comment needs the post claim and never praises', () => {
-    expect(draftWarmUpComment(undefined).needsInput).toEqual(['post']);
-    const c = draftWarmUpComment('writing the memo before the model saves a week', { seed: 'x' });
-    expect(c.text).toMatch(/\?$/);
-    expect(c.text.toLowerCase()).not.toMatch(/great post|thanks for sharing|insightful/);
   });
 });
 
@@ -1462,26 +1443,6 @@ describe('audit round 1, expert gaps (EG, SND, UI-10)', () => {
     );
   });
 
-  it('the warm-up shows up in the LinkedIn note; a comment without a note is never made generic (SND-09)', () => {
-    const noted = generateDraft(
-      base({
-        channel: 'linkedin',
-        person: dana,
-        chat: { warmUpNote: 'junior engineers should own a metric', warmUpDone: 2 },
-      }),
-    );
-    expect(noted.bodyShort).toMatch(
-      /Read your post making the point that junior engineers should own a metric/,
-    );
-    expect(noted.bodyShort!.length).toBeLessThanOrEqual(LINKEDIN_NOTE_TARGET);
-    const bare = generateDraft(base({ person: dana, chat: { warmUpDone: 2, commentedOnPost: true } }));
-    expect(bare.needsInput).toEqual([]);
-    expect(bare.body).toMatch(/I saw you're a software engineer at Stripe\./);
-    expect(bare.body).not.toMatch(/enjoyed your recent posts/);
-    const alum = generateDraft(base({ chat: { warmUpDone: 2, commentedOnPost: true } }));
-    expect(alum.body).toMatch(/I also left a comment on your recent post\./);
-    expect(unsupportedDetails(alum.body, contextText(base({ chat: { commentedOnPost: true } })))).toEqual([]);
-  });
   it('reads a figure the same with or without its comma, and never takes the sentence’s comma for the figure’s', () => {
     const data =
       'Tallybook: 41 paying trucks, $3,400 monthly revenue, up from $1,900. 2,300 students used the app.';

@@ -158,8 +158,19 @@ function readAsk(d: unknown): PersonView['ask'] {
   return question && options.length ? { question, options } : undefined;
 }
 
-/** people: `{ people | recommendations | candidates }` of Person, `{ person, why }` or references; or a bare array */
-export function readPeople(d: unknown): { person: Person; why?: string; stage?: string }[] {
+/** Someone a person can be reached through. */
+export interface ViaPerson {
+  id: string;
+  name: string;
+}
+
+/**
+ * people: `{ people | recommendations | candidates }` of Person, `{ person, why }` or references; or a bare array.
+ * `via` is set on people to meet (empty when there is no way in), and missing on people the student already has.
+ */
+export function readPeople(
+  d: unknown,
+): { person: Person; why?: string; stage?: string; via?: ViaPerson[] }[] {
   const u = unpack(d);
   const o = obj(u);
   const raw = Array.isArray(u) ? u : (o.people ?? o.recommendations ?? o.candidates ?? o.thereNow);
@@ -170,10 +181,27 @@ export function readPeople(d: unknown): { person: Person; why?: string; stage?: 
       if (!person) return undefined;
       const why =
         str(r.why) ?? (strings(r.reasons).length ? strings(r.reasons).slice(0, 2).join('. ') : undefined);
-      return { person, why, stage: str(r.stage) };
+      // a list from before `via` names only who would introduce them
+      const introId = str(r.introducerId);
+      const intro = str(r.introducer);
+      const via = Array.isArray(r.via)
+        ? r.via.flatMap((v) => {
+            const id = str(obj(v).id);
+            const name = str(obj(v).name);
+            return id && name ? [{ id, name }] : [];
+          })
+        : introId && intro
+          ? [{ id: introId, name: intro }]
+          : str(r.recommendationId)
+            ? []
+            : undefined;
+      return { person, why, stage: str(r.stage), ...(via ? { via } : {}) };
     })
     .filter(present);
 }
+
+/** The heading a people list carries of its own ("People to meet"). */
+export const readPeopleTitle = (d: unknown): string | undefined => str(obj(unpack(d)).title);
 
 /** What a people list was asked for: the search words or the filter, when there were any. */
 export function readPeopleQuery(d: unknown): { query?: string; filter?: string; nameQuery: boolean } {
@@ -693,10 +721,7 @@ export interface SettingChange {
   to: string;
 }
 const SKIP = new Set(['href', 'id', 'userId', 'json', 'ranges', 'isDemo', 'model']);
-/** settings whose name read word by word says something else: the words the Settings page uses */
-const LABELS: Record<string, string> = { warmUpAuto: 'Run warm-ups for me' };
 const human = (k: string) =>
-  LABELS[k] ??
   k
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/_/g, ' ')
@@ -998,12 +1023,10 @@ export function readList(d: unknown): { title?: string; items: ListRow[] } {
 export function readText(d: unknown): {
   quote?: string;
   file?: { name: string; json: string };
-  /** an answer saved before 2026-12-24, when create_draft asked about a warm-up instead of writing the message */
-  warmUpFor?: Person;
+  /** an answer saved before 2027, when create_draft offered something else instead of writing the message */
+  writeTo?: Person;
   /** create_draft asks first: this person has no email and no LinkedIn link, so what is theirs? */
   needsWay?: Person;
-  /** the student's Warm up first: it started, or it could not */
-  warmUp?: { person: Person; started: boolean };
   /** an answer saved before 2026-12-25, when create_draft said a message should wait ("too_soon", "away") */
   wait?: { person: Person; until?: string; reason?: string };
 } {
@@ -1016,8 +1039,7 @@ export function readText(d: unknown): {
   return {
     quote,
     file,
-    warmUpFor: o.choice === 'warmup' ? person : undefined,
-    warmUp: person && typeof o.warmUpStarted === 'boolean' ? { person, started: o.warmUpStarted } : undefined,
+    writeTo: o.choice === 'warmup' || typeof o.warmUpStarted === 'boolean' ? person : undefined,
     needsWay: o.choice === 'reach' ? person : undefined,
     wait: person && o.wait ? { person, until: str(w.until), reason: str(w.reason) } : undefined,
   };

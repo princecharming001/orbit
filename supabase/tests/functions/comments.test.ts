@@ -488,12 +488,12 @@ describe('a look', () => {
     expect(k.searches()).toHaveLength(0);
 
     const u = await student();
-    await t.db.sql`select public.orbit_provider_switch_set('warmups', false, null::text)`;
+    await t.db.sql`select public.orbit_provider_switch_set('sends', false, null::text)`;
     forgetSwitches(t.db);
     try {
       expect(await lookWith(k, u.userId, [hiringPost()])).toMatchObject({ stopped: 'switch' });
     } finally {
-      await t.db.sql`select public.orbit_provider_switch_set('warmups', true, null::text)`;
+      await t.db.sql`select public.orbit_provider_switch_set('sends', true, null::text)`;
       forgetSwitches(t.db);
     }
 
@@ -1415,7 +1415,7 @@ describe('a message to the author', () => {
       values (${u.userId}::uuid, 'Jordan E.', 'jordan e', 'ACoAAKnown', '{linkedin_csv}') returning id`;
     const [c] = await t.db.sql<{ id: string }>`
       insert into orbit.chats (user_id, person_id, stage, stage_entered_at, data)
-      values (${u.userId}::uuid, ${p!.id}::uuid, 'warming', now(),
+      values (${u.userId}::uuid, ${p!.id}::uuid, 'identified', now(),
               '{"source":"manual","goalTags":[],"bumpCount":0,"priority":2}'::jsonb)
       returning id`;
     const id = await ready(u.userId, { authorId: 'ACoAAKnown', authorName: 'Jordan Ellis' });

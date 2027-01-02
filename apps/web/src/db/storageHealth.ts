@@ -71,10 +71,16 @@ const PERSIST_KEY = 'orbit:storage-persist';
 
 export type PersistOutcome = 'granted' | 'denied' | 'unsupported' | 'asked-before';
 
+/** Chrome and its kin say no to a site they hardly know yet, without asking anyone: worth another try after this long. */
+const ASK_AGAIN_MS = 7 * 86_400_000;
+/** Only Chromium has this, and only Chromium decides with no prompt: nobody is asked twice out loud. */
+const decidesAlone = () => 'userAgentData' in navigator;
+
 /**
- * Ask the browser, once, to keep Orbit's data even when the disk runs low. Best effort: Chrome decides by itself
- * (no prompt), Firefox asks the student, Safari grants it to sites that are used. Asked at most once per browser,
- * so a student who said no in Firefox is never asked again; an answer of yes is checked first and costs nothing.
+ * Ask the browser to keep Orbit's data even when the disk runs low. Best effort: Chrome decides by itself (no prompt),
+ * Firefox asks the student, Safari grants it to sites that are used. Asked once per browser, so a student who said no
+ * in Firefox is never asked again; Chrome, which says yes once a site is used enough, is asked again each week until
+ * it does. An answer of yes is checked first and costs nothing.
  */
 export async function requestPersistentStorage(): Promise<PersistOutcome> {
   try {
@@ -83,7 +89,10 @@ export async function requestPersistentStorage(): Promise<PersistOutcome> {
     if (await storage.persisted()) return 'granted';
     let asked = false;
     try {
-      asked = localStorage.getItem(PERSIST_KEY) !== null;
+      const last = localStorage.getItem(PERSIST_KEY);
+      // a time that cannot be read counts as just now: never a reason to ask
+      const old = last !== null && Date.now() - Date.parse(last) >= ASK_AGAIN_MS;
+      asked = last !== null && !(old && decidesAlone());
       if (!asked) localStorage.setItem(PERSIST_KEY, new Date().toISOString());
     } catch {
       // no localStorage (private mode): ask once per page load instead

@@ -42,7 +42,6 @@ export function useOpenNextStep(): (suggestionId: string) => void {
 /** What the step is, as the verb on its button. A kind not here says its own label. */
 const ACTIONS: Partial<Record<Suggestion['kind'], string>> = {
   new_outreach: 'Write',
-  warm_up_engage: 'Warm up',
   follow_up_bump: 'Follow up',
   thank_you: 'Say thanks',
   action_item_reminder: 'Keep promise',
@@ -56,11 +55,8 @@ const ACTIONS: Partial<Record<Suggestion['kind'], string>> = {
   book_call: 'Book',
 };
 
-/** The verb for a step. The last step of a by-hand warm-up says what goes: the request, or a message. */
+/** The verb for a step. */
 export function nextAction(s: Suggestion): string {
-  const ends =
-    s.kind === 'new_outreach' ? (s.signals?.warmUpSend as 'connect' | 'message' | undefined) : undefined;
-  if (ends) return ends === 'connect' ? 'Send request' : 'Send message';
   return ACTIONS[s.kind] ?? SUGGESTION_KIND_LABELS[s.kind].label.replace(/[?]$/, '');
 }
 

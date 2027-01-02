@@ -180,12 +180,7 @@ export async function loadDemo(opts: DemoOpts = {}): Promise<User> {
 
 /** What the engine asks for on the way, asked for together at the start: otherwise the replay waits for one after another. */
 function parts(): void {
-  for (const part of [
-    import('./linkedinActivity'),
-    import('./warmupSend'),
-    import('./externalRoutes'),
-    import('./funnels'),
-  ])
+  for (const part of [import('./linkedinActivity'), import('./externalRoutes'), import('./funnels')])
     part.catch(() => undefined); // the step that needs it says so
 }
 
@@ -255,8 +250,9 @@ async function build(opts: DemoOpts): Promise<User> {
       summary: 'Connected on LinkedIn',
       weight: 0.2,
     });
-  // The warm-up has no mail behind it yet, so it is the one chat seeded directly.
-  for (const c of ds.chats.filter((x) => x.stage === 'warming')) await db.chats.put(c);
+  // A connection request has no mail behind it, so that chat is seeded directly.
+  for (const c of ds.chats.filter((x) => x.stage === 'identified' && x.connectionRequestedAt))
+    await db.chats.put(c);
 
   log('Playing back a sample season of emails and chats');
   const seen = new Set(await db.notifications.toCollection().primaryKeys());

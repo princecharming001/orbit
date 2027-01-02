@@ -626,35 +626,6 @@ describe('out of office is not a reply (EG-12)', () => {
   });
 });
 
-describe('warm-up actions (SND-19)', () => {
-  it('marking the same action done twice adds one touchpoint', async () => {
-    const { startWarmUpOrOutreach, markWarmUpAction } = await import('./brief');
-    const p = (await db.people
-      .where('userId')
-      .equals(user.id)
-      .filter((x) => !x.primaryEmail && !!x.linkedinSlug && x.strength < 0.2)
-      .toArray()
-      .then(async (all) => {
-        for (const x of all) {
-          const c = await db.chats.where('personId').equals(x.id).first();
-          if (!c) return x;
-        }
-        return undefined;
-      }))!;
-    expect(p).toBeDefined();
-    const chat = (await startWarmUpOrOutreach(user, p.id, 'linkedin')).chat!;
-    expect(chat.stage).toBe('warming');
-    await markWarmUpAction(user.id, chat.id, 'w1', true);
-    await markWarmUpAction(user.id, chat.id, 'w1', true);
-    const tps = await db.touchpoints
-      .where('personId')
-      .equals(p.id)
-      .filter((t) => t.kind === 'linkedin_engaged')
-      .count();
-    expect(tps).toBe(1);
-  });
-});
-
 describe('the demo, after the fixes (DR-01, DR-03, EG-08, EG-19)', () => {
   it('the mentor met weeks ago is nurturing, gets no thank-you, and gets a follow-up on the intro she offered', async () => {
     const fresh = await loadDemo({ reset: true });

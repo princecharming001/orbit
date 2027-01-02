@@ -4,7 +4,7 @@
  * with LinkedIn's cursor. Pages are kept in this browser (the `kv` table), so a reload shows the same people and the
  * next scroll continues each search where it stopped; tomorrow's searches pick up the same cursors.
  *
- * Nobody is added to Orbit until the student acts on a card (save, warm up, write, ask for an intro). People already
+ * Nobody is added to Orbit until the student acts on a card (save, write, ask for an intro). People already
  * in Orbit (by LinkedIn member id, profile link, or name and company), the student themself, and people the student
  * turned down never come back. LinkedIn searches are rationed: Orbit's proxy allows 100 search calls a day per
  * account and lets Discover's searches fill at most 70 of them (orbit-connectors LEDGER_CEILINGS, shared with chat
@@ -12,7 +12,6 @@
  * says "more tomorrow".
  */
 import type {
-  CoffeeChat,
   DiscoverQuery,
   DiscoverReason,
   DiscoverScore,
@@ -24,7 +23,6 @@ import type {
 } from '@orbit/core';
 import {
   buildDiscoverProfile,
-  buildWarmUpPlan,
   cleanName,
   cleanRole,
   DISCOVER_MIN_MATCH,
@@ -36,7 +34,6 @@ import {
   keptOutOfSuggestions,
   linkedInSlug,
   looksLikeSchool,
-  newId,
   nextDiscoverQuery,
   normalizeCompany,
   rankScore,
@@ -55,7 +52,7 @@ import { db } from '../db/schema';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import type { LinkedInFound } from '../integrations/unipile';
 import { isOffline } from '../state/useOnline';
-import { evaluateImmediateSuggestions, recommendationsRefresh, startWarmUpOrOutreach } from './brief';
+import { recommendationsRefresh, startOutreach } from './brief';
 import { attachProfiles, myBackground } from './discoverProfiles';
 import { addLinkedInFound, linkedInSearchReady, rememberFound, searchLinkedInLive } from './linkedinSearch';
 import {
@@ -104,7 +101,7 @@ export interface FoundEntry {
   seenAt: string;
 }
 
-export type FoundAction = 'save' | 'warm_up' | 'write' | 'intro';
+export type FoundAction = 'save' | 'write' | 'intro';
 
 export interface FeedState {
   v: 1;
@@ -602,9 +599,8 @@ export interface NetworkCard {
   /** what else is worth knowing about them (personPoints) */
   points: PersonPoint[];
   metrics: CardMetrics;
-  /** an intro when someone on the route can introduce them, a warm-up when they know the student only from
-   * LinkedIn, a first message when they know each other */
-  action: 'intro' | 'warm_up' | 'write';
+  /** an intro when someone on the route can introduce them, else a first message */
+  action: 'intro' | 'write';
   reason?: { code: string; text: string };
   introducer?: Person;
   /** how many people the student knows well who know them too */
@@ -633,7 +629,6 @@ export interface DiscoverView {
   /** every search Discover would run has no more pages */
   exhausted: boolean;
   hasQueries: boolean;
-  warmUpEnabled: boolean;
 }
 
 /** Warm or closer: the student knows them well enough to ask a favour. */
@@ -758,10 +753,10 @@ export function pickSuggestions(cards: DiscoverCard[], n = PICKS): DiscoverCard[
   return out;
 }
 
-function foundAction(scored: DiscoverScore, colleague: boolean, warmUpEnabled: boolean): FoundAction {
+function foundAction(scored: DiscoverScore, colleague: boolean): FoundAction {
   if (colleague) return 'intro';
   if (scored.reach < 0.2) return 'save';
-  return warmUpEnabled ? 'warm_up' : 'write';
+  return 'write';
 }
 
 /** One person, once: by name and company. The stronger card stays. */
@@ -854,10 +849,9 @@ export async function discoverView(
     perCompany?: number;
   } = {},
 ): Promise<DiscoverView> {
-  const [ctx, connected, settings, recs, chats] = await Promise.all([
+  const [ctx, connected, recs, chats] = await Promise.all([
     loadContext(user, now, opts.people),
     linkedInSearchReady(user),
-    db.settings.get(user.id),
     db.recommendations
       .where('userId')
       .equals(user.id)
@@ -866,7 +860,6 @@ export async function discoverView(
     db.chats.where('userId').equals(user.id).toArray(),
   ]);
   const { profile, people, state } = ctx;
-  const warmUpEnabled = settings?.warmUpEnabled ?? true;
   const known = orbitIdentities(people, user);
   const gone = new Set([
     ...state.dismissed.map((d) => d.memberId),
@@ -974,7 +967,7 @@ export async function discoverView(
       why,
       metrics,
       reason: { code: why[0]!.kind, text: why[0]!.text },
-      action: foundAction(s, !!mate, warmUpEnabled),
+      action: foundAction(s, !!mate),
       colleague: mate
         ? {
             personId: mate.id,
@@ -1049,7 +1042,7 @@ export async function discoverView(
       why,
       points: personPoints(person, rec, pctx),
       metrics,
-      action: asksIntro ? 'intro' : cold && warmUpEnabled ? 'warm_up' : 'write',
+      action: asksIntro ? 'intro' : 'write',
       reason: why[0] ? { code: why[0].kind, text: why[0].text } : undefined,
       introducer: asksIntro || !cold ? introducer : undefined,
       shared: signals.mutuals?.people?.length,
@@ -1081,7 +1074,6 @@ export async function discoverView(
     limitToday: state.limitDay === dayOf(now),
     exhausted: queries.length > 0 && !nextDiscoverQuery(queries, state.queries),
     hasQueries: queries.length > 0,
-    warmUpEnabled,
   };
 }
 
@@ -1320,8 +1312,7 @@ export type ActOutcome =
 /**
  * The student acted on a new person: only now do they become a person in Orbit, and every action puts them in People
  * with a card at To contact (saving someone and putting them on the pipeline are one thing). Save stops there. Write
- * opens a first message on that card. An intro leaves the person ready for the Map's intro routes. Start warm-up
- * moves the card on to Warming up.
+ * opens a first message on that card. An intro leaves the person ready for the Map's intro routes.
  */
 export async function actOnFound(
   user: User,
@@ -1353,18 +1344,17 @@ export async function actOnFound(
     await saveFeedState(user.id, fresh);
   });
   if (action === 'write') {
-    const r = await startWarmUpOrOutreach(user, personId, 'linkedin', 'recommendation', { skipWarmUp: true });
+    const r = await startOutreach(user, personId, 'linkedin');
     return {
       ok: true,
       personId,
       chatId: r.chat?.id ?? chatId,
-      draftId: r.draft?.id,
+      draftId: r.draft.id,
       created,
       marked,
       chatAdded,
     };
   }
-  if (action === 'warm_up' && chatId) await startWarmUp(user, personId, chatId, now);
   return { ok: true, personId, chatId, created, marked, chatAdded };
 }
 
@@ -1393,39 +1383,4 @@ export async function undoFoundSave(
     const p = await db.people.get(saved.personId);
     if (p) await db.people.update(p.id, { sources: p.sources.filter((x) => x !== 'manual') });
   }
-}
-
-/**
- * Turn the "to contact" chat the add opened into a warm-up (two days at most, ending with the connection request),
- * the way Warm up does for someone already in Orbit.
- */
-async function startWarmUp(user: User, personId: string, chatId: string, now: Date): Promise<void> {
-  const [person, chat] = await Promise.all([db.people.get(personId), db.chats.get(chatId)]);
-  if (!person?.linkedinSlug || !chat || chat.stage !== 'identified' || chat.warmUp) {
-    await startWarmUpOrOutreach(user, personId, 'linkedin', 'recommendation');
-    return;
-  }
-  const at = now.toISOString();
-  await db.chats.update(chatId, {
-    stage: 'warming',
-    stageEnteredAt: at,
-    source: 'recommendation',
-    warmUp: buildWarmUpPlan(person.linkedinSlug, now, user.timezone, {
-      needsRequest: await (await import('./warmupSend')).personNeedsRequest(personId),
-    }),
-    updatedAt: at,
-  } satisfies Partial<CoffeeChat>);
-  await db.stageEvents.add({
-    id: newId('se'),
-    userId: user.id,
-    chatId,
-    fromStage: 'identified',
-    toStage: 'warming',
-    status: 'applied',
-    actor: 'user',
-    reason: 'warmup:started',
-    createdAt: at,
-    decidedAt: at,
-  });
-  await evaluateImmediateSuggestions(user.id, { chatId, personId }, now);
 }

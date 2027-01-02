@@ -56,8 +56,6 @@ export type Task =
   | 'role_requirements'
   /** plan 44 §6.3: the fixed questions about a student and five roles, each answer quoted */
   | 'role_score'
-  /** the automated warm-up: which recent post to engage with, and the one comment the student approves at Start */
-  | 'warmup_comment'
   /** plan 46: the one comment under a hiring post, read by the student before it is posted */
   | 'comment_write'
   /** plan 47: a mass outreach batch sorted into groups by the student's own words */
@@ -105,8 +103,6 @@ export const TASKS: Record<Task, TaskSetting> = {
   role_profile: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 3000 },
   role_requirements: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 6000 },
   role_score: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 8000 },
-  // the light model: one short comment about one post, read by the student before anything is posted
-  warmup_comment: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 1500 },
   outreach_split: { model: 'claude-haiku-5-5', effort: 'low', maxTokens: 4000 },
   // a comment under a stranger's hiring post is public under the student's name: the mid model writes it
   comment_write: { model: 'claude-sonnet-5-5', maxTokens: 1500 },

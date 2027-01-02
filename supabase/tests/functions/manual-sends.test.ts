@@ -7,12 +7,11 @@
  *
  * Gmail is a fake answered by URL; nothing here reaches the network or sends anything.
  */
-import { AUTO_WARMUP_ENABLED, PACING_ENABLED, SCHEDULE_MAX_DAYS } from '@orbit/core/safety/pacing';
+import { PACING_ENABLED, SCHEDULE_MAX_DAYS } from '@orbit/core/safety/pacing';
 import { messageHash, SEND_CAPS } from '@orbit/core/safety/rules';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sendDraft } from '../../functions/_shared/sending/send.ts';
 import { makeServices } from '../../functions/_shared/services.ts';
-import { runWarmupStep } from '../../functions/_shared/warmup/warmup.ts';
 import {
   addPerson,
   agentConfig,
@@ -24,14 +23,6 @@ import {
   signedInUser,
 } from '../helpers/agents.ts';
 import { freshDb, type TestDb } from '../helpers/pglite.ts';
-
-// Orbit runs warm-ups itself again (the owner's change: one press of Warm up starts the run, docs/pacing.md), so the
-// switch is on in core. The switch still works: this file runs with it off, to keep what "off" does under test. What
-// "on" does is supabase/tests/functions/warmup-auto.test.ts.
-vi.mock('@orbit/core/safety/pacing', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@orbit/core/safety/pacing')>()),
-  AUTO_WARMUP_ENABLED: false,
-}));
 
 let t: TestDb;
 beforeAll(async () => {
@@ -227,36 +218,5 @@ describe('approvals with pacing off', () => {
     await call('/drafts/approve', token, { draftId: id, sendAt: new Date().toISOString() });
     expect((await row(id)).status).toBe('sent');
     expect(sends(net)).toHaveLength(1);
-  });
-});
-
-describe('warm-ups with Orbit running them switched off (AUTO_WARMUP_ENABLED)', () => {
-  it('a run still under way stops at its next step, and nothing is done on LinkedIn', async () => {
-    // off here by the mock above; this used to pin the shipped value, which is on again
-    expect(AUTO_WARMUP_ENABLED).toBe(false);
-    const real =
-      await vi.importActual<typeof import('@orbit/core/safety/pacing')>('@orbit/core/safety/pacing');
-    expect(real.AUTO_WARMUP_ENABLED).toBe(true);
-    expect(real.PACING_ENABLED).toBe(false);
-    const net = fakeNet(() => undefined);
-    const { userId } = await signedInUser(t);
-    const p = await addPerson(t, userId, { name: 'Priya Rao', email: 'priya@example.com' });
-    const [w] = await t.db.sql<{ id: string }>`
-      insert into orbit.warmups (user_id, person_id, status, linkedin_account, target_slug, started_at, ready_at)
-      values (${userId}::uuid, ${p}::uuid, 'running', 'acc-1', 'priya-rao', now() - interval '1 day', now() + interval '3 days')
-      returning id`;
-    const [view] = await t.db.sql<{ id: string }>`
-      insert into orbit.warmup_steps (user_id, warmup_id, seq, kind, due_at)
-      values (${userId}::uuid, ${w!.id}::uuid, 0, 'view_profile', now() - interval '1 minute')
-      returning id`;
-    await t.db.sql`
-      insert into orbit.warmup_steps (user_id, warmup_id, seq, kind, due_at)
-      values (${userId}::uuid, ${w!.id}::uuid, 1, 'react_post', now() + interval '1 day')`;
-    const s = makeServices(agentConfig(net, {}), { db: t.db });
-    expect(await runWarmupStep(s, userId, view!.id)).toEqual({ kind: 'stopped', reason: 'by_hand' });
-    const [run] = await t.db.sql<{ status: string; stop_reason: string }>`
-      select status, stop_reason from orbit.warmups where id = ${w!.id}::uuid`;
-    expect(run).toEqual({ status: 'stopped', stop_reason: 'by_hand' });
-    expect(net.calls).toHaveLength(0);
   });
 });

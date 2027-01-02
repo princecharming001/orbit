@@ -41,7 +41,7 @@ describe('usability round 6 (engine)', () => {
 describe('usability round 6: a chat moved on by hand counts for the relationship', () => {
   it('someone who replied, met and was thanked is no longer a cold contact, and undo takes it back', async () => {
     const { addPersonByHand } = await import('./people');
-    const { startWarmUpOrOutreach } = await import('./brief');
+    const { startOutreach } = await import('./brief');
     const { approveAndSend, confirmHandoff } = await import('./send');
     const { applyStage } = await import('./stages');
     const { describeUserTie, strengthTier } = await import('@orbit/core');
@@ -50,7 +50,7 @@ describe('usability round 6: a chat moved on by hand counts for the relationship
       company: 'Goldman Sachs',
       linkedinUrl: 'https://www.linkedin.com/in/aisha-okoro-gs',
     }))!;
-    const s = await startWarmUpOrOutreach(user, r.person.id, 'linkedin', 'manual', { skipWarmUp: true });
+    const s = await startOutreach(user, r.person.id, 'linkedin');
     const body = s.draft!.bodyDraft.replace(/\[[^\]]+\]/g, 'We met at the Ross finance night.');
     // on the demo's clock, so the message the student sent comes before the reply the move records
     expect((await approveAndSend(user, s.draft!.id, body, undefined, NOW)).ok).toBe(true);

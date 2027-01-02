@@ -59,6 +59,8 @@ Deno.serve(
         resume: num('ORBIT_LIMIT_RESUME_PER_DAY', 50),
         rapport: num('ORBIT_LIMIT_RAPPORT_PER_DAY', 3000),
         judge: num('ORBIT_LIMIT_JUDGE_PER_DAY', 5000),
+        // the example message on the Writing style page, written again as asked
+        style: num('ORBIT_LIMIT_STYLE_PER_DAY', 300),
         // the chat's fast path for a greeting or a thanks (the light model, no tools)
         smalltalk: num('ORBIT_LIMIT_SMALLTALK_PER_DAY', 3000),
       },

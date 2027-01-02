@@ -576,7 +576,6 @@ function repoint<T>(row: T, mergedId: string, survivorId: string): { row: T; cha
 /** Chats that are still going: a second one for the same person is the same conversation counted twice. */
 const IN_MOTION: ReadonlySet<ChatStage> = new Set([
   'identified',
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',
@@ -584,11 +583,10 @@ const IN_MOTION: ReadonlySet<ChatStage> = new Set([
 ]);
 const STAGE_RANK: Record<string, number> = {
   identified: 0,
-  warming: 1,
-  outreach_sent: 2,
-  replied: 3,
-  scheduling: 4,
-  scheduled: 5,
+  outreach_sent: 1,
+  replied: 2,
+  scheduling: 3,
+  scheduled: 4,
 };
 const earlier = (a?: string, b?: string) => (a && b ? (a < b ? a : b) : (a ?? b));
 const later = (a?: string, b?: string) => (a && b ? (a > b ? a : b) : (a ?? b));
@@ -644,7 +642,6 @@ async function collapseDuplicateChats(personId: string, now: string): Promise<vo
       lastInboundAt: later(winner.lastInboundAt, lost.lastInboundAt),
       threadId: winner.threadId ?? lost.threadId,
       scheduledEventId: winner.scheduledEventId ?? lost.scheduledEventId,
-      warmUp: winner.warmUp ?? lost.warmUp,
       referrerPersonId: winner.referrerPersonId ?? lost.referrerPersonId,
       referrerName: winner.referrerName ?? lost.referrerName,
       introducedAt: winner.introducedAt ?? lost.introducedAt,
@@ -738,7 +735,6 @@ export async function mergePeople(
     db.socialAsks,
     db.socialLookups,
     db.socialTies,
-    db.warmups,
     db.actionDismissals,
     db.stageEvents,
   ];
@@ -775,8 +771,6 @@ export async function mergePeople(
       await db.socialLookups.where('targetPersonId').equals(mergedId).modify({ targetPersonId: survivorId });
       await db.socialTies.where('aId').equals(mergedId).modify({ aId: survivorId });
       await db.socialTies.where('bId').equals(mergedId).modify({ bId: survivorId });
-      // a warm-up Orbit ran or is running for them follows the chat to the survivor
-      await db.warmups.where('personId').equals(mergedId).modify({ personId: survivorId });
       // a next step the student put away on the Drafts strip stays put away for the one person they are now
       await db.actionDismissals.where('personId').equals(mergedId).modify({ personId: survivorId });
       await db.messages.where('fromPersonId').equals(mergedId).modify({ fromPersonId: survivorId });

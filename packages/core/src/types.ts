@@ -127,7 +127,6 @@ export type TouchpointKind =
   | 'intro_observed';
 export type ChatStage =
   | 'identified'
-  | 'warming'
   | 'outreach_sent'
   | 'replied'
   | 'scheduling'
@@ -172,7 +171,6 @@ export type FactType =
   | 'connection';
 export type SuggestionKind =
   | 'new_outreach'
-  | 'warm_up_engage'
   | 'report_back'
   | 'follow_up_bump'
   | 'schedule_propose'
@@ -324,18 +322,6 @@ export interface UserSettings {
    * none. Google Meet when unset; synced as users.settings.meeting_link.
    */
   meetingLink?: MeetingLinkChoice;
-  warmUpEnabled: boolean;
-  /**
-   * No longer used: a warm-up always takes two calendar days (WARMUP_DAYS in warmup/rules.ts). Old settings still
-   * carry a number here; it is read and ignored.
-   */
-  warmUpDays?: number;
-  /**
-   * "Run warm-ups for me": with an Orbit account and LinkedIn connected, one press of Warm up starts the run and
-   * Orbit does the steps from the student's LinkedIn. On unless turned off (false); off, the steps are reminders
-   * the student does by hand. Synced as users.settings.warmup_auto (stored only when off).
-   */
-  warmUpAuto?: boolean;
   anthropicApiKey?: string;
   googleClientId?: string;
   /** first-run hints the student closed; they never come back */
@@ -514,8 +500,8 @@ export interface TargetPlanStep {
   };
   /** today; on a day (a warm ask two days on); after someone else replies, or by `at` when nobody has */
   when: { kind: 'today' | 'on' | 'after_reply'; at: string; afterPersonId?: ID };
-  /** what gets drafted: a first message, an intro ask with the note to forward, or a warm-up first */
-  draft: 'outreach' | 'intro_request' | 'warm_up';
+  /** what gets drafted: a first message, or an intro ask with the note to forward */
+  draft: 'outreach' | 'intro_request';
   /** proposed: nothing drafted yet; drafted: a card waits in Drafts; held: waits for a reply; done: sent or started */
   status: 'proposed' | 'drafted' | 'held' | 'done';
   suggestionId?: ID;
@@ -543,7 +529,7 @@ export interface TargetPlan {
   inPipeline: { personId: ID; line: string }[];
   /** how many more people the student can reach there (the company page lists them) */
   more: number;
-  /** the network does not touch the company: the three are LinkedIn finds, cold, warm up first */
+  /** the network does not touch the company: the three are LinkedIn finds, cold */
   cold?: boolean;
   /** when the card last looked on LinkedIn for people there (Find people at X), so it says what it found */
   linkedInSearchedAt?: string;
@@ -603,7 +589,7 @@ export type PersonField =
   | 'location'
   | 'school';
 
-/** What a read of someone's LinkedIn posts said about how active they are, and when (warmup/activity.ts). */
+/** What a read of someone's LinkedIn posts said about how active they are, and when (linkedin/activity.ts). */
 export interface LinkedinActivityMark {
   verdict: 'active' | 'quiet';
   /** when their posts were read */
@@ -737,8 +723,7 @@ export interface Person {
   /** the student's own word on it, for a call or a meeting Orbit cannot see */
   contactMark?: ContactMark;
   /**
-   * How active they are on LinkedIn, from the last time Orbit read their posts (warmup/activity.ts): a warm-up is
-   * only worth it for someone who posts often and lately. Read it with `linkedinActivityOf`, which forgets a verdict
+   * How active they are on LinkedIn, from the last time Orbit read their posts (linkedin/activity.ts). Read it with `linkedinActivityOf`, which forgets a verdict
    * after about two weeks.
    */
   linkedinActivity?: LinkedinActivityMark;
@@ -986,7 +971,6 @@ export interface CoffeeChat {
   completedAt?: string;
   followedUpAt?: string;
   threadId?: ID;
-  warmUp?: WarmUpPlan;
   /** who introduced or pointed the student to this person (for the opener and the report-back) */
   referrerPersonId?: ID;
   referrerName?: string;
@@ -1020,60 +1004,6 @@ export interface StageEvent {
   confidence?: number;
   createdAt: string;
   decidedAt?: string;
-}
-
-export interface WarmUpAction {
-  id: ID;
-  /**
-   * `connect` and `message` are the last step of a plan, the thing the warm-up leads to: the connection request, or
-   * the message to someone the student can already write to (warmup/rules.ts).
-   */
-  kind: 'view_profile' | 'react_post' | 'comment_post' | 'follow' | 'connect' | 'message';
-  label: string;
-  url: string;
-  dueAt: string;
-  doneAt?: string;
-  skippedAt?: string;
-  note?: string; // what the student engaged with (post topic / their comment), used as the warm-up hook in outreach
-  /** a step Orbit ran or could not run: what happened, in a few plain words ("The post is gone") */
-  autoNote?: string;
-}
-
-export interface WarmUpPlan {
-  startedAt: string;
-  readyAt: string; // when the last step (the connection request) is due
-  actions: WarmUpAction[];
-  /**
-   * Orbit runs this warm-up from the student's LinkedIn (warmup/auto.ts): the server run it mirrors and where that
-   * run stands. `stopped` hands the steps left back to the student. Unset: the student does every step by hand.
-   */
-  auto?: WarmUpAutoState;
-}
-
-export interface WarmUpAutoState {
-  runId: ID;
-  status: 'running' | 'done' | 'stopped';
-  /** why a run stopped before its last step (WarmUpStopReason in warmup/auto.ts) */
-  stopReason?: string;
-  finishedAt?: string;
-  /** the comment the student approved, exactly as it is posted; null when not approved (yet) or left out */
-  comment?: string | null;
-  /** the comment Orbit drafted, waiting for the student's OK; never posted without it */
-  commentDraft?: string | null;
-  /** when the student decided on the comment (approved it, or left it out); unset: it waits for their OK */
-  commentApprovedAt?: string;
-  /** the post the like and the comment go on */
-  postUrl?: string;
-  postExcerpt?: string;
-  /**
-   * The words of the connection request Orbit sends on day 2 (at most 200 characters; empty: no note), and the
-   * follow-up that goes 5 to 15 minutes after they accept. Written when the warm-up starts; the student's press of
-   * Warm up approves them, and they can change them until the request goes.
-   */
-  note?: string | null;
-  followUp?: string | null;
-  /** what their posts said when the run started (warmup/activity.ts); unset on a run from before Orbit asked */
-  activity?: 'active' | 'quiet' | 'unknown';
 }
 
 export interface MeetingNote {
@@ -1464,8 +1394,6 @@ export interface FeedbackEvent {
     | 'merge_reject'
     | 'fact_delete'
     | 'recommendation_dismiss'
-    | 'warmup_done'
-    | 'warmup_skip'
     | 'intro_confirm'
     | 'intro_reject';
   suggestionId?: ID;

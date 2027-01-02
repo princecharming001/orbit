@@ -469,7 +469,7 @@ function PanelStep({
   );
 }
 
-/** What a button under a person wrote: the draft to change and send, or what Orbit said instead (a warm-up choice). */
+/** What a button under a person wrote: the draft to change and send, or what Orbit said instead. */
 function InlineResult({
   id,
   env,

@@ -3,7 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { db } from '../db/schema';
 import { setConnectorsMockForTests } from '../integrations/connectorsMock';
 import { sendLinkedInMessage, setUnipileUrlForTests } from '../integrations/unipile';
-import { startWarmUpOrOutreach } from './brief';
+import { startOutreach } from './brief';
 import { loadDemo } from './demo';
 import { connectLinkedInLive, disconnectLinkedInLive, linkedInSendActive } from './linkedinLive';
 import { approveAndSend, sendDueQueued, UNDO_WINDOW_MS } from './send';
@@ -35,7 +35,7 @@ async function freshLinkedInDraft(connected: boolean) {
       !!p.linkedinConnectedOn === connected,
   )!;
   expect(person).toBeDefined();
-  const { draft } = await startWarmUpOrOutreach(user, person.id, 'linkedin', 'manual', { skipWarmUp: true });
+  const { draft } = await startOutreach(user, person.id, 'linkedin');
   expect(draft?.channel).toBe('linkedin');
   return { person, draft: draft! };
 }

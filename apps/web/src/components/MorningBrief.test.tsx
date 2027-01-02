@@ -136,7 +136,6 @@ async function walk(user: User, deck: MorningDeck) {
             () =>
               !!q(dialog, 'morning-move-composer') ||
               !!q(dialog, 'morning-move-choice') ||
-              rows[0]!.textContent!.includes('Warm-up started') ||
               !!document.body.textContent?.includes('has no email or LinkedIn'),
             'a draft or a way to reach them',
             2000,

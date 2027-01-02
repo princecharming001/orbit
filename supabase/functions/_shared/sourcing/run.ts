@@ -928,7 +928,7 @@ async function warmContext(
       .find(([d, count]) => isCompanyDomain(d, t.org, { count }));
     if (best) orgDomains.set(k, best[0]);
   }
-  // a high score alone is not knowing them (a warm-up, a request waiting): only someone the student really knows
+  // a high score alone is not knowing them (a request waiting): only someone the student really knows
   const warm: WarmContact[] = [...gr.people.values()]
     .filter((p) => p.score >= WARM_SCORE && !p.hidden && !p.doNotContact && really.has(p.id))
     .sort((a, b) => b.score - a.score)

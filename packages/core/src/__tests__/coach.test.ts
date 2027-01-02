@@ -265,4 +265,24 @@ describe('style changes', () => {
       'Warm preset.',
     );
   });
+  it('a note can be replaced, and the oldest make room for a new one', () => {
+    const noted = { ...card, notes: 'Warm preset.\nMention climbing.\nBe brief.' };
+    const gone = applyStyleChange(noted, { kind: 'drop_note', text: 'mention climbing.' }, 'Alex')!;
+    expect(gone.patch.notes).toBe('Warm preset.\nBe brief.');
+    expect(applyStyleChange(noted, { kind: 'drop_note', text: 'Something else' }, 'Alex')).toBeUndefined();
+    const back = revertStyleChange(
+      { ...noted, ...gone.patch },
+      { kind: 'drop_note', text: 'Mention climbing.' },
+      {},
+    );
+    expect(back.notes).toContain('Mention climbing.');
+    const full = {
+      ...card,
+      notes: Array.from({ length: 40 }, (_, i) => `${i} ${'x'.repeat(95)}`).join('\n'),
+    };
+    const after = applyStyleChange(full, { kind: 'note', text: 'The newest.' }, 'Alex')!.patch.notes!;
+    expect(after.length).toBeLessThanOrEqual(3800);
+    expect(after).toMatch(/The newest\.$/);
+    expect(after).not.toMatch(/^0 /);
+  });
 });

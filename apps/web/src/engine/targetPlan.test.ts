@@ -241,15 +241,15 @@ describe('the plan, kept and drafted', () => {
     expect(known.ok && known.plan.targetCompanyId).toBe(r.plan.targetCompanyId);
   });
 
-  it('a held warm-up step released by the reply check raises a card and starts nothing', async () => {
+  it('a held first message released by the reply check is written on its card, and nothing is sent or started', async () => {
     const { target } = await addTarget(user.id, 'Stripe', { role: POSTING.role });
     const plan = await buildTargetPlan(user, target!, POSTING, { now: NOW });
-    // the student drafted the first step; a later step is a warm-up that waits for its day
+    // the student drafted the first step; a later step, to a stranger on LinkedIn only, waits for its day
     const [first, second] = plan.steps;
     first!.status = 'drafted';
     Object.assign(second!, {
       status: 'held',
-      draft: 'warm_up',
+      draft: 'outreach',
       when: {
         ...second!.when,
         at: new Date(NOW.getTime() - 3_600_000).toISOString(),
@@ -266,14 +266,16 @@ describe('the plan, kept and drafted', () => {
     await db.targetPlans.put(plan);
     const chatsBefore = await db.chats.count();
     expect(await releaseHeldSteps(user, NOW)).toBe(1);
-    // no warm-up began in the background: no card on the pipeline, no steps under way
+    // nothing began in the background: no card on the pipeline
     expect(await db.chats.count()).toBe(chatsBefore);
     expect(await db.chats.where('personId').equals(second!.personId).count()).toBe(0);
-    // the card that offers the next step waits in Drafts, with nothing written or sent for it
+    // the message waits in Drafts on its card, for the student to read and send
     const card = (await db.suggestions.toArray()).find((s) => s.personId === second!.personId)!;
     expect(card).toMatchObject({ kind: 'new_outreach', status: 'pending' });
-    expect(card.outboundMessageId).toBeUndefined();
-    expect(await db.outbound.where('personId').equals(second!.personId).count()).toBe(0);
+    const written = await db.outbound.where('personId').equals(second!.personId).toArray();
+    expect(written.map((d) => [d.id, d.status, d.channel])).toEqual([
+      [card.outboundMessageId, 'draft', 'linkedin'],
+    ]);
     const kept = (await db.targetPlans.get(plan.id))!;
     expect(kept.steps.find((s) => s.personId === second!.personId)).toMatchObject({
       status: 'drafted',

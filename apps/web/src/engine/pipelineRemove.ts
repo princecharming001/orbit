@@ -1,6 +1,6 @@
 /**
  * "Remove from pipeline" on a board card, at any stage. The card goes and the person stays in People with everything
- * Orbit knows about them. Nothing more happens to them on Orbit's side: a warm-up under way is stopped, a message
+ * Orbit knows about them. Nothing more happens to them on Orbit's side: a message
  * waiting for its time is held back, a follow-up kept until they accept a connection request no longer goes on its
  * own (core linkedin/afterAccept.ts `offPipeline`), and what Orbit reads later in the calendar
  * or that thread does not open a card for them again. Adding them by hand still does (engine/pipelineAdd.ts).
@@ -20,7 +20,6 @@ import { allowDetection, blockDetection } from './notNetworking';
 import { undoStageMove } from './pipeline';
 import { undoQueued } from './send';
 import { applyStage } from './stages';
-import { stopWarmUp } from './warmupAuto';
 
 /** A message about to go (the undo window after Send) is the student's own tap and goes; one due later is waiting. */
 const WAITING_MS = 60_000;
@@ -29,8 +28,6 @@ export type RemoveOutcome =
   | {
       ok: true;
       from: ChatStage;
-      /** a warm-up Orbit was running was stopped (it cannot be picked up again where it left off) */
-      stopped: boolean;
       /** messages that were waiting for their time and are held back now */
       held: number;
     }
@@ -74,23 +71,16 @@ export async function holdWaiting(
 }
 
 export async function takeOffPipeline(user: User, chatId: string, now = new Date()): Promise<RemoveOutcome> {
-  let chat = await db.chats.get(chatId);
+  const chat = await db.chats.get(chatId);
   if (!chat || chat.userId !== user.id || chat.stage === 'archived')
     return { ok: false, message: 'That card is already off your pipeline.' };
 
   // what would still reach them goes first: a card is not taken off while Orbit goes on writing to them
-  const stopped = chat.warmUp?.auto?.status === 'running';
-  if (stopped) {
-    const r = await stopWarmUp(user, chat.id, now);
-    if (!r.ok) return { ok: false, message: r.message };
-  }
   const { personId } = chat;
   const waiting = await holdWaiting(user, personId, now);
   if (!waiting.ok) return waiting;
   const { held } = waiting;
 
-  // stopping the warm-up moved the chat: Undo goes back to where it stands now
-  chat = (await db.chats.get(chatId)) ?? chat;
   const from = chat.stage;
   await blockDetection(user.id, { threadId: chat.threadId, personId });
   const moved = await applyStage(chat, 'archived', 'user', 'user:removed', { now });
@@ -98,7 +88,7 @@ export async function takeOffPipeline(user: User, chatId: string, now = new Date
     await allowDetection(user.id, personId);
     return { ok: false, message: 'That did not go through. Try again.' };
   }
-  return { ok: true, from, stopped, held };
+  return { ok: true, from, held };
 }
 
 /** Undo: the card is back in its stage with the days it had there, and Orbit reads their chats again. */

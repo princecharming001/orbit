@@ -59,7 +59,7 @@ import { contactOf } from '../../../engine/contact';
 import { conversationWith } from '../../../engine/conversation';
 import { markPrepOpened } from '../../../engine/drafts';
 import { mailAddress } from '../../../engine/mailAddress';
-import { lastTouch as lastTouchOf, lastWarmUpStep, monthAndYear } from '../../../engine/search';
+import { lastTouch as lastTouchOf, monthAndYear } from '../../../engine/search';
 import { connectionNoteFor } from '../../../engine/send';
 import { taglineOf } from '../../../engine/tagline';
 import { RETIRED_CARD_KINDS } from '../../../engine/today';
@@ -145,7 +145,7 @@ import {
 } from './shapes';
 import { cardSteps } from './steps';
 import { readThread, ThreadCard } from './ThreadCard';
-import { WarmUpResult, WriteHere } from './WriteHere';
+import { WriteHere } from './WriteHere';
 
 export { GlassCard, hrefLabel, OpenInApp } from './parts';
 
@@ -412,10 +412,9 @@ function Bio({ text }: { text: string }) {
 function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; actions: CardActions }) {
   const { person, chat, facts, stageLabel, questions, summary, timeline, connections, notes } = r;
   const stage = chat ? STAGE_LABELS[chat.stage] : stageLabel;
-  // the same words as the People list and the person page: a last touch only when one was logged, else the warm-up
-  // step that was done, else the day they connected on LinkedIn (never "last contact" from a connect date, NU-13)
+  // the same words as the People list and the person page: a last touch only when one was logged,
+  // else the day they connected on LinkedIn (never "last contact" from a connect date, NU-13)
   const touched = lastTouchOf(person);
-  const step = lastWarmUpStep(chat);
   const connected = monthAndYear(person.linkedinConnectedOn);
   const when: [string, string] = r.nextMeeting
     ? ['Meeting', r.nextMeeting]
@@ -424,11 +423,9 @@ function PersonCard({ env, r, actions }: { env: ResultEnvelope; r: PersonView; a
           LAST_WORDS[contactOf(person, chat ?? undefined).state ?? 'talked'] ?? 'Last talked',
           relDate(touched),
         ]
-      : step
-        ? [step.words, relDate(step.at)]
-        : connected
-          ? ['Connected', connected]
-          : ['Last talked', 'Not yet'];
+      : connected
+        ? ['Connected', connected]
+        : ['Last talked', 'Not yet'];
   const where: [string, string] | undefined = person.school
     ? ['School', person.school]
     : person.location
@@ -939,7 +936,7 @@ const CHAT_GROUPS = [
   'Waiting on you',
   'Booked',
   'Waiting on them',
-  'Warming up',
+  'To contact',
   'Keep warm',
   'Closed',
 ];
@@ -948,7 +945,7 @@ function chatGroup(stage: string | undefined, quiet: boolean | undefined): strin
   if (stage === 'replied' || stage === 'scheduling') return 'Waiting on you';
   if (stage === 'scheduled') return 'Booked';
   if (stage === 'outreach_sent') return 'Waiting on them';
-  if (stage === 'identified' || stage === 'warming') return 'Warming up';
+  if (stage === 'identified') return 'To contact';
   if (stage === 'declined' || stage === 'no_response' || stage === 'archived') return 'Closed';
   return 'Keep warm';
 }
@@ -2062,10 +2059,10 @@ function ListCard({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
 
 /** A plain answer, with the words to copy or the file to save when the result carries one. */
 function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardActions }) {
-  const { quote, file, warmUpFor, warmUp, needsWay, wait } = readText(env.data);
+  const { quote, file, writeTo, needsWay, wait } = readText(env.data);
   const [copied, setCopied] = useState(false);
   if (needsWay) return <NeedsWayCard person={needsWay} href={env.href} send={actions.send} />;
-  // the message, or the warm-up holding it, is always in the card itself (WriteHere.tsx)
+  // the message is always in the card itself (WriteHere.tsx)
   const draw = (written: ResultEnvelope, toolUseId: string) => (
     <DraftCard
       env={written}
@@ -2083,11 +2080,7 @@ function TextResult({ env, actions }: { env: ResultEnvelope; actions: CardAction
       draw={draw}
     />
   );
-  if (warmUp) {
-    const plain = write(warmUp.person, warmUp.started ? 'This warm-up is over.' : env.summary);
-    return warmUp.started ? <WarmUpResult personId={warmUp.person.id} fallback={plain} /> : plain;
-  }
-  if (warmUpFor) return write(warmUpFor, 'You have not talked yet.');
+  if (writeTo) return write(writeTo, 'You have not talked yet.');
   if (wait)
     return write(
       wait.person,

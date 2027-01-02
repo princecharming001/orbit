@@ -82,8 +82,7 @@ export async function studentFollowUpFacts(userId: string): Promise<{ aim?: stri
 
 /**
  * Orbit's follow-up for someone, written from everything it holds: their name, company, title and shared school, the
- * student's year, school and aim, the note on the request (none: the follow-up is the whole first message) and what a
- * warm-up learned (`hook`).
+ * student's year, school and aim, the note on the request (none: the follow-up is the whole first message).
  */
 export async function writeFollowUp(
   user: Pick<User, 'id' | 'school' | 'graduationYear' | 'degree'>,

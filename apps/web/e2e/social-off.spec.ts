@@ -127,7 +127,7 @@ test('the owner has an Admin section in Settings, with its numbers, its stop swi
   await page.getByTestId('admin-metric-signups').click();
   await expect(page.getByTestId('admin-bars')).toContainText('Got a reply');
   await page.getByTestId('admin-tab-controls').click();
-  for (const name of ['sends', 'warmups', 'signups'])
+  for (const name of ['sends', 'signups'])
     await expect(page.getByTestId(`launch-stop-${name}-switch`)).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('settings-launch')).not.toContainText(/Instagram|Texts/);
   // its address opens it straight away too, and so does the one it had before

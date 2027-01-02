@@ -449,7 +449,7 @@ export function People() {
   const filtering = !!s || filter !== 'all';
   const listFiltering = filtering || narrowed;
   const boardRows = rows.filter((r) => stages.includes(r.chat.stage));
-  // the board folds a few stages into the column beside them (Warming up into To contact, and so on)
+  // the board folds a few stages into the column beside them (Scheduling into Replied, and so on)
   const legendStages = boardColumns(STAGE_ORDER);
   // Companies follows Show closed like the board: a chat that ended is out of it until the switch is on
   const companyRows = showClosed ? rows : rows.filter((r) => !CLOSED_STAGES.includes(r.chat.stage));
@@ -859,7 +859,7 @@ export function People() {
         <EmptyState
           icon={MessagesSquare}
           title="No chats yet"
-          body="A chat starts when you send someone a first message or start a warm-up. Add the people you want to talk to, or pick someone Orbit recommends."
+          body="A chat starts when you send someone a first message. Add the people you want to talk to, or pick someone Orbit recommends."
           action={
             <div className="flex flex-wrap justify-center gap-2">
               <AddPersonButton variant="primary" onPress={openAdd} />
@@ -912,7 +912,7 @@ export function People() {
               value=""
               onChange={(e) => {
                 const to = e.target.value as ChatStage | '';
-                // a card already in that column stays as it is (a warm-up moved to To contact keeps warming up)
+                // a card already in that column stays as it is
                 if (to)
                   void moveMany(
                     boardPicked.filter((r) => columnOf(r.chat.stage) !== to).map((r) => r.chat),

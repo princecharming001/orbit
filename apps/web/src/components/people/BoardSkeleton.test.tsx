@@ -33,8 +33,7 @@ describe('the board while it loads', () => {
     const text = frame.textContent ?? '';
     for (const stage of boardColumns(ACTIVE_STAGES)) expect(text).toContain(STAGE_LABELS[stage]);
     // the stages the board folds into a neighbour have no heading of their own
-    for (const gone of ['warming', 'scheduling', 'nurturing'] as const)
-      expect(text).not.toContain(STAGE_LABELS[gone]);
+    for (const gone of ['scheduling', 'nurturing'] as const) expect(text).not.toContain(STAGE_LABELS[gone]);
     expect(frame.querySelectorAll('.skeleton')).toHaveLength(0);
     expect(frame.className).not.toContain('loading-in');
   });

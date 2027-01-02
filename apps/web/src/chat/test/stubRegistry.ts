@@ -27,7 +27,6 @@ export interface StubRegistry {
 
 const STAGES = [
   'identified',
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',

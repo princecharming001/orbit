@@ -837,9 +837,9 @@ describe('one role, opened', () => {
     expect(profile.target).toBe('_blank');
     expect(profile.textContent).toBe('Rae Lin');
     expect($('linkedin-logo', profile)).toBeTruthy();
-    // one action each: a first message where there is something to open with, a warm-up for a stranger
+    // one action each, the same for everyone, a stranger too: a first message
     expect($('role-find-write', rows[0]!)!.textContent).toBe('Write first message');
-    expect($('role-find-warm', rows[1]!)!.textContent).toBe('Warm up');
+    expect($('role-find-write', rows[1]!)!.textContent).toBe('Write first message');
     // Search again is the one button for the look; there is no Find people to press
     expect($('role-way-in')).toBeNull();
     expect($('role-find-again')!.textContent).toBe('Search again');
@@ -857,8 +857,7 @@ describe('one role, opened', () => {
     expect(people.map((p) => [p.displayName, p.linkedinMemberId])).toEqual([['Tom Bay', 'li_tom']]);
     const drafts = await db.outbound.where('personId').equals(people[0]!.id).toArray();
     expect(drafts.map((d) => [d.kind, d.status])).toEqual([['outreach', 'draft']]);
-    // no warm-up was started, and still no target
-    expect((await db.chats.where('personId').equals(people[0]!.id).first())?.stage).not.toBe('warming');
+    // still no target
     expect(await db.targetCompanies.count()).toBe(0);
     // their name is their page in Orbit now
     await until(() => $$('role-panel-found')[0]!.querySelector(`a[href="/people/${people[0]!.id}"]`));
@@ -877,12 +876,12 @@ describe('one role, opened', () => {
     expect(where.startsWith('/roles')).toBe(true);
   }, 20_000);
 
-  it('Warm up on someone found adds that one person, and only then', async () => {
+  it('Write first message to a stranger adds that one person, and only then', async () => {
     await openStripeWithLinkedIn();
     await until(() => $$('role-panel-found').length === 2);
     const rae = $$('role-panel-found')[1]!;
-    await click($('role-find-warm', rae));
-    await until(() => $('role-way-note', rae) || $('role-way-draft', rae), 8000);
+    await click($('role-find-write', rae));
+    await until(() => $('role-way-draft', rae), 8000);
     const people = await db.people.where('userId').equals(user.id).toArray();
     expect(people.map((p) => p.displayName)).toEqual(['Rae Lin']);
     expect(await db.targetCompanies.count()).toBe(0);

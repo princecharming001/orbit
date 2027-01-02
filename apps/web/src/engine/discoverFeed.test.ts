@@ -522,12 +522,12 @@ describe('the Discover feed of new people', () => {
     ).toBe(true);
   });
 
-  it('a warm-up from a new person opens their chat as a warm-up; writing opens a first message', async () => {
+  it('saving a new person opens their card at To contact; writing opens a first message', async () => {
     await loadMoreDiscover(user, { now: NOW });
     const v = await discoverView(user, NOW);
     const [a, b] = v.found;
-    const w = await actOnFound(user, a!.entry.memberId, 'warm_up', NOW);
-    expect(w.ok && (await db.chats.get(w.chatId!))?.stage).toBe('warming');
+    const w = await actOnFound(user, a!.entry.memberId, 'save', NOW);
+    expect(w.ok && (await db.chats.get(w.chatId!))?.stage).toBe('identified');
     const d = await actOnFound(user, b!.entry.memberId, 'write', NOW);
     expect(d.ok && d.draftId).toBeTruthy();
     const draft = d.ok ? await db.outbound.get(d.draftId!) : undefined;
@@ -543,11 +543,11 @@ describe('the Discover feed of new people', () => {
     expect(
       i.ok ? (await db.chats.where('personId').equals(i.personId).toArray()).map((x) => x.stage) : [],
     ).toEqual(['identified']);
-    // one card each: the warm-up's moved on to Warming up, the others wait at To contact
+    // one card each: all three wait at To contact
     expect((await db.chats.toArray()).map((x) => x.stage).sort()).toEqual([
       'identified',
       'identified',
-      'warming',
+      'identified',
     ]);
   });
 

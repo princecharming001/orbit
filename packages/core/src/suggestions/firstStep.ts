@@ -137,7 +137,7 @@ export function firstStepCandidates(inp: FirstStepInput): Candidate[] {
     // `paced`: one of today's planned first messages, drafted with the brief even past its few cards
     signals: { score: Math.min(1, fit.score / 100), paced: true, firstStep: true, fit: fit.kind },
     payload: { channel: person.primaryEmail ? 'gmail' : 'linkedin', firstStep: true },
-    // what core gives a planned first message when the student is behind: below a warm-up, a referral ask or a
+    // what core gives a planned first message when the student is behind: below a referral ask or a
     // follow-up that is already under way, so a student with a season in progress still sees those first
     urgency: 0.5,
     // each place down the pick order is a little less: Today sorts by this, and equal scores fell to the card's id,

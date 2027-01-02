@@ -1,6 +1,6 @@
 /**
- * The space game on the page: it waits for the first press, takes Space only while it has focus (never from the chat's
- * composer or the page), starts on a tap, counts the score, keeps running when focus moves, pauses only when the
+ * The space game on the page: it waits for the first press, takes Space without a click first (from the
+ * page, an empty box, or what sending left focused; never from a box with words in it), starts on a tap, counts the score, keeps running when focus moves, pauses only when the
  * student leaves the window or the tab, honours reduced motion, runs in a worker where the browser allows it, and
  * leaves nothing running when it unmounts.
  */
@@ -8,7 +8,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BEST_KEY, seeded } from './game';
-import SpaceGame, { GAME_LABEL } from './SpaceGame';
+import SpaceGame, { GAME_LABEL, type LeftFocus } from './SpaceGame';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -106,21 +106,64 @@ describe('the space game', () => {
     expect(game.dataset.score).toBe('0');
   });
 
-  it('ignores Space while it does not have focus: the page and the composer keep their keys', async () => {
+  it('starts on Space without a click, from the empty composer the message was sent from', async () => {
     const game = await render();
     const composer = document.createElement('textarea');
     document.body.appendChild(composer);
     composer.focus();
-    const typed = key(composer);
-    expect(typed.defaultPrevented).toBe(false);
-    key(document.body);
-    key(window, 'ArrowUp');
-    expect(game.dataset.phase).toBe('idle');
-
-    game.focus();
-    const pressed = key(game);
-    expect(pressed.defaultPrevented).toBe(true);
+    expect(key(composer).defaultPrevented).toBe(true);
     expect(game.dataset.phase).toBe('running');
+    // and hops from there too
+    expect(key(composer).defaultPrevented).toBe(true);
+    // after a crash, Space goes again
+    play(900);
+    expect(game.dataset.phase).toBe('crashed');
+    key(composer);
+    expect(game.dataset.phase).toBe('running');
+  });
+
+  it('starts on Space from the page; the Up arrow still scrolls it', async () => {
+    const game = await render();
+    expect(key(document.body, 'ArrowUp').defaultPrevented).toBe(false);
+    expect(game.dataset.phase).toBe('idle');
+    expect(key(document.body).defaultPrevented).toBe(true);
+    expect(game.dataset.phase).toBe('running');
+  });
+
+  it('leaves Space to a message being typed, a button, and a panel', async () => {
+    const game = await render();
+    const composer = document.createElement('textarea');
+    composer.value = 'hello';
+    const button = document.createElement('button');
+    const panel = document.createElement('div');
+    panel.tabIndex = -1;
+    document.body.append(composer, button, panel);
+    for (const el of [composer, button, panel]) expect(key(el).defaultPrevented).toBe(false);
+    expect(game.dataset.phase).toBe('idle');
+  });
+
+  it('takes Space from what starting the wait left focused, until the student uses it', async () => {
+    const stop = document.createElement('button');
+    const query = document.createElement('input');
+    query.value = 'investors';
+    document.body.append(stop, query);
+    const leftRef = { current: { el: stop, value: undefined } as LeftFocus | undefined };
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<SpaceGame random={seeded(3)} leftRef={leftRef} />));
+    const game = host.querySelector<HTMLElement>('[data-testid="wait-game"]')!;
+    // the button that is now Stop: neither the press nor its release reaches it
+    expect(key(stop).defaultPrevented).toBe(true);
+    const up = new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+    stop.dispatchEvent(up);
+    expect(up.defaultPrevented).toBe(true);
+    expect(game.dataset.phase).toBe('running');
+    // a search box keeps its words; once the student edits, Space is theirs
+    leftRef.current = { el: query, value: 'investors' };
+    expect(key(query).defaultPrevented).toBe(true);
+    key(query, 'ArrowLeft');
+    expect(key(query).defaultPrevented).toBe(false);
   });
 
   it('starts with the Up arrow too', async () => {
@@ -181,8 +224,9 @@ describe('the space game', () => {
     // Space on the panel (it takes no keys of its own) is the game's
     const hop = key(panel);
     expect(hop.defaultPrevented).toBe(true);
-    // Space in the composer or on a button stays theirs, even mid-run
+    // Space in a message being typed or on a button stays theirs, even mid-run
     const composer = document.createElement('textarea');
+    composer.value = 'next question';
     const button = document.createElement('button');
     document.body.append(composer, button);
     composer.focus();

@@ -31,7 +31,6 @@ export const HOLDS: readonly [table: string, column: string][] = [
   ['intro_requests', 'introducer_person_id'],
   ['tie_labels', 'person_id'],
   ['memories', 'person_id'],
-  ['warmups', 'person_id'],
   ['linkedin_connects', 'person_id'],
   ['comment_posts', 'person_id'],
   ['action_items', 'person_id'],

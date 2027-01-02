@@ -1,4 +1,4 @@
-import type { CoffeeChat, OutboundMessage, User } from '@orbit/core';
+import type { OutboundMessage, User } from '@orbit/core';
 import { db } from '../db/schema';
 import { isServerUser } from '../integrations/orbitApi';
 import { lateNotice } from './lateNotice';
@@ -24,13 +24,6 @@ export type Pressed =
       input: CaptureInput;
       /** the person's running note (PersonNoteCard): what of it counts as read once this is done */
       running?: { personId: string; key: string; text: string };
-    })
-  | (PressedBase & {
-      kind: 'warmup';
-      personId: string;
-      source: CoffeeChat['source'];
-      /** the person's runs before the press: any other one is what this press started */
-      knew?: string[];
     })
   /** Send now on a scheduled message (engine/queue.ts); its Cancel is kept with the approvals (approving.ts) */
   | (PressedBase & {
@@ -102,17 +95,14 @@ async function busyElsewhere(id: string): Promise<boolean> {
 }
 
 /** At the app's start: what was pressed just before Orbit was closed or reloaded. */
-export async function resumePressed(user: User, now = new Date()): Promise<void> {
+export async function resumePressed(user: User): Promise<void> {
   const rows = await db.kv.where('key').startsWith(`pressed:${user.id}:`).toArray();
   for (const row of rows) {
     const p = row.value as Pressed;
     if (await busyElsewhere(p.id).catch(() => false)) continue;
     if (p.kind === 'note') await resumeNote(user, p);
     // these wait for what the server has first, so nothing else waits for them
-    else
-      void (p.kind === 'warmup' ? resumeWarmUp(user, p, now) : resumeSend(user, p)).catch((e) =>
-        console.warn('[orbit pressed]', p.kind, e),
-      );
+    else void resumeSend(user, p).catch((e) => console.warn('[orbit pressed]', p.kind, e));
   }
 }
 
@@ -172,38 +162,4 @@ async function resumeNote(user: User, p: Extract<Pressed, { kind: 'note' }>): Pr
         : { label: 'Open the note', to: '/notes/new' },
     });
   }
-}
-
-async function resumeWarmUp(user: User, p: Extract<Pressed, { kind: 'warmup' }>, now: Date): Promise<void> {
-  const who = p.who || 'them';
-  if (now.getTime() - Date.parse(p.at) > STALE_MS) {
-    await db.kv.delete(keyOf(p));
-    // it may have started all the same: what the server has comes first
-    const sync = await import('./serverSync');
-    await sync.pullNow(user.id).catch(() => undefined);
-    const runs = await db.warmups.where('personId').equals(p.personId).toArray();
-    if (runs.some((r) => r.startedAt >= p.at || r.status === 'running')) return;
-    lateNotice({
-      text: `Orbit was closed before the warm-up with ${who} started. Press Warm up again.`,
-      tone: 'bad',
-      link: { label: 'Open', to: `/people/${p.personId}` },
-    });
-    return;
-  }
-  // the server answers a second ask with the run under way, but one that has ended since (someone not active gets a
-  // view and the request within minutes) it would start again: what this press started is looked for first
-  await hearFirst(p);
-  const mine = (await db.warmups.where('personId').equals(p.personId).toArray()).find((r) =>
-    p.knew ? !p.knew.includes(r.id) : r.startedAt >= p.at,
-  );
-  if (mine && mine.status !== 'running') {
-    await forgetPressed(p);
-    const { showWarmUp } = await import('./warmupAuto');
-    if (mine.status !== 'stopped') await showWarmUp(user, mine, p.source, now);
-    return;
-  }
-  // under way, or never heard of: this keeps the press again while it runs
-  const { startWarmUpOneClick } = await import('./warmupOneClick');
-  const r = await startWarmUpOneClick(user, p.personId, p.source, now);
-  if (r.kind === 'refused') lateNotice({ text: r.notice.text, tone: 'bad' });
 }

@@ -65,7 +65,6 @@ const SITUATIONS: [string, Partial<DraftContext>][] = [
     'they asked for the posting',
     { thread: { lastInboundBody: 'Send me the posting link and I can refer you.' } },
   ],
-  ['a commented warm-up', { chat: { commentedOnPost: true } as never }],
   [
     'an unnamed mutual',
     { connection: { kind: 'user_supplied', text: 'You spoke with my roommate at a dinner' } as never },

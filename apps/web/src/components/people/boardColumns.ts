@@ -1,13 +1,11 @@
 import type { ChatStage } from '@orbit/core';
 
 /**
- * Stages the board shows inside a neighbouring column instead of their own: a warm-up is someone you still plan to
- * write (To contact), finding a time is part of a reply (Replied), and a check-in now and then follows the thank-you
- * (Thanked). The stages stay underneath (warm-ups, scheduling replies and check-ins still run on them); only the board
+ * Stages the board shows inside a neighbouring column instead of their own: finding a time is part of a reply (Replied), and a check-in now and then follows the thank-you
+ * (Thanked). The stages stay underneath (scheduling replies and check-ins still run on them); only the board
  * has fewer columns.
  */
 const FOLDED: Partial<Record<ChatStage, ChatStage>> = {
-  warming: 'identified',
   scheduling: 'replied',
   nurturing: 'followed_up',
 };

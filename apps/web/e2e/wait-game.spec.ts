@@ -5,7 +5,7 @@ import { loadDemo } from './helpers';
 /**
  * The space game that keeps a student company while Orbit works: in the chat (the FakeChatEngine's "slow tool" reply
  * holds until the test releases it) and in Discover's Find people (the fake orbit-api's search is held the same way).
- * It shows after about three seconds, starts on Space only once it has focus, counts the score, and is gone the
+ * It shows after about three seconds, starts on Space with no click first, counts the score, and is gone the
  * moment the result arrives. WAIT_GAME_SHOTS_DIR, when set, receives screenshots.
  */
 const SHOTS = process.env.WAIT_GAME_SHOTS_DIR;
@@ -56,17 +56,17 @@ test.describe('the wait game', () => {
     expect(await game(page).evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('0px');
     await shot(page, 'chat-idle');
 
-    // Space in the composer is the composer's: the game stays idle
+    // a message being typed keeps its spaces: the game stays idle
     await composer.focus();
-    await page.keyboard.press('Space');
-    await expect(composer).toHaveValue(' ');
+    await page.keyboard.type('a b');
+    await expect(composer).toHaveValue('a b');
     await expect(game(page)).toHaveAttribute('data-phase', 'idle');
     await composer.fill('');
 
-    // a click gives it focus; Space then starts the run
-    await game(page).click();
-    await expect(game(page)).toBeFocused();
+    // Space starts the run from the empty box, with no click first, and types nothing
+    await page.keyboard.press('Space');
     await expect(game(page)).toHaveAttribute('data-phase', 'running');
+    await expect(composer).toHaveValue('');
     await page.waitForTimeout(1_200);
     const first = await score(page);
     expect(first).toBeGreaterThan(5);
@@ -84,6 +84,45 @@ test.describe('the wait game', () => {
     await expect(page.getByTestId('wait-game-slot')).toHaveCount(0);
     await expect(page.getByText(/^Done\. Score \d+\.$/)).toBeVisible();
     await shot(page, 'chat-done');
+  });
+
+  test('Space plays however the message was sent, and never presses the Stop that took its place', async ({
+    page,
+  }) => {
+    await demoChat(page);
+    const release = () =>
+      page.evaluate(() =>
+        (window as unknown as { __fakeChat: { release: () => void } }).__fakeChat.release(),
+      );
+    const composer = page.getByTestId('composer-input');
+    // from home, the chat opens with nothing focused: Space on the page plays
+    await composer.fill('Run the slow tool please');
+    await page.keyboard.press('Enter');
+    await expect(game(page)).toBeVisible({ timeout: 8_000 });
+    await page.keyboard.press('Space');
+    await expect(game(page)).toHaveAttribute('data-phase', 'running');
+    await release();
+    await expect(game(page)).toHaveCount(0);
+
+    // a follow-up, sent with the button: Stop takes its place under the same focus
+    await composer.fill('Run the slow tool please');
+    await page.getByTestId('composer-send').click();
+    await expect(game(page)).toBeVisible({ timeout: 8_000 });
+    await page.keyboard.press('Space');
+    await expect(game(page)).toHaveAttribute('data-phase', 'running');
+    await expect(page.getByTestId('composer-stop')).toBeVisible();
+    await expect(page.getByTestId('turn-working')).toBeVisible();
+    await release();
+    await expect(game(page)).toHaveCount(0);
+
+    // and one sent with Enter, the cursor still in the box
+    await composer.fill('Run the slow tool please');
+    await page.keyboard.press('Enter');
+    await expect(game(page)).toBeVisible({ timeout: 8_000 });
+    await expect(composer).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(game(page)).toHaveAttribute('data-phase', 'running');
+    await expect(composer).toHaveValue('');
   });
 
   test('in the chat on a phone: full width, starts on a tap, nothing overflows', async ({ page }) => {
@@ -141,9 +180,9 @@ test.describe('the wait game', () => {
     await expect(page.getByTestId('find-busy')).toBeVisible();
     await expect(game(page)).toBeVisible({ timeout: 8_000 });
     await shot(page, 'find-people');
-    await game(page).focus();
     await page.keyboard.press('Space');
     await expect(game(page)).toHaveAttribute('data-phase', 'running');
+    await expect(page.getByTestId('find-busy')).toBeVisible();
     release();
     await expect(page.getByTestId('find-busy')).toHaveCount(0, { timeout: 15_000 });
     await expect(game(page)).toHaveCount(0);

@@ -45,7 +45,7 @@ import {
 /** With no number named: everyone the student really knows among the matches, never fewer than 3 or more than 5. */
 const FEWEST = 3;
 const MOST = 5;
-/** Above this a tie is someone the student has dealt with, not only a name on a list (the warm-up's line for cold). */
+/** Above this a tie is someone the student has dealt with, not only a name on a list. */
 const KNOWN = 0.2;
 /** How far down the ranking the picks may go when some are left out (written to days ago, no way to reach them). */
 const LOOK_PAST = 8;

@@ -47,11 +47,6 @@ const SURFACES: Record<string, { n: number; how: How; by?: RegExp; why: string }
     how: 'theirs',
     why: 'the follow-up the student saw and approved with the request',
   },
-  'supabase/functions/_shared/warmup/request.ts': {
-    n: 1,
-    how: 'theirs',
-    why: 'the follow-up the student saw on the plan; held at send time when either wrote since',
-  },
   'supabase/functions/orbit-api/routes/friends.ts': {
     n: 1,
     how: 'theirs',
@@ -86,11 +81,6 @@ const SURFACES: Record<string, { n: number; how: How; by?: RegExp; why: string }
     how: 'planned',
     by: /talkedAlready\(/,
     why: 'the note and the follow-up know when the two already talk',
-  },
-  'apps/web/src/engine/warmupAuto.ts': {
-    n: 1,
-    how: 'theirs',
-    why: 'the note or message the student saw on the warm-up plan',
   },
   'apps/web/src/engine/send.ts': { n: 1, how: 'theirs', why: 'the note the student sent with a request' },
   'apps/web/src/engine/answerReply.ts': {

@@ -215,15 +215,7 @@ export async function restoreTargetCompany(t: TargetCompany): Promise<void> {
 // ---------- limits, schedule, tone ----------
 
 export type LimitsPatch = Partial<
-  Pick<
-    UserSettings,
-    | 'weeklyOutreachTarget'
-    | 'dailySendCapGmail'
-    | 'dailySendCapLinkedin'
-    | 'maxBumps'
-    | 'warmUpEnabled'
-    | 'warmUpAuto'
-  >
+  Pick<UserSettings, 'weeklyOutreachTarget' | 'dailySendCapGmail' | 'dailySendCapLinkedin' | 'maxBumps'>
 >;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -237,7 +229,7 @@ export const LIMIT_RANGES = {
 } as const;
 
 /**
- * Save sending limits and the warm-up settings, kept inside the ranges the page allows. In account mode the daily
+ * Save sending limits, kept inside the ranges the page allows. In account mode the daily
  * caps go up too, so the server's send job honours the student's own lower limit as the browser does, and so does
  * the weekly target.
  */
@@ -249,12 +241,8 @@ export async function updateLimits(userId: string, patch: LimitsPatch): Promise<
     const [lo, hi] = LIMIT_RANGES[key];
     changes[key] = clamp(Math.round(v), lo, hi);
   }
-  if (typeof patch.warmUpEnabled === 'boolean') changes.warmUpEnabled = patch.warmUpEnabled;
-  if (typeof patch.warmUpAuto === 'boolean') changes.warmUpAuto = patch.warmUpAuto;
   if (Object.keys(changes).length) await db.settings.update(userId, changes);
   const caps: ProfileSettingsRequest = {};
-  // "Run warm-ups for me" is the server's to honour: off stops the warm-ups it is running for this student
-  if (changes.warmUpAuto !== undefined) caps.warmUpAuto = changes.warmUpAuto;
   if (changes.dailySendCapGmail !== undefined) caps.dailySendCapGmail = changes.dailySendCapGmail;
   if (changes.dailySendCapLinkedin !== undefined) caps.dailySendCapLinkedin = changes.dailySendCapLinkedin;
   if (changes.weeklyOutreachTarget !== undefined) caps.weeklyOutreachTarget = changes.weeklyOutreachTarget;
@@ -288,7 +276,7 @@ export async function setBriefTime(userId: string, briefTimeLocal: string): Prom
 /** The setup step's preferences, saved together. */
 export async function savePreferences(
   userId: string,
-  prefs: Partial<Pick<UserSettings, 'briefTimeLocal' | 'tonePreset' | 'schedulingLink' | 'warmUpEnabled'>>,
+  prefs: Partial<Pick<UserSettings, 'briefTimeLocal' | 'tonePreset' | 'schedulingLink'>>,
 ): Promise<void> {
   const changes: Partial<UserSettings> = { ...prefs };
   if ('schedulingLink' in prefs) changes.schedulingLink = prefs.schedulingLink?.trim() || undefined;

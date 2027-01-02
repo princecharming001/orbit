@@ -15,16 +15,20 @@ const STEPS: { name: StepName; label: string }[] = [
 export function Shell({
   at,
   onStep,
+  reach,
   aside,
   children,
 }: {
   at: StepName;
-  /** go back to a step that is done; left out while something is on its way */
+  /** open another step by its name; left out while something is on its way */
   onStep?: (s: StepName) => void;
+  /** the steps ahead that can be opened now; every step behind always can */
+  reach?: ReadonlySet<StepName>;
   aside?: ReactNode;
   children: ReactNode;
 }) {
   const here = STEPS.findIndex((s) => s.name === at);
+  const opens = (i: number) => !!onStep && i !== here && (i < here || !!reach?.has(STEPS[i]!.name));
   return (
     <div
       className="my-3 rounded-[14px] border border-line bg-canvas @container"
@@ -36,24 +40,29 @@ export function Shell({
           {STEPS.map((s, i) => (
             <li
               key={s.name}
-              // a phone has room for this step and the one to go back to
+              // a phone has room for this step and the ones either side of it that open
               className={cx(
                 'items-center gap-1.5',
-                i === here || i === here - 1 ? 'flex' : 'hidden @[520px]:flex',
+                i === here || i === here - 1 || (i === here + 1 && opens(i))
+                  ? 'flex'
+                  : 'hidden @[520px]:flex',
               )}
               aria-current={i === here ? 'step' : undefined}
             >
               {i > 0 && (
                 <ChevronRight
                   size={13}
-                  className={cx('text-[#c9c7c2]', i !== here && 'hidden @[520px]:block')}
+                  className={cx(
+                    'text-[#c9c7c2]',
+                    i !== here && !(i === here + 1 && opens(i)) && 'hidden @[520px]:block',
+                  )}
                   aria-hidden
                 />
               )}
-              {i < here && onStep ? (
+              {opens(i) ? (
                 <button
                   type="button"
-                  onClick={() => onStep(s.name)}
+                  onClick={() => onStep?.(s.name)}
                   className="rounded-[4px] text-ink-2 outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ink/25"
                   data-testid={`outreach-step-${s.name}`}
                 >

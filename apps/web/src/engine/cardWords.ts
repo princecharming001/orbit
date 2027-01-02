@@ -30,7 +30,6 @@ const BRIEF_LABELS: Record<SuggestionKind, (n: number) => string> = {
   schedule_propose: (n) => `${n} chat${n > 1 ? 's' : ''} to propose times for`,
   schedule_confirm: (n) => `${n} time${n > 1 ? 's' : ''} to confirm`,
   prep_brief: (n) => `${n} chat${n > 1 ? 's' : ''} to prep`,
-  warm_up_engage: (n) => `${n} LinkedIn warm-up${n > 1 ? 's' : ''}`,
   new_outreach: (n) => `${n} new ${n > 1 ? 'people' : 'person'} to message`,
   nurture_checkin: (n) => `${n} check-in${n > 1 ? 's' : ''}`,
   reconnect: (n) => `${n} to reconnect with`,

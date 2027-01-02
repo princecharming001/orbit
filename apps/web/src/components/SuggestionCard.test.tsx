@@ -45,7 +45,7 @@ async function firstMessage(): Promise<{ b: Built; s: Suggestion }> {
     currentTitle: 'Product Manager',
     currentOrganizationRaw: 'Linear',
     currentOrganizationId: undefined,
-    // an address on record: someone to write to now, not a LinkedIn-only stranger who gets a warm-up first
+    // an address on record: someone who can be written to by email
     primaryEmail: 'ravi@linear.app',
     emails: ['ravi@linear.app'],
   });

@@ -13,11 +13,9 @@ import { BestWaysIn } from '../components/map/BestWaysIn';
 import { RouteBadge } from '../components/map/RouteBadge';
 import { useFriendRows } from '../components/map/RoutePerson';
 import { PersonRow } from '../components/PersonRow';
-import { useStartWarmUp } from '../components/StartWarmUp';
 import { TargetPlanCard } from '../components/TargetPlanCard';
 import { db } from '../db/schema';
 import { createBatch } from '../engine/batch';
-import { startWarmUpOrOutreach } from '../engine/brief';
 import { companyCounts, groupAlso, viaGroups } from '../engine/companyAsks';
 import { hasWarmPath, longShots } from '../engine/companyFinds';
 import { composeDraft } from '../engine/drafts';
@@ -31,7 +29,6 @@ import {
 } from '../engine/graph';
 import { taglineOf } from '../engine/tagline';
 import { planForPosting } from '../engine/targetPlan';
-import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { strongestWaysIn } from '../engine/waysIn';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
@@ -64,9 +61,8 @@ export function CompanyPage() {
   const { user, userId } = useSession();
   const nav = useNavigate();
   const toast = useToast();
-  // one slow click at a time on the page (planning, an intro request, a warm-up), each with its spinner
+  // one slow click at a time on the page (planning, an intro request, a message), each with its spinner
   const working = useWorking();
-  const oneClick = useStartWarmUp();
   const { ask: askIntro } = useAskIntro(user, working);
   /** One ask to the one person who can introduce several people here: for the first, naming the rest. */
   const askGroup = async (group: CompanyPerson[]) => {
@@ -174,25 +170,6 @@ export function CompanyPage() {
     if (!user) return;
     if (c.action === 'ask' && c.route.path) {
       await askIntro(c.route.path.hops[0]!.toId, c.person.id, c.route.score, c.route.path.hops);
-      return;
-    }
-    if (c.action === 'warm_up') {
-      // Orbit can run the warm-up from the student's LinkedIn: it starts in one click, the button working meanwhile
-      if (await orbitRunsWarmUp(user, c.person.id)) {
-        await working.run(actKey(c), `Starting the warm-up with ${c.person.firstName}…`, async () => {
-          await oneClick.start(c.person.id, 'reach');
-        });
-        return;
-      }
-      await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {
-        const r = await startWarmUpOrOutreach(user, c.person.id, 'linkedin', 'reach');
-        if (r.draft) openDraft(r.draft.id);
-        else
-          toast.push({
-            text: `Warm-up started for ${c.person.firstName}. The first step is in Drafts.`,
-            tone: 'good',
-          });
-      });
       return;
     }
     await working.run(actKey(c), `Writing to ${c.person.firstName}…`, async () => {
@@ -624,11 +601,11 @@ function AskGroupRow({
   );
 }
 
-/** The `useWorking` key of a person's button: their intro request, or their warm-up. */
+/** The `useWorking` key of a person's button: their intro request, or their message. */
 function actKey(c: CompanyPerson): string {
   return c.action === 'ask' && c.route.path
     ? askIntroKey(c.route.path.hops[0]!.toId, c.person.id)
-    : `warm:${c.person.id}`;
+    : `write:${c.person.id}`;
 }
 
 function schoolLine(c: CompanyPerson): string | undefined {
@@ -644,7 +621,6 @@ function actionLabel(c: CompanyPerson, asks?: Map<string, 'drafted' | 'asked'>):
     if (state === 'drafted') return `Review your ask to ${c.route.via?.name ?? 'them'}`;
     return `Ask ${c.route.via?.name ?? 'for an intro'}`;
   }
-  if (c.action === 'warm_up') return 'Warm up';
   if (c.action === 'save') return 'Save';
   return `Write to ${first}`;
 }

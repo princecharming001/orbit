@@ -47,10 +47,12 @@ export function SamplesStep({
   view,
   onNext,
   onStep,
+  reach,
 }: {
   view: OutreachView;
   onNext: () => void;
   onStep: (s: StepName) => void;
+  reach: ReadonlySet<StepName>;
 }) {
   const groups = sampledGroups(view);
   const [picked, setPicked] = useState<string>();
@@ -90,7 +92,7 @@ export function SamplesStep({
     }
   };
   return (
-    <Shell at="samples" onStep={onStep}>
+    <Shell at="samples" onStep={approving ? undefined : onStep} reach={reach}>
       <Tabs
         items={groups.map((x) => ({ id: x.id, label: x.name, done: isDone(view, x) }))}
         at={g.id}

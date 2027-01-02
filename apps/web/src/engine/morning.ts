@@ -29,7 +29,6 @@ import {
   paceLine,
   STAGE_LABELS,
   todayKey,
-  warmUpProgress,
   weekPace,
   whySummary,
   whyThem,
@@ -85,12 +84,12 @@ export interface MorningStats {
 
 /**
  * Something worth doing today beyond the decisions. `prep` opens the person's prep page (the one move that needs a
- * page); the rest are done inside the deck: a warm-up step on LinkedIn in a new tab, then Done, or a first message
+ * page); the rest are done inside the deck: a first message
  * drafted and approved right there.
  */
 export interface MorningMove {
   id: string;
-  kind: 'prep' | 'warm_up' | 'write' | 'reach_out';
+  kind: 'prep' | 'write' | 'reach_out';
   text: string;
   sub?: string;
   /** the reason in a few words, only what the name, title and company beside it do not say ("Knows Ines and Rhea") */
@@ -98,10 +97,7 @@ export interface MorningMove {
   /** the page this move is about, for the person's name and for prep */
   href: string;
   personId: string;
-  /** warm_up: the chat and the step to mark done, and where the step happens */
   chatId?: string;
-  actionId?: string;
-  url?: string;
   /** reach_out: the Discover pick it came from */
   recommendationId?: string;
 }
@@ -407,7 +403,7 @@ export async function morningDeck(
     .filter((e) => sameDay(e.startAt) && e.attendeePersonIds.some((id) => byId.has(id) && visible(id)))
     .sort((a, b) => a.startAt.localeCompare(b.startAt));
 
-  // what is worth doing today beyond the decisions: chats to prep, warm-up steps due, people to write to, Discover.
+  // what is worth doing today beyond the decisions: chats to prep, people to write to, Discover.
   // One line per person: someone already in a decision (or a line above) is not suggested again.
   // the same person kept as two records (one LinkedIn profile, or one photo) is one line too
   const taken = new Set<string>();
@@ -440,43 +436,6 @@ export async function morningDeck(
       href: `/people/${p.id}?tab=facts&prep=1`,
       personId: p.id,
     });
-  }
-  for (const c of chats) {
-    if (c.stage !== 'warming' || !c.warmUp || !visible(c.personId) || !byId.has(c.personId)) continue;
-    const p = byId.get(c.personId)!;
-    const prog = warmUpProgress(c.warmUp, now, user.timezone);
-    const next = c.warmUp.actions.find((a) => !a.doneAt && !a.skippedAt);
-    if (prog.ready)
-      add({
-        id: `wu:${c.id}`,
-        kind: 'write',
-        // the last step of a warm-up the student sends themselves: the request, or a message to a connection
-        text:
-          prog.sendStep?.kind === 'message'
-            ? `Send your message to ${p.firstName}`
-            : `Send ${p.firstName} the connection request`,
-        sub: c.warmUp.auto?.status === 'done' ? 'Orbit finished the warm-up' : 'The warm-up is done',
-        href: `/people/${p.id}`,
-        personId: p.id,
-        chatId: c.id,
-      });
-    else if (c.warmUp.auto?.status !== 'running' && next && new Date(next.dueAt) <= now) {
-      // (a warm-up Orbit runs has no step for the student)
-      // a step the student put off (Tomorrow) or turned down waits until it is due again
-      const card = suggestions.find((s) => s.dedupeKey === `warm:${c.id}:${next.id}`);
-      if (card && card.status !== 'pending' && !(card.status === 'snoozed' && live.includes(card))) continue;
-      add({
-        id: `wu:${c.id}`,
-        kind: 'warm_up',
-        text: `Warm-up step for ${p.firstName}`,
-        sub: next.label,
-        href: `/people/${p.id}`,
-        personId: p.id,
-        chatId: c.id,
-        actionId: next.id,
-        url: next.url,
-      });
-    }
   }
   for (const p of notYetWritten(people, chats, outbound, suggestions, now))
     add({
@@ -628,15 +587,11 @@ export type MorningActionId =
   | 'no'
   | 'keep'
   | 'merge'
-  | 'open_linkedin'
-  | 'warm_done'
-  | 'warm_skip'
   | 'prep_open'
   | 'prep_done'
   | 'item_done'
   | 'pick_person'
   | 'review'
-  | 'start_warm_up'
   | 'answer'
   | 'tomorrow';
 
@@ -654,12 +609,8 @@ export interface DecisionContext {
   firstName?: string;
   /** the card already has a draft to review */
   hasDraft: boolean;
-  /** a first message to someone known only from LinkedIn: Orbit suggests a warm-up first */
-  coldStart?: boolean;
   /** the stage a confirm_stage card proposes */
   toStage?: ChatStage;
-  /** the student opened the warm-up step on LinkedIn already, so Done leads */
-  openedLinkedIn?: boolean;
 }
 
 /** The "no" to a stage Orbit read from an email, in plain words rather than the stage's name. */
@@ -738,35 +689,6 @@ export function decisionActions(
         },
         { id: 'no', label: 'No', effect: 'resolve', hint: 'Orbit will not ask about this thread again' },
       ];
-    case 'warm_up_engage':
-      if (!s.chatId)
-        return [
-          {
-            id: 'open_linkedin',
-            label: 'Open LinkedIn',
-            effect: 'tab',
-            primary: true,
-            hint: 'Opens their profile in a new tab',
-          },
-          TOMORROW,
-        ];
-      return [
-        {
-          id: 'open_linkedin',
-          label: 'Open LinkedIn',
-          effect: 'tab',
-          primary: !ctx.openedLinkedIn,
-          hint: 'Opens their profile in a new tab. This stays open here',
-        },
-        {
-          id: 'warm_done',
-          label: 'Mark done',
-          effect: 'resolve',
-          primary: !!ctx.openedLinkedIn,
-          hint: 'Logs the step; the next one shows on its day',
-        },
-        { id: 'warm_skip', label: 'Skip this step', effect: 'resolve', hint: 'Moves on to the next step' },
-      ];
     case 'prep_brief':
       return [
         {
@@ -808,23 +730,6 @@ export function decisionActions(
       ];
     default:
       if (!isMessageSuggestion(s.kind)) return [TOMORROW];
-      if (ctx.coldStart)
-        return [
-          {
-            id: 'review',
-            label: ctx.hasDraft ? 'Review and send' : 'Write it',
-            effect: 'compose',
-            primary: true,
-            hint: 'Opens the draft here. Nothing is sent until you approve it',
-          },
-          {
-            id: 'start_warm_up',
-            label: 'Warm up first',
-            effect: 'resolve',
-            hint: `Two days at most on LinkedIn, then the connection request to ${first}`,
-          },
-          TOMORROW,
-        ];
       return [
         {
           id: 'review',

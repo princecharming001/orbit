@@ -8439,7 +8439,14 @@ var ELO_RULES = {
     one: "connection request",
     many: "connection requests"
   },
-  warm_up: { points: 4, cap: 4, week: 10, difficulty: 800, one: "warm-up step", many: "warm-up steps" },
+  comment: {
+    points: 4,
+    cap: 4,
+    week: 10,
+    difficulty: 800,
+    one: "LinkedIn comment",
+    many: "LinkedIn comments"
+  },
   intro_asked: {
     points: 10,
     cap: 3,
@@ -8552,9 +8559,8 @@ function personalElo(input, stats) {
     }
   }
   for (const [, touches] of f.touchesByPerson)
-    for (const t of touches) if (t.kind === "linkedin_comment_out") add2(ms(t.occurredAt), "warm_up");
+    for (const t of touches) if (t.kind === "linkedin_comment_out") add2(ms(t.occurredAt), "comment");
   for (const at2 of input.connectRequests ?? []) add2(ms(at2), "connect");
-  for (const at2 of input.warmupSteps ?? []) add2(ms(at2), "warm_up");
   const lastReply = /* @__PURE__ */ new Map();
   for (const r of f.replies) {
     const had = lastReply.get(r.personId);
@@ -9841,9 +9847,6 @@ async function standingOf(db2, userId, clock, now) {
       })),
       friendAsksForwarded: 0,
       connectRequests: chats.flatMap((c) => at2(c.data?.connectionRequestedAt) ?? []),
-      warmupSteps: chats.flatMap(
-        (c) => (c.data?.warmUp?.actions ?? []).filter((a) => !!a.doneAt && a.kind !== "connect" && a.kind !== "message").flatMap((a) => at2(a.doneAt) ?? [])
-      ),
       targetCompanies: [],
       weeklyTarget: user?.weekly ?? 4,
       linkedinConnected: true,

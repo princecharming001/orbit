@@ -283,7 +283,7 @@ describe('orbit.delete_user (§10.4 test 4)', () => {
       insert into orbit.tie_scores (user_id, person_id, score, band, features, contributions, model_version)
         values ('${u}', '${p2}', 50, 'Warm', '{}', '{}', 'tie-v1');
       insert into orbit.tie_labels (user_id, person_id, closeness) values ('${u}', '${p2}', 4);
-      insert into orbit.stage_events (user_id, chat_id, to_stage, status, actor) values ('${u}', '${chat}', 'warming', 'applied', 'user');
+      insert into orbit.stage_events (user_id, chat_id, to_stage, status, actor) values ('${u}', '${chat}', 'identified', 'applied', 'user');
       insert into orbit.drafts (user_id, person_id, channel, kind, body) values ('${u}', '${p2}', 'gmail', 'first_touch', 'hi');
       insert into orbit.notes (user_id, source, occurred_at, raw_text) values ('${u}', 'chat', now(), 'n');
       insert into orbit.uploads (user_id, kind, text) values ('${u}', 'resume', 'r');

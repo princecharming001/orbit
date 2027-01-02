@@ -231,7 +231,7 @@
     "subject": null,
     "body": "Hi {first}, I'm a first-year at {school} starting to learn how people get into {target}. Your post on what first-year analysts actually do all day was the clearest thing I've read on it. Would be glad to connect. {me}",
     "source": "Peak Frameworks accepted-note pattern, hook swapped from 'your videos' to a specific post",
-    "notes": "Peak's rule: concise, straightforward, and the more specific the comment the better. A connect-only note is fine when a warm-up is in progress."
+    "notes": "Peak's rule: concise, straightforward, and the more specific the comment the better."
   },
   {
     "kind": "linkedin_message",
@@ -601,42 +601,6 @@
     "body": "Hi {first},\n\nThanks again for the call last week. You mentioned {target} runs the healthcare cases out of Chicago; would you be comfortable passing my name along? Something you could forward:\n\n\"{me} is a {school} junior recruiting for consulting this fall. We spoke last week and she asked good questions about how juniors get staffed. She'd value 15 minutes on the healthcare practice if you have it.\"\n\nNo worries at all if that's not an easy ask.\n\nBest,\n{me}",
     "source": "Composite; PrepLounge 'ask for a pointer to one more person' guidance",
     "notes": "Second-contact request made through the first contact, with the blurb written so the connector can send it without editing."
-  },
-  {
-    "kind": "warmup_comment",
-    "sector": "finance",
-    "relationship": "cold",
-    "subject": null,
-    "body": "The point about writing the memo before the model is new to me. Did you find the memo changed the model's structure, or mostly the inputs?",
-    "source": "Orbit warm-up specification (13 §4): one specific, non-flattering comment, a question or an added point",
-    "notes": "References a specific claim in the post and asks a real question; could not sit under any other post."
-  },
-  {
-    "kind": "warmup_comment",
-    "sector": "tech",
-    "relationship": "cold",
-    "subject": null,
-    "body": "We hit the same thing migrating a class project off a monolith: the hard part wasn't the services, it was the shared test fixtures. Curious whether you split those first or last.",
-    "source": "Orbit warm-up specification (13 §4); Turing guidance on tying to what's top of mind",
-    "notes": "Adds a small point from the student's own experience and asks one question; no praise."
-  },
-  {
-    "kind": "warmup_comment",
-    "sector": "consulting",
-    "relationship": "cold",
-    "subject": null,
-    "body": "The 'answer first, then the three reasons' framing matches what our case club teaches, but we never talk about what to do when the client disagrees with the answer in the first minute. How do you handle that?",
-    "source": "Orbit warm-up specification (13 §4); PrepLounge guidance that specific questions get replies",
-    "notes": "Connects the post to the student's situation and asks a question the author will want to answer."
-  },
-  {
-    "kind": "warmup_comment",
-    "sector": "general",
-    "relationship": "cold",
-    "subject": null,
-    "body": "The stat that half of referred hires came from people the referrer had worked with under a year surprised me. Is that because newer colleagues are more active on LinkedIn, or something else?",
-    "source": "Orbit warm-up specification (13 §4)",
-    "notes": "Quotes one specific number from the post and asks about the mechanism; short and non-flattering."
   },
   {
     "kind": "nurture",

@@ -1,7 +1,7 @@
 /**
  * The name chooser ("Which Fischer?") drew closeness as 8700 and 2000 and called every row Strong: a tool's closeness
- * is already 0 to 100, and the tile multiplied it by 100 again. The number is 0 to 100 and the word follows the same rule
- * as every other card (Strong from 60).
+ * is already 0 to 100, and the row multiplied it by 100 again. The number is 0 to 100 and the word follows the same rule
+ * as every other card (Close from 60).
  */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -68,9 +68,9 @@ const chooser = (): ResultEnvelope => ({
   },
 });
 
-describe('closeness on a person tile', () => {
+describe('closeness on a person row', () => {
   it('reads a tie score of 0 to 100 as a word, never the number times a hundred', async () => {
-    // closeness is a word on the tile (Close, Warm, Barely, New), not a score; the 0 to 100 tie score only picks the word
+    // closeness is a word on the row (Close, Warm, Barely, New), not a score; the 0 to 100 tie score only picks the word
     await render(chooser(), 'search_people');
     const signals = [...host.querySelectorAll('[data-testid="closeness-signal"]')];
     expect(signals.map((n) => n.textContent)).toEqual(['Close', 'Barely', 'Barely', 'Barely']);
@@ -80,18 +80,7 @@ describe('closeness on a person tile', () => {
     expect(host.textContent).not.toMatch(/\b(?:87|20|11)\b/);
   });
 
-  it('calls only the close ties Strong (from 60), the same rule as the other cards', async () => {
-    await render(chooser(), 'search_people');
-    const tiles = [...host.querySelectorAll('[data-testid="known-person"]')];
-    expect(tiles).toHaveLength(4);
-    const word = (i: number) =>
-      tiles[i]!.querySelector('[class*="px-2.5"][class*="rounded-full"]')?.textContent;
-    expect(word(0)).toBe('Strong');
-    expect(word(1)).toBe('Barely');
-    expect(word(3)).toBe('Barely');
-  });
-
-  it('everyone known only slightly: said once under the title, not on every tile (F-21)', async () => {
+  it('everyone known only slightly: said once under the title, not on every row (F-21)', async () => {
     await render(
       {
         kind: 'people',
@@ -116,12 +105,12 @@ describe('closeness on a person tile', () => {
       'You know all five only slightly.',
     );
     expect(host.querySelectorAll('[data-testid="known-person"]')).toHaveLength(5);
-    // no tile repeats the word: neither in its corner nor beside its bars
+    // no row repeats the word beside its bars
     expect(host.textContent).not.toContain('Barely');
     expect(host.querySelectorAll('[data-testid="closeness-signal"]')).toHaveLength(5);
   });
 
-  it('a mixed card keeps each tile its own word', async () => {
+  it('a mixed card keeps each row its own word', async () => {
     await render(chooser(), 'search_people');
     expect(host.querySelector('[data-testid="known-people-same"]')).toBeNull();
     expect(host.textContent).toContain('Barely');

@@ -57,10 +57,8 @@ import { WhoTheyKnow } from '../components/people/WhoTheyKnow';
 import { WritingToCard } from '../components/people/WritingToCard';
 import { PersonAsks } from '../components/ReplyAsks';
 import { ConfirmEarlyDone, chatTimeLabel, ScheduleChatDialog } from '../components/ScheduleChat';
-import { StartWarmUpOffer } from '../components/StartWarmUp';
 import { SuggestionCard } from '../components/SuggestionCard';
 import { useDiscardDraft } from '../components/useDiscardDraft';
-import { WarmUpCard } from '../components/WarmUpCard';
 import { eventsWith, notesAbout } from '../db/reads';
 import { db } from '../db/schema';
 import { isMessageSuggestion, refreshPersonSummary } from '../engine/brief';
@@ -83,7 +81,7 @@ import { loadPersonHistory } from '../engine/personHistory';
 import { moveChatGuarded, undoStageMove } from '../engine/pipeline';
 import { personSummary, toYou } from '../engine/prep';
 import { SUMMARY_RULES_AT } from '../engine/repair';
-import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../engine/search';
+import { lastTouch, linkedInConnectedWords } from '../engine/search';
 import { useSources } from '../engine/sources';
 import { pullUntilHere } from '../engine/sourcing';
 import { conversationCounts, groupTimeline, type TimelineEntry, type TimelineRow } from '../engine/timeline';
@@ -126,7 +124,7 @@ function positionLine(
 }
 
 /**
- * "Last touch 3 days ago"; else the warm-up step that was done ("Followed them on LinkedIn 2 days ago"); else "Connected
+ * "Last touch 3 days ago"; else "Connected
  * on LinkedIn in March 2024" when accepting a connection is all there has been: a connection is not a conversation, and
  * the People list and the chat say it in the same words (engine/search.ts, audit NU-13, PL-24).
  */
@@ -141,8 +139,6 @@ function lastTouchLabel(person: Person, tps: { kind: string }[], chat?: CoffeeCh
     if (v.state === 'group' && day) return `In a group with you ${day}`;
   } else if (tps.some((t) => t.kind !== 'linkedin_connected' && t.kind !== 'linkedin_engaged'))
     return `Last touch ${relDate(person.lastInteractionAt)}`;
-  const step = lastWarmUpStep(chat);
-  if (step) return `${step.words} ${relDate(step.at)}`;
   return linkedInConnectedWords(person) ?? 'Not in touch yet';
 }
 
@@ -294,7 +290,7 @@ export function PersonPage() {
           : [],
       [id],
     ) ?? [];
-  const tab = askedTab ?? 'timeline';
+  const tab = askedTab ?? 'facts';
   // a reply Orbit drafted for them waits in the Messages tab's box; elsewhere on the page one line points to it
   const replyWaiting = newestReply(waiting);
   const edgesQ = useLiveQuery(
@@ -689,18 +685,13 @@ export function PersonPage() {
                   <PersonMenu person={person} onFacts={() => setRemembering(true)} />
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-2 empty:hidden">
-                  {/* a LinkedIn connection request, with its note and follow-up, when the one rule says Connect. Not while
-                a warm-up is on: it ends with that request, and its card has "Send request now" */}
-                  {!(chat?.warmUp && chat.stage === 'warming') && (
-                    <ConnectButton
-                      personId={person.id}
-                      first={person.firstName || person.displayName}
-                      size="sm"
-                      variant="glass"
-                    />
-                  )}
-                  {/* while a draft is open here, the option is beside its Send (WarmUpFirst) */}
-                  {!composing && <StartWarmUpOffer personId={person.id} chat={chat} />}
+                  {/* a LinkedIn connection request, with its note and follow-up, when the one rule says Connect. */}
+                  <ConnectButton
+                    personId={person.id}
+                    first={person.firstName || person.displayName}
+                    size="sm"
+                    variant="glass"
+                  />
                   {/* who could introduce them, under Who they know */}
                   <FindIntroButton
                     person={person}
@@ -830,12 +821,11 @@ export function PersonPage() {
                           className="w-1.5 h-1.5 rounded-full"
                           style={{ background: STAGE_COLOR[chat.stage] }}
                         />
-                        {/* a warm-up whose request went reads as that, not as still going */}
-                        {chat.stage === 'warming' && chat.connectionRequestedAt
+                        {chat.stage === 'identified' &&
+                        chat.connectionRequestedAt &&
+                        !person.linkedinConnectedOn
                           ? 'Request sent'
-                          : chat.stage === 'warming' && chat.warmUp?.auto?.status === 'done'
-                            ? 'Warmed up'
-                            : STAGE_LABELS[chat.stage]}
+                          : STAGE_LABELS[chat.stage]}
                         <ChevronDown size={14} aria-hidden className="-ml-0.5 text-ink-3" />
                       </span>
                       <div className="absolute inset-0 opacity-0">
@@ -883,11 +873,6 @@ export function PersonPage() {
               </div>
             </div>
           </section>
-          {chat?.warmUp && (
-            <div className="rail-flat mt-6 px-1">
-              <WarmUpCard user={user} person={person} chat={chat} />
-            </div>
-          )}
         </div>
         <div className="min-w-0">
           {remembering && (
@@ -964,8 +949,8 @@ export function PersonPage() {
             const handedOff = drafts.filter(
               (d) => d.status === 'handed_off' && d.id !== draft?.id && !cardDrafts.has(d.id),
             );
-            // a reply Orbit drafted waits in the Messages tab's box, where the conversation is; only a first message or a
-            // warm-up step keeps a card up here
+            // a reply Orbit drafted waits in the Messages tab's box, where the conversation is; only a first message
+            // keeps a card up here
             const cards = waiting.filter(
               (w) => !composesHere(w) && (!draft || w.outboundMessageId !== draft.id),
             );
@@ -1082,9 +1067,9 @@ export function PersonPage() {
             value={tab}
             onChange={(v) => setParams({ tab: v }, { replace: true })}
             items={[
-              { value: 'timeline', label: 'History' },
-              { value: 'conversation', label: 'Messages' },
               { value: 'facts', label: 'About' },
+              { value: 'conversation', label: 'Messages' },
+              { value: 'timeline', label: 'History' },
               { value: 'connections', label: 'Who they know' },
             ]}
             trailing={<PrepButton event={nextEvent ?? pastEvent} variant="tab" />}
@@ -1298,7 +1283,7 @@ function PersonLoading() {
         </div>
         <div>
           <div className="mb-6 flex gap-7 border-b border-line-2 pb-3.5">
-            {[52, 68, 42, 96].map((w) => (
+            {[42, 68, 52, 96].map((w) => (
               <Skeleton key={w} className="h-3" style={{ width: w }} />
             ))}
           </div>

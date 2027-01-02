@@ -13,7 +13,7 @@
  * names now ("Dev Shah", not "Dev"), so the person page and every other reader say who they are.
  *
  * Refreshed again for one new column and nothing else: each person pulled now carries linkedinActivity (null here;
- * people.linkedin_activity, the warm-up's "active on LinkedIn" verdict, migration 20261226_orbit_warmup_request.sql).
+ * people.linkedin_activity, the "active on LinkedIn" verdict, migration 20261226_orbit_warmup_request.sql).
  *
  * Refreshed again for the draft's system prompt and nothing else: compose-v3.1 adds the student voice, the
  * specificity rule, the robotic phrases to avoid and the shape of each kind (docs/research/linkedin-messages.md).

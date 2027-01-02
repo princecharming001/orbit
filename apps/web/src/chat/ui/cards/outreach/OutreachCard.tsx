@@ -44,6 +44,17 @@ export function nextOf(view: OutreachView): StepName {
   return read.some((g) => g.sample) ? 'samples' : 'groups';
 }
 
+/** The steps whose names open them from anywhere: what their own button on the step before would do, never more. */
+export function reachOf(view: OutreachView | null): ReadonlySet<StepName> {
+  const out = new Set<StepName>(['people']);
+  if (!view) return out;
+  out.add('groups');
+  if (groupsNeeding(view.batch).length) return out;
+  if (sampledGroups(view).some((g) => membersOf(view, g.id).length)) out.add('samples');
+  if (nextOf(view) === 'send') out.add('send');
+  return out;
+}
+
 /** "Seed investors in New York": who this is to, for the end of the replies' line. */
 function aboutOf(query: string): string {
   const t = query.trim().replace(/^\d+\s+/, '');
@@ -103,6 +114,7 @@ export function OutreachCard({
     );
   if (!user || view === undefined) return null;
 
+  const reach = reachOf(view);
   const choose = async (picked: OutreachPerson[]) => {
     setBusy(true);
     setError(undefined);
@@ -150,18 +162,21 @@ export function OutreachCard({
         busy={busy}
         error={error}
         onNext={(p) => void choose(p)}
+        onStep={setAt}
+        reach={reach}
       />
     );
   if (step === 'groups')
     return (
       <GroupsStep
         view={view}
+        reach={reach}
         onStep={setAt}
         onNext={() => setAt(sampledGroups(view).length ? 'samples' : 'send')}
       />
     );
   if (step === 'samples' && sampledGroups(view).some((g) => membersOf(view, g.id).length))
-    return <SamplesStep view={view} onStep={setAt} onNext={() => setAt('send')} />;
+    return <SamplesStep view={view} reach={reach} onStep={setAt} onNext={() => setAt('send')} />;
   if (step === 'replies')
     return <RepliesStep view={view} about={aboutOf(data.ask.query)} onMore={() => setAt(nextOf(view))} />;
   return <SendStep view={view} onStep={setAt} onSent={() => setAt('replies')} />;
