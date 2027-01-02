@@ -418,8 +418,14 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
     /^(?:and |what about |how about |show |see |give me |any )?(?:the )?(?:more|others?|rest|rest of them|remaining(?: ones)?|other ones|other people|more people|more of them)$/.test(
       lower,
     );
+  if (t.onlyOne?.newPeople && wantsMore)
+    return {
+      kind: 'text',
+      text: 'Those are all the people I found for that. Name a company, a school or a city and I will look there.',
+    };
   if (t.onlyOne && wantsMore)
-    // the search found one person: more of them are past the student's own people
+    // the search found one person: more of them are past the student's own people (when the chat went on to them in
+    // that same turn, asking again would list the same people: said above)
     return h.viaTool(
       'find_people',
       { purpose: kindFrom(t.onlyOne.ask) ?? 'advice', query: t.onlyOne.ask.slice(0, 300) },

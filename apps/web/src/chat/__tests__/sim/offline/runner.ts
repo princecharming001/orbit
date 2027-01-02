@@ -110,6 +110,8 @@ export interface StepResult {
   lead: string;
   /** the last envelope's summary */
   summary: string;
+  /** every envelope's summary, in the order the turn made them (a search that went on to new people has two) */
+  summaries: string[];
   /** the text the card shows */
   card: string;
   /** rows the card draws (list items, person rows, paragraphs): a stand-in for its height */
@@ -569,6 +571,7 @@ export class Session {
       kinds: envs.map((e) => e.kind),
       lead,
       summary: env?.summary ?? '',
+      summaries: envs.map((e) => e.summary),
       card: rendered.text,
       rows: rendered.rows,
       chips,

@@ -177,10 +177,15 @@ describe('the same follow-ups in a real thread', () => {
     expect(said!.tools).toEqual(['show_conversation']);
   });
 
-  it('after one person said in a sentence: show more looks past the network, never a list of one', () => {
-    const [first, more] = steps[2]!;
-    expect(first!.card).toMatch(/is the one person you know who fits/);
-    expect(more!.tools).toEqual(['find_people']);
+  it('after one person said in a sentence: new people follow in the same turn, never a list of one', () => {
+    const [first, more, why] = steps[2]!;
+    // one person, then new people in the same turn: the chat takes that step itself when no AI does
+    expect(first!.summaries[0]).toMatch(/is the one person you know who fits/);
+    expect(first!.tools).toEqual(['search_network_spec', 'find_people']);
+    // "show more" after that never lists the same new people again
+    expect(more!.tools).toEqual([]);
+    expect(more!.lead).toMatch(/^Those are all the people I found for that\./);
+    expect(why!.tools).toEqual(['search_network_more']);
   });
 
   it('after a search table: show more answers and why points at the lines', () => {

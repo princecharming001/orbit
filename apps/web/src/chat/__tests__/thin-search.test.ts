@@ -2192,3 +2192,51 @@ describe('a short search ends on one way to grow who they can reach', () => {
     expect((await readGrowSaid(user.id)).at.friends).toBeDefined();
   });
 });
+
+/**
+ * With no AI to take the next step, a one-person answer to "find me ..." is marked for the chat to go on to new
+ * people itself. "Who do I know" is a question about their own people and stops there, and a model is told in words.
+ */
+describe('one person found with no AI: the chat goes on to new people', () => {
+  const goes = (env: ResultEnvelope) =>
+    (env.data as { ui?: { onlyOne?: { newPeople?: boolean } } } | undefined)?.ui?.onlyOne?.newPeople;
+  const ask = (input: Record<string, unknown>, caller: 'llm' | 'router') =>
+    execute('search_network', input, makeCtx(user, { caller }));
+
+  it('asked to find people: marked', async () => {
+    await seed(1);
+    const env = await ask(REACH, 'router');
+    expect(env.kind).toBe('text');
+    expect(goes(env)).toBe(true);
+  });
+
+  it('"which recruiters do I know": not marked', async () => {
+    await seed(1);
+    expect(goes(await ask(LOOKUP, 'router'))).toBeUndefined();
+  });
+
+  it('a model takes the step from its own instructions: not marked', async () => {
+    await seed(1);
+    expect(goes(await ask(REACH, 'llm'))).toBeUndefined();
+  });
+
+  it('"I haven’t talked to": everyone new fits that, so it is marked; "went quiet" is about people they know', async () => {
+    await seed(1);
+    // the search as the chat with no AI writes it
+    const spec = (relationship: Record<string, unknown>) =>
+      execute(
+        'search_network_spec',
+        {
+          ask: 'find recruiters',
+          positions: [{ role: { families: ['people_recruiting'] } }],
+          relationship,
+        },
+        makeCtx(user, { caller: 'router' }),
+      );
+    const not = await spec({ contact: 'not_talked' });
+    expect(not.kind).toBe('text');
+    expect(goes(not)).toBe(true);
+    resetTurnSearchesForTests();
+    expect(goes(await spec({ warmthAtLeast: 'faint' }))).toBeUndefined();
+  });
+});

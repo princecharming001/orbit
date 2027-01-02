@@ -50,7 +50,7 @@ export interface ThreadContext {
   /** the last search table, for "show more" and "the others" */
   table?: { setId: string };
   /** the last search found one person, said in a sentence: "show more" then looks past the student's own people */
-  onlyOne?: { setId: string; ask: string; person: PersonRef };
+  onlyOne?: { setId: string; ask: string; person: PersonRef; newPeople?: boolean };
   /** the first hops of the last routes, best first */
   introducers?: string[];
   /** the last card's next steps (what "do it" means) */
@@ -205,13 +205,18 @@ function tableOf(d: unknown): {
 }
 
 /** The one person a search found, when it was answered in a sentence. */
-function onlyOneOf(d: unknown): ThreadContext['onlyOne'] {
+export function onlyOneOf(d: unknown): ThreadContext['onlyOne'] {
   const ui = (d as { ui?: { onlyOne?: unknown } } | null)?.ui;
   const o = ui?.onlyOne as
-    | { person?: { id?: string; displayName?: string }; setId?: string; ask?: string }
+    | { person?: { id?: string; displayName?: string }; setId?: string; ask?: string; newPeople?: boolean }
     | undefined;
   if (!o?.person?.id || !o.person.displayName || !o.setId || !o.ask) return undefined;
-  return { setId: o.setId, ask: o.ask, person: { id: o.person.id, name: o.person.displayName } };
+  return {
+    setId: o.setId,
+    ask: o.ask,
+    person: { id: o.person.id, name: o.person.displayName },
+    ...(o.newPeople ? { newPeople: true } : {}),
+  };
 }
 
 /** A tool whose input names one person, so the same question can be asked about someone else. */

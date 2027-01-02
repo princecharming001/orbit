@@ -44,7 +44,8 @@ import { chatMode, chatModeNote } from './mode';
 import { isOrbitText, ORBIT_NOTE } from './orbitNote';
 import { type RouterIntent, routeUtterance } from './router';
 import { routerContextFor } from './routerContext';
-import { threadContextFor } from './routerThread';
+import { kindFrom } from './routerNetwork';
+import { onlyOneOf, threadContextFor } from './routerThread';
 import { isStrayKey, STRAY_KEY_LINE } from './smallTalk';
 import { ChatStore, conversationNonce, toolResultsOf } from './store';
 import { nothingSaved, SAVES_FROM_CHAT } from './temporary';
@@ -155,7 +156,7 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
     lead?: string,
     /** false while more of the same turn follows (a message that asked for two things) */
     finish = true,
-  ): Promise<void> => {
+  ): Promise<{ env: ResultEnvelope; messageId: string }> => {
     const user = getUser();
     const spec = deps.registry.get(tool);
     const toolUseId = newId('run');
@@ -204,6 +205,25 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
     if (env.kind === 'needs_confirmation' && env.confirmationId) liveInputs.set(env.confirmationId, input);
     onEvent({ type: 'tool_result', toolUseId, envelope: env });
     if (finish) onEvent({ type: 'done', stopReason: 'end_turn', messageId: row.id });
+    return { env, messageId: row.id };
+  };
+
+  /** The searches of the student's own people, by either name the chat calls them. */
+  const NETWORK_SEARCHES = new Set(['search_network', 'search_network_spec']);
+
+  /**
+   * After a search that found one person and was asked to find people, not who they know: the search for new people
+   * with the same ask. A model takes this step itself; with no AI the chat does, so one person is never the answer.
+   */
+  const newPeopleAfter = (env: ResultEnvelope, userId: string): Record<string, unknown> | undefined => {
+    if (env.kind !== 'text') return undefined;
+    const only = onlyOneOf(env.data);
+    if (!only?.newPeople) return undefined;
+    const spec = offeredTools(deps.registry, userId).get('find_people');
+    const parsed = spec?.input
+      .strict()
+      .safeParse({ purpose: kindFrom(only.ask) ?? 'advice', query: only.ask.slice(0, 300) });
+    return parsed?.success ? (parsed.data as Record<string, unknown>) : undefined;
   };
 
   /**
@@ -321,15 +341,22 @@ export function createChatEngine(rawDeps: ChatEngineDeps): ChatEngine {
     const intent = route(routedText(text), thread);
     if (intent.kind !== 'tool') return sayText(conversation, intent, onEvent);
     const rest = intent.andThen ?? [];
-    await runToolDirect(
+    // a search may go on to new people: the turn is ended once that is known
+    const searched = NETWORK_SEARCHES.has(intent.tool) && !rest.length;
+    const ran = await runToolDirect(
       conversation,
       intent.tool,
       intent.input,
       'router',
       onEvent,
       intent.lead,
-      !rest.length,
+      !rest.length && !searched,
     );
+    if (searched) {
+      const on = newPeopleAfter(ran.env, user.id);
+      if (on) await runToolDirect(conversation, 'find_people', on, 'router', onEvent);
+      else onEvent({ type: 'done', stopReason: 'end_turn', messageId: ran.messageId });
+    }
     // the rest of a message that asked for two things, each read with what the first part just did
     for (const [k, part] of rest.entries()) {
       ctx = await routerContextFor(user.id, clock());

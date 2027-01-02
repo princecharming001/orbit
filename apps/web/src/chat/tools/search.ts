@@ -917,6 +917,19 @@ function aboutHistory(rel: QuerySpec['relationship']): boolean {
   return Object.values(history).some((v) => v !== undefined && !(Array.isArray(v) && !v.length));
 }
 
+/**
+ * The ask's one word about history is "haven't talked to". Everyone new fits that, so a search for new people can
+ * follow it. Any other word about history ("warm", "went quiet") is about people they know, and nobody new has any.
+ */
+function onlyNotTalked(rel: QuerySpec['relationship']): boolean {
+  const { alumOfMySchool: _a, mySchoolLevel: _l, withGroup: _g, contact, everTalked, ...rest } = rel ?? {};
+  const not =
+    contact === 'not_talked' ||
+    contact === 'not_contacted' ||
+    (contact === undefined && everTalked === false);
+  return not && !aboutHistory(rest);
+}
+
 /** How many people are enough: five, or as many as the student asked for when that is fewer. */
 const wantedCount = (input: QuerySpec) => Math.min(THIN, input.limit ?? THIN);
 
@@ -1489,6 +1502,8 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
   const fits = out.set.result.rows.filter(
     (r) => (r.band === 'strong' || r.band === 'likely') && !unread.has(r.id),
   );
+  // "who do I know": more people are offered, never fetched unasked
+  const lookup = viaFriends || (LOOKUP_SAID.test(said) && !REACH_SAID.test(said) && !SOURCE_SAID.test(said));
   const onIt = rows.length ? fit : new Set(seen.rows.map((r) => r.personId));
   const shown = fits.filter((r) => onIt.has(r.id)).length;
   const more: Further = further
@@ -1503,7 +1518,7 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
           through,
           askFriends,
           noFriends,
-          lookup: viaFriends || (LOOKUP_SAID.test(said) && !REACH_SAID.test(said) && !SOURCE_SAID.test(said)),
+          lookup,
           widen: out.set.widen,
         }),
       }
@@ -1536,13 +1551,28 @@ async function runSearch(input: QuerySpec, ctx: ToolContext): Promise<ResultEnve
     more.grow = grow;
     await markGrowSaid(ctx.user.id, grow.kind, ctx.now, ctx.conversationId);
   }
-  if (only)
+  if (only) {
+    // with no AI to take the next step, the chat takes it: new people who fit, in the table, so one person is never
+    // the whole answer to "find me ..." (a model is told the same in nextStep)
+    const beyond =
+      further ||
+      (onlyNotTalked(input.relationship) && canGoFurther(few, { ...input, relationship: undefined }));
+    const newPeople =
+      ctx.caller === 'router' && beyond && !lookup && few + (through?.total ?? 0) < wantedCount(input);
     return ok(
       'text',
-      { onlyOne: { person: only.row.person, setId: d.setId, ask: out.set.ask } },
+      {
+        onlyOne: {
+          person: only.row.person,
+          setId: d.setId,
+          ask: out.set.ask,
+          ...(newPeople ? { newPeople: true } : {}),
+        },
+      },
       forOne(d, only, more, !rows.length),
       more.grow && ctx.caller === 'router' ? `${line} ${more.grow.say}` : line,
     );
+  }
   // always the one table: who fits, else the closest people with why each is listed. Never a list card of its own
   const listed = table?.rows.length
     ? { ...table, rows }

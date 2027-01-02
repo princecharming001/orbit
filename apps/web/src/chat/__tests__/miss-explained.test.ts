@@ -110,7 +110,8 @@ describe('the answer in the chat', () => {
   });
 
   it('every part that could not be matched is counted, and the parts that could are too', () => {
-    const s = at('Berkeley alums at Stripe in SF').summary;
+    // the search's own answer: with no AI the chat then goes on to new people, whose table comes after it
+    const s = at('Berkeley alums at Stripe in SF').summaries[0]!;
     expect(s).toMatch(/^Nobody you know fits all of it\./);
     expect(s).toMatch(/\d+ are at Stripe/);
     expect(s).toMatch(/\d+ went to Berkeley/);
