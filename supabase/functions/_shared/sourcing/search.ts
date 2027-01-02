@@ -1345,7 +1345,7 @@ async function rank(ctx: Ctx, cands: Candidate[], batchId: string): Promise<Reco
     const warmth = deps.warmthOf?.(c, known);
     if (warmth) c.warmth = warmth;
     if (warmth?.why) reasons.unshift(warmth.why);
-    // with the warmth read, someone in People it did not call known (saved, warming up) is not said to be known
+    // with the warmth read, someone in People it did not call known (saved) is not said to be known
     else if (known && !warmth)
       reasons.unshift(known.score !== undefined ? `You know them (${known.score})` : 'You know them');
     else if (c.networkDistance === 2) reasons.push('2nd-degree on LinkedIn');

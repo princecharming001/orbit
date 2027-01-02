@@ -1,16 +1,8 @@
 import type { ChatStage, CoffeeChat, Person, Suggestion } from '@orbit/core';
 import { ACTIVE_STAGES, CLOSED_STAGES, companyDisplayName, STAGE_HELP, STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ChevronDown, ChevronRight, MoreHorizontal } from 'lucide-react';
-import {
-  memo,
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { ChevronRight, MoreHorizontal } from 'lucide-react';
+import { memo, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { db } from '../../db/schema';
@@ -18,15 +10,11 @@ import { useMessageableOnLinkedIn } from '../../engine/linkedinReach';
 import { detectedLabel } from '../../engine/notNetworking';
 import { dayWords, lastTalkedAt, meetingWords } from '../../engine/peopleTable';
 import { isConnectionNote, undoQueued } from '../../engine/send';
-import { runByHandWarmUps } from '../../engine/warmupOneClick';
-import { byHandWarmUps, followUpAfterRequest } from '../../engine/warmupSend';
 import { useSession } from '../../state/session';
 import { readView, writeView } from '../../state/viewState';
-import { Avatar, cx, Select, useToast } from '../../ui';
+import { Avatar, cx, Select } from '../../ui';
 import { useSteady } from '../../ui/useSteady';
 import { LogoText } from '../CompanyLogo';
-import { useAutoWarmUp } from '../WarmUpCard';
-import { WarmUpTimeline, warmUpStatusLine } from '../WarmUpTimeline';
 import { boardColumns, columnOf } from './boardColumns';
 import { edgeScroller, edgeSpeed } from './marquee';
 import { NextStepPill } from './NextStep';
@@ -181,12 +169,7 @@ function useCardDrag(drop: (rows: ChatRow[], to: ChatStage) => void, groupOf: (r
     // a finger scrolls; buttons (the next step's pill among them), the Move to menu and links inside the card keep
     // their own clicks
     if (e.pointerType === 'touch' || e.button !== 0) return;
-    // nor does the opened warm-up (its words can be selected and edited)
-    if (
-      (e.target as HTMLElement).closest(
-        'select, button, a[target], textarea, [data-testid="chat-next"], [data-testid="card-warmup-details"]',
-      )
-    )
+    if ((e.target as HTMLElement).closest('select, button, a[target], textarea, [data-testid="chat-next"]'))
       return;
     const r = e.currentTarget.getBoundingClientRect();
     at.current = { x: r.left, y: r.top };
@@ -248,16 +231,13 @@ export function PipelineBoard({
   picked?: ReadonlySet<string>;
   onPick?: (next: Set<string>) => void;
 }) {
-  const { user } = useSession();
-  // asked once for the board, not once per card
-  const canAuto = useAutoWarmUp(user);
   // a card is drawn again only when something on it changes, so what every card is given stays the same
   const moveCard = useSteady(move);
   const removeCard = useSteady(remove);
   const setCardTime = useSteady(setTime);
   const { drag, start, justDragged, ghost, at } = useCardDrag(
     (group, to) => {
-      // a card already in that column stays as it is (a warm-up dropped on To contact keeps warming up)
+      // a card already in that column stays as it is
       const going = group.filter((r) => columnOf(r.chat.stage) !== to);
       if (going.length > 1 && moveMany)
         moveMany(
@@ -277,18 +257,6 @@ export function PipelineBoard({
   const dragging = drag?.live ? drag : undefined;
   // the stages the student opened up to every card
   const [opened, setOpened] = useState<ReadonlySet<ChatStage>>(new Set());
-  // the warm-up card opened in place, one per column: opening another closes the first
-  const [expanded, setExpanded] = useState<Partial<Record<ChatStage, string>>>({});
-  // the card that was pressed stays where it is on screen while another one above it closes
-  const anchor = useRef<{ el: HTMLElement; top: number } | undefined>(undefined);
-  const toggle = (stage: ChatStage, chatId: string, el?: HTMLElement | null) => {
-    anchor.current = el ? { el, top: el.getBoundingClientRect().top } : undefined;
-    setExpanded((cur) => ({ ...cur, [stage]: cur[stage] === chatId ? undefined : chatId }));
-  };
-  // by the column it sits in, which is not always its stage (a warm-up sits in To contact)
-  const toggleCard = useSteady((chat: CoffeeChat, el?: HTMLElement | null) =>
-    toggle(columnOf(chat.stage), chat.id, el),
-  );
   const lift = useSteady(start);
   const pickOrSwallow = useSteady((e: React.MouseEvent, id: string) => {
     // Shift and a click picks the card, or lets it go; Cmd too once something is picked (with nothing picked it
@@ -303,21 +271,6 @@ export function PipelineBoard({
     if (!next.delete(id)) next.add(id);
     onPick!(next);
   });
-  useLayoutEffect(() => {
-    const a = anchor.current;
-    anchor.current = undefined;
-    if (!a?.el.isConnected) return;
-    const delta = a.el.getBoundingClientRect().top - a.top;
-    if (Math.abs(delta) < 1) return;
-    let box: HTMLElement | null = a.el.parentElement;
-    while (
-      box &&
-      !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)
-    )
-      box = box.parentElement;
-    if (box) box.scrollTop += delta;
-    else window.scrollBy(0, delta);
-  }, [expanded]);
   return (
     <>
       {narrow && !filtering && (
@@ -369,8 +322,6 @@ export function PipelineBoard({
                   )}
                   data-testid={`board-column-${stage}`}
                 >
-                  {/* warm-ups sit in To contact, so the line that runs them does too */}
-                  {stage === 'identified' && canAuto && <RunAllLine />}
                   {drawn.map(({ chat, person }) => (
                     <BoardCard
                       key={chat.id}
@@ -381,9 +332,6 @@ export function PipelineBoard({
                       lift={lift}
                       onClickCapture={pickOrSwallow}
                       next={nextFor(chat.id, person.id)}
-                      canAuto={canAuto}
-                      expanded={expanded[stage] === chat.id}
-                      toggle={toggleCard}
                       meetingAt={meetingFor(chat)?.startAt}
                       waiting={!!waiting?.has(person.id)}
                       onWrite={onWrite}
@@ -510,7 +458,6 @@ function CardAction({
 const BoardCard = memo(function BoardCard({
   chat,
   person,
-  canAuto,
   next,
   meetingAt,
   move,
@@ -522,8 +469,6 @@ const BoardCard = memo(function BoardCard({
   lifted,
   lift,
   onClickCapture,
-  expanded,
-  toggle,
 }: {
   chat: CoffeeChat;
   person: Person;
@@ -542,31 +487,13 @@ const BoardCard = memo(function BoardCard({
   waiting?: boolean;
   /** write the first message, over the board: for someone to contact with no step drafted yet */
   onWrite?: (personId: string) => void;
-  /** Orbit can run LinkedIn warm-ups for this student: a by-hand warm-up offers "Run it" */
-  canAuto: boolean;
-  /** this card's warm-up is opened in place */
-  expanded: boolean;
-  toggle: (chat: CoffeeChat, el?: HTMLElement | null) => void;
 }) {
-  const onToggle = (el?: HTMLElement | null) => toggle(chat, el);
   const stage = chat.stage;
-  // a warm-up card: where it stands is its one line, and what is queued up opens in place
-  const warm = !!chat.warmUp && stage === 'warming';
-  const requested =
-    !!chat.connectionRequestedAt &&
-    !person.linkedinConnectedOn &&
-    (stage === 'warming' || stage === 'identified');
+  const requested = !!chat.connectionRequestedAt && !person.linkedinConnectedOn && stage === 'identified';
   return (
     <div
       onPointerDown={(e) => lift(e, { chat, person })}
       onClickCapture={(e) => onClickCapture(e, chat.id)}
-      onKeyDown={(e) => {
-        // Escape closes the opened warm-up and puts the focus back on its line
-        if (e.key !== 'Escape' || !expanded) return;
-        e.stopPropagation();
-        onToggle();
-        e.currentTarget.querySelector<HTMLElement>('[data-testid="card-warmup-open"]')?.focus();
-      }}
       // the browser's own drag of the name link would fight the card's drag
       onDragStart={(e) => e.preventDefault()}
       // pops in on mount, so a card moved to another stage lands visibly in its new column
@@ -589,7 +516,8 @@ const BoardCard = memo(function BoardCard({
         <div className="min-w-0 flex-1">
           {/* The name link stretches over the whole card, so the card is one tab stop and opens on Enter. */}
           <Link
-            to={`/people/${person.id}?tab=conversation`}
+            // someone who wrote back opens on their messages, where the answer is written; everyone else on About
+            to={`/people/${person.id}${stage === 'replied' || stage === 'scheduling' ? '?tab=conversation' : ''}`}
             title={person.displayName}
             // a long name takes a second line rather than being cut to a first name and a letter
             className="block pr-6 max-sm:pr-8 pointer-coarse:pr-8 font-medium leading-snug line-clamp-2 break-words focus:outline-none after:absolute after:inset-0 after:content-['']"
@@ -613,58 +541,36 @@ const BoardCard = memo(function BoardCard({
           )}
         </div>
       </div>
-      {warm ? (
-        // a warm-up card stays calm: one line that says where it stands, and the slim bar. No pill, no days in stage.
-        <>
-          <WarmSending chatId={chat.id} person={person} />
-          <WarmUpFace
-            chat={chat}
-            warmUp={chat.warmUp!}
-            person={person}
-            canAuto={canAuto}
-            expanded={expanded}
-            onToggle={onToggle}
-          />
-        </>
-      ) : (
-        <div className="mt-3.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ink-3">
-          <CardWhen
-            chat={chat}
-            person={person}
-            meetingAt={meetingAt}
-            waiting={waiting}
-            onSetTime={() => setTime(chat)}
-          />
-          {next ? (
-            <NextStepPill s={next} name={person.displayName} className="ml-auto" />
-          ) : stage === 'scheduled' && !meetingAt ? (
-            <CardAction onPress={() => setTime(chat)} testId="chat-card-set-time">
-              Set time
+      <div className="mt-3.5 flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-ink-3">
+        <CardWhen
+          chat={chat}
+          person={person}
+          meetingAt={meetingAt}
+          waiting={waiting}
+          onSetTime={() => setTime(chat)}
+        />
+        {next ? (
+          <NextStepPill s={next} name={person.displayName} className="ml-auto" />
+        ) : stage === 'scheduled' && !meetingAt ? (
+          <CardAction onPress={() => setTime(chat)} testId="chat-card-set-time">
+            Set time
+          </CardAction>
+        ) : (
+          stage === 'identified' &&
+          !requested &&
+          onWrite && (
+            <CardAction
+              onPress={() => onWrite(person.id)}
+              label={`Write to ${person.displayName}`}
+              testId="chat-card-write"
+            >
+              Write
             </CardAction>
-          ) : (
-            stage === 'identified' &&
-            !requested &&
-            onWrite && (
-              <CardAction
-                onPress={() => onWrite(person.id)}
-                label={`Write to ${person.displayName}`}
-                testId="chat-card-write"
-              >
-                Write
-              </CardAction>
-            )
-          )}
-        </div>
-      )}
+          )
+        )}
+      </div>
       {/* a connection request out and not accepted yet: the message waits for it, so the card says so */}
-      {/* (a warm-up card says it in its own line) */}
-      {!warm && requested && <RequestWaiting person={person} />}
-      {/* a by-hand warm-up keeps its last step here; one Orbit runs has none: Orbit sends the request */}
-      {warm && next?.kind === 'new_outreach' && (
-        <div className="mt-2 flex justify-end">
-          <NextStepPill s={next} name={person.displayName} />
-        </div>
-      )}
+      {requested && <RequestWaiting person={person} />}
       {/* Move to: a quiet menu in the corner, shown on hover (always on touch); dragging the card does the same */}
       {/* 44 px square on a phone, where a thumb has to land on it: it sits in the card's corner over the padding, so the card does not grow */}
       <div className="absolute top-2 right-2 z-10 h-7 w-7 rounded-md text-ink-3 hover:bg-canvas-2 hover:text-ink focus-within:ring-2 focus-within:ring-accent/40 @3xl:opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity max-sm:top-0 max-sm:right-0 max-sm:h-11 max-sm:w-11 pointer-coarse:top-0 pointer-coarse:right-0 pointer-coarse:h-11 pointer-coarse:w-11">
@@ -943,128 +849,4 @@ function CardWhen({
       <span className="whitespace-nowrap">Quiet since {dayWords(chat.lastOutboundAt ?? chat.updatedAt)}</span>
     );
   return <span className="whitespace-nowrap">{lastWords(chat, person)}</span>;
-}
-
-/** "Request sent" on a warm-up card while a message of the chat is on its way; nothing otherwise. */
-function WarmSending({ chatId, person }: { chatId: string; person: Person }) {
-  const sent = useSending(chatId, person);
-  if (!sent) return null;
-  return (
-    <div className="mt-3 text-ink-3">
-      <SentLine sent={sent} testId="chat-card-sent" />
-    </div>
-  );
-}
-
-/**
- * The line above the Warming up column while some warm-ups there are still by hand and Orbit could run them: one
- * press hands them all over. Nothing starts sending until it is pressed.
- */
-function RunAllLine() {
-  const { user } = useSession();
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const byHand = useLiveQuery(async () => (user ? byHandWarmUps(user.id) : []), [user?.id]);
-  if (!user || !byHand?.length) return null;
-  const run = async () => {
-    setBusy(true);
-    try {
-      const r = await runByHandWarmUps(
-        user,
-        byHand.map((c) => c.id),
-      );
-      toast.push({ text: r.notice.text, tone: r.notice.tone, ttl: 7000 });
-    } finally {
-      setBusy(false);
-    }
-  };
-  return (
-    <div
-      className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 pb-0.5 text-[12px] text-ink-2"
-      data-testid="warmup-run-all-line"
-    >
-      <span>Orbit can run these for you</span>
-      <button
-        type="button"
-        className="relative h-7 rounded-md border border-line bg-canvas px-2 text-[12px] font-medium text-ink hover:bg-canvas-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-60 max-sm:h-11 pointer-coarse:h-11"
-        disabled={busy}
-        onClick={() => void run()}
-        data-testid="warmup-run-all"
-      >
-        {busy ? 'Starting' : `Run all ${byHand.length}`}
-      </button>
-    </div>
-  );
-}
-
-/**
- * A warm-up on its pipeline card: one line in plain words that says where it stands ("Day 1 of 2 · request goes
- * tomorrow about 10 am", "Request sent · waiting for Bach to accept") and the slim bar. No buttons: Orbit runs it,
- * and the card moves on its own when they answer. The line opens the card in place (it is the one control, with a
- * small chevron; Enter and Space work, Escape closes): the timeline of what ran and what is queued, the words of the
- * note and the follow-up, and the quiet actions (WarmUpTimeline).
- */
-function WarmUpFace({
-  chat,
-  warmUp,
-  person,
-  canAuto,
-  expanded,
-  onToggle,
-}: {
-  chat: CoffeeChat;
-  warmUp: NonNullable<CoffeeChat['warmUp']>;
-  person: Person;
-  canAuto: boolean;
-  expanded: boolean;
-  onToggle: (el?: HTMLElement | null) => void;
-}) {
-  const { user } = useSession();
-  const id = useId();
-  const status = warmUp.auto?.status;
-  const requestOut =
-    !!chat.connectionRequestedAt || warmUp.actions.some((a) => a.kind === 'connect' && !!a.doneAt);
-  const kept = useLiveQuery(
-    async () => (requestOut ? ((await followUpAfterRequest(person.id)) ?? null) : null),
-    [person.id, requestOut],
-  );
-  const now = new Date();
-  const words = warmUpStatusLine({ chat, person, now, tz: user?.timezone, followUp: kept });
-  return (
-    <div className="relative mt-3.5" data-testid="card-warmup" data-auto={status ?? 'manual'}>
-      <button
-        type="button"
-        // above the card's own link, so a press here opens the warm-up and not the person's page; on a phone the
-        // tap area reaches 44 px tall without the card growing
-        className="relative z-10 flex w-full items-start justify-between gap-1.5 rounded-md text-left leading-snug text-ink-2 hover:text-ink focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 max-sm:before:absolute max-sm:before:inset-x-0 max-sm:before:-inset-y-3 pointer-coarse:before:absolute pointer-coarse:before:inset-x-0 pointer-coarse:before:-inset-y-3"
-        onClick={(e) => {
-          e.preventDefault();
-          onToggle(e.currentTarget);
-        }}
-        aria-expanded={expanded}
-        aria-controls={id}
-        aria-label={`${words}. ${expanded ? 'Hide' : 'Show'} what is queued up for ${person.displayName}`}
-        data-testid="card-warmup-open"
-      >
-        <span className="min-w-0 break-words" data-testid="card-warmup-line">
-          {words}
-        </span>
-        <ChevronDown
-          size={14}
-          className={cx('mt-px shrink-0 text-ink-3 transition-transform', expanded && 'rotate-180')}
-          aria-hidden
-        />
-      </button>
-      {expanded && user && (
-        <div
-          id={id}
-          // over the card's link, and its own text can be selected: the card's drag does not start here
-          className="relative z-10 mt-3 cursor-default select-text border-t border-line pt-3"
-          data-testid="card-warmup-details"
-        >
-          <WarmUpTimeline user={user} person={person} chat={chat} now={now} canAuto={canAuto} />
-        </div>
-      )}
-    </div>
-  );
 }

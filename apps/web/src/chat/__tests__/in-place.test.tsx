@@ -25,8 +25,6 @@ import {
   introTo,
   prepFor,
   routesToEach,
-  warmUpFirst,
-  writeNow,
   writeTo,
   writeToEach,
 } from '../ui/cards/next';
@@ -85,8 +83,6 @@ describe('the steps that act in place', () => {
       routesToEach(['Zain Kundi', 'Vyom K'], ['p_zain', 'p_vyom'])!,
       introTo('Zain Kundi', 'p_zain'),
       askForIntro('Arnav Goel', 'Zain Kundi', 'p_arnav', 'p_zain'),
-      warmUpFirst('Zain Kundi', 'p_zain'),
-      writeNow('Zain Kundi', 'p_zain'),
       addPicked([{ name: 'Dana Lee', rec: 'li:1' }], 'routes')!,
       addPicked(
         [

@@ -20,7 +20,7 @@ Orbit (working name) is a networking copilot for college students who are recrui
 | 10 | [Security, privacy, compliance](10-security-privacy-compliance.md) | threat model, Google Limited Use, LinkedIn stance, data classes, incident response |
 | 11 | [Testing, evals, observability](11-testing-evals-observability.md) | test layers, per-task eval datasets and thresholds, budgets, analytics events, cost alerts |
 | 12 | [Roadmap and execution](12-roadmap-and-execution.md) | founder tasks, Phases 0–7 with acceptance criteria, decision log, open gaps, costs, launch checklist, runbook |
-| 13 | [LinkedIn warm-up](13-linkedin-warm-up.md) | engage with a cold target's posts before messaging: stage, plan, cards, stance on automation |
+| 13 | [LinkedIn warm-up](13-linkedin-warm-up.md) | removed in January 2027 |
 | 14 | [Static v1 as built](14-static-v1-architecture.md) | what shipped on GitHub Pages, how it maps to the hosted plan, the demo, tests, migration steps |
 | 15 | [Outreach playbook](15-outreach-playbook.md) | what every drafted message must say and must never say: limits per kind, sector notes, subject lines, cadence, anti-patterns (amends 05 §7) |
 | 16 | [Networking agent infrastructure](16-network-agent-infrastructure.md) | **current architecture**: Supabase-only server (schema `orbit`, queues, cron, Vault, pgvector), Orbit accounts, server ingestion, tie score 0–100, warm paths, research, sourcing, outbound for every goal, replies and autonomy, cadence, memory, privacy, evals, phases, human actions |

@@ -3,17 +3,16 @@
  * card with the way to start (ColdCard), then the people the student can reach at the same company, in the same cards a
  * company's ways in use. When LinkedIn could not be asked who knows them, one line says why under the cards.
  */
-import { type Person, type User, warmUpPressLabel } from '@orbit/core';
+import type { Person, User } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { reachCompany, type WarmPool } from '../../engine/graph';
+import { MAP_MAX_HOPS, reachCompany, type WarmPool } from '../../engine/graph';
 import { showMore, strongestWaysIn, type WayIn, waysList } from '../../engine/waysIn';
 import { cx } from '../../ui';
-import { useWarmUpFits } from '../StartWarmUp';
 import { type WayActs, WayCard } from './BestWaysIn';
 import { ColdCard, degreeOf } from './ColdCard';
-import { ColdActions } from './ColdPeople';
+import { ColdWrite } from './ColdPeople';
 import { QUIET, TAP } from './quiet';
 import { MutualsNote, useTargetMutuals } from './ReachMutuals';
 
@@ -25,7 +24,7 @@ function useColleagues(userId: string, target: Person, pool: WarmPool): { list: 
   useEffect(() => {
     if (!company) return;
     let live = true;
-    void reachCompany(userId, company, undefined, { pool })
+    void reachCompany(userId, company, undefined, { pool, maxHops: MAP_MAX_HOPS })
       .then((r) => {
         const people = r.people.filter((c) => c.person.id !== target.id && !!c.route.path);
         if (live) setFound({ key, ...waysList(strongestWaysIn(people)) });
@@ -42,7 +41,6 @@ export function NoWayTo({
   user,
   target,
   pool,
-  warming,
   onWriteTarget,
   writingTarget,
   ...act
@@ -50,13 +48,10 @@ export function NoWayTo({
   user: User;
   target: Person;
   pool: WarmPool;
-  /** a warm-up to them is already on */
-  warming: boolean;
   onWriteTarget: () => void;
   writingTarget: boolean;
 }) {
   const mutuals = useTargetMutuals(user, target);
-  const fits = useWarmUpFits(user.id, target.id, warming);
   const { list, first } = useColleagues(user.id, target, pool);
   const [open, setOpen] = useState(0);
   const [asked, setAsked] = useState(0);
@@ -81,14 +76,7 @@ export function NoWayTo({
             degree={shared ? degreeOf(2) : undefined}
             selected={open === 0}
             onSelect={() => setOpen(0)}
-            action={
-              <ColdActions
-                person={target}
-                warmUp={fits && !warming && warmUpPressLabel(target) === 'Warm up'}
-                onWrite={onWriteTarget}
-                writing={writingTarget}
-              />
-            }
+            action={<ColdWrite person={target} onWrite={onWriteTarget} writing={writingTarget} />}
             testId="cold-target"
           />
         </li>

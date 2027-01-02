@@ -124,7 +124,6 @@ export type ConnectionKind =
   | 'referral'
   | 'event'
   | 'alumni'
-  | 'warmup'
   | 'transition'
   | 'shared_employer'
   | 'post'
@@ -284,10 +283,6 @@ export interface DraftContext {
     referrerTie?: string;
     /** set when the referrer introduced the student to this person by email */
     introducedAt?: string;
-    warmUpNote?: string;
-    warmUpDone?: number;
-    /** the student left a comment on one of their posts during the warm-up but did not say what it was about */
-    commentedOnPost?: boolean;
     /** a meeting with them already on the calendar, still ahead */
     upcomingAt?: string;
     /** their out-of-office reply said they are away until this date (YYYY-MM-DD) */
@@ -1114,7 +1109,7 @@ function thereFor(qq: Question, org: string): Question {
   };
 }
 
-/** A warm-up note is a claim from their post ("junior engineers should own a metric") or a topic ("migrating off a monolith"). */
+/** What a post was about: a claim from it ("junior engineers should own a metric") or a topic ("migrating off a monolith"). */
 function postPhrase(note: string): string {
   const t = lower1(strip(note)).replace(/^(that|the point that|about)\s+/i, '');
   if (/\b(should|is|are|was|were|can|will|must|need|needs|makes|matters|beats|helps)\b/.test(t))
@@ -1264,12 +1259,10 @@ function plainRole(title: string | undefined, org: string): string | undefined {
 
 /**
  * The opening line when Orbit knows nothing only true of them (no headline, company, research or shared link): a
- * plain true sentence, so the draft is ready to send as it is. A comment left during the warm-up is said.
+ * plain true sentence, so the draft is ready to send as it is.
  */
-export function plainWhyThem(commented = false): string {
-  return commented
-    ? 'I left a comment on your recent post and wanted to say hello properly.'
-    : "I'm curious what you wish you'd known when you were starting out.";
+export function plainWhyThem(): string {
+  return "I'm curious what you wish you'd known when you were starting out.";
 }
 
 /** A research opener as the sentence a first message opens with: one sentence, ending in a full stop. */
@@ -1523,7 +1516,6 @@ function opener(
         saidSituation: true,
       };
     }
-    case 'warmup':
     case 'post': {
       claims.push({ text: c.text, factId: c.factId, kind: 'about_person' });
       const p = postPhrase(c.text);
@@ -1755,9 +1747,6 @@ export function deriveConnection(ctx: DraftContext): Connection | undefined {
       eventName: name,
     };
   }
-  // a post the student actually engaged with is more specific than a shared school (the opener still names the school)
-  if (ctx.chat?.warmUpNote && (ctx.chat.warmUpDone ?? 0) >= 1)
-    return { kind: 'warmup', text: strip(ctx.chat.warmUpNote) };
   if (ctx.person.isAlumni)
     return { kind: 'alumni', text: `${ctx.person.fullName} went to ${ctx.user.school}` };
   const shared = sharedOrgWith(ctx);
@@ -2225,12 +2214,8 @@ export function generateDraft(input: DraftContext): DraftOutput {
         : ctx.applicationLine || tc
           ? `I'm ${me}.`
           : `I'm ${me}, ${pursuit(ctx, { late })}.`;
-      const commented =
-        !!ctx.chat?.commentedOnPost && !['warmup', 'post'].includes(ctx.connection?.kind ?? '');
-      const openText = op?.text ?? research ?? auto?.text ?? plainWhyThem(commented);
+      const openText = op?.text ?? research ?? auto?.text ?? plainWhyThem();
       claims.push(...(op?.claims ?? []));
-      // a warm-up comment the student did not describe is still worth a clause next to another link
-      const alsoCommented = op && commented ? 'I also left a comment on your recent post.' : '';
       const aboutLine = hiring ? `I saw that ${firmHook(firstPart(hiring.c.text), o)}.` : '';
       cite(hiring);
       // an application to their company on record is the most useful context there is (never a req number: that
@@ -2266,7 +2251,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
       // beyond school and year: a person writing, not a form
       const mine = cred || friend || c?.kind === 'met' ? '' : (ownLine(ctx) ?? '');
       if (mine) claims.push({ text: mine, kind: 'about_user' });
-      const lines = join(openText, alsoCommented, sit, mine, roleSentence, appLine, aboutLine, cred);
+      const lines = join(openText, sit, mine, roleSentence, appLine, aboutLine, cred);
       body = `${G}\n\n${lines}\n\n${ask}\n\n${S}`;
       if (op?.introReply) {
         // a reply-all on the introduction: thank the introducer, move them to bcc, then speak to the person
@@ -2332,7 +2317,7 @@ export function generateDraft(input: DraftContext): DraftOutput {
       if (threaded || introReply) subject = reSubject;
       // LinkedIn connection note (not yet connected) or message (connected)
       if (isLinkedIn) {
-        const short = op ? shortConnection(ctx, c!) : (research ?? auto?.text ?? plainWhyThem(commented));
+        const short = op ? shortConnection(ctx, c!) : (research ?? auto?.text ?? plainWhyThem());
         if (o && short.includes(o)) qq = thereFor(qq, o);
         // someone who already knows the student is not told their school and year again
         const known = !!c && (c.kind === 'met' || (c.kind === 'prior_thread' && friend) || !!c.introduced);
@@ -3812,7 +3797,6 @@ function shortConnection(ctx: DraftContext, c: Connection): string {
           ? `${userAtOrg(c)}, where you are now.`
           : `We overlap on ${c.sharedOrg}; ${userAtOrg(c)}.`;
     case 'post':
-    case 'warmup':
       return `Read your post ${postPhrase(c.text)}.`;
     case 'hook':
       return `Saw that ${firmHook(c.text, org)}.`;
@@ -3868,38 +3852,8 @@ export function contextText(ctx: DraftContext): string {
     whenLabel(ctx.chat?.meetingAt ?? ctx.chat?.completedAt, now, tz) ?? '',
     whenLabel(ctx.thread?.firstOutboundAt, now, tz) ?? '',
     ctx.history ? `emailed before ${sinceLabel(ctx.history.lastAt, now, tz) ?? ''}` : '',
-    ctx.chat?.commentedOnPost ? 'commented on their recent post' : '',
     now.getFullYear().toString(),
   ].join('\n');
-}
-
-/** Warm-up comment on a post: a question or an added point, never praise. Needs the claim the student wants to respond to. */
-export function draftWarmUpComment(
-  postClaim: string | undefined,
-  opts: { seed?: string; ownExperience?: string } = {},
-): { text: string; needsInput: 'post'[] } {
-  const seed = opts.seed ?? 'c';
-  if (!postClaim?.trim()) return { text: '', needsInput: ['post'] };
-  const claim = strip(postClaim).replace(/^(that|the point that)\s+/i, '');
-  const text = opts.ownExperience
-    ? pick(
-        [
-          `${strip(opts.ownExperience)}. Curious whether that matches what you saw with ${lower1(claim)}.`,
-          `We ran into the same thing: ${lower1(strip(opts.ownExperience))}. Did ${lower1(claim)} hold up for you once things got bigger?`,
-        ],
-        seed,
-        'wc1',
-      )
-    : pick(
-        [
-          `The point about ${lower1(claim)} is new to me. What made you land on that, and does it hold for someone just starting out?`,
-          `${claim.charAt(0).toUpperCase()}${claim.slice(1)}: is that something you'd push a new hire to do from week one, or does it only make sense later?`,
-          `Curious about ${lower1(claim)}. Was there a specific moment that convinced you, or did it build up over time?`,
-        ],
-        seed,
-        'wc2',
-      );
-  return { text, needsInput: [] };
 }
 
 export function wordsIn(body: string): number {

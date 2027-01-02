@@ -8,15 +8,17 @@
  * answer is kept for a month and shared (whether someone posted is the same for every student), so a second search
  * over the same people reads nobody. Whoever could not be read is never left out.
  */
+
+import { linkedinActivityMark } from '@orbit/core/linkedin/activity';
 import type { SourceActiveResponse } from '@orbit/core/server/api';
 import type { LinkedinActivityMark } from '@orbit/core/types';
-import { linkedinActivityMark } from '@orbit/core/warmup/activity';
 import type { Db } from '../db.ts';
+import { createUnipilePosts } from '../providers/unipilePosts';
 import { cleanLinkedInUrl, linkedInSlugOf } from '../providers/unipileResearch';
 import { sqlSharedCache } from '../research/web';
 import { spendRead } from '../search/reading.ts';
 import type { Services } from '../services.ts';
-import { countCall, POSTS_READ, warmupClient } from '../warmup/warmup.ts';
+import { switchGate } from '../switches.ts';
 import { activeLinkedIn } from './photos.ts';
 import type { Candidate } from './search';
 
@@ -26,6 +28,15 @@ export const ACTIVE_MAX = 20;
 const AT_ONCE = 4;
 const DEADLINE_MS = 15_000;
 const KEEP_MS = 30 * 86_400_000;
+/** How many of someone's latest posts are read. */
+const POSTS_READ = 10;
+
+/** One LinkedIn call, in the honest daily count (plan 41 F). Never fails the caller. */
+async function countCall(db: Db, accountId: string, kind: string): Promise<void> {
+  await db.sql`select public.orbit_linkedin_calls_add(${accountId}, ${kind}, 'active', 1, 0, 0)`.catch(
+    () => undefined,
+  );
+}
 
 export async function onlyActiveOn(db: Db, userId: string): Promise<boolean> {
   const [u] = await db.sql<{ on: boolean }>`
@@ -104,7 +115,13 @@ export async function quietAmong(
   );
   const left = who.filter((w) => !marks.has(w.id));
   const account = left.length ? await activeLinkedIn(db, userId) : undefined;
-  const engage = warmupClient(s);
+  const engage = createUnipilePosts({
+    fetch: s.fetch,
+    apiKey: s.env.unipileKey,
+    baseUrl: s.env.unipileBase,
+    gate: switchGate(db, 'unipile_reads'),
+    targetTake: s.targetTake,
+  });
   if (account && engage.configured) {
     const until = Date.now() + DEADLINE_MS;
     let stop = false;

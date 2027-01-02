@@ -77,7 +77,6 @@ describe('pages that only read', () => {
       ['/social/asks', {}],
       ['/source/active', {}],
       ['/voice', {}],
-      ['/warmups/preview', { personId: person }],
     ];
     const wrote: Record<string, string[]> = {};
     for (const [path, body] of reads) {

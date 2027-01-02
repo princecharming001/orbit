@@ -7,7 +7,6 @@ import { answerReply } from './answerReply';
 import { dmFallback, knowsAuthor } from './comments';
 import { connectNoteFor, connectWords } from './connectRequest';
 import { planCard, talkedAlready, wroteAfter } from './relationship';
-import { warmUpWords } from './warmupSend';
 
 /** Plan 53 §4.9: the places in the browser that write a line to someone read what the two already said. */
 
@@ -149,7 +148,6 @@ describe('connecting on LinkedIn with someone they already email', () => {
     expect(note).toBe('Hey Maya, figured we should be connected on here too. Sam');
     const w = await connectWords(user, { personId: 'maya' });
     expect(w).toEqual({ note, followUp: '' });
-    expect(await warmUpWords(user, person('maya'))).toEqual({ note, followUp: '' });
   });
 
   it('a stranger still gets both', async () => {

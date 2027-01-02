@@ -7,7 +7,7 @@
  * has written back and forth with gets a message in that conversation, never a second connection request.
  *
  * Everything that decides between a message and a connection request reads this file: the draft (one message or a
- * note with a follow-up), the note limit, the send (into the open chat, or a request), warm-up plans, Connect in a
+ * note with a follow-up), the note limit, the send (into the open chat, or a request), Connect in a
  * people search, and the server's send. The person's degree is shown as it is: this rule never calls them 1st.
  *
  *   message  a connection, or a conversation is open: one normal message, into that conversation when Orbit has it

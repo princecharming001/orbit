@@ -99,7 +99,6 @@ describe('suggestions over the demo dataset', () => {
     expect(kinds).toContain('prep_brief');
     expect(kinds).toContain('thank_you');
     expect(kinds).toContain('action_item_reminder');
-    expect(kinds).toContain('warm_up_engage');
     expect(kinds).toContain('nurture_checkin');
   });
   it('writes reasons a person would write: no dashes, no exclamation marks, no internal codes', () => {

@@ -98,9 +98,7 @@ test('a company with no warm path: people there, listed without a click, added o
     /linkedin\.com\/in\//,
   );
   await expect(rows.first().getByTestId('company-people-degree')).toHaveText(/^(1st|2nd|3rd)$/);
-  await expect(rows.first().getByTestId('company-people-action')).toHaveText(
-    /^(Warm up|Write first message)$/,
-  );
+  await expect(rows.first().getByTestId('company-people-action')).toHaveText('Write first message');
   await expect(rows.first().getByRole('button')).toHaveCount(1);
   await expect(rows.first().getByRole('checkbox')).toHaveAccessibleName(/^Pick .+/);
   // nothing picked: no menu, and nothing about picks on the page
@@ -127,13 +125,10 @@ test('a company with no warm path: people there, listed without a click, added o
   await actOn.click();
   // a real menu: the arrow keys move in it, and Escape closes it and keeps the pick
   await expect(page.getByRole('menu')).toBeVisible();
-  // Warm up is in the menu: the owner changed the rule, so Orbit runs warm-ups again once LinkedIn is connected
-  // (AUTO_WARMUP_ENABLED in core is on), and one press starts it for the picked
   await expect(page.getByRole('menuitem')).toHaveText([
     'Add to To contact',
     'Message on LinkedIn',
     'EmailNo addresses',
-    'Warm up',
   ]);
   await expect(page.getByTestId('company-people-act-pipeline')).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -146,7 +141,7 @@ test('a company with no warm path: people there, listed without a click, added o
   await expect(page.getByTestId('toasts')).toContainText(/Added .+ to To contact\./);
   // the row says so quietly beside the name, and keeps its button: they can still be written to from here
   await expect(first.getByTestId('company-people-open')).toHaveText('In People', { timeout: 60_000 });
-  await expect(first.getByTestId('company-people-action')).toHaveText(/^(Warm up|Write)$/);
+  await expect(first.getByTestId('company-people-action')).toHaveText('Write');
   // the pick stays after the add (as it always did for Add to pipeline); Escape clears it
   await expect(actOn).toHaveText('Act on 1');
   await page.keyboard.press('Escape');

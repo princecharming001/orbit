@@ -776,7 +776,7 @@ export function barsOfScore(score: number | undefined): number {
 
 /** The way in to someone found outside: a person to go through first, then LinkedIn's degree, then what is shared. */
 export function pathOfSourced(c: SourcedCandidate): PathView | undefined {
-  // someone in People is known only when the server said so (tier 1): saved, on the pipeline or warming up is not
+  // someone in People is known only when the server said so (tier 1): saved, on the pipeline is not
   if (c.knownPersonId && c.tier === 1) return { kind: 'direct', label: 'You know them', level: 3 };
   if (c.bridge)
     return {

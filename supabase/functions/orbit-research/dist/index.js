@@ -3814,8 +3814,6 @@ var TASKS = {
   role_profile: { model: "claude-haiku-5-5", effort: "low", maxTokens: 3e3 },
   role_requirements: { model: "claude-haiku-5-5", effort: "low", maxTokens: 6e3 },
   role_score: { model: "claude-haiku-5-5", effort: "low", maxTokens: 8e3 },
-  // the light model: one short comment about one post, read by the student before anything is posted
-  warmup_comment: { model: "claude-haiku-5-5", effort: "low", maxTokens: 1500 },
   outreach_split: { model: "claude-haiku-5-5", effort: "low", maxTokens: 4e3 },
   // a comment under a stranger's hiring post is public under the student's name: the mid model writes it
   comment_write: { model: "claude-sonnet-5-5", maxTokens: 1500 },

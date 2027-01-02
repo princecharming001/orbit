@@ -149,7 +149,7 @@ describe('the company panel leads with the best ways in', () => {
   const comesBefore = (a: Element, b: Element) =>
     !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-  it('under the company name: one list of the strongest paths, then Plan my way in', async () => {
+  it('under the company name: who you know there, then the ways to a referral, then Plan my way in', async () => {
     await mount('/map?reach=1&company=Google');
     await settle(60);
     const body = q('map-panel-body')!;
@@ -159,20 +159,25 @@ describe('the company panel leads with the best ways in', () => {
     const name = [...body.querySelectorAll('span')].find((el) => el.textContent === 'Google')!;
     expect(comesBefore(name, ways)).toBe(true);
     expect(body.children[1]).toBe(ways);
-    // writing to Nishita, whom the student knows, then the intro to Shrey through Yash: one list, strongest first
+    // who the student knows there, strongest first and three at first, then the intro to Shrey through Yash
+    expect([...ways.querySelectorAll('h3')].map((h) => h.textContent)).toEqual([
+      'People you know there',
+      'Ways to a referral',
+    ]);
     const cards = [...ways.querySelectorAll('[data-testid="way-in"]')];
     expect(cards.map((c) => [c.getAttribute('data-person'), c.getAttribute('data-kind')])).toEqual([
       ['g_nishita', 'direct'],
+      ['g_ana', 'direct'],
+      ['g_ben', 'direct'],
       ['g_shrey', 'intro'],
     ]);
-    expect(cards[1]!.textContent).toContain('Yash');
-    // nobody the student is only connected to is a best way in while something is warmer
-    expect(ways.textContent).not.toMatch(/Stone/);
-    // one list: no second one under it, and nobody twice
+    expect(cards[3]!.textContent).toContain('Yash');
+    expect(q('known-more')).not.toBeNull();
+    // no older list under them
     expect(
       body.querySelectorAll('[data-testid="company-list"], [data-testid="map-warm-intros"]'),
     ).toHaveLength(0);
-    expect(body.textContent).not.toMatch(/Saved to contact|Used to work there|People you know there/);
+    expect(body.textContent).not.toMatch(/Saved to contact|Used to work there/);
     const plan = q('company-plan')!;
     expect(plan.textContent).toBe('Plan my way in');
     expect(comesBefore(ways, plan)).toBe(true);
@@ -193,15 +198,16 @@ describe('the company panel leads with the best ways in', () => {
     );
   });
 
-  it('with only people the student barely knows: they are the ways in, by name, with their low number', async () => {
+  it('with only people the student barely knows: they are named as people they know, and no referral is claimed', async () => {
     await db.people.bulkDelete(['g_nishita', 'g_yash', 'g_shrey']);
     await db.edges.clear();
     await mount('/map?reach=1&company=Google');
     await settle(60);
-    expect(q('ways-none')).toBeNull();
+    expect(q('ways-none')!.textContent).toBe('No way to a referral yet');
+    expect(q('ways-known')).not.toBeNull();
     const cards = [...host.querySelectorAll('[data-testid="way-in"]')];
-    expect(cards).toHaveLength(5);
-    expect(cards.map((c) => c.textContent).join(' ')).toMatch(/Ana Stone.*Ben Stone.*Eli Stone/);
+    expect(cards).toHaveLength(3);
+    expect(cards.map((c) => c.textContent).join(' ')).toMatch(/Ana Stone.*Ben Stone.*Cam Stone/);
     expect(q('map-panel')!.textContent).not.toMatch(/[!—–]/);
   });
 

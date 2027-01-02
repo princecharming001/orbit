@@ -89,14 +89,7 @@ describe('loaded demo', () => {
     const sugg = await pending();
     const inBrief = sugg.filter((s) => brief.suggestionIds.includes(s.id));
     const kinds = new Set(inBrief.map((s) => s.kind));
-    for (const k of [
-      'thank_you',
-      'prep_brief',
-      'schedule_confirm',
-      'schedule_propose',
-      'follow_up_bump',
-      'warm_up_engage',
-    ])
+    for (const k of ['thank_you', 'prep_brief', 'schedule_confirm', 'schedule_propose', 'follow_up_bump'])
       expect(kinds, k).toContain(k);
     expect(kinds.has('ask_referral') || kinds.has('nurture_checkin')).toBe(true);
     // the fresh decline waits for the student; the old one was confirmed at the time

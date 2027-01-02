@@ -23,7 +23,7 @@ import {
   type TableSort,
   tableFacts,
 } from '../../engine/peopleTable';
-import { lastTouch, lastWarmUpStep, linkedInConnectedWords } from '../../engine/search';
+import { lastTouch, linkedInConnectedWords } from '../../engine/search';
 import { Avatar, Button, Chip, cx, PickCircle, relDate, Select } from '../../ui';
 import { Clip, Table, TableBox, Td, Th, Tr } from '../../ui/table';
 import { useSteady } from '../../ui/useSteady';
@@ -33,7 +33,7 @@ import { ClosenessBar, STAGE_COLOR } from './shared';
 
 /**
  * The newest message either way in a chat, and whose it was; else the last time they dealt with each other at all; else
- * the warm-up step that was done, or the day they connected on LinkedIn, said as exactly that and never as a touch
+ * the day they connected on LinkedIn, said as exactly that and never as a touch
  * (audit NU-13, PL-24).
  */
 export function lastTouchWords(person: Person, chat?: CoffeeChat): string {
@@ -47,8 +47,6 @@ export function lastTouchWords(person: Person, chat?: CoffeeChat): string {
         ? `They wrote ${relDate(t)}`
         : relDate(t);
   }
-  const step = lastWarmUpStep(chat);
-  if (step) return `${step.words} ${relDate(step.at)}`;
   return linkedInConnectedWords(person) ?? 'Not in touch yet';
 }
 

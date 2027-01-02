@@ -786,7 +786,7 @@ async function processNetworkingThread(
       for (const [pid, c] of targets) {
         // a chat not yet written to is not started by an old thread: a message from long before the chat was opened
         // is history with the person, not this chat's outreach (and their answer to it was no reply to this ask)
-        if ((c.stage === 'identified' || c.stage === 'warming') && !sentForChat(c, m.sentAt)) continue;
+        if (c.stage === 'identified' && !sentForChat(c, m.sentAt)) continue;
         // anything sent after the conversation is the thank-you, whatever the wording
         const kind = outboundKind(c, signal);
         const changes: Partial<CoffeeChat> = {
@@ -847,7 +847,7 @@ export function outboundKind(
   if (chat.stage === 'completed') return 'thank_you';
   if (signal === 'thank_you') return 'thank_you';
   if (signal === 'scheduling_proposal') return 'schedule';
-  if (chat.stage === 'identified' || chat.stage === 'warming') return 'outreach';
+  if (chat.stage === 'identified') return 'outreach';
   if (
     chat.stage === 'outreach_sent' &&
     chat.lastOutboundAt &&
@@ -1048,7 +1048,7 @@ export async function ingestEvents(
       });
       if (
         chat.stage !== 'scheduled' &&
-        ['identified', 'warming', 'outreach_sent', 'replied', 'scheduling'].includes(chat.stage)
+        ['identified', 'outreach_sent', 'replied', 'scheduling'].includes(chat.stage)
       )
         await evaluateTrigger(
           chat,

@@ -24,7 +24,7 @@ import type { Db } from '../db.ts';
 import { moveChat } from '../slots/slots.ts';
 
 /** Stages in which the student's ask has not been answered yet (core AWAITING_FIRST_REPLY). */
-export const AWAITING_FIRST_REPLY = ['identified', 'warming', 'outreach_sent', 'no_response'] as const;
+export const AWAITING_FIRST_REPLY = ['identified', 'outreach_sent', 'no_response'] as const;
 /** The stages a reply moves to "replied" (the personal lane's WAITING_STAGES). */
 export const REPLY_MOVES_FROM = ['outreach_sent', 'no_response'] as const;
 /** Classes that are no answer (an auto-reply), or that close the chat instead of moving it on. */

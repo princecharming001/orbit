@@ -39,9 +39,7 @@ test('the built app says nothing of autopilot, the trust ladder or answering rep
   }
 });
 
-test('the old Settings addresses land on the sending limits in Goals; warm-ups sit in LinkedIn', async ({
-  page,
-}) => {
+test('the old Settings addresses land on the sending limits in Goals', async ({ page }) => {
   test.setTimeout(240_000);
   await loadDemo(page);
   for (const old of ['limits', 'autopilot', 'outreach', 'autonomy', 'sending', 'schedule', 'pace']) {
@@ -63,15 +61,6 @@ test('the old Settings addresses land on the sending limits in Goals; warm-ups s
   // an old link to one of them keeps its spot
   await page.goto('settings/limits#follow-ups');
   await expect(page).toHaveURL(/\/settings\/goals#follow-ups$/);
-  // the warm-ups are in LinkedIn's panel; the old address opens it
-  await page.goto('settings/warm-ups');
-  await expect(page).toHaveURL(/\/settings\/integrations#warm-ups$/);
-  await expect(
-    page.getByTestId('settings-linkedin-live-panel').getByTestId('settings-warmups'),
-  ).toBeVisible();
-  // the owner's rule changed: one press of Warm up and Orbit runs it (AUTO_WARMUP_ENABLED in core is on again), so
-  // the "Run warm-ups for me" switch is back, and on unless the student turns it off
-  await expect(page.getByTestId('settings-warmup-auto')).toBeChecked();
 });
 
 test('asked to turn on autopilot, the chat says in one line that Orbit drafts and the student sends', async ({

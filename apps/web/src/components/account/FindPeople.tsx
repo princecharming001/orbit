@@ -24,11 +24,10 @@ import {
 } from '../../engine/peopleSearch';
 import { removeFromPipeline } from '../../engine/pipelineAdd';
 import { addSourced, canConnectOnLinkedIn, findEmail, requestsWaiting } from '../../engine/sourcing';
-import { goAutoWarmUp } from '../../engine/warmupAuto';
 import { isServerUser } from '../../integrations/orbitApi';
 import { useSession } from '../../state/session';
 import { readView, useViewState, writeView } from '../../state/viewState';
-import { Button, cx, EmptyState, Spinner, useToast } from '../../ui';
+import { Button, cx, EmptyState, useToast } from '../../ui';
 import { CometLoader } from '../../ui/CometLoader';
 import { ConnectComposer } from '../ConnectComposer';
 import { DraftPanel } from '../DraftDrawer';
@@ -80,33 +79,6 @@ const runningSearches = new Map<string, AbortController>();
 export const findPeopleKey = (userId: string) => `find-people:${userId}`;
 const findKey = findPeopleKey;
 
-/**
- * The one place the pick menu starts warm-ups: the one press for each person (`goAutoWarmUp`), so Orbit views the
- * profile, likes a recent post and sends the connection request with its note and follow-up. Three at a time: each
- * plan reads the person's posts, and one after another kept the last person waiting for everyone before them.
- */
-async function startWarmUps(
-  user: User,
-  personIds: string[],
-  together = 3,
-): Promise<{ started: string[]; refused: string[] }> {
-  const started: string[] = [];
-  const refused: string[] = [];
-  const queue = [...personIds];
-  const one = async (id: string) => {
-    const r = await goAutoWarmUp(user, id);
-    if (r.ok) started.push(id);
-    else refused.push(r.message);
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(together, queue.length) }, async () => {
-      for (let id = queue.shift(); id; id = queue.shift())
-        await one(id).catch(() => refused.push('Could not start it. Try again.'));
-    }),
-  );
-  return { started, refused };
-}
-
 /** A search that already ran somewhere else (the chat ran it): the sentence and what came back. */
 export interface FindSeed {
   query: string;
@@ -140,11 +112,9 @@ export function carryFindPeople(fromKey: string, userId: string, fallback?: Find
  * contact (saving and putting on the pipeline are one thing), nothing is sent, and the row reads "Saved, open".
  *
  * Picking several shows one button, "Act on 6", with what can be done with them: add them to To contact, write to
- * them on LinkedIn or by email (Send to many, where each message is read before anything goes), warm them up when
- * Orbit runs warm-ups, or export them. The menu says how
+ * them on LinkedIn or by email (Send to many, where each message is read before anything goes), or export them. The menu says how
  * many each one takes when that is not everyone ("Email, 4 of 6"); nothing is sent from it. Every item answers at once
- * (the toast, or Send to many opening) and the slow part (saving someone new, looking up an address, reading their
- * posts for a warm-up) goes on behind it, with one quiet line if it fails. Unticking a row, or Escape, clears the picks.
+ * (the toast, or Send to many opening) and the slow part (saving someone new, looking up an address) goes on behind it, with one quiet line if it fails. Unticking a row, or Escape, clears the picks.
  */
 export function FindPeople({
   userId,
@@ -291,7 +261,7 @@ export function FindPeople({
     const ids = todo.map((r) => r.recommendationId!);
     if (!ids.length) return { made: {}, people: [] };
     setError(undefined);
-    // a save puts them in People at To contact: the card the send page and the warm-ups work from
+    // a save puts them in People at To contact: the card the send page works from
     const r = await (quiet
       ? addSourced({ id: userId }, ids)
       : addSourced({ id: userId }, ids, { soon: true }));
@@ -641,7 +611,6 @@ export function FindPeople({
       people: got.flatMap((g) => g!.people),
     };
   };
-  const nameOf = (rows: ResultRow[]) => (rows.length === 1 ? rows[0]!.name : `${rows.length} people`);
   const unpick = (rows: ResultRow[]) =>
     setPicked((p) => {
       const next = new Set(p);
@@ -653,8 +622,8 @@ export function FindPeople({
   // an address Orbit does not have yet can be looked up for an account
   const server = isServerUser(userId);
   // the pick menu ("Act on 6") is the one every list of people shares (search/actOnPicked.tsx): this table says who
-  // each row is, how someone new is saved, and how its warm-ups start
-  const { menu, linkedInRows } = useActOnPicked<ResultRow>({
+  // each row is and how someone new is saved
+  const { menu } = useActOnPicked<ResultRow>({
     ids: 'find',
     user,
     picked: pickedAll.map((r) => ({
@@ -672,7 +641,6 @@ export function FindPeople({
     unsave,
     unpick,
     lookUpEmail: (r) => (r.personId && r.emailStatus !== 'not found' ? lookUp(r) : undefined),
-    warmUp: () => warmUpPicked(),
     extra: [
       {
         label: 'Export CSV',
@@ -682,39 +650,6 @@ export function FindPeople({
       },
     ],
   });
-
-  /**
-   * Warm up the picked who are on LinkedIn. The toast says so at once; someone new is saved first and the plans are
-   * read and started behind it, a few at a time, and anyone it could not start for is said in one line.
-   */
-  const warmUpPicked = () => {
-    if (!user) return;
-    const rows = linkedInRows;
-    if (!rows.length) return;
-    const n = rows.length;
-    toast.push({
-      text: `Warming up ${nameOf(rows)}. Orbit views ${n === 1 ? 'their profile' : 'each profile'} and likes a recent post, then sends the connection request. Two days at most.`,
-      tone: 'good',
-      ttl: 9000,
-    });
-    void (async () => {
-      const fresh = rows.filter((r) => !personOf(r));
-      const saved = await saveLater(fresh);
-      const ids = rows
-        .map((r) => saved?.made[r.key] ?? now().added[r.key] ?? r.personId)
-        .filter((x): x is string => !!x);
-      const r = await startWarmUps(user as User, ids);
-      const missed = r.refused.length + (saved ? 0 : fresh.length);
-      if (missed)
-        toast.push({
-          text: r.started.length
-            ? `${missed} could not start${r.refused[0] ? `: ${r.refused[0]}` : '.'}`
-            : (r.refused[0] ?? 'No warm-up could start.'),
-          tone: 'bad',
-          ttl: 9000,
-        });
-    })().catch(() => toast.push({ text: 'The warm-ups did not start. Try again.', tone: 'bad', ttl: 9000 }));
-  };
 
   // Escape clears the picks (as unticking each row does), unless a menu, a dialog or a box has it
   useEscapeClears(pickedAll.length > 0, () => {

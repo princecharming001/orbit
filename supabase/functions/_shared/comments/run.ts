@@ -20,7 +20,7 @@ import type { z } from 'zod/v4';
 import type { ClaudeResult } from '../claude.ts';
 import { buildUserContext, loadUserRow, styleCardOf, userFirstName, voiceText } from '../compose/context.ts';
 import type { Db } from '../db.ts';
-import type { SearchedPost } from '../providers/unipileWarmup';
+import type { SearchedPost } from '../providers/unipilePosts';
 import type { Services } from '../services.ts';
 import { actionOn } from '../switches.ts';
 import { commentsClient, countCall, nextAutoSlot } from './post.ts';
@@ -100,7 +100,7 @@ export async function runLook(
   const accountId = acct!.accountId!;
   const engage = commentsClient(s);
   if (!engage.configured) return stop('unconfigured');
-  if (!(await actionOn(db, 'warmups'))) return stop('switch');
+  if (!(await actionOn(db, 'sends'))) return stop('switch');
 
   const [today] = await db.sql<{ n: number; week: number }>`
     select count(*) filter (where created_at > ${new Date(now.getTime() - DAY)}::timestamptz)::int as n,

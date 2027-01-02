@@ -42,8 +42,6 @@ const settings: UserSettings = {
   perPersonCooldownHours: 72,
   maxBumps: 2,
   tonePreset: 'warm',
-  warmUpEnabled: true,
-  warmUpDays: 4,
 };
 
 function person(id: string, extra: Partial<Person> = {}): Person {

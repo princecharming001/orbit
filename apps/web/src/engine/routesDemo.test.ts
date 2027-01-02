@@ -4,7 +4,16 @@ import { db } from '../db/schema';
 import { companyCounts } from './companyAsks';
 import { loadDemo } from './demo';
 import { requestIntro } from './drafts';
-import { isColdDirect, ROUTE_SCORE_CAP, reachCompany, reachPerson, tieScoreOf } from './graph';
+import {
+  buildReachGraph,
+  isColdDirect,
+  MAP_MAX_HOPS,
+  ROUTE_SCORE_CAP,
+  reachCompany,
+  reachPerson,
+  reachPersonIn,
+  tieScoreOf,
+} from './graph';
 import { planFromInput } from './targetPlan';
 import { chainWhyFor } from './warmIntros';
 
@@ -92,6 +101,19 @@ describe('the audit’s routes on the sample student', () => {
     const today = r.plan.steps.find((s) => s.when.kind === 'today')!;
     // a Warm tie or a warm route leads, never a faint tie
     expect(today.route.kind === 'direct' ? today.route.score : 1).toBeGreaterThanOrEqual(0.4);
+  });
+
+  it('on the Map no route goes through more than one person, for anyone on the sample map', async () => {
+    const { g, people } = await buildReachGraph(user.id);
+    let through = 0;
+    for (const id of people.keys())
+      for (const r of reachPersonIn(g, id, 10, [], { maxHops: MAP_MAX_HOPS })) {
+        expect(r.hops.length).toBeLessThanOrEqual(2);
+        if (r.hops.length === 2) through++;
+      }
+    expect(through).toBeGreaterThan(0);
+    const stripe = await reachCompany(user.id, 'Stripe', undefined, { maxHops: MAP_MAX_HOPS });
+    expect(stripe.people.every((c) => (c.route.path?.hops.length ?? 0) <= 2)).toBe(true);
   });
 
   it('MP-07: asking Ines about Felix names Yuki, who knows him, in the ask itself', async () => {

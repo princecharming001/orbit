@@ -256,7 +256,7 @@ async function targetsOf(db: Db, userId: string, platform: SocialPlatform) {
   return db.sql<{ id: string }>`
     select distinct c.person_id as id from orbit.chats c
      where c.user_id = ${userId}::uuid and c.archived_at is null
-       and c.stage in ('identified', 'warming', 'outreach_sent', 'no_response')
+       and c.stage in ('identified', 'outreach_sent', 'no_response')
        and not exists (select 1 from orbit.social_links l where l.user_id = ${userId}::uuid and l.platform = ${platform}
                          and l.person_id = c.person_id)
      limit 20`;

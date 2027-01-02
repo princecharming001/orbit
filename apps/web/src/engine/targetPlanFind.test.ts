@@ -59,8 +59,8 @@ describe('Find people at X: the plan card when nobody in the network is there', 
     const plan = (await db.targetPlans.get(r.plan.id))!;
     expect(plan.linkedInSearchedAt).toBe(NOW.toISOString());
     expect(plan.steps.map((s) => [s.found?.name, s.role, s.roleText, s.draft, s.status])).toEqual([
-      ['Rae Lin', 'recruiter', 'recruits at Princeton SYNAPSE', 'warm_up', 'proposed'],
-      ['Tom Bay', 'team', 'works at Princeton SYNAPSE', 'warm_up', 'proposed'],
+      ['Rae Lin', 'recruiter', 'recruits at Princeton SYNAPSE', 'outreach', 'proposed'],
+      ['Tom Bay', 'team', 'works at Princeton SYNAPSE', 'outreach', 'proposed'],
     ]);
     // the one at another company is not picked
     expect(plan.steps.some((s) => s.found?.name === 'Max Ode')).toBe(false);

@@ -431,7 +431,7 @@ export function connectorsIn(g: WeightedGraph): ReadonlySet<string> {
   return contexts.get(g)?.connectors ?? new Set();
 }
 
-const tables = new WeakMap<WeightedGraph, Partial<Record<WarmPool, PathTable>>>();
+const tables = new WeakMap<WeightedGraph, Record<string, PathTable>>();
 
 /** The graph with the student's own edges to the connector pool only: what a route through someone may start with. */
 function throughPool(g: WeightedGraph, pool: ReadonlySet<string>): WeightedGraph {
@@ -441,21 +441,32 @@ function throughPool(g: WeightedGraph, pool: ReadonlySet<string>): WeightedGraph
   return { nodes: g.nodes, adj };
 }
 
+/** The longest route anywhere else: two people between the student and the person it leads to. */
+const ROUTE_MAX_HOPS = 3;
+
+/** On the Map a route is never longer than the student, one person they know, and the person it leads to. */
+export const MAP_MAX_HOPS = 2;
+
 /**
  * Best route strength from the student to a person. One search per graph and pool, then O(path) lookups. With the
  * `close` pool (the default) a route through someone starts with a qualified connector; the student's own tie to the
  * person counts either way, since writing to them needs nobody's introduction.
  */
-export function bestPathStrength(g: WeightedGraph, personId: string, pool: WarmPool = 'close'): number {
+export function bestPathStrength(
+  g: WeightedGraph,
+  personId: string,
+  pool: WarmPool = 'close',
+  maxHops = ROUTE_MAX_HOPS,
+): number {
   const ctx = contexts.get(g);
   const close = pool === 'close' && !!ctx;
-  const key: WarmPool = close ? 'close' : 'all';
+  const key = `${close ? 'close' : 'all'}:${maxHops}`;
   const kept = tables.get(g) ?? {};
   tables.set(g, kept);
   let t = kept[key];
   if (!t) {
-    // a route through someone starts with the pool, or with anyone the student really knows: never a warm-up
-    t = bestPathsFrom(ctx ? throughPool(g, close ? ctx.connectors : ctx.known) : g, USER_NODE, 3);
+    // a route through someone starts with the pool, or with anyone the student really knows: never a stranger
+    t = bestPathsFrom(ctx ? throughPool(g, close ? ctx.connectors : ctx.known) : g, USER_NODE, maxHops);
     kept[key] = t;
   }
   const s = t.score(personId);
@@ -701,10 +712,11 @@ export function reachPersonIn(
   targetPersonId: string,
   k = 3,
   candidates: ExternalCandidate[] = [],
-  opts: { pool?: WarmPool; all?: boolean } = {},
+  opts: { pool?: WarmPool; all?: boolean; maxHops?: number } = {},
 ): WarmReachPath[] {
+  const maxHops = opts.maxHops ?? ROUTE_MAX_HOPS;
   const ctx = contexts.get(g);
-  if (!ctx) return reachPersonV1(g, targetPersonId, k);
+  if (!ctx) return reachPersonV1(g, targetPersonId, k, maxHops);
   const tie = g.adj.get(USER_NODE)?.get(targetPersonId);
   const target = ctx.people.get(targetPersonId);
   const known = !!target && !!tie && Math.round(tie.weight * 100) >= DIRECT_TIE_SCORE;
@@ -724,6 +736,7 @@ export function reachPersonIn(
     // the hard rule: only someone in the stored pool is asked for the intro, unless the student asked for everyone
     connectors: (opts.pool ?? 'close') === 'close' ? ctx.connectors : ctx.known,
     now: ctx.now,
+    maxHops,
     limit: Math.max(k, 5),
   });
   // the most a route through someone may read: never certain, and under the tie the student already has
@@ -750,8 +763,8 @@ export function reachPersonIn(
   return at < 0 ? [...routes, direct] : [...routes.slice(0, at), direct, ...routes.slice(at)];
 }
 
-function reachPersonV1(g: WeightedGraph, targetPersonId: string, k = 3): ReachPath[] {
-  const paths = kShortestPaths(g, 'user', targetPersonId, k + 2, 3).map((p) => toReachPath(g, p));
+function reachPersonV1(g: WeightedGraph, targetPersonId: string, k: number, maxHops: number): ReachPath[] {
+  const paths = kShortestPaths(g, 'user', targetPersonId, k + 2, maxHops).map((p) => toReachPath(g, p));
   // dedupe by first hop unless the second hop differs
   const seen = new Set<string>();
   const out: ReachPath[] = [];
@@ -880,8 +893,10 @@ export interface CompanyPerson {
   seniority?: ReturnType<typeof seniorityClass>;
   alum: boolean;
   route: CompanyRoute;
-  /** the one button on the row: Write to (direct), Ask {first hop} (warm), Warm up (cold, on LinkedIn), Save (cold) */
-  action: 'write' | 'ask' | 'warm_up' | 'save';
+  /** the student's own tie to them, when the route shown goes through someone else */
+  own?: WarmReachPath;
+  /** the one button on the row: Write to (direct), Ask {first hop} (warm), Write (cold, on LinkedIn), Save (cold) */
+  action: 'write' | 'ask' | 'save';
 }
 
 /** How many people past the ones the student knows get a full route; the rest are ranked by the quick estimate. */
@@ -1020,7 +1035,7 @@ export async function reachCompany(
   orgQuery: string,
   asked?: Date,
   /** `routed`: how many people past the ones the student knows get a full route (COMPANY_ROUTED; more looks deeper) */
-  opts: { pool?: WarmPool; routed?: number } = {},
+  opts: { pool?: WarmPool; routed?: number; maxHops?: number } = {},
 ): Promise<CompanyReach> {
   const now = asked ?? new Date();
   const pool = opts.pool ?? 'close';
@@ -1117,7 +1132,7 @@ export async function reachCompany(
   }
   const twoHop: CompanyReach['twoHop'] = [];
   for (const d of reachable) {
-    const first = reachPersonIn(g, d.person.id, 1, [], { pool })[0];
+    const first = reachPersonIn(g, d.person.id, 1, [], { pool, maxHops: opts.maxHops })[0];
     if (first && first.hops.length > 1) twoHop.push({ target: d.person, path: first });
   }
   twoHop.sort((a, b) => b.path.score - a.path.score);
@@ -1135,6 +1150,7 @@ export async function reachCompany(
       [...direct, ...saved].map((d) => d.person),
       pool,
       opts.routed,
+      opts.maxHops,
     ),
   };
 }
@@ -1162,6 +1178,7 @@ export function companyPeople(
   pool: WarmPool = 'close',
   /** how many people past the ones the student knows get a full route */
   routedMax = COMPANY_ROUTED,
+  maxHops = ROUTE_MAX_HOPS,
 ): CompanyPerson[] {
   const tieOf = (p: Person) => Math.round((g.adj.get(USER_NODE)?.get(p.id)?.weight ?? 0) * 100);
   const known = here.filter((p) => tieOf(p) >= DIRECT_TIE_SCORE);
@@ -1171,7 +1188,7 @@ export function companyPeople(
   const routed = new Set(
     (rest.length > routedMax
       ? [...rest]
-          .sort((a, b) => bestPathStrength(g, b.id, pool) - bestPathStrength(g, a.id, pool))
+          .sort((a, b) => bestPathStrength(g, b.id, pool, maxHops) - bestPathStrength(g, a.id, pool, maxHops))
           .slice(0, routedMax)
       : rest
     ).map((p) => p.id),
@@ -1183,6 +1200,7 @@ export function companyPeople(
   const out: CompanyPerson[] = here.map((person) => {
     const title = person.currentTitle;
     let route: CompanyRoute;
+    let own: WarmReachPath | undefined;
     if (knownIds.has(person.id)) {
       const direct = toReachPath(g, [USER_NODE, person.id]) as WarmReachPath;
       route = {
@@ -1194,7 +1212,9 @@ export function companyPeople(
         line: `You know ${person.firstName || person.displayName} directly`,
       };
     } else {
-      const best = routed.has(person.id) ? reachPersonIn(g, person.id, 1, [], { pool })[0] : undefined;
+      const best = routed.has(person.id)
+        ? reachPersonIn(g, person.id, 1, [], { pool, maxHops })[0]
+        : undefined;
       if (best && best.hops.length > 1) {
         const via = best.hops[0]!.toId;
         const viaPerson = contexts.get(g)?.people.get(via);
@@ -1213,6 +1233,8 @@ export function companyPeople(
               : ''
           }`,
         };
+        if (g.adj.get(USER_NODE)?.has(person.id))
+          own = toReachPath(g, [USER_NODE, person.id]) as WarmReachPath;
       } else if (best) {
         route = {
           kind: 'direct',
@@ -1230,13 +1252,7 @@ export function companyPeople(
         };
     }
     const action: CompanyPerson['action'] =
-      route.kind === 'warm'
-        ? 'ask'
-        : route.kind === 'direct'
-          ? 'write'
-          : person.linkedinSlug
-            ? 'warm_up'
-            : 'save';
+      route.kind === 'warm' ? 'ask' : route.kind === 'direct' || person.linkedinSlug ? 'write' : 'save';
     return {
       person,
       team: teamOf(title),
@@ -1244,6 +1260,7 @@ export function companyPeople(
       seniority: seniorityClass(title),
       alum: !!person.isAlumni,
       route,
+      ...(own ? { own } : {}),
       action,
     };
   });

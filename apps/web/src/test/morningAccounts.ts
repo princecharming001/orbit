@@ -74,7 +74,6 @@ const ORGS = ['Stripe', 'Figma', 'Notion', 'Goldman Sachs', 'McKinsey', 'Ramp', 
 const TITLES = ['Software Engineer', 'Product Manager', 'Analyst', 'Associate', undefined];
 export const KINDS: SuggestionKind[] = [
   'new_outreach',
-  'warm_up_engage',
   'report_back',
   'follow_up_bump',
   'schedule_propose',
@@ -106,7 +105,6 @@ export interface Spec {
   longNames?: boolean;
   recs?: number;
   chatsToday?: number;
-  warmUps?: number;
   addedByHand?: number;
   hidden?: boolean;
   noBodies?: boolean;
@@ -160,8 +158,6 @@ export async function build(spec: Spec): Promise<Built> {
     perPersonCooldownHours: 48,
     maxBumps: 2,
     tonePreset: 'warm',
-    warmUpEnabled: true,
-    warmUpDays: 4,
   };
   const people: Person[] = [];
   for (let i = 0; i < spec.people; i++) {
@@ -339,29 +335,6 @@ export async function build(spec: Spec): Promise<Built> {
       threads.push(t);
       base.payload = { threadId: t.id, introducerId: introducer.id };
       base.reasonText = `Did ${introducer.firstName} introduce you to ${p.firstName}?`;
-    } else if (kind === 'warm_up_engage') {
-      const actionId = `${id}-a`;
-      const withChat = r.chance(0.9);
-      const c = withChat
-        ? chatFor(p, 'warming', {
-            warmUp: {
-              startedAt: iso(addH(now, -48)),
-              readyAt: iso(addH(now, 48)),
-              actions: [
-                {
-                  id: actionId,
-                  kind: 'view_profile',
-                  label: 'Look at their profile',
-                  url: `https://www.linkedin.com/in/${p.linkedinSlug ?? 'x'}`,
-                  dueAt: iso(addH(now, -1)),
-                },
-              ],
-            },
-          })
-        : undefined;
-      base.chatId = c?.id;
-      base.payload = { actionId, url: `https://www.linkedin.com/in/${p.linkedinSlug ?? 'x'}` };
-      if (c) base.dedupeKey = `warm:${c.id}:${actionId}`;
     } else if (kind === 'prep_brief') {
       const start = addH(now, r.chance(0.85) ? r.int(1, 8) : -1);
       base.signals = { startAt: iso(start) };
@@ -407,47 +380,6 @@ export async function build(spec: Spec): Promise<Built> {
       attendeePersonIds: [p.id],
       isCoffeeChat: true,
     });
-  }
-  // warm-ups in progress that are not cards: a step due, or done and ready for the first message
-  for (let i = 0; i < (spec.warmUps ?? 0) && people.length; i++) {
-    const p = people[(i * 5 + 3) % people.length]!;
-    const ready = r.chance(0.4);
-    const actionId = `${p.id}-wa${i}`;
-    const c = chatFor(p, 'warming', {
-      warmUp: {
-        startedAt: iso(addH(now, -24 * 6)),
-        readyAt: iso(addH(now, ready ? -24 : 48)),
-        actions: [
-          {
-            id: actionId,
-            kind: 'react_post',
-            label: 'React to one recent post',
-            url: `https://www.linkedin.com/in/${p.linkedinSlug ?? 'x'}/recent-activity/`,
-            dueAt: iso(addH(now, -3)),
-            doneAt: ready ? iso(addH(now, -30)) : undefined,
-          },
-        ],
-      },
-    });
-    // a step the student put off until tomorrow
-    if (!ready && r.chance(0.3))
-      suggestions.push({
-        id: `${c.id}-ws`,
-        userId,
-        kind: 'warm_up_engage',
-        personId: p.id,
-        chatId: c.id,
-        priorityScore: 0.3,
-        reasonText: 'React to one recent post',
-        signals: {},
-        payload: { actionId, url: 'https://www.linkedin.com/in/x' },
-        status: 'snoozed',
-        snoozedUntil: iso(addH(now, 20)),
-        dedupeKey: `warm:${c.id}:${actionId}`,
-        carriedOver: 0,
-        expiresAt: iso(addH(now, 72)),
-        createdAt: iso(addH(now, -24)),
-      });
   }
   // replies, sent first messages
   for (const c of chats) if (r.chance(0.3)) c.lastInboundAt = iso(addH(now, 0.5 - r.int(1, 40)));
@@ -560,7 +492,6 @@ export function specs(): Spec[] {
       noBodies: true,
     },
     { name: 'chats today only', seed: 9, now: TUESDAY, people: 6, kinds: [], chatsToday: 3 },
-    { name: 'warm-ups only', seed: 10, now: TUESDAY, people: 12, kinds: [], warmUps: 4 },
     { name: 'Discover only', seed: 11, now: TUESDAY, people: 25, kinds: [], recs: 8 },
     { name: 'added by hand only', seed: 12, now: TUESDAY, people: 5, kinds: [], addedByHand: 3 },
     { name: 'hidden people', seed: 13, now: TUESDAY, people: 20, kinds: 'random', cards: 15, hidden: true },
@@ -596,7 +527,6 @@ export function specs(): Spec[] {
       longNames: r.chance(0.2),
       recs: r.pick([0, 0, 2, 5, 10]),
       chatsToday: r.pick([0, 0, 1, 2]),
-      warmUps: r.pick([0, 0, 1, 3]),
       addedByHand: r.pick([0, 0, 1, 2]),
       hidden: r.chance(0.2),
       noBodies: r.chance(0.1),

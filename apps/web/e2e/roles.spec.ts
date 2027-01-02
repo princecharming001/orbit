@@ -679,15 +679,12 @@ test.describe('Find people, in the open role', () => {
       'href',
       /^https:\/\/www\.linkedin\.com\/in\//,
     );
-    for (const b of await found.getByRole('button').allTextContents())
-      expect(b).toMatch(/^(Write first message|Warm up)$/);
+    for (const b of await found.getByRole('button').allTextContents()) expect(b).toBe('Write first message');
     expect(await pane.getByTestId('role-panel-way-in').innerText()).not.toMatch(/[—–!]/);
     await page.screenshot({ path: 'test-results/roles-find-inline.png' });
     // one action: only now does the person join Orbit, and what follows shows under their row, still on Roles
     await found.first().getByRole('button').click();
-    await expect(
-      found.first().getByTestId('role-way-draft').or(found.first().getByTestId('role-way-note')),
-    ).toBeVisible({ timeout: 20_000 });
+    await expect(found.first().getByTestId('role-way-draft')).toBeVisible({ timeout: 20_000 });
     expect(await people()).toBe(before + 1);
     await expect(page).toHaveURL(/\/roles/);
     await pane.getByTestId('role-panel-way-in').scrollIntoViewIfNeeded();

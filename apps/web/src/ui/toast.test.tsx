@@ -172,18 +172,18 @@ describe('toasts', () => {
     );
     act(() => {
       root.render(tree(true));
-      toast.push({ text: 'Warm-up started.', action: { label: 'See plan', onClick: () => {} } });
+      toast.push({ text: 'Draft saved.', action: { label: 'Open', onClick: () => {} } });
     });
     await wait(60_000);
-    expect(shown()).toEqual(['Warm-up started.']);
+    expect(shown()).toEqual(['Draft saved.']);
     // once the pointer leaves it has its whole time still to run: it was never read
-    const el = card('Warm-up started');
+    const el = card('Draft saved');
     act(
       () =>
         void el.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })),
     );
     await wait(UNDO_MIN_MS - 500);
-    expect(shown()).toEqual(['Warm-up started.']);
+    expect(shown()).toEqual(['Draft saved.']);
     await wait(700);
     expect(shown()).toEqual([]);
   });

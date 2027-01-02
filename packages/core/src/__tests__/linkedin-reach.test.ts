@@ -71,7 +71,7 @@ describe('linkedinReach: who the student can write to on LinkedIn', () => {
     expect(
       linkedinReach(second, {
         threads: [note],
-        chats: [chat({ stage: 'warming', connectionRequestedAt: '2026-10-01T10:00:00.000Z' })],
+        chats: [chat({ stage: 'identified', connectionRequestedAt: '2026-10-01T10:00:00.000Z' })],
       }),
     ).toEqual({ move: 'wait', messageable: false, chatId: 'chat-1' });
   });
@@ -134,7 +134,7 @@ describe('linkedinReach: who the student can write to on LinkedIn', () => {
 
   it("the student's request is waiting: wait, whoever says so", () => {
     expect(linkedinReach(second, { requestOut: true })).toEqual({ move: 'wait', messageable: false });
-    const asked = chat({ stage: 'warming', connectionRequestedAt: '2026-10-01T10:00:00.000Z' });
+    const asked = chat({ stage: 'identified', connectionRequestedAt: '2026-10-01T10:00:00.000Z' });
     expect(linkedinReach(second, { chats: [asked] }).move).toBe('wait');
     // an archived chat's old request is not waiting any more
     expect(

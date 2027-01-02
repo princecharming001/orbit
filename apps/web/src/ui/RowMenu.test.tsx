@@ -40,7 +40,7 @@ describe('RowMenu', () => {
             { label: 'Add to To contact', onSelect: add, testId: 'add' },
             { label: 'Email', detail: '4 of 6', onSelect: vi.fn(), testId: 'email' },
             {
-              label: 'Warm up',
+              label: 'Connect',
               detail: 'No profiles',
               disabled: true,
               title: 'Nobody picked is on LinkedIn',
@@ -58,7 +58,7 @@ describe('RowMenu', () => {
     expect(items().map((b) => b.textContent)).toEqual([
       'Add to To contact',
       'Email4 of 6',
-      'Warm upNo profiles',
+      'ConnectNo profiles',
     ]);
     const greyed = $('save') as HTMLButtonElement;
     expect(greyed.disabled).toBe(true);

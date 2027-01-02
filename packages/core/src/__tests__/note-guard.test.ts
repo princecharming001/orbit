@@ -161,14 +161,6 @@ describe('every connection note the templates write is at most 200 characters', 
       ],
     },
     {
-      chat: {
-        warmUpNote:
-          'junior engineers should own a production metric from their first week and be on call for it within a month',
-        warmUpDone: 3,
-        commentedOnPost: true,
-      },
-    },
-    {
       researchOpener:
         'Your talk at the International Conference on Machine Learning on scaling reinforcement learning to warehouse robots changed how I think about simulation',
     },

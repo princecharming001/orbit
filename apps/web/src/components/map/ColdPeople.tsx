@@ -12,7 +12,6 @@ import { showMore } from '../../engine/waysIn';
 import { useCompanyPeople } from '../../state/companyPeople';
 import { Button, cx } from '../../ui';
 import { bestNextMove, CompanyPeopleBody, useFindSteps } from '../CompanyPeopleFound';
-import { useStartWarmUp } from '../StartWarmUp';
 import { ColdCard, degreeOf } from './ColdCard';
 import { QUIET, TAP } from './quiet';
 
@@ -21,54 +20,27 @@ const SHOWN = 4;
 
 const line = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' · ') || undefined;
 
-/** "Warm up" and "Write now" for someone already in Orbit, or only "Write to Theo" when Orbit cannot warm them up. */
-export function ColdActions({
+/** "Write to Theo", for someone already in Orbit. */
+export function ColdWrite({
   person,
-  warmUp,
   onWrite,
   writing,
 }: {
   person: Person;
-  warmUp: boolean;
   onWrite: () => void;
   writing: boolean;
 }) {
-  const { start, isBusy } = useStartWarmUp();
-  if (!warmUp)
-    return (
-      <Button
-        size="sm"
-        variant="primary"
-        className={TAP}
-        onClick={onWrite}
-        loading={writing}
-        data-testid="cold-write"
-      >
-        Write to {person.firstName || person.displayName}
-      </Button>
-    );
   return (
-    <>
-      <Button
-        size="sm"
-        variant="primary"
-        className={TAP}
-        onClick={() => void start(person.id, 'reach')}
-        loading={isBusy(person.id)}
-        data-testid="cold-warm-up"
-      >
-        Warm up
-      </Button>
-      <button
-        type="button"
-        className={cx(QUIET, TAP)}
-        onClick={onWrite}
-        disabled={writing}
-        data-testid="cold-write"
-      >
-        Write now
-      </button>
-    </>
+    <Button
+      size="sm"
+      variant="primary"
+      className={TAP}
+      onClick={onWrite}
+      loading={writing}
+      data-testid="cold-write"
+    >
+      Write to {person.firstName || person.displayName}
+    </Button>
   );
 }
 
@@ -105,7 +77,7 @@ export function ColdPeople({
   ];
   const count = Math.min(look ? shown : all.length, all.length);
   const findAction = (f: CompanyFind): ReactNode => {
-    const next = bestNextMove(f, { warmUp: found.warmUp });
+    const next = bestNextMove(f);
     const busy = pending.has(`cf:${f.memberId}`);
     return (
       <>
@@ -113,18 +85,18 @@ export function ColdPeople({
           size="sm"
           variant="primary"
           className={TAP}
-          onClick={() => void (next.move === 'ask' ? askThrough(f) : start(f, next.move))}
+          onClick={() => void (next.move === 'ask' ? askThrough(f) : start(f))}
           loading={busy}
           data-testid="cold-action"
           data-move={next.move}
         >
-          {next.label}
+          {next.move === 'ask' ? next.label : `Write to ${f.name.trim().split(/\s+/)[0]}`}
         </Button>
         {next.move !== 'write' && (
           <button
             type="button"
             className={cx(QUIET, TAP)}
-            onClick={() => void start(f, 'write')}
+            onClick={() => void start(f)}
             disabled={busy}
             data-testid="cold-write"
           >
@@ -177,9 +149,8 @@ export function ColdPeople({
                 onSelect={() => setOpen(i)}
                 action={
                   person ? (
-                    <ColdActions
+                    <ColdWrite
                       person={person}
-                      warmUp={found.warmUp}
                       onWrite={() => onWrite(person.id)}
                       writing={writing(person.id)}
                     />

@@ -29,7 +29,7 @@ describe('offPipeline', () => {
     expect(offPipeline([{ stage: 'archived' }, { stage: 'archived' }])).toBe(true);
     // put back, or added again beside the old card
     expect(offPipeline([{ stage: 'archived' }, { stage: 'identified' }])).toBe(false);
-    expect(offPipeline([{ stage: 'warming' }])).toBe(false);
+    expect(offPipeline([{ stage: 'identified' }])).toBe(false);
     // a request sent to someone who never had a card
     expect(offPipeline([])).toBe(false);
   });

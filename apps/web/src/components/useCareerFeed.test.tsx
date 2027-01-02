@@ -158,21 +158,6 @@ describe('the career feed after the next actions', () => {
     expect(stepRank(c(0.8, 2, 'network'))).toBeGreaterThan(stepRank(c(0.8, 2)));
   });
 
-  it('a card that would have started a warm-up opens the message to read, and starts nothing', async () => {
-    h.view.mockResolvedValue({ suggestions: [], feed: [card(1, { action: 'warm_up' } as never)] });
-    h.more.mockResolvedValue({ status: 'exhausted' });
-    await mount();
-    const go = document.body.querySelector<HTMLElement>('[data-testid="strip-do"]')!;
-    expect(go.getAttribute('aria-label')).toBe('Write to Grace Hopper');
-    await act(async () => go.click());
-    await settle(5);
-    expect(h.compose).toHaveBeenCalledWith(user, 'p1', 'outreach', { channel: 'linkedin' });
-    expect(h.go).toHaveBeenCalledWith({ row: 'o1' });
-    // no page opens, and they leave the strip: their draft is in the list now
-    expect(q('at')?.textContent).toBe('/');
-    expect(document.body.querySelector('[data-testid="strip-card"]')).toBeNull();
-  });
-
   it('puts a person away from their tile and teaches Orbit why', async () => {
     h.view.mockResolvedValue({ suggestions: [], feed: NAMES.slice(0, 2).map((_, i) => card(i)) });
     h.more.mockResolvedValue({ status: 'exhausted' });

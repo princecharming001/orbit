@@ -4,7 +4,6 @@ import type { ChatStage } from '@orbit/core';
 /** One colour per stage: the board's column dots, the stage legend, the map's stage rings and the person page. */
 export const STAGE_COLOR: Record<ChatStage, string> = {
   identified: '#a59f97',
-  warming: '#c07a14',
   outreach_sent: '#2b59ff',
   replied: '#00733a',
   scheduling: '#2b59ff',

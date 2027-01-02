@@ -152,7 +152,7 @@ async function repairChat(chat: CoffeeChat, now: Date): Promise<boolean> {
     lastInboundAt: undefined,
     updatedAt: iso,
   };
-  if (!outreach && (to === 'identified' || to === 'warming')) {
+  if (!outreach && to === 'identified') {
     changes.firstOutreachAt = undefined;
     changes.lastOutboundAt = undefined;
   }

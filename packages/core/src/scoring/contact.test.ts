@@ -139,7 +139,7 @@ describe('contactFactOf', () => {
 describe('contactOfStages', () => {
   it('takes the furthest card and nothing from an archived one', () => {
     expect(contactOfStages([])).toBe('none');
-    expect(contactOfStages(['identified', 'archived', 'warming'])).toBe('none');
+    expect(contactOfStages(['identified', 'archived'])).toBe('none');
     expect(contactOfStages(['outreach_sent', 'identified'])).toBe('reached_out');
     expect(contactOfStages(['no_response', 'completed'])).toBe('talked');
   });

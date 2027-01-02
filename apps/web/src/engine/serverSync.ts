@@ -110,7 +110,6 @@ import {
   someTabLeads,
   tellTabs,
 } from './tabLeader';
-import { mirrorWarmUpRuns } from './warmupMirror';
 
 export { isUuid, serverIdOf } from './syncIds';
 
@@ -144,8 +143,6 @@ export const PULL_TARGETS: { table: string; dexie: string }[] = [
   { table: 'social_links', dexie: 'socialLinks' },
   { table: 'social_match_asks', dexie: 'socialAsks' },
   { table: 'social_lookups', dexie: 'socialLookups' },
-  // the automated LinkedIn warm-ups Orbit runs, each with its steps (engine/warmupMirror.ts copies them onto chats)
-  { table: 'warmups', dexie: 'warmups' },
   // the next actions put away from the suggestion strip on Drafts (engine/nextActions.ts)
   { table: 'action_dismissals', dexie: 'actionDismissals' },
   // the Profile page's marks: medals first seen earned, pins, self-reported moments, unlocks already shown
@@ -332,6 +329,10 @@ function withDefaults(table: string, row: Record<string, unknown>, userId: strin
       source: 'user',
       ...stripNulls(r),
     };
+  // a stage that is gone: someone there is still to be written to
+  if (table === 'chats' && r.stage === 'warming') r.stage = 'identified';
+  if (table === 'stage_events')
+    for (const k of ['fromStage', 'toStage']) if (r[k] === 'warming') r[k] = 'identified';
   if (table === 'tie_labels' || table === 'tie_scores') return { updatedAt: new Date().toISOString(), ...r };
   // a day of texts is keyed by its person and day on the server: one id here, which the server's deletions use too
   if (table === 'text_days')
@@ -814,9 +815,6 @@ export function pullNow(
       ]);
       more = !!hasMore;
       again = !!r.value.again;
-      // a warm-up Orbit runs moved (a step ran, it finished or stopped), or its chat arrived: the chat's plan follows
-      if (!more && (tables.has('warmups') || tables.has('chats')))
-        await mirrorWarmUpRuns(userId).catch((e) => console.warn('[orbit sync] warm-ups', e));
     }
     return { ok: true, changed, pages, tables: [...tables], more, ...(again ? { again } : {}) };
   }).finally(() => {

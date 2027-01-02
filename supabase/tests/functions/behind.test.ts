@@ -345,27 +345,4 @@ describe('the other slow presses with background', () => {
     const got = await call<Result>('/actions/result', token, { jobId: r.body.jobId });
     expect(got.body).toMatchObject({ status: 'done', result: { batchId: r.body.jobId } });
   });
-
-  it('/warmups/go says at once why there is none when Orbit knows, and else starts it behind', async () => {
-    const rt = runtime();
-    const li = slowLinkedIn((c) =>
-      c.url.includes('/posts') ? jsonRes(200, { object: 'PostList', items: [] }) : jsonRes(404, {}),
-    );
-    const call = api(t, li.net, { env: UNIPILE_ENV, waitUntil: rt.waitUntil });
-    const { token, personId } = await linkedinStudent();
-    const none = await signedInUser(t);
-    const alone = await addPerson(t, none.userId, { name: 'Nora None' });
-    const no = await call<Pending>('/warmups/go', none.token, { personId: alone, background: true });
-    expect(no.body.ok).toBe(false);
-    expect(no.body.pending).toBeUndefined();
-    const r = await call<Pending>('/warmups/go', token, { personId, background: true });
-    // with the switch off in core there is nothing to start, and that is said at once
-    if (r.body.ok) {
-      expect(r.body).toMatchObject({ ok: true, pending: true });
-      li.open();
-      await rt.settled();
-      const got = await call<Result>('/actions/result', token, { jobId: r.body.jobId });
-      expect(got.body).toMatchObject({ status: 'done', result: { ok: true } });
-    } else expect(r.body.pending).toBeUndefined();
-  });
 });

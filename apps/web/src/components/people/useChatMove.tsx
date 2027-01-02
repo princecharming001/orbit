@@ -246,7 +246,6 @@ export function useChatMove({
         return;
       }
       const also = [
-        r.stopped && 'The LinkedIn warm-up stopped.',
         r.held > 0 && `${r.held === 1 ? 'The waiting message' : 'Waiting messages'} will not send.`,
       ].filter(Boolean);
       const step = record({
@@ -350,7 +349,6 @@ export function useChatMove({
     if (!user || !chats.length) return;
     if (chats.length === 1) return remove(chats[0]!);
     const gone: { chat: CoffeeChat; from: ChatStage }[] = [];
-    let stopped = 0;
     let held = 0;
     let failed = 0;
     await each(chats, async (chat) => {
@@ -361,7 +359,6 @@ export function useChatMove({
           return;
         }
         gone.push({ chat, from: r.from });
-        if (r.stopped) stopped++;
         held += r.held;
       } catch {
         failed++;
@@ -378,7 +375,6 @@ export function useChatMove({
     toast.push({
       text: [
         gone.length > 0 && `Removed ${people(gone.length)} from your pipeline.`,
-        stopped > 0 && `${stopped === 1 ? 'A LinkedIn warm-up' : `${stopped} LinkedIn warm-ups`} stopped.`,
         held > 0 && `${held === 1 ? 'A waiting message' : `${held} waiting messages`} will not send.`,
         failed > 0 && `${people(failed)} could not be removed. Try again.`,
       ]

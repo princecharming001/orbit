@@ -147,6 +147,7 @@ export function withFriendPeople(
     if (!person || person.hiddenAt || friendNode(r, friends) === id) continue;
     if (had && (tieScoreOf(had.person) >= DIRECT_TIE_SCORE || had.route.score >= r.p)) continue;
     const path = friendPath(r, friends, id);
+    const tie = had?.own ?? (had?.route.kind === 'direct' ? had.route.path : undefined);
     out.set(id, {
       person,
       team: had?.team ?? teamOf(person.currentTitle),
@@ -161,6 +162,7 @@ export function withFriendPeople(
         line: `via ${r.friend.first}`,
         via: { id: path.hops[0]!.toId, name: r.friend.name },
       },
+      ...(tie ? { own: tie } : {}),
       action: 'ask',
     });
   }

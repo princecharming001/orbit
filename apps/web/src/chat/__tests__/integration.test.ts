@@ -545,8 +545,8 @@ describe('Claude mode: scripted model turns calling the real tools', () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 describe('coverage', () => {
-  it("every one of the 226 capabilities (184, the networking agent's, small talk, plan 23's four, plan 28's playbook, plan 29's replies, voice and six friends, plan 32's network search, plan 44's roles, the thread, drafts to the people who fit, less the warm-up length setting) is claimed by a tool", () => {
-    expect(CAPABILITIES).toHaveLength(226);
+  it("every one of the 220 capabilities (184, the networking agent's, small talk, plan 23's four, plan 28's playbook, plan 29's replies, voice and six friends, plan 32's network search, plan 44's roles, the thread, drafts to the people who fit, less the seven of the LinkedIn warm-ups) is claimed by a tool", () => {
+    expect(CAPABILITIES).toHaveLength(220);
     const claimed = new Set(tools.flatMap((t) => t.capabilities));
     expect(CAPABILITIES.filter((c) => !claimed.has(c.id)).map((c) => c.id)).toEqual([]);
   });

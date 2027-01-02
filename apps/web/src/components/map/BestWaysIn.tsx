@@ -4,15 +4,15 @@
  * (RouteCard), with what the person does there under their name and the card's one action: Write to them, or Ask for
  * the intro. One quiet control under the three brings the next three; it says so when there are no more.
  *
- * On the Map (`former` given) it is everything the panel lists: people the student knows slightly when nothing is
- * warmer, and the ones who used to work there. With no way in, the heading says so and `fallback` takes the list's
- * place (the people there to write to directly).
+ * On the Map (`known` given) it is two sections of the same cards: the people the student already knows who work there
+ * or used to, then the ways to a referral, each through one person they know. One card is open across both. With
+ * neither, the heading says so and `fallback` takes their place (the people there to write to directly).
  */
 import { type Person, TIE_BAND_LABELS, tieBand } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { isStandIn } from '../../engine/friendWays';
-import { showMore, shownAtFirst, type WayIn, type WaysIn, waysList } from '../../engine/waysIn';
+import { firstShown, showMore, shownAtFirst, type WayIn, type WaysIn } from '../../engine/waysIn';
 import { Button, cx } from '../../ui';
 import { CometLoader } from '../../ui/CometLoader';
 import { askLabel } from '../DraftDrawer';
@@ -130,9 +130,35 @@ export function WayCard({
   );
 }
 
+/** One quiet control under a list. */
+function More({ onClick, testId, children }: { onClick: () => void; testId: string; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      className={cx(QUIET, TAP, 'inline-flex items-center gap-1')}
+      onClick={onClick}
+      data-testid={testId}
+    >
+      {children}
+      <ChevronDown size={13} className="text-ink-3" aria-hidden />
+    </button>
+  );
+}
+
+function Heading({ children, toggle, testId }: { children: ReactNode; toggle?: ReactNode; testId?: string }) {
+  return (
+    <div className="mb-1.5 flex min-h-6 items-center justify-between gap-2">
+      <h3 className="text-[12.5px] font-medium leading-[18px] text-ink-2" data-testid={testId}>
+        {children}
+      </h3>
+      {toggle}
+    </div>
+  );
+}
+
 export function BestWaysIn({
   ways,
-  former,
+  known,
   toggle,
   fallback,
   others,
@@ -142,9 +168,9 @@ export function BestWaysIn({
   ...act
 }: WayActs & {
   ways: WaysIn;
-  /** the Map: the people who used to work there, in the same list (engine/waysIn.ts waysList) */
-  former?: readonly WayIn[];
-  /** who may introduce the student (Close ties, All connections), small, beside the heading */
+  /** the Map: who the student knows there, now or before, as a section of their own (engine/waysIn.ts knownThere) */
+  known?: readonly WayIn[];
+  /** who may introduce the student (Close ties, All connections), small, beside the heading it changes */
   toggle?: ReactNode;
   /** with no way in: the people to write to directly */
   fallback?: ReactNode;
@@ -157,19 +183,25 @@ export function BestWaysIn({
   className?: string;
 }) {
   // a way without a drawn path cannot be a card (the Map always gives one)
-  const drawn = { ...ways, ways: ways.ways.filter((w) => !!w.entry.route.path) };
-  const { list, first: lead } = former
-    ? waysList(drawn, former)
-    : { list: drawn.ways, first: Math.min(shownAtFirst(ways), drawn.ways.length) };
+  const drawn = ways.ways.filter((w) => !!w.entry.route.path);
+  // the referral section is strongest first throughout, so a higher number never stands under a lower one
+  const list = known ? drawn.filter((w) => w.kind === 'intro').sort((a, b) => b.score - a.score) : drawn;
+  const lead = known ? firstShown(list.length) : Math.min(shownAtFirst(ways), list.length);
+  const mine = known ?? [];
   const [shown, setShown] = useState(lead);
-  const [open, setOpen] = useState(0);
+  const [shownMine, setShownMine] = useState(0);
+  const [picked, setPicked] = useState<string>();
   const [looking, setLooking] = useState(false);
   const [withOthers, setWithOthers] = useState(false);
   // fewer ways than before (the student narrowed who may introduce them): never more cards than there are ways
   const count = Math.min(Math.max(shown, lead), list.length);
-  const cards = list.slice(0, count);
+  const countMine = Math.min(Math.max(shownMine, firstShown(mine.length)), mine.length);
   const more = list.length - count;
   const further = (deeper?.left ?? 0) > 0;
+  // someone can be in both sections, by their own tie and by a route through someone: the kind tells the two apart
+  const keyOf = (w: WayIn) => `${w.kind}:${w.entry.person.id}`;
+  const cards = [...mine.slice(0, countMine), ...list.slice(0, count)];
+  const open = cards.some((w) => keyOf(w) === picked) ? picked : cards[0] && keyOf(cards[0]);
   const lookFurther = async () => {
     if (!deeper) return;
     setLooking(true);
@@ -181,43 +213,66 @@ export function BestWaysIn({
       setShown((n) => n + 3);
     }
   };
+  const cardsOf = (from: readonly WayIn[], at: number, testId: string) => (
+    <ol className="space-y-2" data-testid={testId}>
+      {from.map((w, i) => (
+        <li
+          key={keyOf(w)}
+          className="min-w-0"
+          data-testid="way-in"
+          data-kind={w.kind}
+          data-person={w.entry.person.id}
+          data-slight={w.slight ? 'true' : undefined}
+          data-former={w.former ? 'true' : undefined}
+        >
+          <WayCard
+            way={w}
+            index={at + i}
+            selected={keyOf(w) === open}
+            onSelect={() => setPicked(keyOf(w))}
+            {...act}
+          />
+        </li>
+      ))}
+    </ol>
+  );
+  const none = !mine.length && !lead;
   return (
     <section className={className} data-testid="best-ways" data-warm={ways.warm} data-shown={count}>
-      <div className="mb-1.5 flex min-h-6 items-center justify-between gap-2">
-        <h3
-          className="text-[12.5px] font-medium leading-[18px] text-ink-2"
-          data-testid={lead ? undefined : 'ways-none'}
-        >
-          {lead ? 'Best ways in' : 'No warm way in yet'}
-        </h3>
-        {toggle}
-      </div>
-      {lead === 0 ? (
+      {mine.length > 0 && (
+        <div className="mb-5" data-testid="ways-known">
+          <Heading>People you know there</Heading>
+          {cardsOf(mine.slice(0, countMine), 0, 'known-list')}
+          {mine.length > countMine && (
+            <div className="mt-2">
+              <More onClick={() => setShownMine(showMore(countMine, mine.length))} testId="known-more">
+                Show more people
+              </More>
+            </div>
+          )}
+        </div>
+      )}
+      <Heading toggle={toggle} testId={lead ? undefined : 'ways-none'}>
+        {none
+          ? 'No warm way in yet'
+          : !known
+            ? 'Best ways in'
+            : lead
+              ? 'Ways to a referral'
+              : 'No way to a referral yet'}
+      </Heading>
+      {none ? (
         fallback
       ) : (
         <>
-          <ol className="space-y-2" data-testid="best-ways-list">
-            {cards.map((w, i) => (
-              <li
-                key={w.entry.person.id}
-                className="min-w-0"
-                data-testid="way-in"
-                data-kind={w.kind}
-                data-person={w.entry.person.id}
-                data-slight={w.slight ? 'true' : undefined}
-                data-former={w.former ? 'true' : undefined}
-              >
-                <WayCard way={w} index={i} selected={i === open} onSelect={() => setOpen(i)} {...act} />
-              </li>
-            ))}
-          </ol>
-          {why && cards.some((w) => w.kind === 'intro') && (
+          {lead > 0 && cardsOf(list.slice(0, count), countMine, 'best-ways-list')}
+          {why && lead > 0 && list.slice(0, count).some((w) => w.kind === 'intro') && (
             <p className="mt-2 text-[12px] leading-[16px] text-ink-3" data-testid="ways-why">
               {why}
             </p>
           )}
           {withOthers && others && <div className="mt-2">{others}</div>}
-          <div className="mt-2 min-h-[18px] empty:hidden" aria-live="polite">
+          <div className={cx(lead > 0 && 'mt-2', 'min-h-[18px] empty:hidden')} aria-live="polite">
             {looking ? (
               <p
                 className="flex items-center gap-2 text-[12.5px] leading-[18px] text-ink-3"
@@ -228,25 +283,16 @@ export function BestWaysIn({
                 Looking for more ways in
               </p>
             ) : more > 0 || further ? (
-              <button
-                type="button"
-                className={cx(QUIET, TAP, 'inline-flex items-center gap-1')}
+              <More
                 onClick={() => (more > 0 ? setShown(showMore(count, list.length)) : void lookFurther())}
-                data-testid="ways-more"
+                testId="ways-more"
               >
                 Show more ways in
-                <ChevronDown size={13} className="text-ink-3" aria-hidden />
-              </button>
+              </More>
             ) : others && !withOthers ? (
-              <button
-                type="button"
-                className={cx(QUIET, TAP, 'inline-flex items-center gap-1')}
-                onClick={() => setWithOthers(true)}
-                data-testid="ways-others"
-              >
+              <More onClick={() => setWithOthers(true)} testId="ways-others">
                 Show more people
-                <ChevronDown size={13} className="text-ink-3" aria-hidden />
-              </button>
+              </More>
             ) : count > lead ? (
               <p className="text-[12.5px] leading-[18px] text-ink-3" data-testid="ways-done">
                 That is every way in Orbit found.

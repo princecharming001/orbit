@@ -9,16 +9,16 @@ import { db, wipeDatabase } from '../db/schema';
 import { dropPerson, undoDrop } from './dropPerson';
 import { detectionBlocked } from './notNetworking';
 
-const stop = vi.hoisted(() => ({ fail: '' }));
-vi.mock('./warmupAuto', async (original) => ({
-  ...(await original<typeof import('./warmupAuto')>()),
-  stopWarmUp: async (_: unknown, id: string) => {
-    if (stop.fail === id) return { ok: false, message: 'Orbit could not stop the warm-up.' };
-    const { db: d } = await import('../db/schema');
-    await d.chats.update(id, { stage: 'identified', warmUp: undefined });
-    return { ok: true };
-  },
-}));
+// a card whose move does not go through
+const stuck = vi.hoisted(() => ({ card: '' }));
+vi.mock('./stages', async (original) => {
+  const real = await original<typeof import('./stages')>();
+  return {
+    ...real,
+    applyStage: async (...a: Parameters<typeof real.applyStage>) =>
+      a[0].id === stuck.card ? 'rejected' : real.applyStage(...a),
+  };
+});
 
 const NOW = new Date('2026-10-05T16:00:00Z');
 const ENTERED = '2026-09-28T15:00:00.000Z';
@@ -60,7 +60,7 @@ const drop = async (reason: 'not_interested' | 'selling') => {
 
 beforeEach(async () => {
   await wipeDatabase();
-  stop.fail = '';
+  stuck.card = '';
   const ds = buildDemoDataset({ now: NOW });
   user = ds.user;
   await db.users.put(user);
@@ -101,16 +101,14 @@ describe('dropPerson', () => {
     expect((await db.outbound.get('m1'))?.status).toBe('draft');
   });
 
-  it('leaves everything as it was when one card cannot be stopped', async () => {
+  it('leaves everything as it was when one card cannot be taken off', async () => {
     await chat('c1');
-    await chat('c2', {
-      stage: 'warming',
-      warmUp: { auto: { status: 'running' }, steps: [] } as unknown as CoffeeChat['warmUp'],
-    });
-    stop.fail = 'c2';
+    await chat('c2', { stage: 'outreach_sent' });
+    stuck.card = 'c2';
     const o = await dropPerson(user, 'p1', 'selling', NOW);
     expect(o.ok).toBe(false);
     expect((await db.chats.get('c1'))?.stage).toBe('replied');
+    expect((await db.chats.get('c2'))?.stage).toBe('outreach_sent');
     const p = (await db.people.get('p1'))!;
     expect(p.hiddenAt).toBeUndefined();
     expect(isColdPitch(p)).toBe(false);

@@ -196,10 +196,6 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (b.onlyActiveOnLinkedIn !== undefined && typeof b.onlyActiveOnLinkedIn !== 'boolean')
     throw badRequest('onlyActiveOnLinkedIn must be true or false');
   const onlyActive = b.onlyActiveOnLinkedIn as boolean | undefined;
-  // "Run warm-ups for me": off stops every warm-up Orbit is running for the student within minutes
-  if (b.warmUpAuto !== undefined && typeof b.warmUpAuto !== 'boolean')
-    throw badRequest('warmUpAuto must be true or false');
-  const warmUpAuto = b.warmUpAuto as boolean | undefined;
   // plan 38 §G: each Send to many group's funnel (its own reply and follow-up words)
   const funnels = b.replyFunnels === undefined ? undefined : parseFunnels(b.replyFunnels);
   if (funnels && 'error' in funnels) throw badRequest(funnels.error);
@@ -236,8 +232,6 @@ async function profile(ctx: Ctx): Promise<Response> {
   if (emails !== undefined) given.emails = emails === 'all' ? null : emails;
   // off is the default for this one, so only "on" is stored
   if (onlyActive !== undefined) given.only_active_linkedin = onlyActive ? true : null;
-  // and here: only "off" is stored
-  if (warmUpAuto !== undefined) given.warmup_auto = warmUpAuto ? null : false;
   if (funnels !== undefined) given.reply_funnels = funnels.length ? funnels : null;
   if (capGmail !== undefined) given.daily_send_cap_gmail = capGmail;
   if (capLinkedin !== undefined) given.daily_send_cap_linkedin = capLinkedin;
@@ -289,12 +283,6 @@ async function profile(ctx: Ctx): Promise<Response> {
     await ctx.db.sql`
       insert into orbit.audit_log (user_id, actor, action, target_table, target_id, details)
       values (${userId}::uuid, 'user', 'settings.profile', 'users', ${userId}, ${{ fields: changed }}::jsonb)`;
-  // warm-ups Orbit is running stop now, not at the next tick: the steps left are the student's again
-  if (warmUpAuto === false)
-    await ctx.db.sql`
-      select orbit.warmup_stop(w.id, 'setting_off', ${ctx.now()}::timestamptz)
-        from (select id from orbit.warmups where user_id = ${userId}::uuid and status = 'running'
-               order by id offset 0) w`;
   // marketers set aside (ingest/marketers.ts): off brings everyone Orbit hid back at once; on looks now, not tonight
   if (hideMarketers === false) await bringMarketersBack(ctx.db, userId);
   else if (hideMarketers === true) await setAsideMarketers(ctx.db, userId, ctx.now()).catch(() => undefined);

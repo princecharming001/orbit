@@ -10,7 +10,7 @@ import {
 } from '@orbit/core';
 import { runApproval } from '../../components/approve';
 import { db } from '../../db/schema';
-import { type DraftInputs, regenerateDraft, startsWithWarmUp } from '../../engine/brief';
+import { type DraftInputs, regenerateDraft } from '../../engine/brief';
 import { chatWords, keepFullForAfterAccept } from '../../engine/connectionNote';
 import { settledDraft } from '../../engine/draftLater';
 import {
@@ -58,8 +58,6 @@ import {
 } from '../../engine/send';
 import { writeOnServer } from '../../engine/serverWords';
 import { newestCardsBrief, waitingFrom } from '../../engine/waiting';
-import { orbitRunsWarmUp } from '../../engine/warmupAuto';
-import { startWarmUpOneClick } from '../../engine/warmupOneClick';
 import { learnFromChange } from '../../engine/writingTo';
 import { isServerUser } from '../../integrations/orbitApi';
 import { z } from '../../zod';
@@ -362,7 +360,7 @@ export const createDraft = defineTool({
   name: 'create_draft',
   kind: 'write',
   description:
-    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when it is early to write again). A draft already started for that kind is reopened, never duplicated. A stranger known only from LinkedIn gets the draft like anyone else: a LinkedIn warm-up is optional and has its own button on the draft, so never suggest one instead of the message. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the channel they named. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
+    'Call this when the student asks to write to someone, draft a message, follow up, send a thank-you, ask for a referral or an intro, or start a first message. Leave kind out and Orbit picks it from where the chat stands (and says when it is early to write again). A draft already started for that kind is reopened, never duplicated. A stranger known only from LinkedIn gets the draft like anyone else. For an intro request give targetPersonId (the person to be introduced to) and the connector as personId. Pass the channel they named. Pass the lines only the student can supply (connection, update, role, target) when they gave them. When the result says the draft still needs a line, ask the student for it and call redraft_with_inputs. Nothing is sent: that is send_draft.',
   input: z.object({
     personId: z
       .string()
@@ -377,12 +375,6 @@ export const createDraft = defineTool({
       .string()
       .optional()
       .describe('For intro_request: the person the student wants to be introduced to.'),
-    warmUp: z
-      .enum(['start', 'skip'])
-      .optional()
-      .describe(
-        'start: only when the student asks for a warm-up. skip: write now to someone already warming up.',
-      ),
     channel: channelInput,
     again: z.boolean().optional().describe('Only when the student asks for a second thank-you.'),
     ...inputsSchema,
@@ -397,7 +389,6 @@ export const createDraft = defineTool({
     'discover_start',
     'map_ask_intro',
     'draft_map_ask_intro',
-    'card_start_warmup',
     'today_write_to_added_person',
   ],
   progress: 'Writing the draft',
@@ -468,46 +459,7 @@ export const createDraft = defineTool({
         return ok('text', out, out, text, `/people/${person.id}`);
       }
     }
-    // Starting a warm-up opens a card on the pipeline (Warming up) and two days of steps. That is the student's own
-    // choice: the Warm up first button on the draft, or their exact words read by the router. A model's turn never
-    // starts one: its "start" gets the draft, which has that button, and nothing begins
-    const byStudent = !!ctx.tapped || ctx.caller !== 'llm';
-    // Orbit can run the warm-up itself (an Orbit account with LinkedIn connected): the student asked to start it (the
-    // Warm up first button, or their own words), so it starts in one press and Orbit runs all of it: the profile
-    // view and the like, then the connection request with the note and follow-up written at the press (the student
-    // can change them until the request goes). No comment is posted.
-    if (
-      kind === 'outreach' &&
-      input.warmUp === 'start' &&
-      byStudent &&
-      (await orbitRunsWarmUp(ctx.user, person.id))
-    ) {
-      const r = await startWarmUpOneClick(ctx.user, person.id, 'manual', ctx.now);
-      if (r.kind === 'refused') {
-        const out = { warmUpStarted: false, person: personRef(person) };
-        return ok('text', out, out, `${r.notice.text} Nothing has started.`, `/people/${person.id}`);
-      }
-      const out = {
-        warmUpStarted: true,
-        ...(r.chat ? { chatId: r.chat.id } : {}),
-        person: personRef(person),
-        byOrbit: r.kind === 'started',
-      };
-      return ok(
-        'text',
-        out,
-        {
-          ...out,
-          note: 'The card shows the warm-up with its note and follow-up to edit, Send request now and Stop. Nothing more is needed from the student.',
-        },
-        r.notice.text,
-        `/people/${person.id}`,
-      );
-    }
-    const asked = input.warmUp === 'start' && !byStudent ? undefined : input.warmUp;
     const r = await composeDraft(ctx.user, person.id, kind, {
-      warmUp: asked === 'start',
-      skipWarmUp: asked === 'skip',
       ...(channel ? { channel } : {}),
     });
     if (r.kind === 'no_person') throw new Error('Orbit has no such person.');
@@ -524,26 +476,6 @@ export const createDraft = defineTool({
         },
         `What is ${person.firstName}'s email or LinkedIn link? You can skip this.`,
         `/people/${person.id}`,
-      );
-    }
-    if (r.kind === 'warmup_started') {
-      const out = {
-        warmUpStarted: true,
-        chatId: r.chat.id,
-        person: personRef(person),
-        steps: r.chat.warmUp?.actions.map((a) => ({
-          actionId: a.id,
-          label: a.label,
-          url: a.url,
-          dueAt: fmtDay(a.dueAt, ctx),
-        })),
-      };
-      return ok(
-        'text',
-        out,
-        out,
-        `Warm-up started for ${person.firstName}: two days at most, and the last step is the connection request.`,
-        `/inbox?person=${person.id}`,
       );
     }
     // the channel they named holds: a draft started elsewhere moves, or the result says in a few words why not
@@ -574,20 +506,12 @@ export const createDraft = defineTool({
       (lines.length ? ` It still needs a line only you can give: ${lines.join(', ')}.` : '') +
       fileNote(draft);
     const how = on.note ? ` It is ${on.note}.` : '';
-    // a model's turn asked to start a warm-up: the student's own press does that, on the draft
-    const notStarted =
-      input.warmUp === 'start' &&
-      !byStudent &&
-      draft.channel === 'linkedin' &&
-      (await startsWithWarmUp(ctx.user, person.id, 'linkedin'))
-        ? ' No warm-up has started: the student starts one with Warm up first on the draft, if they want it.'
-        : '';
     return autoOpen(
       ok(
         'draft',
         out,
         out,
-        `${r.reopened ? 'Reopened the' : /^[aeiou]/i.test(MESSAGE_KIND_LABELS[draft.kind]) ? 'Drafted an' : 'Drafted a'} ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} to ${person.firstName} (${CHANNEL_LABELS[draft.channel]}).${kindNote}${how}${needs}${notStarted} Nothing is sent until approved.`,
+        `${r.reopened ? 'Reopened the' : /^[aeiou]/i.test(MESSAGE_KIND_LABELS[draft.kind]) ? 'Drafted an' : 'Drafted a'} ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} to ${person.firstName} (${CHANNEL_LABELS[draft.channel]}).${kindNote}${how}${needs} Nothing is sent until approved.`,
         `/people/${person.id}`,
       ),
     );

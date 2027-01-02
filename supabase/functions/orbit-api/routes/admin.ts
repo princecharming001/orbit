@@ -19,7 +19,7 @@
  *   PUT /admin/features/:feature {offered: boolean} → `{ ok: true }`: the feature's launch switch
  *                      (orbit_private.feature_launch), in effect within a minute. Audit-logged. Anyone else: 403.
  *   GET /admin/switches → `{ switches: [{ name, on, held }] }`: the owner's stop buttons for what Orbit does to the
- *                      outside world (switches.ts: sends, auto_sends, warmups, signups), all on unless turned off, and
+ *                      outside world (switches.ts: sends, auto_sends, signups), all on unless turned off, and
  *                      for the two send switches how many messages are waiting behind them. Anyone else: 403.
  *   PUT /admin/switches/:name {on: boolean} → `{ ok: true, resumed }`: flips one
  *                      (orbit_private.provider_switches through public.orbit_provider_switch_set), in effect

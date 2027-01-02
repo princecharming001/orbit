@@ -18,7 +18,6 @@ import {
   sourceStateFromRow,
   textDayFromRow,
 } from '@orbit/core/server/mappers';
-import { WARMUP_PRIVATE_COLUMNS, WARMUP_STEPS_SQL, warmupRunFrom } from '../_shared/warmup/shape.ts';
 
 /** A draft's after-accept approval and accept time (drafts.ask), in the browser's names (core linkedin/afterAccept). */
 function afterAcceptFields(ask: unknown): Record<string, unknown> {
@@ -342,17 +341,6 @@ const TABLES: PullTable[] = [
     cursor: 'updated_at',
     sources: `('imessage' = any($hidden::text[])) is not true and ${personInUse('t.person_id')}`,
     fromRow: (r) => ({ ...textDayFromRow(r as unknown as SourceRow.TextDays) }),
-  },
-  // the automated LinkedIn warm-ups under way and over, each with its steps (a preview the student has not started
-  // is the sheet's own business and is not sent); a step that ran raises the run's rev, so the run comes down again
-  {
-    table: 'warmups',
-    key: 'id',
-    cursor: 'updated_at',
-    filter: "t.status <> 'preview'",
-    omit: WARMUP_PRIVATE_COLUMNS,
-    extra: WARMUP_STEPS_SQL,
-    map: (r) => ({ ...warmupRunFrom(r) }),
   },
   // the suggestion strip's next actions the student put away (core suggestions/nextAction.ts); Undo sets deleted_at,
   // which reaches the browser as a deletion

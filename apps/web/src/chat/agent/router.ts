@@ -111,8 +111,6 @@ export interface RouterContext {
   targets?: { id: string; name: string; priority?: number; closed?: boolean }[];
   /** Discover's recommendations, for "save Priya for later" */
   recs?: { id: string; personId: string; status: string }[];
-  /** LinkedIn warm-ups in progress, with the next step's id */
-  warmups?: { chatId: string; personId: string; next?: string }[];
   /** possible duplicates waiting for the student's answer */
   merges?: { id: string; personIds: string[] }[];
   /** notes Orbit could not match to anyone */
@@ -162,7 +160,6 @@ export interface RouterContext {
 /** Stage names as a student says them. The first alias of each is the label used in replies. */
 export const STAGE_ALIASES: Record<ChatStage, string[]> = {
   identified: ['to contact', 'identified', 'not contacted', 'to reach out to', 'new'],
-  warming: ['warming up', 'warming', 'warm up'],
   outreach_sent: [
     'first message sent',
     'outreach sent',
@@ -1739,24 +1736,13 @@ function routeInner(raw: string, ctx: RouterContext): RouterIntent {
     }
   }
 
-  // a warm-up in the student's own words, or none: "warm up Noah first" or "write to Noah now, skip the warm-up"
+  // "write to Noah now"
   {
-    const warm = text.match(/^warm up\s+(?:with\s+)?(.+?)(?:\s+first)?$/i);
-    const now = text.match(
-      /^(?:write to|message|email)\s+(.+?)\s+now(?:,?\s*(?:and\s+)?skip(?:ping)? the warm-?\s?up)?$/i,
-    );
-    const m = warm ?? now;
+    const m = text.match(/^(?:write to|message|email)\s+(.+?)\s+now$/i);
     if (m) {
       const r = person(m[1]!);
-      if (r.person)
-        return viaTool(
-          'create_draft',
-          { personId: r.person.id, warmUp: warm ? 'start' : 'skip' },
-          undefined,
-          warm ? 'start a warm-up' : 'start a draft',
-        );
+      if (r.person) return viaTool('create_draft', { personId: r.person.id }, undefined, 'start a draft');
       if (r.candidates.length) return ambiguous(m[1]!, r.candidates);
-      if (warm) return nobody(m[1]!);
     }
   }
 

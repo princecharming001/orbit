@@ -364,8 +364,8 @@ test.describe('Map motion', () => {
     expect(degreesApart(meanAngle(dots, snap.centre), -90)).toBeLessThan(25);
     // everyone else is faded back
     expect(snap.dimmed).toBe(snap.nodes - stripe.length);
-    // the people there are the cards in the panel, not a second list of the same names
-    await expect(page.getByText(/people you know there/i)).toHaveCount(0);
+    // the people there are the cards in the panel, under one heading
+    await expect(page.getByText(/people you know there/i)).toHaveCount(1);
 
     await escapeTo(page, '');
     await mapSettled(page);
@@ -477,14 +477,14 @@ test.describe('Map motion', () => {
       'best-ways',
     );
     await expect(ways.getByTestId('way-in').first()).toBeVisible();
-    // the three strongest, and someone who used to work there after them
-    expect(await ways.getByTestId('way-in').count()).toBeLessThanOrEqual(4);
-    // strongest first: the rings' numbers never go up down the three
-    const scores = (await ways.locator('[data-route-pick] [data-score]').all())
-      .slice(0, 3)
-      .map(async (r) => Number(await r.getAttribute('data-score')));
-    const read = await Promise.all(scores);
-    expect(read).toEqual([...read].sort((a, b) => b - a));
+    // who the student knows there, then the ways to a referral: a few of each, strongest first
+    for (const part of ['known-list', 'best-ways-list']) {
+      const cards = ways.getByTestId(part).locator('[data-route-pick] [data-score]');
+      const read = await cards.evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-score'))));
+      expect(read.length).toBeGreaterThan(0);
+      expect(read.length).toBeLessThanOrEqual(4);
+      expect(read).toEqual([...read].sort((a, b) => b - a));
+    }
     // an intro through someone the student knows is one of the ways in ("Show more ways in" brings the next ones)
     const row = ways.locator('[data-testid="way-in"][data-kind="intro"]').first();
     const more = page.getByTestId('ways-more');
@@ -830,12 +830,11 @@ test.describe('Map motion', () => {
     await expect(routes.first()).toContainText(/[23] hops/);
     const note = page.getByTestId('reach-cold-note');
     await expect(note).toContainText(/connected with Felix on LinkedIn/);
-    await expect(note).toContainText(/routes through people you know come first/);
+    await expect(note).toContainText(/people who can introduce you come first/);
     const last = routes.last();
     await expect(last).toContainText('1 hop');
     // the meter says it is a cold note in a word
     await expect(last.getByTestId('reach-path-score')).toHaveAttribute('data-word', 'Faint tie');
-    await expect(note).toContainText(`Route ${await routes.count()}`);
     await last.locator('[data-route-pick]').click();
     await expect(page.getByTestId('map-legend-line')).toHaveText(/only slightly/);
     await expect(page.getByRole('button', { name: 'Write to Felix directly' })).toBeVisible();
@@ -888,7 +887,7 @@ test.describe('Map motion', () => {
   }) => {
     await loadDemo(page);
     await openMap(page);
-    // a route of three hops through two connectors (the demo has several; Reach lists them after the shorter ones)
+    // a route through one person, the longest the Map shows
     const names: string[] = await page.evaluate(async () => {
       const db = (
         window as unknown as {
@@ -906,15 +905,15 @@ test.describe('Map motion', () => {
     for (const name of names.slice(0, 25)) {
       await search(page, name);
       await expect(page.getByTestId('reach-path').first()).toBeVisible({ timeout: 15_000 });
-      const threeHops = page.getByTestId('reach-path').filter({ hasText: '3 hops' });
-      if (await threeHops.count()) await threeHops.first().locator('[data-route-pick]').click();
+      const throughOne = page.getByTestId('reach-path').filter({ hasText: '2 hops' });
+      if (await throughOne.count()) await throughOne.first().locator('[data-route-pick]').click();
       await mapSettled(page);
       path = (await mapSnapshot(page)).path;
-      if (path.length >= 4) break;
+      if (path.length >= 3) break;
       await escapeTo(page, '');
       await mapSettled(page);
     }
-    expect(path.length).toBeGreaterThanOrEqual(4);
+    expect(path.length).toBeGreaterThanOrEqual(3);
     const dots = await mapDots(page, path.slice(1));
     const ids = path.slice(1);
     for (let i = 0; i < ids.length; i++)
@@ -1120,15 +1119,15 @@ test.describe('Map motion', () => {
         },
         [maya, stage],
       );
-    // first a stage of another colour (warming up, amber), so the crossfade to green shows
-    await setStage('warming');
-    await stepUntil(page, async () => (await mapStageColor(page, maya)) === 'rgb(192,122,20)');
+    // first a stage of another colour (to contact, grey), so the crossfade to green shows
+    await setStage('identified');
+    await stepUntil(page, async () => (await mapStageColor(page, maya)) === 'rgb(165,159,151)');
     await stepUntilSettled(page, 3000);
     const before = await mapStageColor(page, maya);
     const rest = (await mapDots(page, [maya]))[maya]!.r;
     expect((await mapSnapshot(page)).phase).toBe('idle');
     await setStage('scheduled');
-    // the warming change logged a 'stage' too, so wait for a new one after the idle
+    // that change logged a 'stage' too, so wait for a new one after the idle
     await stepUntil(page, async () => (await mapSnapshot(page)).phaseLog.at(-1) === 'stage');
     await expect(mapCanvas(page)).toHaveAttribute('data-animating', 'true');
     // half way: the ring is between the two colours, and the dot has lifted for the burst

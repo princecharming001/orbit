@@ -8,6 +8,7 @@ import {
   isColdDirect,
   isUnambiguous,
   LINKEDIN_ONLY_WEIGHT,
+  MAP_MAX_HOPS,
   rankReachTargets,
   reachCompany,
   reachGraphFrom,
@@ -309,14 +310,14 @@ describe('with the demo network', () => {
 });
 
 describe('reach to someone already on the map', () => {
-  // the student knows Ines and Rhea well; Ines and Rhea both worked with Yuki, who worked with Felix
+  // the student knows Ines and Rhea well; Ines worked with Felix; Rhea worked with Yuki, who worked with Felix
   const graph = (felix: number) => {
     const g = makeGraph();
     addEdge(g, 'user', 'ines', 0.7, 'strength', 'You and Ines talk often', true);
     addEdge(g, 'user', 'rhea', 0.6, 'strength', 'You and Rhea talk often', true);
     addEdge(g, 'user', 'felix', felix, 'strength', "You're connected with Felix on LinkedIn", true);
     for (const [a, b] of [
-      ['ines', 'yuki'],
+      ['ines', 'felix'],
       ['rhea', 'yuki'],
       ['yuki', 'felix'],
     ] as const) {
@@ -334,6 +335,22 @@ describe('reach to someone already on the map', () => {
     expect(last.hops.map((h) => h.toId)).toEqual(['felix']);
     expect(isColdDirect(last)).toBe(true);
     expect(paths.filter((p) => p.hops.length === 1)).toHaveLength(1);
+  });
+
+  it('on the Map, never goes through two people: Rhea only knows someone who knows Felix', () => {
+    const g = graph(0.12);
+    expect(
+      reachPersonIn(g, 'felix', 10, [], { maxHops: MAP_MAX_HOPS }).map((p) => p.hops[0]!.toId),
+    ).not.toContain('rhea');
+    expect(
+      reachPersonIn(g, 'felix', 10, [], { maxHops: MAP_MAX_HOPS }).every(
+        (p) => p.hops.length <= MAP_MAX_HOPS,
+      ),
+    ).toBe(true);
+    // elsewhere that longer route is still offered
+    expect(reachPersonIn(g, 'felix', 10).some((p) => p.hops.length > MAP_MAX_HOPS)).toBe(true);
+    // Yuki is one person away, so Rhea is asked about them
+    expect(reachPersonIn(g, 'yuki').map((p) => p.hops.map((h) => h.toId))).toContainEqual(['rhea', 'yuki']);
   });
 
   it('writes straight to someone the student knows well, before any route through others', () => {

@@ -3,12 +3,12 @@
  * (state/companyPeople.ts): the default wherever a company has nobody in the network, shown in place. Each row has a
  * photo, the name (it opens their LinkedIn profile), the role, how far out they are, Alum when so, a quiet "In People"
  * once they are in Orbit, and one button, the best next move for them (`bestNextMove`): Ask {mutual} when LinkedIn
- * names a connection the two share, Warm up when Orbit can run warm-ups, else Write. Someone already in People keeps
+ * names a connection the two share, else Write. Someone already in People keeps
  * the same button, and a mail mark that opens Orbit's own email to them over the list.
  *
  * Everything else is the pick menu every list of people has (search/actOnPicked.tsx, the one Find people uses): a
  * circle on each row, one at the top for everyone shown, and "Act on 3" with Add to To contact, Message on LinkedIn,
- * Email and Warm up. Each row answers on its own, at once, and the other rows stay in use meanwhile.
+ * and Email. Each row answers on its own, at once, and the other rows stay in use meanwhile.
  * Nobody joins Orbit until one of those.
  */
 import type { Person, User } from '@orbit/core';
@@ -23,7 +23,6 @@ import { limiter } from '../engine/instant';
 import { FROM_FILE_LINE } from '../engine/linkedinFile';
 import { findEmail } from '../engine/sourcing';
 import { taglineOf } from '../engine/tagline';
-import { startWarmUpOneClick } from '../engine/warmupOneClick';
 import { isServerUser } from '../integrations/orbitApi';
 import { type CompanyPeople, useCompanyPeople } from '../state/companyPeople';
 import { useLinkedInFile } from '../state/linkedinFile';
@@ -32,7 +31,6 @@ import { Avatar, Button, ButtonLink, cx, PickCircle, SkeletonRows, useToast, use
 import { LinkedInName } from '../ui/LinkedInName';
 import { useAskIntro } from './askIntro';
 import { DraftPanel } from './DraftDrawer';
-import { useStartWarmUp } from './StartWarmUp';
 import {
   ActOnPicked,
   pickRange,
@@ -48,9 +46,9 @@ const SHOWN = 6;
 
 const DEGREE: Record<number, string> = { 1: '1st', 2: '2nd', 3: '3rd' };
 
-/** What a row's one button does: ask the connection the two share, start a warm-up, or write to them. */
+/** What a row's one button does: ask the connection the two share, or write to them. */
 export interface NextMove {
-  move: 'ask' | 'warm_up' | 'write';
+  move: 'ask' | 'write';
   /** the words on the button */
   label: string;
   /** the first of those words, shown alone where the list is narrow (a phone, a side panel) so the row stays one line */
@@ -59,13 +57,10 @@ export interface NextMove {
 
 /**
  * The best next move for one person on the list, and so the one button their row shows. The only place this is
- * decided: a shared connection Orbit knows is asked for the intro; someone the student is not connected to is warmed
- * up first when Orbit runs warm-ups (`warmUp`); everyone else is written to (a connection can be messaged now, so
- * there is nothing to warm up).
+ * decided: a shared connection Orbit knows is asked for the intro; everyone else is written to.
  */
-export function bestNextMove(find: CompanyFind, can: { warmUp: boolean }): NextMove {
+export function bestNextMove(find: CompanyFind): NextMove {
   if (find.through?.personId) return { move: 'ask', label: `Ask ${find.through.firstName}` };
-  if (can.warmUp && find.distance !== 1) return { move: 'warm_up', label: 'Warm up' };
   // only "Write" for someone in People or a connection, where it may not be the first message
   if (find.personId || find.distance === 1) return { move: 'write', label: 'Write' };
   // as every other list says it
@@ -276,10 +271,8 @@ interface Address {
   confidence?: Exclude<Person['emailConfidence'], 'invalid'>;
 }
 
-const firstNameOf = (f: CompanyFind) => f.name.trim().split(/\s+/)[0] ?? f.name;
-
 /**
- * The one step a person found at a company starts (`start`: a warm-up or a first message; `askThrough`: the intro
+ * The one step a person found at a company starts (`start`: a first message; `askThrough`: the intro
  * through the connection the two share), and who is waiting on it (`pending`, by `cf:` and their member id).
  */
 export function useFindSteps(user: User) {
@@ -287,7 +280,6 @@ export function useFindSteps(user: User) {
   const toast = useToast();
   const working = useWorking();
   const { ask } = useAskIntro(user, working);
-  const { start: startWarmUp } = useStartWarmUp();
   const [pending, setPending] = useState<ReadonlySet<string>>(() => new Set());
   const inFlight = useRef(new Set<string>());
   // each row runs on its own: a press answers in that row at once, and the other rows stay pressable meanwhile.
@@ -312,23 +304,14 @@ export function useFindSteps(user: User) {
       });
     }
   };
-  const start = (f: CompanyFind, step: 'warm_up' | 'write') =>
+  const start = (f: CompanyFind) =>
     run(`cf:${f.memberId}`, async () => {
-      const r = await startFromCompanyFind(user, f, step);
+      const r = await startFromCompanyFind(user, f);
       if (!r.ok) {
         toast.push({ text: r.message, tone: 'bad' });
         return;
       }
-      if (r.oneClick) {
-        await startWarmUp(r.personId, 'reach');
-        return;
-      }
-      if (r.draftId) nav(`/people/${r.personId}?open=${r.draftId}`);
-      else
-        toast.push({
-          text: `Warm-up started for ${firstNameOf(f)}. The first step is in Drafts.`,
-          tone: 'good',
-        });
+      nav(`/people/${r.personId}?open=${r.draftId}`);
     });
   const askThrough = async (f: CompanyFind) => {
     const via = f.through?.personId;
@@ -347,9 +330,8 @@ export function useFindSteps(user: User) {
 function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak?: boolean }) {
   const toast = useToast();
   const [all, setAll] = useState(false);
-  const { pending, inFlight, run, start, askThrough } = useFindSteps(user);
+  const { pending, run, start, askThrough } = useFindSteps(user);
   const shown = all ? found.people : found.people.slice(0, SHOWN);
-  const first = firstNameOf;
 
   // ---- picking several, and the menu that acts on them (the one Find people has) --------------------------------
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
@@ -420,61 +402,6 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
     );
     return finds.length && !people.length ? undefined : { made, people };
   };
-  // the rows a warm-up from the pick menu is starting for: they say so, whatever their own button reads
-  const [warming, setWarming] = useState<ReadonlySet<string>>(() => new Set());
-  /**
-   * Warm up from the pick menu: the same start as a row's own button (`start`), for each one picked, a few at a time.
-   * Every row says it is starting at once; nothing opens, and one line at the end says how many started, who got a
-   * message written instead (someone Orbit does not warm up to, a connection say), and how many could not start.
-   */
-  const warmUpMany = (picks: CompanyFind[]) => {
-    // a row already starting from its own button goes on as it is
-    const finds = picks.filter((f) => !inFlight.current.has(`cf:${f.memberId}`));
-    if (!finds.length) return;
-    const keys = finds.map((f) => f.memberId);
-    setWarming((w) => new Set([...w, ...keys]));
-    const gate = limiter(3);
-    void Promise.all(
-      finds.map((f) =>
-        run(
-          `cf:${f.memberId}`,
-          () =>
-            gate(async (): Promise<'warm' | 'draft' | undefined> => {
-              const r = await startFromCompanyFind(user, f, 'warm_up');
-              if (!r.ok) return undefined;
-              if (!r.oneClick) return r.draftId ? 'draft' : 'warm';
-              return (await startWarmUpOneClick(user, r.personId, 'reach')).kind === 'refused'
-                ? undefined
-                : 'warm';
-            }),
-          true,
-        ),
-      ),
-    )
-      .then((got) => {
-        const warm = got.filter((g) => g === 'warm').length;
-        const drafts = got.filter((g) => g === 'draft').length;
-        const missed = finds.length - warm - drafts;
-        const people = (n: number) => (n === 1 ? '1 person' : `${n} people`);
-        const said = [
-          warm ? `Warm-up started for ${finds.length === 1 ? first(finds[0]!) : people(warm)}.` : '',
-          drafts ? `Orbit wrote to ${people(drafts)} instead. It is in Drafts, not sent.` : '',
-          missed
-            ? warm || drafts
-              ? `${missed} could not start.`
-              : 'No warm-up could start. Try again.'
-            : '',
-        ].filter(Boolean);
-        toast.push({ text: said.join(' '), tone: missed ? 'bad' : 'good', ttl: 8000 });
-      })
-      .finally(() =>
-        setWarming((w) => {
-          const next = new Set(w);
-          for (const k of keys) next.delete(k);
-          return next;
-        }),
-      );
-  };
   const { menu } = useActOnPicked<CompanyFind>({
     ids: 'company-people',
     user,
@@ -498,7 +425,6 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
         return next;
       }),
     lookUpEmail: (f) => (f.personId ? findEmail(user, { personId: f.personId }) : undefined),
-    warmUp: warmUpMany,
   });
 
   // the draft the mail mark opened, in a panel over the list; it closes when the student goes anywhere else
@@ -568,7 +494,7 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
           const starting = pending.has(`cf:${f.memberId}`);
           const saving = pending.has(`cfs:${f.memberId}`);
           const viaFirst = f.through?.firstName;
-          const next = bestNextMove(f, { warmUp: found.warmUp });
+          const next = bestNextMove(f);
           const on = picked.has(f.memberId);
           const address = f.personId ? addresses.get(f.personId) : undefined;
           return (
@@ -616,7 +542,7 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
                         ) : null,
                         f.personId ? (
                           // already in Orbit: it opens their page. The row keeps its button, so they can still be
-                          // warmed up or written to from here
+                          // written to from here
                           <Link
                             key="p"
                             to={`/people/${f.personId}`}
@@ -667,17 +593,13 @@ function RowsFor({ user, found, weak }: { user: User; found: CompanyPeople; weak
                     role="status"
                     data-testid="company-people-starting"
                   >
-                    {saving
-                      ? 'Saving…'
-                      : next.move === 'warm_up' || warming.has(f.memberId)
-                        ? 'Starting warm-up…'
-                        : 'Writing…'}
+                    {saving ? 'Saving…' : 'Writing…'}
                   </span>
                 ) : (
                   <Button
                     size="sm"
                     className="pointer-coarse:min-h-11"
-                    onClick={() => void (next.move === 'ask' ? askThrough(f) : start(f, next.move))}
+                    onClick={() => void (next.move === 'ask' ? askThrough(f) : start(f))}
                     data-testid={next.move === 'ask' ? 'company-people-ask' : 'company-people-action'}
                     data-move={next.move}
                     aria-label={next.short ? next.label : undefined}

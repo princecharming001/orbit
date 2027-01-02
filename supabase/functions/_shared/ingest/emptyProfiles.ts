@@ -158,8 +158,6 @@ async function strangersAmong(db: Db, userId: string, ids: string[]): Promise<st
        and not exists (select 1 from noted t where t.id = p.id)
        and not exists (select 1 from orbit.chats c where c.user_id = p.user_id and c.person_id = p.id)
        and not exists (select 1 from orbit.tie_labels l where l.user_id = p.user_id and l.person_id = p.id)
-       and not exists (select 1 from orbit.warmups w
-                        where w.user_id = p.user_id and w.person_id = p.id and w.status <> 'preview')
        and not exists (select 1 from orbit.merge_suggestions s
                         where s.user_id = p.user_id and s.status = 'open' and p.id in (s.person_a, s.person_b))`;
   return rows.map((r) => r.id);

@@ -22,7 +22,7 @@ const FEATURES = [
   { star: blue, still: blueStill, what: "Search your friends' networks", how: 'all at once' },
   { star: red, still: redStill, what: 'Know who you are closest to', how: 'before you ask' },
   { star: gold, still: goldStill, what: 'Messages in your own words', how: 'ready to send' },
-  { star: purple, still: purpleStill, what: 'Warm-ups and follow-ups', how: 'always on time' },
+  { star: purple, still: purpleStill, what: 'Follow-ups', how: 'always on time' },
   { star: green, still: greenStill, what: 'Call prep and a morning brief', how: 'done for you' },
 ];
 

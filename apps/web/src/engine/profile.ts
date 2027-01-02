@@ -191,11 +191,6 @@ export async function loadProfileInput(
         .filter((m) => !chats.some((c) => c.personId === m.personId && c.connectionRequestedAt))
         .map((m) => m.sentAt as string),
     ],
-    warmupSteps: chats.flatMap((c) =>
-      (c.warmUp?.actions ?? [])
-        .filter((a) => !!a.doneAt && a.kind !== 'connect' && a.kind !== 'message')
-        .map((a) => a.doneAt as string),
-    ),
     groups: standing ? { elo: standing.elo, reach: standing.reach, helped: standing.helped } : undefined,
     targetCompanies: targets.map((t) => ({ name: t.nameRaw, status: t.status })),
     weeklyTarget: settings?.weeklyOutreachTarget ?? 4,

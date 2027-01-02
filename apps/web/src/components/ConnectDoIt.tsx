@@ -3,12 +3,10 @@
  * right here, nobody is taken anywhere and nothing opens over a profile (engine/connectDoIt.ts has the rules).
  *
  *   rest       Not now, Do it
- *   ask        "Warm up first?" with Warm up and Send now, only when a warm-up makes sense for them
  *   composing  the note and the message for after they accept, written, with one Send request (ConnectComposer)
  *   sent       "Request sent to Lena. Your message goes out soon after they accept." and a quiet See it link,
  *              the moment Send request is pressed (with Undo beside it while the send waits out its short undo window;
  *              the tile never says "Sending")
- *   warming    "Warming up", and the tile leaves
  *   refused    one plain line and the one useful step (Connect LinkedIn, Write a message), then Not now
  *
  * The tile stays up for a few seconds after it is done (`hold`), then leaves Drafts with the live list.
@@ -18,7 +16,6 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   type ConnectFix,
-  connectOffer,
   discardPrepared,
   type PreparedRequest,
   prepareConnectionRequest,
@@ -29,7 +26,6 @@ import { lateNotice } from '../engine/lateNotice';
 import { undoQueued } from '../engine/send';
 import { cx } from '../ui';
 import { ConnectComposer } from './ConnectComposer';
-import { useStartWarmUp } from './StartWarmUp';
 import { type StripItem, TileBody } from './SuggestionStrip';
 
 /** How long the result stays on the tile before it leaves. */
@@ -38,14 +34,12 @@ export const RESULT_STAYS_MS = 6000;
 type Phase =
   | { kind: 'rest' }
   | { kind: 'checking' }
-  | { kind: 'ask'; starting?: boolean }
   | { kind: 'composing'; request: PreparedRequest }
   /**
    * `confirmed`: LinkedIn's answer is in (the line shows the moment Send request is pressed). `undoId`: the send waits
    * out its short undo window, and Undo sits beside the sent line until it has gone.
    */
   | { kind: 'sent'; text: string; confirmed?: boolean; undoId?: string }
-  | { kind: 'warming' }
   | { kind: 'refused'; text: string; fix?: ConnectFix };
 
 const SMALL =
@@ -102,7 +96,6 @@ export function ConnectDoIt({
   const { person, onDismiss } = item;
   const [phase, setPhase] = useState<Phase>({ kind: 'rest' });
   const nav = useNavigate();
-  const warm = useStartWarmUp();
   const alive = useRef(true);
   const busy = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -190,31 +183,7 @@ export function ConnectDoIt({
     clearTimeout(timer.current);
     hold(true);
     show({ kind: 'checking' });
-    const offer = await connectOffer(user, person.id).catch(() => 'send' as const);
-    if (offer === 'warm_up_first') {
-      show({ kind: 'ask' });
-      busy.current = false;
-      return;
-    }
     await compose();
-  };
-
-  const warmUp = async () => {
-    if (busy.current) return;
-    busy.current = true;
-    show({ kind: 'ask', starting: true });
-    const r = await warm.start(person.id, 'manual');
-    busy.current = false;
-    if (r && r.kind !== 'refused') {
-      show({ kind: 'warming' });
-      leaveSoon();
-    } else show({ kind: 'ask' });
-  };
-
-  const sendNow = () => {
-    if (busy.current) return;
-    busy.current = true;
-    void compose();
   };
 
   const sendRequest = (request: PreparedRequest, note: string, followUp: string) => {
@@ -272,20 +241,6 @@ export function ConnectDoIt({
           it={{ ...item, onDismiss: putAway, onDo: () => void press(), busy: phase.kind === 'checking' }}
         />
       );
-    case 'ask':
-      return body(
-        <div className="flex items-center justify-between gap-2" data-testid="connect-ask">
-          <p className={cx(line, 'shrink-0 whitespace-nowrap')}>Warm up first?</p>
-          <div className="flex items-center gap-1.5">
-            <Small onClick={() => void warmUp()} busy={phase.starting} testId="connect-warm-up">
-              Warm up
-            </Small>
-            <Small primary onClick={sendNow} disabled={phase.starting} testId="connect-send-now">
-              Send now
-            </Small>
-          </div>
-        </div>,
-      );
     case 'composing':
       return body(
         <ConnectComposer
@@ -329,13 +284,6 @@ export function ConnectDoIt({
             See it
           </Link>
         </div>,
-        true,
-      );
-    case 'warming':
-      return body(
-        <p className={line} role="status" data-testid="connect-warming">
-          Warming up
-        </p>,
         true,
       );
     case 'refused':

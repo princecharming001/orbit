@@ -6,14 +6,13 @@ The Supabase project is shared with other products. Only ever touch things whose
 ## 1. Stop buttons (no deploy needed)
 
 Sign in as the owner, open Settings, Admin, Controls (or go to /settings/admin?tab=controls). Under "Stop for everyone" there
-are three switches: Sending, LinkedIn warm-ups and New sign-ups. All are on by default. Turning one off asks you to
+are two switches: Sending and New sign-ups. Both are on by default. Turning one off asks you to
 confirm. It holds everywhere within 30 seconds.
 
 | Switch | What turning it off does | What happens to work in flight |
 |---|---|---|
 | Sending | Nothing is sent for any student, by tap or on Orbit's own. Connect in a people search sends no request. | Approved emails stay approved and go out when you turn it back on. A LinkedIn, Instagram or X message goes back to the student's drafts with a note to send it again. |
 | Automatic sends (not shown on the page: Orbit never sends on its own; the server still has the switch) | Orbit sends nothing on its own (autopilot first messages, automatic replies, follow-ups it approved). Students can still send by tap. | What Orbit had approved waits and goes out when you turn it back on. New replies wait as drafts for the student. |
-| LinkedIn warm-ups | No automated profile view, like or comment runs. | Each warm-up keeps its place and carries on when you turn it back on. |
 | New sign-ups | Nobody new can create an account. They see "Orbit is not taking new sign-ups right now." | Students who already have an account sign in as usual. |
 
 The row shows how many messages are waiting behind a send switch. Turning it back on sends them at once.
@@ -25,7 +24,7 @@ If the app itself is down, flip a switch in the Supabase SQL editor instead. Use
 
 ```sql
 select public.orbit_provider_switch_set('sends', false, 'incident');
--- names: sends, auto_sends, warmups, signups
+-- names: sends, auto_sends, signups
 select provider, enabled, updated_at from orbit_private.provider_switches order by 1;
 ```
 
@@ -38,8 +37,8 @@ for Instagram, X, Texts and the Roles tab.
 
 ## 2. Pause the worker
 
-The worker runs every minute from a scheduled job. Pausing it stops all background work: syncing, scoring,
-scheduled sends and warm-ups. A send made directly by a student's tap still goes, so use the Sending switch for that.
+The worker runs every minute from a scheduled job. Pausing it stops all background work: syncing, scoring
+and scheduled sends. A send made directly by a student's tap still goes, so use the Sending switch for that.
 
 ```sql
 -- pause

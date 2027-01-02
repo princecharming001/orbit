@@ -10,7 +10,6 @@ import {
   companyFindsView,
   findCompanyPeople,
 } from '../engine/companyFinds';
-import { autoWarmUpMode } from '../engine/warmupAuto';
 import { useSession } from './session';
 
 export type CompanyPeopleStatus =
@@ -38,8 +37,6 @@ export interface CompanyPeople {
   at?: string;
   /** Search again may run now: LinkedIn is ready and today's searches are not used up */
   canSearchAgain: boolean;
-  /** Orbit can run warm-ups for the student: a row's action reads Warm up, else Write first message */
-  warmUp: boolean;
   /** look again now (one search, within today's budget) */
   searchAgain: () => Promise<void>;
 }
@@ -72,7 +69,6 @@ export function useCompanyPeople(
   const [status, setStatus] = useState<CompanyPeopleStatus>(on ? 'searching' : 'idle');
   const [record, setRecord] = useState<CompanyFindsRecord>();
   const [canSearchAgain, setCanSearchAgain] = useState(false);
-  const [warmUp, setWarmUp] = useState(false);
   // the answer for the company asked last: a slow answer for one shown before is dropped
   const asked = useRef('');
   const take = useCallback(
@@ -100,9 +96,6 @@ export function useCompanyPeople(
     void findCompanyPeople(user, name, { cacheOnly: opts.search === false })
       .then((r) => take(r, key))
       .catch(() => asked.current === key && setStatus('error'));
-    void autoWarmUpMode(user)
-      .then((m) => asked.current === key && setWarmUp(!!m))
-      .catch(() => undefined);
     // the lookup is per student and company; `name` changes only in how it is written
   }, [on, user?.id, norm]);
   const searchAgain = useCallback(async () => {
@@ -127,7 +120,6 @@ export function useCompanyPeople(
     people: status === 'searching' ? [] : (people ?? []),
     at: record?.at,
     canSearchAgain: canSearchAgain && status !== 'searching',
-    warmUp,
     searchAgain,
   };
 }

@@ -8,7 +8,6 @@
  *   Message on LinkedIn  Send to many, where Orbit writes each one (a connection request with a note for someone the
  *                        student is not connected to) and the student reads them before anything goes
  *   Email                the same, by email, for those with an address (or one Orbit can look up)
- *   Warm up              only when Orbit runs warm-ups; each list starts them its own way
  *
  * The menu says how many each one takes when that is not everyone ("Email, 4 of 6"). Every item answers at once (a
  * toast, or Send to many opening) and the slow part (saving someone new, looking up an address) goes on behind it,
@@ -22,11 +21,10 @@ import { db } from '../../db/schema';
 import { type BatchVia, createBatch, linkedInBatchReady } from '../../engine/batch';
 import { emailDraftFor } from '../../engine/emailDraft';
 import { addToPipeline, removeFromPipeline } from '../../engine/pipelineAdd';
-import { autoWarmUpMode } from '../../engine/warmupAuto';
 import { useToast } from '../../ui';
 import { RowMenu, type RowMenuItem } from '../../ui/RowMenu';
 
-/** One picked row, as the menu needs it. `src` is the list's own row, handed back to its `save` and `warmUp`. */
+/** One picked row, as the menu needs it. `src` is the list's own row, handed back to its `save`. */
 export interface Picked<R> {
   key: string;
   name: string;
@@ -115,9 +113,7 @@ export async function writeEmailTo(
 ): Promise<string | undefined> {
   const r = await emailDraftFor(user, personId);
   if (r.kind === 'draft') return r.draft.id;
-  if (r.kind === 'warmup_started')
-    toast.push({ text: `Warm-up started for ${name}. The first step is in Drafts.`, tone: 'good' });
-  else toast.push({ text: `Orbit could not start an email to ${name}.`, tone: 'bad' });
+  toast.push({ text: `Orbit could not start an email to ${name}.`, tone: 'bad' });
   return undefined;
 }
 
@@ -130,7 +126,6 @@ export function useActOnPicked<R>({
   unsave,
   unpick,
   lookUpEmail,
-  warmUp,
   extra,
 }: {
   /** what the menu's test ids start with: "find", "company-people" */
@@ -149,14 +144,10 @@ export function useActOnPicked<R>({
   unsave?: (rows: R[], people: Saved['people'], say?: boolean) => Promise<void>;
   unpick: (rows: R[]) => void;
   lookUpEmail?: (row: R) => Promise<unknown> | undefined;
-  /** start a warm-up for each of these, the list's own way; offered only while Orbit runs warm-ups */
-  warmUp?: (rows: R[]) => void;
   /** the list's own items, after the shared ones (Export CSV) */
   extra?: RowMenuItem[];
 }): {
   menu: RowMenuItem[];
-  /** the picked who are on LinkedIn: who Message on LinkedIn and Warm up take */
-  linkedInRows: R[];
 } {
   const toast = useToast();
   const nav = useNavigate();
@@ -183,19 +174,15 @@ export function useActOnPicked<R>({
     [pickedPeople],
     new Set<string>(),
   );
-  // whether Orbit can send on the student's LinkedIn, and run warm-ups, asked once something is picked
+  // whether Orbit can send on the student's LinkedIn, asked once something is picked
   const anyPicked = picked.length > 0;
   const [linkedInReady, setLinkedInReady] = useState(false);
-  const [warmMode, setWarmMode] = useState(false);
   useEffect(() => {
     if (!anyPicked || !user) return;
     let live = true;
     void linkedInBatchReady(user)
       .catch(() => false)
       .then((ok) => live && setLinkedInReady(ok));
-    void autoWarmUpMode(user)
-      .catch(() => undefined)
-      .then((m) => live && setWarmMode(!!m));
     return () => {
       live = false;
     };
@@ -367,23 +354,9 @@ export function useActOnPicked<R>({
       testId: `${ids}-email-picked`,
       onSelect: () => void writeTo('email'),
     },
-    // only while Orbit runs warm-ups (one press starts each run): otherwise the steps are the student's to do by
-    // hand, one person at a time
-    ...(warmMode && warmUp
-      ? [
-          {
-            label: 'Warm up',
-            detail: linkedInRows.length ? ofN(linkedInRows.length) : 'No profiles',
-            disabled: !linkedInRows.length,
-            title: 'Orbit warms up over two days at most, then sends the connection request',
-            testId: `${ids}-act-warmup`,
-            onSelect: () => warmUp(src(linkedInRows)),
-          },
-        ]
-      : []),
     ...(extra ?? []),
   ];
-  return { menu, linkedInRows: src(linkedInRows) };
+  return { menu };
 }
 
 /**

@@ -21,7 +21,6 @@ const SOURCES = ['manual', 'wispr_capture', 'granola_email', 'upload'] as const;
 /** Stages where "we talked" changes something: the chat is not yet done. */
 const BEFORE_TALK: ReadonlySet<ChatStage> = new Set([
   'identified',
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',

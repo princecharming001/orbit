@@ -107,7 +107,6 @@ const clausesOf = (text: string) =>
 /** Stages where "we talked" changes something: the chat is not done yet. */
 export const STAGES_BEFORE_TALK: ReadonlySet<string> = new Set([
   'identified',
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',

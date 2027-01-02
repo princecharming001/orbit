@@ -42,7 +42,7 @@ import { db } from '../db/schema';
 import { usesMockConnectors } from '../integrations/mockFlag';
 import { callApi, isServerUser } from '../integrations/orbitApi';
 import type { LinkedInFound } from '../integrations/unipile';
-import { startWarmUpOrOutreach } from './brief';
+import { startOutreach } from './brief';
 import { discoverSearchesLeft, noteDiscoverLimit, takeDiscoverSearch } from './discoverFeed';
 import { budgetLeft, readBudget, spend } from './enrichment/store';
 import { wantedFunctions } from './fitRank';
@@ -56,7 +56,6 @@ import {
   searchLinkedInLive,
 } from './linkedinSearch';
 import { slightlyLine } from './slightly';
-import { orbitRunsWarmUp } from './warmupAuto';
 
 /** A way in under this is a long shot (the badge's "Long shot", on the badge's scale): the find runs anyway. */
 export const FAINT_ROUTE_SCORE = ROUTE_LONG_SHOT;
@@ -483,33 +482,22 @@ export async function addCompanyFind(
   return { ok: true, personId: r.people[0]!.id, chatId: r.people[0]!.chatId };
 }
 
-export type StartOutcome =
-  | { ok: true; personId: string; oneClick: true }
-  | { ok: true; personId: string; oneClick?: false; draftId?: string; warming: boolean }
-  | { ok: false; message: string };
+export type StartOutcome = { ok: true; personId: string; draftId: string } | { ok: false; message: string };
 
 /**
- * The one step a row starts: "Warm up" (Orbit's automated warm-up, started in one click, when that is available;
- * otherwise a warm-up or first message as Orbit would start it) or "Write first message" (a draft, no warm-up). The
- * person joins People and the pipeline here, not before. Every list starts its step through this one function, so a
- * one-click warm-up start can replace it in one place.
+ * The one step a row starts: their first message, as a draft. The person joins People and the pipeline here, not
+ * before. Every list starts its step through this one function.
  */
 export async function startFromCompanyFind(
   user: User,
   find: CompanyFind,
-  step: 'warm_up' | 'write',
   now = new Date(),
 ): Promise<StartOutcome> {
   const added = await addCompanyFind(user, find, { now });
   if (!added.ok) return added;
   const { personId } = added;
-  // Orbit runs it: the one-click start (components/StartWarmUp.tsx) takes over, with its own toast and plan
-  if (step === 'warm_up' && (await orbitRunsWarmUp(user, personId)))
-    return { ok: true, personId, oneClick: true };
-  const r = await startWarmUpOrOutreach(user, personId, 'linkedin', 'reach', {
-    skipWarmUp: step === 'write',
-  });
-  return { ok: true, personId, draftId: r.draft?.id, warming: !r.draft && !!r.chat?.warmUp };
+  const r = await startOutreach(user, personId, 'linkedin');
+  return { ok: true, personId, draftId: r.draft.id };
 }
 
 // ---- The target plan's look: one search per kind of person ------------------------------------------------------

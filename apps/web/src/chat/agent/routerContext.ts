@@ -223,9 +223,9 @@ async function writingFacts(rows: {
 }
 
 /** The rows a card button acts on, so the router can name them: open promises, target companies, recommendations,
- * warm-ups in progress, duplicate suggestions and notes that found nobody. */
+ * duplicate suggestions and notes that found nobody. */
 async function routerMore(userId: string) {
-  const [items, targets, recs, chats, merges, notes] = await Promise.all([
+  const [items, targets, recs, merges, notes] = await Promise.all([
     db.actionItems
       .where('userId')
       .equals(userId)
@@ -233,12 +233,6 @@ async function routerMore(userId: string) {
       .toArray(),
     db.targetCompanies.where('userId').equals(userId).toArray(),
     db.recommendations.where('userId').equals(userId).toArray(),
-    db.chats
-      .where('[userId+stage]')
-      .equals([userId, 'warming'])
-      // a warm-up Orbit runs itself has no step for the student to mark or skip
-      .filter((c) => !!c.warmUp && c.warmUp.auto?.status !== 'running')
-      .toArray(),
     db.merges
       .where('userId')
       .equals(userId)
@@ -259,11 +253,6 @@ async function routerMore(userId: string) {
       closed: t.status === 'closed',
     })),
     recs: recs.map((r) => ({ id: r.id, personId: r.personId, status: r.status })),
-    warmups: chats.map((c) => ({
-      chatId: c.id,
-      personId: c.personId,
-      next: c.warmUp?.actions.find((a) => !a.doneAt && !a.skippedAt)?.id,
-    })),
     merges: merges.map((m) => ({ id: m.id, personIds: [m.personAId, m.personBId] })),
     unmatchedNotes: notes.map((n) => ({ id: n.id, title: n.title, at: n.occurredAt })),
   };

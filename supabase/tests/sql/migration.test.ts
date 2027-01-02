@@ -161,8 +161,6 @@ describe('orbit core migration', () => {
       // the writing style, learned with no button pressed, for the students with something new to learn from:
       // 20270130_orbit_voice_auto.sql
       'orbit-voice-card',
-      // the automated LinkedIn warm-up: steps whose time has come, every five minutes, 20261212_orbit_warmup_auto.sql
-      'orbit-warmup',
       'orbit-worker-tick',
       // plan 43 §5: X's DM reads and its 30-day expiry, hourly, scheduled by 20261203_orbit_x.sql
       'orbit-x',

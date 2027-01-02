@@ -312,8 +312,6 @@ describe('a new student with a LinkedIn file (F-1)', () => {
       perPersonCooldownHours: 72,
       maxBumps: 2,
       tonePreset: 'warm',
-      warmUpEnabled: true,
-      warmUpDays: 4,
     });
     await db.goals.put({
       userId: 'u1',

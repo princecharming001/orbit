@@ -7,7 +7,7 @@ import { type ApiFailure, type ApiResult, type ApiRoutes, type ClientRoute, call
  * when the tab closes in the middle. This waits for the ending and gives back exactly what the plain route would
  * have answered. A server that does not know `background` answers the plain way, and that is passed on as it is.
  */
-export type BehindRoute = Extract<ClientRoute, '/warmups/go' | '/source/connect'>;
+export type BehindRoute = Extract<ClientRoute, '/source/connect'>;
 
 /**
  * Between looks: often for the first minute, then now and then. No screen waits on this, so it goes on past the time

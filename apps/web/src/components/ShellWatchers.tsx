@@ -1,5 +1,5 @@
 /**
- * The quiet work Orbit does while it is open: replies, warm-ups, notes, LinkedIn, medals. None of it is on the first
+ * The quiet work Orbit does while it is open: replies, notes, LinkedIn, medals. None of it is on the first
  * page, so AppShell mounts this last (lib/afterOpen.ts), and each watcher starts in an idle moment of its own.
  */
 import { useEffect } from 'react';
@@ -12,7 +12,6 @@ import { NotesWatch } from './NotesWatch';
 import { ReplyWatch } from './ReplyWatch';
 import { OneByOne } from './ShellHosts';
 import { ReadinessWatch } from './sync/ReadinessWatch';
-import { WarmUpWatch } from './WarmUpWatch';
 
 function MedalWatch() {
   useMedalWatch(useSession().userId ?? undefined);
@@ -38,7 +37,6 @@ export default function ShellWatchers({ onStarted }: { onStarted?: () => void })
       {[
         <ReadinessWatch key="ready" />,
         <ReplyWatch key="reply" />,
-        <WarmUpWatch key="warm" />,
         <NotesWatch key="notes" />,
         <LinkedInAutoSync key="linkedin" />,
         <MeetingNotesAutoSync key="meetings" />,

@@ -1,7 +1,7 @@
 /**
- * Asked for a message, the answer always has the message in it, to edit and send: never a sentence saying to wait or
- * to warm up first. The answers saved before that was so get a button that writes it inside the same card, and a
- * warm-up shows its own note, follow-up, Send request now and Stop.
+ * Asked for a message, the answer always has the message in it, to edit and send: never a sentence saying to wait.
+ * The answers saved before that was so (and those about a LinkedIn warm-up, which are gone) get a button that writes it
+ * inside the same card.
  */
 import type { CoffeeChat, Person, User } from '@orbit/core';
 import { act } from 'react';
@@ -14,7 +14,7 @@ import { createLocalUser } from '../../engine/account';
 import { setOrbitApiBaseForTests } from '../../integrations/orbitApi';
 import { SessionProvider } from '../../state/session';
 import { ToastProvider } from '../../ui';
-import { execute, modelResult } from '../registry';
+import { execute } from '../registry';
 import type { ResultEnvelope } from '../types';
 import { type CardActions, ResultCard } from '../ui/cards/ResultCard';
 import { readDraft, readSaid } from '../ui/cards/shapes';
@@ -157,10 +157,13 @@ describe('answers saved before a draft was always written', () => {
     await shows('write-here');
     expect(host!.textContent).not.toMatch(/suggests a short warm-up|LinkedIn only/);
     await act(async () => q('write-here')!.click());
-    await shows('draft-warm-up-first');
+    await vi.waitFor(async () => {
+      await act(() => new Promise((r) => setTimeout(r, 10)));
+      expect(host!.querySelector('textarea')).not.toBeNull();
+    });
     expect(q('write-here')).toBeNull();
     expect(runStep).toHaveBeenCalledTimes(1);
-    expect(host!.querySelector('textarea')).not.toBeNull();
+    expect(host!.textContent).not.toMatch(/warm.?up/i);
     expect(await db.outbound.count()).toBe(1);
   });
 
@@ -180,24 +183,8 @@ describe('answers saved before a draft was always written', () => {
   });
 });
 
-describe('a warm-up that started', () => {
-  it('shows the warm-up with its buttons, in the student’s words and not the model’s', async () => {
-    await person();
-    const env = await execute(
-      'create_draft',
-      { personId: 'p1', warmUp: 'start' },
-      makeCtx(user, { toolUseId: nextToolUseId(), now: new Date(), tapped: true }),
-    );
-    expect(env.kind).toBe('text');
-    expect(env.summary).not.toMatch(/the student|pipeline card|needed from them/i);
-    expect(JSON.stringify(modelResult('create_draft', env))).toContain('Tim');
-    await show(env);
-    await shows('warmup-plan-view');
-    expect(q('warmup-send-now')?.textContent).toBe('Send request now');
-    expect(q('warmup-plan-stop')?.textContent).toBe('Stop warm-up');
-  });
-
-  it('one saved with the old wording shows the same, and one that is over offers the message', async () => {
+describe('an answer saved when a warm-up started', () => {
+  it('offers the message, in the student’s words and not the model’s', async () => {
     await person();
     const saved: ResultEnvelope = {
       kind: 'text',

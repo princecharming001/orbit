@@ -18,7 +18,6 @@ import {
   NO_RESPONSE_SILENT_BUSINESS_DAYS,
   newId,
   PROPOSE_THRESHOLD,
-  replanWarmUp,
   sectorOf,
 } from '@orbit/core';
 import { addTouchpoint, feedback, recomputePersonStrength } from '../db/repo';
@@ -38,7 +37,13 @@ export const MANUAL_EVENT_PREFIX = 'manual:';
  */
 export type StageEventRow = StageEvent & { fromEnteredAt?: string };
 
-export async function retireSuggestions(rows: Suggestion[], reason: string, now = new Date()): Promise<void> {
+export async function retireSuggestions(
+  rows: Suggestion[],
+  reason: string,
+  now = new Date(),
+  /** the card's unsent draft stays, as one the student started, instead of being cancelled with the card */
+  opts: { keepDraft?: boolean } = {},
+): Promise<void> {
   for (const s of rows) {
     if (s.status !== 'pending' && s.status !== 'snoozed') continue;
     await db.suggestions.update(s.id, {
@@ -50,7 +55,12 @@ export async function retireSuggestions(rows: Suggestion[], reason: string, now 
     s.expiredReason = reason;
     if (s.outboundMessageId) {
       const out = await db.outbound.get(s.outboundMessageId);
-      if (out?.status === 'draft') await db.outbound.update(out.id, { status: 'cancelled' });
+      // the card is off first: one still pending without a draft is written a new one by the Drafts page
+      if (out?.status === 'draft' && opts.keepDraft) {
+        await db.outbound.update(out.id, { suggestionId: undefined });
+        await db.suggestions.update(s.id, { outboundMessageId: undefined });
+        s.outboundMessageId = undefined;
+      } else if (out?.status === 'draft') await db.outbound.update(out.id, { status: 'cancelled' });
     }
     await feedback(s.userId, 'expire', { suggestionId: s.id, reason });
   }
@@ -66,7 +76,7 @@ const REPLIED_OR_LATER: ReadonlySet<ChatStage> = new Set([
   'nurturing',
 ]);
 const MET: ReadonlySet<ChatStage> = new Set(['completed', 'followed_up', 'nurturing']);
-const BEFORE_REPLY: ReadonlySet<ChatStage> = new Set(['identified', 'warming', 'outreach_sent']);
+const BEFORE_REPLY: ReadonlySet<ChatStage> = new Set(['identified', 'outreach_sent']);
 const TWO_WAY_KINDS = new Set(['meeting', 'email_in', 'linkedin_in', 'manual_log', 'intro_observed']);
 
 /**
@@ -136,14 +146,13 @@ async function recordStageEvidence(chat: CoffeeChat, to: ChatStage, now: Date, a
 /** How far along a chat is, for "the chat moved past what this message was for". The closed stages are past all of it. */
 const STAGE_RANK: Record<ChatStage, number> = {
   identified: 0,
-  warming: 1,
-  outreach_sent: 2,
-  replied: 3,
-  scheduling: 4,
-  scheduled: 5,
-  completed: 6,
-  followed_up: 7,
-  nurturing: 8,
+  outreach_sent: 1,
+  replied: 2,
+  scheduling: 3,
+  scheduled: 4,
+  completed: 5,
+  followed_up: 6,
+  nurturing: 7,
   declined: 9,
   no_response: 9,
   archived: 9,
@@ -487,23 +496,6 @@ async function runTimedStageRulesOnce(userId: string, settingsMaxBumps: number, 
     if (c.archivedAt && c.stage !== 'archived') {
       await db.chats.update(c.id, { archivedAt: undefined });
       c.archivedAt = undefined;
-    }
-    // a by-hand warm-up is brought up to date whenever it is read (core `replanWarmUp`, never destructive): a plan
-    // from before the two-day warm-up gets its last step, the request (or the message, for someone the student can
-    // already write to); a request that went closes it; and steps the student fell behind on move forward, so no
-    // card lists a day already over
-    if (c.stage === 'warming' && c.warmUp) {
-      const { personNeedsRequest } = await import('./warmupSend');
-      const who = await db.people.get(c.personId);
-      const re = replanWarmUp(c.warmUp, now, tz, {
-        needsRequest: await personNeedsRequest(c.personId),
-        sentAt: c.connectionRequestedAt ?? c.firstOutreachAt,
-        ...(who?.linkedinSlug ? { slug: who.linkedinSlug } : {}),
-      });
-      if (re) {
-        await db.chats.update(c.id, { warmUp: re, updatedAt: now.toISOString() });
-        c.warmUp = re;
-      }
     }
     const person = await db.people.get(c.personId);
     const maxBumps = maxBumpsFor(

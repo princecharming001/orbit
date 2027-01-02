@@ -85,11 +85,9 @@ describe('personal ELO', () => {
       base({
         outbound: [sent('a', 1), sent('b', 1), sent('c', 5), sent('c', 1, 'bump')],
         connectRequests: [at(1), at(1, 1)],
-        warmupSteps: [at(1)],
       }),
     ).yesterday;
-    for (const k of ['first_message', 'follow_up', 'connect', 'warm_up'])
-      expect(pts(y, k)).toBeGreaterThan(0);
+    for (const k of ['first_message', 'follow_up', 'connect']) expect(pts(y, k)).toBeGreaterThan(0);
     expect(pts(y, 'first_message')).toBeGreaterThan(pts(y, 'follow_up')!);
     expect(y.items.map(eloItemLabel)).toEqual(expect.arrayContaining(['2 first messages', '1 follow-up']));
   });
@@ -168,9 +166,7 @@ describe('personal ELO', () => {
         if (d > 5) outbound.push(sent(id, d - 5, 'bump'));
         extra.push(at(d));
       }
-    const e = elo(
-      base({ user: { createdAt: at(400) }, people, outbound, connectRequests: extra, warmupSteps: extra }),
-    );
+    const e = elo(base({ user: { createdAt: at(400) }, people, outbound, connectRequests: extra }));
     expect(e.level.name).toBe('Solar system');
     expect(e.best).toBeLessThan(floorOf('Galaxy'));
     // and past there it earns next to nothing
@@ -213,7 +209,7 @@ describe('personal ELO', () => {
   });
 
   it('three days in one week earn a bonus once, and missing a day costs nothing', () => {
-    const e = elo(base({ warmupSteps: [at(9), at(7), at(6), at(5)] }));
+    const e = elo(base({ connectRequests: [at(9), at(7), at(6), at(5)] }));
     const weeks = e.days.flatMap((d) => d.items).filter((i) => i.kind === 'week');
     expect(weeks).toHaveLength(1);
     expect(eloItemLabel({ kind: 'week', count: 3, points: 1 })).toBe('3 days this week');
@@ -264,7 +260,7 @@ describe('personal ELO', () => {
         people: w.people,
         outbound: w.outbound!.map((o) => ({ ...o, sentAt: back(o.sentAt!) })),
         touchpoints: w.touchpoints!.map((t) => ({ ...t, occurredAt: back(t.occurredAt) })),
-        warmupSteps: Array.from({ length: 40 }, (_, i) => at(i + 1)),
+        connectRequests: Array.from({ length: 40 }, (_, i) => at(i + 1)),
       }),
     );
     expect(['Galaxy', 'Black hole']).toContain(e.level.name);

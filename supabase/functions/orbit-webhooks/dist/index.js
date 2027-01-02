@@ -6994,7 +6994,6 @@ for (const table of [FUNCTION_LABELS]) Object.setPrototypeOf(table, null);
 // packages/core/src/pipeline/transitions.ts
 var ACTIVE_STAGES = [
   "identified",
-  "warming",
   "outreach_sent",
   "replied",
   "scheduling",
@@ -7024,12 +7023,7 @@ var TOUCH_WORDS = {
   intro_observed: "were in touch"
 };
 var HARD_URGENT = ["schedule_confirm", "thank_you", "prep_brief", "confirm_stage"];
-var QUIET_DAY_KINDS = [
-  ...HARD_URGENT,
-  "schedule_propose",
-  "action_item_reminder",
-  "warm_up_engage"
-];
+var QUIET_DAY_KINDS = [...HARD_URGENT, "schedule_propose", "action_item_reminder"];
 for (const table of [TOUCH_WORDS]) Object.setPrototypeOf(table, null);
 
 // packages/core/src/safety/linkedinPace.ts
@@ -7583,7 +7577,7 @@ function parseHeadline(headline) {
 }
 
 // supabase/functions/_shared/ingest/chatTimes.ts
-var AWAITING_FIRST_REPLY = ["identified", "warming", "outreach_sent", "no_response"];
+var AWAITING_FIRST_REPLY = ["identified", "outreach_sent", "no_response"];
 var ISO_FORMAT = 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"';
 var ISO_LIKE = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}";
 var at = (field, re = "$2") => `case when c.data->>'${field}' ~ ${re} then (c.data->>'${field}')::timestamptz end`;
@@ -9476,8 +9470,6 @@ var KIND_QUEUE = {
   "comments.tick": "orbit_score",
   "comments.look": "orbit_score",
   "comments.post": "orbit_cadence",
-  // the automated LinkedIn warm-up: one job per step whose time has come (orbit.enqueue_warmup_steps, every 5 min)
-  "warmup.step": "orbit_cadence",
   noop: "orbit_enrich"
 };
 function queueFor(kind) {

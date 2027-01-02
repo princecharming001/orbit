@@ -58,7 +58,7 @@ async function noteDraft(): Promise<OutboundMessage> {
   await db.outbound.where('personId').equals(person.id).delete();
   const env = await execute(
     'create_draft',
-    { personId: person.id, kind: 'outreach', channel: 'linkedin', warmUp: 'skip' },
+    { personId: person.id, kind: 'outreach', channel: 'linkedin' },
     makeCtx(user),
   );
   expect(env.kind, env.summary).toBe('draft');

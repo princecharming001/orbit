@@ -10,7 +10,7 @@ import { type ComposeOutcome, composeDraft, moveDraftToChannel, nextMessageKind 
  * Open, or write, the email to this person. A message already started for them is the one that opens (never a second
  * beside it), moved to email when Orbit wrote it and the student has not touched it. Otherwise the kind follows where
  * the chat stands (a first message, a check-in, a follow-up, a reply, a thank-you), written as an email. The click is
- * the student asking for the email, so nothing asks about a LinkedIn warm-up first.
+ * the student asking for the email.
  */
 export async function emailDraftFor(user: User, personId: string, now = new Date()): Promise<ComposeOutcome> {
   const person = await db.people.get(personId);
@@ -27,7 +27,6 @@ export async function emailDraftFor(user: User, personId: string, now = new Date
   const kind = 'wait' in next ? 'bump' : next.kind;
   return composeDraft(user, personId, kind, {
     channel: 'gmail',
-    skipWarmUp: true,
     chat: next.chat ?? null,
   });
 }

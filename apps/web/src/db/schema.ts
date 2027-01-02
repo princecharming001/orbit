@@ -37,7 +37,6 @@ import type {
   Touchpoint,
   User,
   UserSettings,
-  WarmUpRun,
 } from '@orbit/core';
 import { normalizeCompany, noteToReader, withNoteInline } from '@orbit/core';
 import Dexie, { type EntityTable } from 'dexie';
@@ -700,7 +699,6 @@ export class OrbitDB extends Dexie {
   socialLookups!: EntityTable<SocialLookupRow, 'id'>;
   socialTies!: EntityTable<SocialTieRow, 'id'>;
   roleMatches!: EntityTable<RoleMatchRow, 'id'>;
-  warmups!: EntityTable<WarmUpRun, 'id'>;
 
   constructor(name = 'orbit') {
     super(name);
@@ -919,8 +917,7 @@ export class OrbitDB extends Dexie {
     this.version(20).stores({
       roleMatches: 'id, userId',
     });
-    // the automated LinkedIn warm-ups Orbit runs (pulled in account mode; the demo simulates them here), each with
-    // its steps; the chat's own warm-up plan mirrors the run (engine/warmupMirror.ts)
+    // a table version 29 takes away
     this.version(21).stores({
       warmups: 'id, userId, personId, status',
     });
@@ -992,6 +989,44 @@ export class OrbitDB extends Dexie {
     this.version(28).stores({
       bountyChats: 'id, userId, claimId',
     });
+    // warm-ups are gone: their table, their cards, and their stage and plan step, which become To contact and a message
+    this.version(29)
+      .stores({ warmups: null })
+      .upgrade(async (tx) => {
+        await tx.table('chats').where('stage').equals('warming').modify({ stage: 'identified' });
+        // their history too, so undoing an old move never puts a chat back into a stage that is gone
+        await tx
+          .table('stageEvents')
+          .toCollection()
+          .modify((e: { fromStage?: string; toStage?: string }) => {
+            if (e.fromStage === 'warming') e.fromStage = 'identified';
+            if (e.toStage === 'warming') e.toStage = 'identified';
+          });
+        await tx.table('suggestions').where('kind').equals('warm_up_engage').delete();
+        await tx
+          .table('suggestions')
+          .where('kind')
+          .equals('new_outreach')
+          .filter((s: { reasonText?: string }) => /warm-up/i.test(s.reasonText ?? ''))
+          .modify({ reasonText: 'Your first message is ready.' });
+        // a press of Warm up that had not finished (engine/pressed.ts): nothing is left to finish
+        await tx
+          .table('kv')
+          .where('key')
+          .startsWith('pressed:')
+          .filter((r: { value?: { kind?: string } }) => r.value?.kind === 'warmup')
+          .delete();
+        await tx
+          .table('targetPlans')
+          .toCollection()
+          .modify((p: { steps?: { draft?: string; route?: { line?: string } }[] }) => {
+            for (const s of p.steps ?? []) {
+              if (s.draft !== 'warm_up') continue;
+              s.draft = 'outreach';
+              if (s.route?.line === 'on LinkedIn, a warm-up first') s.route.line = 'on LinkedIn';
+            }
+          });
+      });
     declared();
     // a person row whose lists came in as null (a bad import, a hand-edited store) reads as empty lists, so one
     // record can never break the pages that read everyone ("n.emails is not iterable": audit SH-37). Only a field

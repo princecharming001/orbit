@@ -42,7 +42,7 @@ export function OutboxScheduler() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     // an email whose approval was still on its way when Orbit was closed
     if (userRef.current) void resumeApprovals(userRef.current).catch(() => undefined);
-    // a note or a warm-up pressed just before the page went away
+    // a note or a send pressed just before the page went away
     if (userRef.current) void resumePressed(userRef.current).catch(() => undefined);
     const tick = async () => {
       if (timer) clearTimeout(timer);

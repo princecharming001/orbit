@@ -1,5 +1,5 @@
 /**
- * Settings, Admin, Controls: the owner's stop buttons (sending, automatic sends, LinkedIn warm-ups, new sign-ups), against the
+ * Settings, Admin, Controls: the owner's stop buttons (sending, new sign-ups), against the
  * fake orbit-api. Each is on unless turned off; turning one off asks first and says what it does; turning it back on
  * is one tap and says how many waiting messages go out. The source and feature rows are tested in
  * components/SocialRows.test.tsx.
@@ -66,12 +66,12 @@ describe('the stop buttons', () => {
     expect(q('launch-stops')).toBeNull();
   });
 
-  it('lists the three, each on, with one line saying what it covers', async () => {
+  it('lists the two, each on, with one line saying what it covers', async () => {
     api.state.isOwner = true;
     await mount(<ControlRows />);
     // the server's auto_sends switch is not shown: Orbit never sends on its own
     expect(q('launch-stop-auto_sends')).toBeNull();
-    for (const name of ['sends', 'warmups', 'signups']) {
+    for (const name of ['sends', 'signups']) {
       expect(text(`launch-stop-${name}-state`)).toBe('On');
       expect(q(`launch-stop-${name}-switch`)?.getAttribute('aria-checked')).toBe('true');
       expect(text(`launch-stop-${name}-line`)).toBe(STOPS[name]!.line);
@@ -105,8 +105,8 @@ describe('the stop buttons', () => {
     expect(api.state.stops.off).toEqual(['sends']);
     expect(text('launch-stop-sends-state')).toBe('Off');
     expect(q('launch-stop-sends-switch')?.getAttribute('aria-checked')).toBe('false');
-    // the others are untouched
-    expect(text('launch-stop-warmups-state')).toBe('On');
+    // the other is untouched
+    expect(text('launch-stop-signups-state')).toBe('On');
   });
 
   it('shows how many messages wait behind a send switch, and turns it back on with one tap', async () => {

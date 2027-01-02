@@ -4,8 +4,7 @@
  * A free LinkedIn account can add a note to only a few connection requests a month. When LinkedIn refuses the note (or
  * Orbit already knows this month's notes are used up), the draft card offers one thing: "Send a request without a
  * note". That tap (Connect on click) sends one request with no note from the student's own LinkedIn, keeps the note
- * as their draft, marked to wait (DRAFT_AFTER_ACCEPT), and puts the person in Warming up with the request on their
- * card. The same tap approves the kept words (core linkedin/afterAccept.ts): when they accept, the message goes on its
+ * as their draft, marked to wait (DRAFT_AFTER_ACCEPT), and puts the request on their card. The same tap approves the kept words (core linkedin/afterAccept.ts): when they accept, the message goes on its
  * own about 5 to 15 minutes later, checked again at that time. Words changed since, an accept seen too late, or no way
  * to send from Orbit: a ready message ("Jane accepted your request") with no note limit, for the student's tap. A
  * person with a request already out is never sent a second one.
@@ -31,12 +30,11 @@ import {
 import { audit, notify } from '../db/repo';
 import { db } from '../db/schema';
 import { callBehind } from '../integrations/behind';
-import { callApi, isServerUser } from '../integrations/orbitApi';
+import { isServerUser } from '../integrations/orbitApi';
 import { followUpFor, saveFollowUp, watchingForAccepts } from './afterAccept';
 import { invitesRoom } from './invitesRoom';
 import { linkedInSendWay, sendLinkedInLive } from './linkedinLive';
 import { messageableOnLinkedIn } from './linkedinReach';
-import { applyStage } from './stages';
 
 /** LinkedIn gives a free account its few notes a month: a refusal is remembered this long, then Orbit tries again. */
 export const NOTE_LIMIT_DAYS = 30;
@@ -251,7 +249,7 @@ async function keepHere(draft: OutboundMessage, body: string, ready: boolean, no
   });
 }
 
-/** The person's card, here: the request on it, and To contact moved to Warming up (a request is not a message). */
+/** The person's card, here: the request on it. It stays in To contact (a request is not a message). */
 async function requestOnCard(user: Pick<User, 'id'>, person: Person, draft: OutboundMessage, now: Date) {
   const chats = await db.chats.where('personId').equals(person.id).toArray();
   const chat =
@@ -263,14 +261,6 @@ async function requestOnCard(user: Pick<User, 'id'>, person: Person, draft: Outb
     outreachChannel: chat.outreachChannel ?? 'linkedin',
     updatedAt: now.toISOString(),
   });
-  if (chat.stage === 'identified')
-    await applyStage(
-      { ...chat, connectionRequestedAt: chat.connectionRequestedAt ?? now.toISOString() },
-      'warming',
-      'user',
-      'connection request sent',
-      { now },
-    ).catch(() => undefined);
   void user;
 }
 

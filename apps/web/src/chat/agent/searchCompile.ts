@@ -182,7 +182,7 @@ function schoolsIn(text: string): string[] {
 
 /** Words that follow "in" or "at" and are not a place or a company: a stage, a page, a part of Orbit. */
 const NOT_A_PLACE =
-  /^(?:my|the|a|an|this|that|these|those|our|your|orbit|scheduling|scheduled|replied|reply|progress|pipeline|drafts?|people|contacts|today|general|total|touch|queue|outreach|completed|common|person|bulk|private|public|order|time|mind|advance|case|contact|a row|the loop|the weeds|warming|warm|identified|contacted|messaged|reached|reaching|outreach|responded|answered|booked|upcoming|finished|done|thanked|followed|nurturing|declined|quiet|ghosted|silent|archived)$/i;
+  /^(?:my|the|a|an|this|that|these|those|our|your|orbit|scheduling|scheduled|replied|reply|progress|pipeline|drafts?|people|contacts|today|general|total|touch|queue|outreach|completed|common|person|bulk|private|public|order|time|mind|advance|case|contact|a row|the loop|the weeds|warming|warm|identified|to|contacted|messaged|reached|reaching|outreach|responded|answered|booked|upcoming|finished|done|thanked|followed|nurturing|declined|quiet|ghosted|silent|archived)$/i;
 
 function fieldWord(words: string): boolean {
   const w = words.toLowerCase();

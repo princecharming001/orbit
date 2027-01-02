@@ -5,7 +5,7 @@
  * Names: anthropic, hunter, apollo, exa, unipile_reads, village, web_search, enrow, icypeas, reoon.
  *
  * The owner's stop buttons for what Orbit does to the outside world live in the same table and are read through the
- * same function (20261217_orbit_action_switches.sql): `sends`, `auto_sends`, `warmups`, `signups`. They are read
+ * same function (20261217_orbit_action_switches.sql): `sends`, `auto_sends`, `signups`. They are read
  * every ACTION_TTL_MS, so one flipped on the owner's Launch screen holds everywhere within half a minute. All are on
  * until the owner turns one off; when they cannot be read, everything stays on.
  */
@@ -63,10 +63,9 @@ export function forgetSwitches(db: Db): void {
 
 /**
  * `sends`: any message Orbit sends (email, LinkedIn, Instagram, X), by tap or on its own. `auto_sends`: what Orbit
- * sends on its own (autopilot first messages, automatic replies, the trust ladder's kinds). `warmups`: the automated
- * LinkedIn warm-up steps. `signups`: new accounts.
+ * sends on its own (autopilot first messages, automatic replies, the trust ladder's kinds). `signups`: new accounts.
  */
-export const ACTION_SWITCHES = ['sends', 'auto_sends', 'warmups', 'signups'] as const;
+export const ACTION_SWITCHES = ['sends', 'auto_sends', 'signups'] as const;
 export type ActionSwitch = (typeof ACTION_SWITCHES)[number];
 export const isActionSwitch = (s: string): s is ActionSwitch =>
   (ACTION_SWITCHES as readonly string[]).includes(s);

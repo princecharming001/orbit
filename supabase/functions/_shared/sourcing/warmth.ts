@@ -447,7 +447,7 @@ export function warmthOf(c: Candidate, input: WarmthInput): Warmth {
   // a company where the student has many people is a big employer: a way in there is weak
   const big = (o: string) => (input.connections?.get(orgBase(o))?.length ?? 0) >= BIG_EMPLOYER_PEOPLE;
 
-  // 1. already in the student's world: someone they really know (a request waiting or a warm-up is not)
+  // 1. already in the student's world: someone they really know (a request waiting is not)
   if (known && (known.score ?? 0) >= KNOWN_SCORE && knows(known.personId))
     return {
       tier: 1,

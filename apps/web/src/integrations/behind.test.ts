@@ -13,7 +13,7 @@ const was = { ...BEHIND };
 const json = (v: unknown, status = 200) =>
   new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
 
-/** Answers /warmups/go and /actions/result from the lists given, in order; the last one repeats. */
+/** Answers /source/connect and /actions/result from the lists given, in order; the last one repeats. */
 function serve(go: unknown, results: (() => Response)[]) {
   const seen: { route: string; body: Record<string, unknown> }[] = [];
   const real = api.fetch;
@@ -22,7 +22,7 @@ function serve(go: unknown, results: (() => Response)[]) {
     const url = String(input);
     const route = url.slice(url.lastIndexOf('/orbit-api') + '/orbit-api'.length);
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
-    if (url.endsWith('/warmups/go')) {
+    if (url.endsWith('/source/connect')) {
       seen.push({ route, body });
       return json(go);
     }
@@ -56,7 +56,7 @@ describe('callBehind', () => {
       },
       () => json({ status: 'done', result: { ok: true, run: { id: 'r1' } } }),
     ]);
-    expect(await callBehind('/warmups/go', body)).toEqual({
+    expect(await callBehind('/source/connect', body)).toEqual({
       ok: true,
       value: { ok: true, run: { id: 'r1' } },
     });
@@ -70,7 +70,10 @@ describe('callBehind', () => {
 
   it('a server that answers the plain way is passed on as it is', async () => {
     const seen = serve({ ok: false, reason: 'busy' }, [() => json({}, 500)]);
-    expect(await callBehind('/warmups/go', body)).toEqual({ ok: true, value: { ok: false, reason: 'busy' } });
+    expect(await callBehind('/source/connect', body)).toEqual({
+      ok: true,
+      value: { ok: false, reason: 'busy' },
+    });
     expect(seen).toHaveLength(1);
   });
 
@@ -78,13 +81,13 @@ describe('callBehind', () => {
     serve({ ok: true, pending: true, jobId: 'j1' }, [
       () => json({ status: 'failed', error: { code: 'nope', message: 'LinkedIn said no.' } }),
     ]);
-    expect(await callBehind('/warmups/go', body)).toMatchObject({
+    expect(await callBehind('/source/connect', body)).toMatchObject({
       ok: false,
       code: 'nope',
       message: 'LinkedIn said no.',
     });
     BEHIND.giveUpMs = 20;
     serve({ ok: true, pending: true, jobId: 'j2' }, [() => json({ status: 'pending' })]);
-    expect(await callBehind('/warmups/go', body)).toMatchObject({ ok: false, code: 'still_working' });
+    expect(await callBehind('/source/connect', body)).toMatchObject({ ok: false, code: 'still_working' });
   });
 });

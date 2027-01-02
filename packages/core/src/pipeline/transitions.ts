@@ -5,7 +5,6 @@ import type { ChatStage, CoffeeChat, MessageKind } from '../types';
 
 export const ACTIVE_STAGES: ChatStage[] = [
   'identified',
-  'warming',
   'outreach_sent',
   'replied',
   'scheduling',
@@ -20,7 +19,6 @@ export const STAGE_ORDER: ChatStage[] = [...ACTIVE_STAGES, ...CLOSED_STAGES];
 /** What each stage means, in a few plain words that fit one line of the People page's legend. */
 export const STAGE_HELP: Record<ChatStage, string> = {
   identified: 'You plan to write. Nothing sent yet.',
-  warming: 'Small LinkedIn steps before you write.',
   outreach_sent: 'Sent. Waiting for a reply.',
   replied: 'They wrote back.',
   scheduling: 'Finding a time to talk.',
@@ -35,7 +33,6 @@ export const STAGE_HELP: Record<ChatStage, string> = {
 
 export const STAGE_LABELS: Record<ChatStage, string> = {
   identified: 'To contact',
-  warming: 'Warming up',
   outreach_sent: 'First message sent',
   replied: 'Replied',
   scheduling: 'Scheduling',
@@ -49,8 +46,7 @@ export const STAGE_LABELS: Record<ChatStage, string> = {
 };
 
 const ALLOWED: Record<ChatStage, ChatStage[]> = {
-  identified: ['warming', 'outreach_sent', 'replied', 'scheduled', 'archived', 'declined'],
-  warming: ['outreach_sent', 'replied', 'identified', 'archived', 'declined'],
+  identified: ['outreach_sent', 'replied', 'scheduled', 'archived', 'declined'],
   outreach_sent: ['replied', 'scheduling', 'scheduled', 'declined', 'no_response', 'archived', 'completed'],
   replied: ['scheduling', 'scheduled', 'declined', 'completed', 'archived', 'nurturing'],
   scheduling: ['scheduled', 'declined', 'completed', 'archived', 'replied'],
@@ -86,8 +82,7 @@ export type StageTrigger =
       daysSilent: number;
       /** business days of silence (holidays and the winter freeze excluded); preferred over daysSilent when set */
       businessDaysSilent?: number;
-    }
-  | { type: 'warmup_ready' };
+    };
 
 export interface StageDecision {
   to: ChatStage;
@@ -102,7 +97,7 @@ export function decideTransition(from: ChatStage, trig: StageTrigger): StageDeci
     case 'outbound_sent':
       if (
         trig.kind === 'outreach' &&
-        (from === 'identified' || from === 'warming' || from === 'nurturing' || from === 'no_response')
+        (from === 'identified' || from === 'nurturing' || from === 'no_response')
       )
         return d('outreach_sent', 1, 'outbound:outreach');
       if (trig.kind === 'schedule' && ['outreach_sent', 'replied'].includes(from))
@@ -112,15 +107,9 @@ export function decideTransition(from: ChatStage, trig: StageTrigger): StageDeci
     case 'inbound_signal': {
       const s = trig.signal;
       if (s === 'reply_decline')
-        return [
-          'outreach_sent',
-          'replied',
-          'scheduling',
-          'scheduled',
-          'nurturing',
-          'warming',
-          'identified',
-        ].includes(from)
+        return ['outreach_sent', 'replied', 'scheduling', 'scheduled', 'nurturing', 'identified'].includes(
+          from,
+        )
           ? {
               to: 'declined',
               confidence: Math.min(trig.confidence, 0.79),
@@ -131,7 +120,7 @@ export function decideTransition(from: ChatStage, trig: StageTrigger): StageDeci
       // introduction): that is their reply, and the student confirms the time from there
       if (
         (s === 'scheduling_proposal' || s === 'scheduling_confirmation') &&
-        ['identified', 'warming', 'no_response'].includes(from)
+        ['identified', 'no_response'].includes(from)
       )
         return d('replied', trig.confidence, `inbound_signal:${s}`);
       if (s === 'scheduling_proposal')
@@ -149,21 +138,15 @@ export function decideTransition(from: ChatStage, trig: StageTrigger): StageDeci
           'intro_offer',
           'thank_you',
         ].includes(s) &&
-        ['identified', 'warming', 'outreach_sent', 'no_response'].includes(from)
+        ['identified', 'outreach_sent', 'no_response'].includes(from)
       )
         return d('replied', trig.confidence, `inbound_signal:${s}`);
       return undefined;
     }
     case 'event_scheduled':
-      return [
-        'identified',
-        'warming',
-        'outreach_sent',
-        'replied',
-        'scheduling',
-        'nurturing',
-        'followed_up',
-      ].includes(from)
+      return ['identified', 'outreach_sent', 'replied', 'scheduling', 'nurturing', 'followed_up'].includes(
+        from,
+      )
         ? d('scheduled', trig.confidence, 'calendar:event_scheduled')
         : undefined;
     case 'event_ended':
@@ -196,15 +179,12 @@ export function decideTransition(from: ChatStage, trig: StageTrigger): StageDeci
         ? d('no_response', 1, exhausted ? 'timer:no_response' : 'timer:no_response_silent')
         : undefined;
     }
-    case 'warmup_ready':
-      return undefined; // warm-up readiness produces a suggestion, not a transition
   }
 }
 
 /** Stages in which the student's ask has not been answered yet: a message from them here may be the first reply. */
 export const AWAITING_FIRST_REPLY: ReadonlySet<ChatStage> = new Set([
   'identified',
-  'warming',
   'outreach_sent',
   'no_response',
 ]);
@@ -440,7 +420,6 @@ export function composeKinds(
 ): MessageKind[] {
   const by: Partial<Record<ChatStage, MessageKind[]>> = {
     identified: ['outreach'],
-    warming: ['outreach'],
     outreach_sent: ['bump'],
     no_response: ['bump'],
     replied: ['schedule'],

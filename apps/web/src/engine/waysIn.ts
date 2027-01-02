@@ -21,7 +21,7 @@
  */
 import { MAX_BRIDGE_USES } from '../../../../supabase/functions/_shared/sourcing/warmth';
 import { KNOWN_TIE_SCORE } from './companyFinds';
-import type { CompanyPerson, CompanyReach } from './graph';
+import type { CompanyPerson, CompanyReach, WarmReachPath } from './graph';
 
 /** How many ways in show first, and how many more each press of "Show more ways in" brings. */
 export const WAYS_SHOWN = 3;
@@ -117,40 +117,56 @@ export function shownAtFirst(w: WaysIn): number {
   return Math.min(WAYS_SHOWN, w.warm);
 }
 
-/** The people who used to work there and whom the student knows, as ways in, in the order the lookup gave them. */
-export function formerWays(former: CompanyReach['former']): WayIn[] {
-  return former.flatMap(({ person, path }) =>
-    path
-      ? [
-          {
-            entry: {
-              person,
-              team: 'other',
-              alum: !!person.isAlumni,
-              route: { kind: 'direct', path, score: path.score, band: path.band, line: '' },
-              action: 'write',
-            },
-            kind: 'direct',
-            slight: path.score < KNOWN_TIE_SCORE,
-            score: path.score,
-            former: true,
-          } satisfies WayIn,
-        ]
-      : [],
+/** How many cards a list of this many shows at first: three, or all of them when only one would be left behind. */
+export const firstShown = (total: number): number => (total - WAYS_SHOWN <= 1 ? total : WAYS_SHOWN);
+
+/**
+ * The people the student already knows at a company, who work there now or used to, each by the student's own tie,
+ * strongest first. Someone with a stronger route through somebody else is here too: this is who they know, and the
+ * route is under "Ways to a referral".
+ */
+export function knownThere(people: readonly CompanyPerson[], former: CompanyReach['former'] = []): WayIn[] {
+  const out = new Map<string, WayIn>();
+  const add = (entry: CompanyPerson, path: WarmReachPath, left: boolean) => {
+    if (out.has(entry.person.id)) return;
+    out.set(entry.person.id, {
+      entry: {
+        ...entry,
+        route: { kind: 'direct', path, score: path.score, band: path.band, line: '' },
+        action: 'write',
+      },
+      kind: 'direct',
+      slight: path.score < KNOWN_TIE_SCORE,
+      score: path.score,
+      ...(left ? { former: true as const } : {}),
+    });
+  };
+  for (const c of people) {
+    const path = c.own ?? (c.route.kind === 'direct' ? c.route.path : undefined);
+    if (path) add(c, path, false);
+  }
+  for (const { person, path } of former)
+    if (path)
+      add(
+        {
+          person,
+          team: 'other',
+          alum: !!person.isAlumni,
+          route: { kind: 'direct', score: path.score, line: '' },
+          action: 'write',
+        },
+        path,
+        true,
+      );
+  return [...out.values()].sort(
+    (a, b) => b.score - a.score || Number(!!a.former) - Number(!!b.former) || stronger(a, b),
   );
 }
 
 /**
- * The Map's one list for a company: its strongest ways in, then the first person who used to work there, then the
- * rest. With nothing warm the people there the student knows slightly are the ways in, with their low number.
- * `first` is how many of them show before "Show more ways in"; 0 only when the student knows nobody there.
+ * The ways in to a target's colleagues (a person nobody connects the student to): the strongest that lead, or, with
+ * nothing warm, the people there the student knows slightly. `first` is how many show before "Show more people".
  */
-export function waysList(w: WaysIn, former: readonly WayIn[] = []): { list: WayIn[]; first: number } {
-  const lead = w.warm ? shownAtFirst(w) : Math.min(SLIGHT_SHOWN, w.ways.length);
-  const there = new Set(w.ways.map((x) => x.entry.person.id));
-  const left = former.filter((f) => !there.has(f.entry.person.id));
-  return {
-    list: [...w.ways.slice(0, lead), ...left.slice(0, 1), ...w.ways.slice(lead), ...left.slice(1)],
-    first: lead + Math.min(1, left.length),
-  };
+export function waysList(w: WaysIn): { list: WayIn[]; first: number } {
+  return { list: w.ways, first: w.warm ? shownAtFirst(w) : Math.min(SLIGHT_SHOWN, w.ways.length) };
 }

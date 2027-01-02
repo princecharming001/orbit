@@ -5,7 +5,6 @@ import {
   isColdPitch,
   keptOutOfSuggestions,
   offPipeline,
-  warmUpProgress,
 } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { AlarmClock, CalendarDays, PenLine, Send } from 'lucide-react';
@@ -98,7 +97,7 @@ export function goneNote(
 }
 
 /**
- * Drafts: every message Orbit wrote for the student and the other cards that need them today (prep, warm-up steps,
+ * Drafts: every message Orbit wrote for the student and the other cards that need them today (prep,
  * questions to answer), what was opened in the mail app and not marked sent, who is waiting on a reply, and what is
  * coming up. A link to one card (`?card=`) or to a person's newest card (`?person=`) opens it here and outlines it.
  */
@@ -145,7 +144,7 @@ export function InboxPage() {
   useEffect(() => {
     if (params.get('review') === '1') openWeekReview();
   }, [params]);
-  // a link that points at one card (a warm-up just started, a board's next step): show it and outline it
+  // a link that points at one card (a board's next step): show it and outline it
   const focusCard = params.get('card') ?? undefined;
   const focusPerson = params.get('person') ?? undefined;
   // a next step pressed here: its draft opens in the list under the strip, and the page brings it into view
@@ -268,7 +267,7 @@ export function InboxPage() {
   );
   const waiting = waitingFrom({ suggestions, outbound, latest, batches: batchesQ ?? [], people: byId, now });
   const started = waiting.started.filter((o) => stays(o.id));
-  // the cards that are not a message to send (prep, a warm-up step, a question to answer), the brief's first
+  // the cards that are not a message to send (prep, a question to answer), the brief's first
   const live = suggestions.filter(
     (s) =>
       (s.status === 'pending' ||
@@ -293,7 +292,7 @@ export function InboxPage() {
   useEffect(() => {
     if (user && undrafted) ensureDrafts(user, undrafted.split(',')).catch(() => undefined);
   }, [user, undrafted]);
-  // a card id wins; for a person, the newest of their cards (the warm-up step just started, the reply just drafted)
+  // a card id wins; for a person, the newest of their cards (the reply just drafted)
   const focused =
     live.find((s) => s.id === (stepRow ?? focusCard)) ??
     (focusPerson
@@ -409,35 +408,14 @@ export function InboxPage() {
         !keptOutOfSuggestions(byId.get(c.personId)),
     )
     .sort((a, b) => (a.lastOutboundAt ?? '').localeCompare(b.lastOutboundAt ?? ''));
-  // warm-ups under way, so the page still says who is in progress and when the next step comes
-  const warming = chats
-    .filter(
-      (c) =>
-        c.stage === 'warming' &&
-        c.warmUp &&
-        byId.get(c.personId) &&
-        !keptOutOfSuggestions(byId.get(c.personId)),
-    )
-    .map((c) => ({
-      chat: c,
-      // once the warm-up days are over the next thing is the first message, whatever steps are left
-      next:
-        user && warmUpProgress(c.warmUp!, now, user.timezone).ready
-          ? undefined
-          : c.warmUp!.actions.find((a) => !a.doneAt && !a.skippedAt),
-    }));
   // messages kept for after a connection request: they wait here, not under To send, until the person accepts
-  // (someone whose warm-up is listed just below is said once, there: its line says the request is out, and it opens
-  // the plan with the follow-up)
   // someone taken off the pipeline is not coming up: their kept message waits on their own page, for a tap
-  const warmingPeople = new Set(warming.map((w) => w.chat.personId));
   const cardsOf = new Map<string, CoffeeChat[]>();
   for (const c of chats) cardsOf.set(c.personId, [...(cardsOf.get(c.personId) ?? []), c]);
   const asked = new Set<string>();
   const requests = outbound
     .filter((o) => afterAcceptState(o, byId.get(o.personId)) === 'waiting' && byId.get(o.personId))
     .filter((o) => !offPipeline(cardsOf.get(o.personId) ?? []))
-    .filter((o) => !warmingPeople.has(o.personId))
     .filter((o) => !asked.has(o.personId) && asked.add(o.personId));
   // without Google, Orbit cannot see replies: the student tells it, so the words say so
   const googleOn = (integrations ?? []).some((i) => i.provider === 'google' && i.status === 'active');
@@ -741,7 +719,7 @@ export function InboxPage() {
             ))}
         </div>
         <div className="rail-flat min-w-0 w-full max-w-[420px]">
-          <ComingUp user={user} events={events} warming={warming} requests={requests} byId={byId} now={now} />
+          <ComingUp events={events} requests={requests} byId={byId} now={now} />
           {quiet.length > 0 && user && (
             <Card data-testid="drafts-quiet">
               <div className="font-medium">Waiting on a reply</div>

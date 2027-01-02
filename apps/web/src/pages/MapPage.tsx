@@ -87,6 +87,7 @@ import {
   connectorsIn,
   isColdDirect,
   isUnambiguous,
+  MAP_MAX_HOPS,
   mutualStandings,
   type ReachCandidate,
   rankReachTargets,
@@ -115,7 +116,7 @@ import { removeTargetCompany, restoreTargetCompany } from '../engine/settings';
 import { planFromInput } from '../engine/targetPlan';
 import { introWay } from '../engine/warmIntros';
 import { isWarmTie } from '../engine/warmWord';
-import { formerWays, showMore, strongestWaysIn } from '../engine/waysIn';
+import { knownThere, showMore, strongestWaysIn } from '../engine/waysIn';
 import { isJobLink, linkIn } from '../integrations/postings';
 import { useSession } from '../state/session';
 import { useShowReasoning } from '../state/showReasoning';
@@ -717,12 +718,14 @@ export function MapPage() {
       // route of its own, the panel keeps saying it is looking rather than "No route found" before they have.
       const { g } = await buildReachGraph(userId);
       if (cancelled) return;
-      const local = reachPersonIn(g, p.id, ROUTES_MOST, [], { pool });
+      const local = reachPersonIn(g, p.id, ROUTES_MOST, [], { pool, maxHops: MAP_MAX_HOPS });
       if (local.length) setPaths(local);
       const extra = await reachCandidates(userId, p.id);
       if (cancelled) return;
       candidatesRef.current = extra;
-      setPaths(extra.length ? reachPersonIn(g, p.id, ROUTES_MOST, extra, { pool }) : local);
+      setPaths(
+        extra.length ? reachPersonIn(g, p.id, ROUTES_MOST, extra, { pool, maxHops: MAP_MAX_HOPS }) : local,
+      );
       // plan 21: now that the student opened them, read how well the target's mutuals know them, best-first
       const mutualIds = extra.filter((c) => c.kind === 'linkedin_mutual').map((c) => c.introducerId);
       if (!user || !p.linkedinMemberId || !mutualIds.length) return;
@@ -753,7 +756,10 @@ export function MapPage() {
     const recompute = async (theirs: boolean) => {
       const { g } = await buildReachGraph(userId);
       if (!live) return;
-      const next = reachPersonIn(g, id, ROUTES_MOST, candidatesRef.current, { pool: poolRef.current });
+      const next = reachPersonIn(g, id, ROUTES_MOST, candidatesRef.current, {
+        pool: poolRef.current,
+        maxHops: MAP_MAX_HOPS,
+      });
       setPaths((cur) => {
         if (!cur || theirs || order(cur) === order(next)) {
           setPendingPaths(undefined);
@@ -833,7 +839,10 @@ export function MapPage() {
     companyAsked.current = { query: orgIdOrName, label };
     companyRouted.current = undefined;
     try {
-      const found = await reachCompany(userId, orgIdOrName, undefined, { pool: poolRef.current });
+      const found = await reachCompany(userId, orgIdOrName, undefined, {
+        pool: poolRef.current,
+        maxHops: MAP_MAX_HOPS,
+      });
       if (viewReq.current === req) setCompany({ ...found, label });
     } catch {
       if (viewReq.current !== req) return;
@@ -855,21 +864,30 @@ export function MapPage() {
     const asked = companyAsked.current;
     if (!userId || !asked || companyLabel !== asked.label) return;
     const req = viewReq.current;
-    void reachCompany(userId, asked.query, undefined, { pool, routed: companyRouted.current })
+    void reachCompany(userId, asked.query, undefined, {
+      pool,
+      routed: companyRouted.current,
+      maxHops: MAP_MAX_HOPS,
+    })
       .then((found) => {
         if (viewReq.current === req) setCompany({ ...found, label: asked.label });
       })
       .catch(() => undefined);
   }, [pool]);
-  // the company's strongest ways in, in the one order the panel and "Plan my way in" share (engine/waysIn.ts)
-  const companyWays = useMemo(
-    () =>
-      company
-        ? strongestWaysIn(withFriendPeople(company.people, friendRoutes ?? [], friends, peopleById))
-        : undefined,
+  const companyThere = useMemo(
+    () => (company ? withFriendPeople(company.people, friendRoutes ?? [], friends, peopleById) : undefined),
     [company, friendRoutes, friends, peopleById],
   );
-  const companyFormer = useMemo(() => (company ? formerWays(company.former) : undefined), [company]);
+  // the company's strongest ways in, in the one order the panel and "Plan my way in" share (engine/waysIn.ts)
+  const companyWays = useMemo(
+    () => (companyThere ? strongestWaysIn(companyThere) : undefined),
+    [companyThere],
+  );
+  /** the people the student already knows who work there or used to: the panel's first section */
+  const companyKnown = useMemo(
+    () => (company && companyThere ? knownThere(companyThere, company.former) : undefined),
+    [company, companyThere],
+  );
   /** the people saved to contact there with no way to them yet: they follow the ways in */
   const companyCold = useMemo(() => {
     const there = new Set(companyWays?.ways.map((w) => w.entry.person.id));
@@ -884,6 +902,7 @@ export function MapPage() {
     // the loader is drawn before the routes are worked out: one turn of the page, no longer
     await new Promise((r) => setTimeout(r, 0));
     const found = await reachCompany(userId, asked.query, undefined, {
+      maxHops: MAP_MAX_HOPS,
       pool: poolRef.current,
       routed: companyRouted.current,
     }).catch(() => undefined);
@@ -2028,9 +2047,7 @@ export function MapPage() {
                 )}
                 {coldDirect && reasons && (
                   <p className="text-[12.5px] text-ink-3" data-testid="reach-cold-note">
-                    Route {[...shownRoutes].indexOf(paths!.indexOf(coldDirect)) + 1} is writing to{' '}
-                    {target.firstName} yourself. {coldDirect.hops[0]!.text}, a faint tie, so the routes
-                    through people you know come first.
+                    {coldDirect.hops[0]!.text}, a faint tie, so the people who can introduce you come first.
                   </p>
                 )}
                 {paths?.length === 0 && user && (
@@ -2039,7 +2056,6 @@ export function MapPage() {
                     user={user}
                     target={target}
                     pool={pool}
-                    warming={!!targetChat?.warmUp && targetChat.stage === 'warming'}
                     onWriteTarget={() => void writeHere(target.id)}
                     writingTarget={working.isBusy(writeKey(target.id))}
                     {...wayActs}
@@ -2111,12 +2127,12 @@ export function MapPage() {
                     />
                   )}
                 </div>
-                {/* the one list: the strongest paths in, whoever used to work there, and, with no way in, who to write to */}
+                {/* who the student knows there, then the ways to a referral; with neither, who to write to */}
                 {companyWays && user && (
                   <BestWaysIn
                     key={pool}
                     ways={companyWays}
-                    former={companyFormer}
+                    known={companyKnown}
                     why={reasons ? WARMER_ROUTES_WHY : undefined}
                     toggle={<WarmPoolToggle pool={pool} onChange={setPool} compact />}
                     fallback={

@@ -1,35 +1,25 @@
 import type { OutboundStatus, Person, Suggestion } from '@orbit/core';
-import { dateText, draftWarmUpComment, STAGE_LABELS, warmUpProgress, warmUpSendStep } from '@orbit/core';
+import { dateText, STAGE_LABELS } from '@orbit/core';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Check, ChevronUp, Copy, ExternalLink, UserRound } from 'lucide-react';
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ChevronUp, UserRound } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { feedback } from '../db/repo';
 import { usePeople } from '../db/rows';
 import { db } from '../db/schema';
-import {
-  ensureDrafts,
-  isMessageSuggestion,
-  markWarmUpAction,
-  needsWarmUp,
-  regenerateDraft,
-  startWarmUpOrOutreach,
-} from '../engine/brief';
+import { ensureDrafts, isMessageSuggestion, regenerateDraft } from '../engine/brief';
 import { quotedMessageFor, wroteWhen } from '../engine/conversation';
 import { markPrepOpened } from '../engine/drafts';
 import { markActionItemDone } from '../engine/facts';
 import { answerHeldMeeting } from '../engine/fathom';
 import { answerIntroductionQuestion } from '../engine/introductions';
-import { talkedOnLinkedIn } from '../engine/linkedinReach';
 import { stageNoLabel } from '../engine/morning';
 import { decideMerge, mergeEvidence, mergeNames } from '../engine/people';
 import { whyForRecommendation } from '../engine/personPoints';
 import { undoStageMove } from '../engine/pipeline';
-import { currentResumeFacets, sharesOrgNow } from '../engine/resume';
 import { dismissSuggestion, restoreSuggestion, snoozeDismissed } from '../engine/send';
 import { decideProposedStage } from '../engine/stages';
 import { RETIRED_CARD_KINDS, SUGGESTION_KIND_LABELS } from '../engine/today';
-import { orbitRunsWarmUp } from '../engine/warmupAuto';
 import { DISCARD_REASONS, learnFromChange } from '../engine/writingTo';
 import { useSession } from '../state/session';
 import { Avatar, Button, cx, useToast, useWorking } from '../ui';
@@ -41,9 +31,7 @@ import { WhyThem } from './discover/parts';
 import { MergePair } from './MergePair';
 import { useOpenPrep } from './people/PrepHost';
 import { BookCallCard, ClosedCard } from './ReplyAsks';
-import { useStartWarmUp } from './StartWarmUp';
 import type { RowPick } from './useDraftPicks';
-import { useAutoWarmUp } from './WarmUpCard';
 
 /** Kept here for older imports; the labels live in the engine so the chat and the cards share them. */
 export const KIND_LABEL = SUGGESTION_KIND_LABELS;
@@ -80,7 +68,7 @@ export function SuggestionCard({
   /** scroll to this card and outline it (Drafts opened from a link that points at it) */
   highlight?: boolean;
 }) {
-  const { user, settings } = useSession();
+  const { user } = useSession();
   const nav = useNavigate();
   const openPrep = useOpenPrep();
   const toast = useToast();
@@ -90,17 +78,12 @@ export function SuggestionCard({
     if (!open) wasClosed.current = true;
   }, [open]);
   const [busy, setBusy] = useState(false);
-  const oneClick = useStartWarmUp();
-  // only a warm-up step card asks whether Orbit could run the rest (one small read, not one per card on the page)
-  const canAutoWarmUp = useAutoWarmUp(s.kind === 'warm_up_engage' ? (user ?? undefined) : undefined);
   const working = useWorking();
   const [mergeAsk, setMergeAsk] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (highlight) ref.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [highlight]);
-  const [postClaim, setPostClaim] = useState('');
-  const [ownExperience, setOwnExperience] = useState('');
   // null: looked and it is not there; undefined: still loading (the card waits rather than drawing half of itself)
   const personRow = useLiveQuery(
     async () => (s.personId ? ((await db.people.get(s.personId)) ?? null) : null),
@@ -136,20 +119,8 @@ export function SuggestionCard({
     };
   }, [autoDraft, user, s.id]);
   const chat = useLiveQuery(() => (s.chatId ? db.chats.get(s.chatId) : undefined), [s.chatId]);
-  const sharedOrgNow =
-    useLiveQuery(
-      async () =>
-        s.kind === 'new_outreach' && person && user
-          ? sharesOrgNow(person, await currentResumeFacets(user.id))
-          : false,
-      [s.kind, person?.currentOrganizationRaw, user?.id],
-    ) ?? false;
   // a first message: why this person, as their Discover card says it (the same sentence and reasons)
   const recId = s.kind === 'new_outreach' ? (s.payload.recommendationId as string | undefined) : undefined;
-  const talked = useLiveQuery(
-    async () => (s.kind === 'new_outreach' && person ? talkedOnLinkedIn(person) : false),
-    [s.kind, person?.id, person?.linkedinConnectedOn],
-  );
   const everyone = usePeople(recId ? user?.id : undefined);
   const why = useLiveQuery(
     async () =>
@@ -164,17 +135,6 @@ export function SuggestionCard({
   const evidence = useLiveQuery(
     () => quotedMessageFor(s),
     [s.kind, s.payload.stageEventId, s.payload.messageId, s.payload.inReplyTo],
-  );
-  const warmAction = chat?.warmUp?.actions.find((a) => a.id === (s.payload.actionId as string));
-  const comment = useMemo(
-    () =>
-      warmAction?.kind === 'comment_post' && postClaim.trim().length >= 8
-        ? draftWarmUpComment(postClaim, {
-            seed: `${s.id}:${postClaim.length}`,
-            ownExperience: ownExperience || undefined,
-          })
-        : undefined,
-    [warmAction?.kind, postClaim, ownExperience, s.id],
   );
   if (!user) return null;
   const meta = KIND_LABEL[s.kind];
@@ -347,81 +307,6 @@ export function SuggestionCard({
       setBusy(false);
     }
   };
-  const warmDone = async (done: boolean) => {
-    if (!s.chatId) return;
-    await markWarmUpAction(
-      user.id,
-      s.chatId,
-      s.payload.actionId as string,
-      done,
-      done ? postClaim : undefined,
-    );
-    // say when Orbit comes back: the next step waits for its own day, the first message for the ready date
-    const after = await db.chats.get(s.chatId);
-    const next = after?.warmUp?.actions.find((a) => !a.doneAt && !a.skippedAt);
-    const day = (iso: string) =>
-      dateText(new Date(iso), 'en-US', { weekday: 'long', month: 'short', day: 'numeric' });
-    const nextDue = next ? new Date(next.dueAt) : undefined;
-    const when = next
-      ? nextDue && nextDue.getTime() > Date.now()
-        ? ` The next step shows in Drafts on ${day(next.dueAt)}.`
-        : ' The next step is in Drafts.'
-      : after?.warmUp
-        ? (() => {
-            const prog = warmUpProgress(after.warmUp, new Date(), user.timezone);
-            return prog.ready
-              ? ' Your connection request is ready in Drafts.'
-              : ` The connection request is next, from ${day(prog.readyFrom)}.`;
-          })()
-        : '';
-    toast.push({
-      text: `${
-        done
-          ? postClaim.trim()
-            ? 'Logged. Your follow-up will mention the post.'
-            : 'Nice. Logged the warm-up.'
-          : 'Skipped.'
-      }${when}`,
-      ttl: 6000,
-    });
-  };
-  // a first message suggested from a recommendation, to someone known only from LinkedIn and never talked to: the
-  // draft comes first, and a warm-up is an option beside it
-  const coldStart =
-    s.kind === 'new_outreach' &&
-    !s.chatId &&
-    !!person &&
-    !person.primaryEmail &&
-    !talked &&
-    needsWarmUp(person, 'linkedin', settings?.warmUpEnabled ?? true, sharedOrgNow);
-  const startWarmUp = async () => {
-    if (!person) return;
-    setBusy(true);
-    try {
-      // Orbit can run it: it starts in one click (the comment waits for the student's OK on the plan)
-      if (await orbitRunsWarmUp(user, person.id)) {
-        await oneClick.start(person.id, 'recommendation');
-        return;
-      }
-      await startWarmUpOrOutreach(user, person.id, 'linkedin', 'recommendation');
-      toast.push({
-        text: `Warm-up started for ${person.firstName}. The first step is the new card in Drafts.`,
-        tone: 'good',
-        ttl: 6000,
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-  const copyComment = async () => {
-    if (!comment) return;
-    try {
-      await navigator.clipboard.writeText(comment.text);
-      toast.push({ text: 'Copied. Paste it under their post.', tone: 'good' });
-    } catch {
-      toast.push({ text: 'Select the comment and copy it.', tone: 'neutral' });
-    }
-  };
   // the person or the draft is still loading: the card keeps its place from the first frame (lists never jump), with
   // soft placeholders where the face, the name and the draft will be, never a card with them simply missing
   const loadingPerson = !!s.personId && personRow === undefined;
@@ -451,62 +336,10 @@ export function SuggestionCard({
   let actions: ReactNode = null;
   let actionsId: string | undefined;
   if (draft && !inFlight && !open)
-    actions = coldStart ? (
-      <>
-        <Button variant="primary" size={sm} onClick={() => setOpen(true)} data-testid="draft-review">
-          Review draft
-        </Button>
-        <Button
-          size={sm}
-          variant="ghost"
-          onClick={startWarmUp}
-          disabled={busy}
-          title={`Two days at most on LinkedIn, then the connection request to ${first}`}
-          data-testid="card-warm-up-first"
-        >
-          Warm up first
-        </Button>
-      </>
-    ) : (
+    actions = (
       <Button variant="primary" size={sm} onClick={() => setOpen(true)} data-testid="draft-review">
         Review draft
       </Button>
-    );
-  else if (s.kind === 'warm_up_engage')
-    actions = (
-      <>
-        <a
-          href={s.payload.url as string}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-accent text-white text-[13px] font-medium hover:bg-accent-2"
-        >
-          Open on LinkedIn <ExternalLink size={13} />
-        </a>
-        <Button size={sm} onClick={() => warmDone(true)}>
-          <Check size={14} /> Done
-        </Button>
-        <Button
-          size={sm}
-          variant="ghost"
-          onClick={() => warmDone(false)}
-          title="Move on to the next warm-up step without doing this one"
-        >
-          Skip this step
-        </Button>
-        {canAutoWarmUp && person && chat && (
-          // an Orbit account with LinkedIn connected: Orbit runs the rest, the request included
-          <Button
-            size={sm}
-            variant="ghost"
-            disabled={oneClick.isBusy(person.id)}
-            onClick={() => void oneClick.start(person.id, chat.source)}
-            data-testid="warmup-hand-over"
-          >
-            Run it
-          </Button>
-        )}
-      </>
     );
   else if (s.kind === 'prep_brief' && person)
     actions = (
@@ -764,58 +597,6 @@ export function SuggestionCard({
           )}
         </button>
       )}
-      {s.kind === 'warm_up_engage' && chat?.warmUp && (
-        // every step with its day, so "step 2 of 3" and the dates in the toasts add up
-        <ol className="mt-2.5 text-[12px] text-ink-3 space-y-0.5" data-testid="warmup-steps">
-          {chat.warmUp.actions.map((a, i) => {
-            const current = a.id === (s.payload.actionId as string);
-            return (
-              <li key={a.id} className={cx(current && 'text-ink font-medium')}>
-                {i + 1}. {WARM_STEP[a.kind] ?? a.label}
-                {' · '}
-                {a.doneAt ? 'done' : a.skippedAt ? 'skipped' : current ? 'now' : shortDay(a.dueAt)}
-              </li>
-            );
-          })}
-          {/* a plan from before the request was its last step */}
-          {!warmUpSendStep(chat.warmUp) && (
-            <li>Then your first message, from {shortDay(chat.warmUp.readyAt)}.</li>
-          )}
-        </ol>
-      )}
-      {s.kind === 'warm_up_engage' && warmAction && warmAction.kind !== 'view_profile' && (
-        <div className="mt-2.5 border-l-2 border-line pl-3 text-[13px]" data-testid="warmup-helper">
-          <label className="font-medium block mb-1.5" htmlFor={`warm-${s.id}`}>
-            What was the post about? <span className="font-normal text-ink-3">Optional</span>
-          </label>
-          <input
-            id={`warm-${s.id}`}
-            className="w-full h-9 rounded-lg border border-line bg-canvas px-3 text-[13px]"
-            value={postClaim}
-            onChange={(e) => setPostClaim(e.target.value)}
-            placeholder="e.g. new analysts should ship something in week one"
-          />
-          {warmAction.kind === 'comment_post' && (
-            <input
-              className="w-full h-9 mt-2 rounded-lg border border-line bg-canvas px-3 text-[13px]"
-              value={ownExperience}
-              onChange={(e) => setOwnExperience(e.target.value)}
-              placeholder="Your own experience with it (optional)"
-              aria-label="Your experience with it (optional)"
-            />
-          )}
-          {comment && (
-            <div className="mt-2 flex flex-wrap items-start gap-2">
-              <p className="flex-1 text-ink-2" data-testid="warmup-comment">
-                {comment.text}
-              </p>
-              <Button size="sm" onClick={copyComment} aria-label="Copy comment">
-                <Copy size={14} /> Copy
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
       {s.kind === 'confirm_stage' &&
         evidence &&
         quote('stage-evidence', `${first} ${wroteWhen(evidence)}:`, evidence.text, 2)}
@@ -897,14 +678,6 @@ export function RoleLine({
     </span>
   );
 }
-
-const WARM_STEP: Record<string, string> = {
-  view_profile: 'Look at their profile',
-  react_post: 'React to one of their posts',
-  comment_post: 'Comment on one of their posts',
-};
-const shortDay = (iso: string) =>
-  dateText(new Date(iso), 'en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
 /** The first missing line of a draft, as a short label ("One real update since you last spoke"), if any. */
 export function gapLabel(text: string): string | undefined {

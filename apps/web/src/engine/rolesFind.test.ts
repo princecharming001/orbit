@@ -2,8 +2,7 @@
  * People at X, found in the open role: the pane reads the shared lookup (engine/companyFinds.ts), so the look it
  * makes by itself is one LinkedIn search for the company at most once a week, counted against Discover's daily
  * searches and kept under the same key every other list of people there reads. Who is picked and why, each way a
- * look can fail, and the row actions (Write first message, Warm up through the one-click start, an intro through
- * someone the student knows) adding the person only then.
+ * look can fail, and the row actions (Write first message, an intro through someone the student knows) adding the person only then.
  */
 import type { Job, Person, RoleMatch, User } from '@orbit/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -50,24 +49,9 @@ vi.mock('./linkedinSearch', async (orig) => {
     },
   };
 });
-// whether Orbit runs warm-ups for the student: then Warm up is the one-click start
-const auto = vi.hoisted(() => ({ runs: false }));
-vi.mock('./warmupAuto', async (orig) => {
-  const real = await orig<typeof import('./warmupAuto')>();
-  return { ...real, orbitRunsWarmUp: async () => auto.runs };
-});
 
-const {
-  askIntroToFind,
-  findPeopleAt,
-  findReason,
-  findStep,
-  forgetIntros,
-  formerAt,
-  keptFindsAt,
-  warmUpFind,
-  writeToFind,
-} = await import('./rolesWayIn');
+const { askIntroToFind, findPeopleAt, findReason, forgetIntros, formerAt, keptFindsAt, writeToFind } =
+  await import('./rolesWayIn');
 const { COMPANY_FINDS_FOR, companyFindsKey, findCompanyPeople, resetCompanyFindsForTests } = await import(
   './companyFinds'
 );
@@ -135,7 +119,6 @@ describe('Find people at X, where the role is open', { timeout: 60_000 }, () => 
     linkedin.calls = [];
     linkedin.ready = true;
     linkedin.result = BASK;
-    auto.runs = false;
     await wipeDatabase();
     forgetIntros();
     resetCompanyFindsForTests();
@@ -162,11 +145,11 @@ describe('Find people at X, where the role is open', { timeout: 60_000 }, () => 
     expect((await readFeedState(user.id, NOW)).searches).toBe(1);
     if (!r.ok) throw new Error(r.reason);
     // the student's target role first, then the alum, then shared connections
-    expect(r.people.map((f) => [f.name, f.picked, findReason(f, user), findStep(f)])).toEqual([
-      ['Tom Bay', 'team', 'On the team', 'warm'],
-      ['Ana Ruiz', 'alum', 'Also went to Michigan', 'write'],
-      ['Uma Rao', 'there', '2 mutual connections', 'write'],
-      ['Rae Lin', 'recruiter', 'Recruits there', 'warm'],
+    expect(r.people.map((f) => [f.name, f.picked, findReason(f, user)])).toEqual([
+      ['Tom Bay', 'team', 'On the team'],
+      ['Ana Ruiz', 'alum', 'Also went to Michigan'],
+      ['Uma Rao', 'there', '2 mutual connections'],
+      ['Rae Lin', 'recruiter', 'Recruits there'],
     ]);
     expect(r.people[0]!.profileUrl).toBe('https://www.linkedin.com/in/T1');
     // the one at another company is never picked, and looking adds nobody to People or the pipeline
@@ -292,8 +275,6 @@ describe('Find people at X, where the role is open', { timeout: 60_000 }, () => 
     ]);
     const drafts = await db.outbound.where('personId').equals(people[0]!.id).toArray();
     expect(drafts.map((d) => [d.kind, d.status])).toEqual([['outreach', 'draft']]);
-    // no warm-up was started in its place: the student asked to write
-    expect((await db.chats.where('personId').equals(people[0]!.id).first())?.stage).not.toBe('warming');
     // writing to someone does not quietly make the company a target
     expect(await db.targetCompanies.where('userId').equals(user.id).count()).toBe(0);
     // a second click reopens the same message
@@ -302,42 +283,14 @@ describe('Find people at X, where the role is open', { timeout: 60_000 }, () => 
     expect(await db.people.where('userId').equals(user.id).count()).toBe(1);
   });
 
-  it('Warm up adds the person, and only that person; the others found stay search results', async () => {
+  it('writing to a stranger on the team adds that person, and only that person; the others stay search results', async () => {
     const r = await findPeopleAt(user, match, NOW);
     if (!r.ok) throw new Error(r.reason);
     const tom = r.people.find((f) => f.name === 'Tom Bay')!;
-    expect(findStep(tom)).toBe('warm');
-    const out = await warmUpFind(user, match, tom);
-    expect(['warmup', 'draft']).toContain(out.kind);
+    expect((await writeToFind(user, match, tom)).kind).toBe('draft');
     const people = await db.people.where('userId').equals(user.id).toArray();
     expect(people.map((p) => [p.displayName, p.linkedinMemberId])).toEqual([['Tom Bay', 'T1']]);
     expect(await db.targetCompanies.count()).toBe(0);
-  });
-
-  it('Warm up, when Orbit runs warm-ups: the one-click start takes the person, no sheet', async () => {
-    auto.runs = true;
-    const r = await findPeopleAt(user, match, NOW);
-    if (!r.ok) throw new Error(r.reason);
-    const rae = r.people.find((f) => f.name === 'Rae Lin')!;
-    const started: string[] = [];
-    const out = await warmUpFind(user, match, rae, async (personId) => {
-      started.push(personId);
-      return {
-        kind: 'manual',
-        notice: { text: 'Warm-up started. Orbit reminds you of each step.', tone: 'good' },
-      };
-    });
-    const people = await db.people.where('userId').equals(user.id).toArray();
-    expect(people.map((p) => p.displayName)).toEqual(['Rae Lin']);
-    expect(started).toEqual([people[0]!.id]);
-    expect(out).toEqual({ kind: 'warmup', text: 'Warm-up started. Orbit reminds you of each step.' });
-    // a refusal says why, under the row
-    const uma = r.people.find((f) => f.name === 'Uma Rao')!;
-    const refused = await warmUpFind(user, match, uma, async () => ({
-      kind: 'refused',
-      notice: { text: 'Connect LinkedIn to let Orbit run warm-ups.', tone: 'neutral', action: 'connect' },
-    }));
-    expect(refused).toEqual({ kind: 'failed', text: 'Connect LinkedIn to let Orbit run warm-ups.' });
   });
 
   it('through someone the student knows: the person is added and the friend is asked for the intro', async () => {

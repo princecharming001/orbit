@@ -61,7 +61,7 @@ async function demoWithRobertAndNina(page: Page) {
       currentOrganizationRaw: org,
       currentTitle: 'Associate',
       relationshipType: 'unknown',
-      // under the line where a first message starts with a warm-up: only a conversation tells the two apart
+      // a faint tie for both: only a conversation tells the two apart
       strength: 0.05,
       interactionCount: 0,
       sources: ['manual'],
@@ -156,7 +156,7 @@ test.describe('a 2nd degree person with a LinkedIn conversation', () => {
 
     // someone with no conversation: still a connection note now and a follow-up for when they accept
     await ask(page, 'Draft a LinkedIn message to Nina Castellano about the role');
-    // a stranger gets the draft straight away, with a warm-up only as an option on it
+    // a stranger gets the draft straight away
     const other = page.getByTestId('result-draft').last();
     await expect(other).toContainText('Nina Castellano', { timeout: 60_000 });
     await expect(other).toContainText('Two messages to Nina Castellano');

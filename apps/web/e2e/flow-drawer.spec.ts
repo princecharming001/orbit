@@ -27,33 +27,33 @@ test.describe('Drafts open over the page you are on', () => {
   }) => {
     await demo(page);
     await page.goto('map?reach=1&company=Stripe');
-    // the way in to Felix, through Ines, wherever it stands in the list
-    const row = page.getByTestId('way-in').filter({ hasText: 'Felix' });
+    // the way to Elena through Maya, wherever it stands among the ways to a referral
+    const row = page.getByTestId('best-ways-list').getByTestId('way-in').filter({ hasText: 'Elena' });
     const more = page.getByTestId('ways-more');
     await expect(page.getByTestId('way-in').first()).toBeVisible({ timeout: 20_000 });
     for (let i = 0; i < 8 && !(await row.count()) && (await more.count()); i++) await more.click();
     if (!(await row.getByTestId('way-in-action').count())) await row.locator('[data-route-pick]').click();
     const ask = row.getByTestId('way-in-action');
-    await expect(ask).toHaveText('Ask Ines for an intro', { timeout: 20_000 });
+    await expect(ask).toHaveText('Ask Maya for an intro', { timeout: 20_000 });
     await ask.click();
     await expect(stepPanel(page)).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId('next-panel-title')).toHaveText('Ask Ines for an intro');
+    await expect(page.getByTestId('next-panel-title')).toHaveText('Ask Maya for an intro');
     // still on the map, with the company the student was looking at
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe&next=/);
     await expect(page.getByTestId('map-page')).toBeVisible();
-    await expect(stepPanel(page).getByLabel('Message body')).toHaveValue(/Felix/);
+    await expect(stepPanel(page).getByLabel('Message body')).toHaveValue(/Elena/);
     // closed without sending, the request waits and the button offers it again
     await page.keyboard.press('Escape');
     await expect(stepPanel(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
-    await expect(ask).toHaveText('Review your ask to Ines');
+    await expect(ask).toHaveText('Review your ask to Maya');
     await ask.click();
     await expect(stepPanel(page)).toBeVisible();
-    await stepPanel(page).getByRole('button', { name: 'Send to Ines' }).click();
+    await stepPanel(page).getByRole('button', { name: 'Send to Maya' }).click();
     // sent: the panel gets out of the way, the map is as it was, and the button says so
     await expect(stepPanel(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/map\?reach=1&company=Stripe$/);
-    await expect(ask).toHaveText('Asked Ines', { timeout: 30_000 });
+    await expect(ask).toHaveText('Asked Maya', { timeout: 30_000 });
   });
 
   test('a company page: Write to and Ask both open over the list, and closing keeps the place', async ({
