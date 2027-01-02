@@ -603,10 +603,23 @@ test.describe('Map reach through LinkedIn mutuals (plan 17 §C)', () => {
     ).toBeVisible();
     await expect(route.getByTestId('reach-hop-name').first()).toHaveAttribute('href', /\/people\//);
     await expect(page.getByText(/no warm way to \S+ yet/i)).toHaveCount(0);
-    // one list of cards and nothing under it: who else is close to Kenji is no section of its own
     await expect(page.getByTestId('reach-heading')).toHaveText('Best ways to Kenji');
-    const panel = page.getByTestId('reach-routes');
-    await expect(page.getByText('Close to Kenji')).toHaveCount(0);
+    // under the routes: the people closest to Kenji, each with a reason, and never someone a route already shows
+    const panel = page.getByTestId('close-to');
+    await expect(panel.getByTestId('close-to-title')).toHaveText('Close to Kenji');
+    const rows = panel.getByTestId('reach-mutual');
+    await expect(rows.first()).toBeVisible();
+    const onRoutes = new Set(
+      await page
+        .getByTestId('reach-path')
+        .getByTestId('reach-hop-name')
+        .evaluateAll((els) => els.map((e) => e.getAttribute('data-name') ?? '')),
+    );
+    const listed = (await rows.locator('a.font-medium').allInnerTexts()).map((t) => t.trim());
+    expect(listed.length).toBeGreaterThan(0);
+    for (const name of listed) expect(onRoutes.has(name), `${name} is listed once`).toBe(false);
+    for (const reason of await panel.getByTestId('reach-mutual-closeness').allInnerTexts())
+      expect(reason.trim()).toMatch(/Kenji/);
     await expect(page.getByTestId('reach-open-page')).toHaveText("Open Kenji's page");
     await panel.scrollIntoViewIfNeeded();
     await test.info().attach('reach-routes', {

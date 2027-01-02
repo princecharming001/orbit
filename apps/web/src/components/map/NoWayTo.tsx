@@ -5,7 +5,7 @@
  */
 import type { Person, User } from '@orbit/core';
 import { ChevronDown } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { MAP_MAX_HOPS, reachCompany, type WarmPool } from '../../engine/graph';
 import { showMore, strongestWaysIn, type WayIn, waysList } from '../../engine/waysIn';
@@ -14,7 +14,7 @@ import { type WayActs, WayCard } from './BestWaysIn';
 import { ColdCard, degreeOf } from './ColdCard';
 import { ColdWrite } from './ColdPeople';
 import { QUIET, TAP } from './quiet';
-import { MutualsNote, useTargetMutuals } from './ReachMutuals';
+import { MutualsNote, type useTargetMutuals } from './ReachMutuals';
 
 /** The ways in to the other people at the target's company, strongest first. */
 function useColleagues(userId: string, target: Person, pool: WarmPool): { list: WayIn[]; first: number } {
@@ -41,23 +41,31 @@ export function NoWayTo({
   user,
   target,
   pool,
+  mutuals,
   onWriteTarget,
   writingTarget,
+  under,
   ...act
 }: WayActs & {
   user: User;
   target: Person;
   pool: WarmPool;
+  /** who LinkedIn says knows them, as the page asked it */
+  mutuals: ReturnType<typeof useTargetMutuals>;
   onWriteTarget: () => void;
   writingTarget: boolean;
+  /** what goes under the cards, told who they already show */
+  under?: (shown: string[]) => ReactNode;
 }) {
-  const mutuals = useTargetMutuals(user, target);
   const { list, first } = useColleagues(user.id, target, pool);
   const [open, setOpen] = useState(0);
   const [asked, setAsked] = useState(0);
   const count = Math.min(Math.max(first, asked), list.length);
   const where = target.currentOrganizationRaw?.trim();
   const shared = (mutuals.result?.mutuals.length ?? 0) > 0;
+  const firstName = target.firstName || target.displayName;
+  const knows = new Set((mutuals.result?.mutuals ?? []).map((m) => m.personId));
+  const beside = list.slice(0, count);
   return (
     <div data-testid="no-way-to">
       <ol className="space-y-2">
@@ -80,7 +88,7 @@ export function NoWayTo({
             testId="cold-target"
           />
         </li>
-        {list.slice(0, count).map((w, i) => (
+        {beside.map((w, i) => (
           <li
             key={w.entry.person.id}
             className="min-w-0"
@@ -92,7 +100,9 @@ export function NoWayTo({
               index={i}
               selected={open === i + 1}
               onSelect={() => setOpen(i + 1)}
-              also={`Also at ${where}`}
+              also={
+                knows.has(w.entry.person.id) ? `Connected to ${firstName} on LinkedIn` : `Also at ${where}`
+              }
               {...act}
             />
           </li>
@@ -110,6 +120,7 @@ export function NoWayTo({
         </button>
       )}
       <MutualsNote target={target} {...mutuals} />
+      {under?.(beside.map((w) => w.entry.person.id))}
     </div>
   );
 }

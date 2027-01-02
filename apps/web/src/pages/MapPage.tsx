@@ -20,6 +20,7 @@ import {
   orbitGroupKey,
   orgKeyResolver,
   STAGE_LABELS,
+  storedConnector,
   TIE_BAND_LABELS,
   tieBand,
   withoutRetiredTies,
@@ -47,6 +48,7 @@ import { askLabel, StepDrawers, useIntroAsks, useWriteHere, writeKey } from '../
 import { useFriendAsk, useFriendRoutes } from '../components/friends/FriendWays';
 import { LinkedInImportButton } from '../components/LinkedInImport';
 import { BestWaysIn, type WayActs } from '../components/map/BestWaysIn';
+import { CloseTo } from '../components/map/CloseTo';
 import { ColdPeople } from '../components/map/ColdPeople';
 import { LensList } from '../components/map/LensList';
 import { exampleQueries, MapExamples, topCompanies } from '../components/map/MapExamples';
@@ -55,6 +57,7 @@ import { MapPersonCard } from '../components/map/MapPersonCard';
 import { type MissView, NoMatch } from '../components/map/NoMatch';
 import { NoWayTo } from '../components/map/NoWayTo';
 import { QUIET } from '../components/map/quiet';
+import { useTargetMutuals } from '../components/map/ReachMutuals';
 import { ReachSearch } from '../components/map/ReachSearch';
 import { RouteCard } from '../components/map/RouteCard';
 import { useFriendRows } from '../components/map/RoutePerson';
@@ -801,6 +804,17 @@ export function MapPage() {
     [target, ownPaths, friendRoutes, friends],
   );
   // plan 27: someone on a route was rescored (a warm reply read): the routes re-rank like new evidence
+  // the stored warm-connector pool, for the people listed under the routes (the routes read it through the reach graph)
+  const poolIds = useMemo(
+    () =>
+      new Set([
+        ...people.filter((p) => storedConnector(p)).map((p) => p.id),
+        ...friends.flatMap((f) => (f.personId ? [f.personId] : [])),
+      ]),
+    [people, friends],
+  );
+  // who LinkedIn says knows them: counted under the routes, and said when it could not be asked
+  const mutuals = useTargetMutuals(user, target);
   const routePeople = useMemo(() => (paths ?? []).flatMap((r) => r.hops.map((h) => h.toId)), [paths]);
   const routeCloseness = useClosenessKey(routePeople);
   const lastCloseness = useRef<string | undefined>(undefined);
@@ -1208,6 +1222,21 @@ export function MapPage() {
   };
   // the same intro request for a warm intro path from Village, which names who introduces and to whom
   const { ask: askIntroVia, isAsking } = useAskIntro(user, working);
+  // the people who know the person best, under their cards: never someone the cards already show
+  const closeTo = (shown: string[]) =>
+    user &&
+    target && (
+      <CloseTo
+        key={`close-${target.id}`}
+        user={user}
+        target={target}
+        mutuals={mutuals.result}
+        onAsk={(personId, score) => void askIntroVia(personId, target.id, score)}
+        isAsking={(personId) => isAsking(personId, target.id)}
+        pool={pool === 'close' ? poolIds : undefined}
+        exclude={shown}
+      />
+    );
   // where each intro request stands, so the button that made it says so, and "Write to" opens the draft here
   const asks = useIntroAsks(user?.id);
   const { write: writeHere } = useWriteHere(user, working);
@@ -2056,11 +2085,14 @@ export function MapPage() {
                     user={user}
                     target={target}
                     pool={pool}
+                    mutuals={mutuals}
+                    under={closeTo}
                     onWriteTarget={() => void writeHere(target.id)}
                     writingTarget={working.isBusy(writeKey(target.id))}
                     {...wayActs}
                   />
                 )}
+                {!!paths?.length && closeTo(routePeople)}
                 <Link
                   to={`/people/${target.id}`}
                   className={cx('inline-flex items-center pt-1 text-[13px] text-ink-2 hover:text-ink', TAP)}
