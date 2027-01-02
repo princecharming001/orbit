@@ -288,6 +288,7 @@ export async function screen(
             ].join('\n'),
           screenSchema,
           1024,
+          signal,
         );
         if (!out) {
           failed++;
@@ -363,6 +364,7 @@ async function judgeBatch(
   ask: string,
   items: JudgeItem[],
   texts: Map<string, string>,
+  signal?: AbortSignal,
 ): Promise<Map<string, Map<string, JudgedAnswer>>> {
   // questions are numbered across the batch so the same text is one number
   const qIds = new Map<string, string>();
@@ -390,6 +392,7 @@ async function judgeBatch(
       ].join('\n'),
     answerSchema,
     maxTokens,
+    signal,
   );
   const result = new Map<string, Map<string, JudgedAnswer>>();
   if (!out) return result;
@@ -463,7 +466,7 @@ export async function judge(
     while (next < batches.length && !signal?.aborted) {
       const b = batches[next++]!;
       try {
-        const got = await judgeBatch(ask, b, texts);
+        const got = await judgeBatch(ask, b, texts, signal);
         const rows: { key: string; userId: string; at: string; value: unknown }[] = [];
         const at = new Date().toISOString();
         for (const it of b) {

@@ -61,9 +61,10 @@ const OVERRIDES: Record<string, string> = {
   asu: 'Arizona State University',
   unc: 'University of North Carolina at Chapel Hill',
   umd: 'University of Maryland, College Park',
-  uva: 'University of Virginia',
+  uva: 'University of Virginia, Charlottesville',
   uw: 'University of Washington',
   ut: 'The University of Texas at Austin',
+  utd: 'The University of Texas at Dallas',
   'ut austin': 'The University of Texas at Austin',
   bu: 'Boston University',
   gt: 'Georgia Institute of Technology',
@@ -123,7 +124,197 @@ const OVERRIDES: Record<string, string> = {
   'virginia tech': 'Virginia Tech',
   uiuc: 'University of Illinois Urbana-Champaign',
   sjsu: 'San Jose State University',
+  'stony brook': 'Stony Brook University',
+  'de anza': 'De Anza College',
+  csuf: 'California State University, Fullerton',
+  csula: 'California State University, Los Angeles',
+  uncc: 'University of North Carolina at Charlotte',
+  uconn: 'University of Connecticut',
+  mizzou: 'University of Missouri',
+  uic: 'University of Illinois Chicago',
+  utk: 'The University of Tennessee, Knoxville',
+  unr: 'University of Nevada, Reno',
+  sfsu: 'San Francisco State University',
+  'texas tech': 'Texas Tech University',
+  'montana state': 'Montana State University - Bozeman',
+  'buffalo state': 'SUNY Buffalo State University',
+  'penn state behrend': 'Pennsylvania State University, Penn State Erie-Behrend College',
+  'penn state erie': 'Pennsylvania State University, Penn State Erie-Behrend College',
+  'miami university': 'Miami University of Ohio',
+  'miami of ohio': 'Miami University of Ohio',
 };
+
+/**
+ * University systems: several schools under one name, each told apart by its campus. A campus is written many ways
+ * ("UC San Diego", "University of California San Diego", "University of California at San Diego") and the list has only
+ * some of them, so every way is made from the two halves: any name of the system, then the campus. All folded.
+ */
+const SYSTEMS: {
+  /** how the list writes the system at the start of a school's name */
+  names: string[];
+  /** how people write it */
+  short: string[];
+  /** the campus the system's name alone means, as people say it ("University of Texas" is Austin) */
+  main?: string;
+  /** schools of the system the list does not name by it, and the campus each is */
+  also?: Record<string, string>;
+}[] = [
+  { names: ['university of california'], short: ['uc', 'u c'] },
+  {
+    names: ['california state university'],
+    short: ['csu', 'cal state', 'cal state university', 'california state'],
+  },
+  {
+    names: ['california polytechnic state university', 'california state polytechnic university'],
+    short: ['cal poly'],
+  },
+  {
+    names: [
+      'state university of new york college of technology',
+      'state university of new york college',
+      'state university of new york',
+      'suny college of agriculture and technology',
+      'suny college of technology',
+      'suny college',
+      'suny',
+    ],
+    short: ['suny', 'state university of new york'],
+    also: {
+      'Binghamton University': 'binghamton',
+      'Stony Brook University': 'stony brook',
+      'University at Albany': 'albany',
+      'University at Buffalo': 'buffalo',
+    },
+  },
+  { names: ['cuny'], short: ['cuny', 'city university of new york'] },
+  {
+    names: ['university of texas'],
+    short: ['ut', 'u t', 'u of texas'],
+    main: 'The University of Texas at Austin',
+  },
+  { names: ['texas a and m university'], short: ['texas a and m', 'tamu', 'a and m'] },
+  {
+    names: ['pennsylvania state university penn state', 'pennsylvania state university'],
+    short: ['penn state', 'penn state university', 'psu'],
+    main: 'Pennsylvania State University',
+    also: { 'Pennsylvania State University': 'university park' },
+  },
+  {
+    names: ['university of illinois'],
+    short: ['ui', 'u of i', 'u of illinois'],
+    main: 'University of Illinois Urbana-Champaign',
+  },
+  {
+    names: ['university of michigan'],
+    short: ['um', 'u m', 'umich', 'u of m', 'u of michigan'],
+    main: 'University of Michigan - Ann Arbor',
+  },
+  {
+    names: ['university of massachusetts'],
+    short: ['umass', 'u mass'],
+    main: 'University of Massachusetts at Amherst',
+  },
+  {
+    names: ['university of north carolina'],
+    short: ['unc'],
+    main: 'University of North Carolina at Chapel Hill',
+  },
+  {
+    names: ['university of maryland'],
+    short: ['umd', 'um', 'u of maryland'],
+    main: 'University of Maryland, College Park',
+  },
+  {
+    names: ['university of wisconsin'],
+    short: ['uw', 'u of wisconsin'],
+    main: 'University of Wisconsin - Madison',
+  },
+  { names: ['university of washington'], short: ['uw', 'u of washington'] },
+  {
+    names: ['university of colorado'],
+    short: ['cu', 'uc', 'u of colorado'],
+    main: 'University of Colorado at Boulder',
+  },
+  { names: ['colorado state university'], short: ['csu', 'colorado state'] },
+  {
+    names: ['university of minnesota'],
+    short: ['umn', 'u of minnesota'],
+    main: 'University of Minnesota, Twin Cities',
+  },
+  {
+    names: ['university of tennessee'],
+    short: ['ut', 'utk', 'u of tennessee'],
+    main: 'The University of Tennessee, Knoxville',
+  },
+  { names: ['indiana university'], short: ['iu'], main: 'Indiana University - Bloomington' },
+  { names: ['purdue university'], short: ['purdue'] },
+  { names: ['rutgers university'], short: ['rutgers'] },
+  { names: ['ohio state university'], short: ['ohio state', 'osu'] },
+  { names: ['louisiana state university'], short: ['lsu', 'louisiana state'] },
+  {
+    names: ['university of nebraska'],
+    short: ['u of nebraska'],
+    main: 'University of Nebraska, Lincoln',
+  },
+  { names: ['university of nevada'], short: ['u of nevada'] },
+  { names: ['university of missouri'], short: ['um', 'mizzou', 'u of missouri'] },
+  { names: ['university of houston'], short: ['uh', 'u of houston'] },
+  { names: ['university of hawaii'], short: ['uh', 'u of hawaii'], main: 'University of Hawaii at Manoa' },
+  { names: ['university of alabama'], short: ['ua', 'bama'] },
+  { names: ['university of arkansas'], short: ['ua', 'uark', 'u of arkansas'] },
+  { names: ['university of alaska'], short: ['ua', 'u of alaska'] },
+  { names: ['university of south carolina'], short: ['usc', 'uofsc'] },
+  { names: ['university of pittsburgh'], short: ['pitt'] },
+  { names: ['university of connecticut'], short: ['uconn'] },
+  { names: ['university of cincinnati'], short: ['uc'] },
+  { names: ['montana state university'], short: ['msu', 'montana state'] },
+];
+
+/** "Empire State" is New York and "California State" is a whole system: neither is one school. */
+const PLACE_STATE = new Set(['empire', 'california']);
+
+/** "Columbus State" is what students of the Georgia university and of the Ohio community college both say. */
+const TWO_SCHOOLS = new Set(['columbus state']);
+
+/** What follows a system's name when it is an office, or a school of its own kind rather than a campus. */
+const NOT_A_CAMPUS =
+  /^(?:of|for|and|in|system|central|chancellors|office|administration|college of|school of|health|medical branch|md anderson)\b|\b(?:system|office|flex)\b/;
+
+/** The words a system's names start with, so a school is only held against the systems it may be in. */
+const startOf = (folded: string) => folded.split(' ', folded.startsWith('university of ') ? 3 : 1).join(' ');
+const SYSTEMS_BY_START = new Map<string, Set<(typeof SYSTEMS)[number]>>();
+for (const system of SYSTEMS)
+  for (const n of system.names) {
+    const at = SYSTEMS_BY_START.get(startOf(n));
+    if (at) at.add(system);
+    else SYSTEMS_BY_START.set(startOf(n), new Set([system]));
+  }
+const ALSO = new Map(
+  SYSTEMS.flatMap((system) =>
+    Object.entries(system.also ?? {}).map(([name, campus]) => [name, { system, campus }] as const),
+  ),
+);
+
+/** The campus a folded school name names within a system ("university of california at san diego": "san diego"). */
+function campusOf(folded: string, system: (typeof SYSTEMS)[number]): string | undefined {
+  const name = system.names.find((n) => folded.startsWith(`${n} `));
+  if (!name) return undefined;
+  const campus = folded
+    .slice(name.length + 1)
+    .replace(/^at /, '')
+    .replace(/ (?:campus|college|university|medical center)$/, '');
+  return campus && !NOT_A_CAMPUS.test(campus) && campus.split(' ').length <= 3 ? campus : undefined;
+}
+
+/** Every way a campus of a system is written: each name of the system, then the campus. */
+function campusForms(campus: string, system: (typeof SYSTEMS)[number]): string[] {
+  const towns = [campus];
+  if (campus === 'los angeles') towns.push('la');
+  if (campus.startsWith('saint ')) towns.push(campus.replace(/^saint /, 'st '));
+  return [...system.names.filter((n) => !n.includes(' college')), ...system.short].flatMap((head) =>
+    towns.flatMap((town) => [`${head} ${town}`, `${head} at ${town}`]),
+  );
+}
 
 /** Words too common to name a school by themselves. Folded. */
 const GENERIC = new Set(
@@ -238,6 +429,13 @@ export function* schoolIndexSteps(rows: readonly SchoolRow[]): Generator<undefin
   const claims = new Map<string, Set<string>>();
   const names = new Map<string, Set<string>>();
   const known = new Set(rows.map((r) => r.name));
+  const campuses = new Map<string, Set<string>>();
+  const states = new Map<string, Set<string>>();
+  const note = (to: Map<string, Set<string>>, key: string, school: string) => {
+    const set = to.get(key);
+    if (set) set.add(school);
+    else to.set(key, new Set([school]));
+  };
   const claim = (key: string, school: string) => {
     if (!key) return;
     let set = claims.get(key);
@@ -246,9 +444,10 @@ export function* schoolIndexSteps(rows: readonly SchoolRow[]): Generator<undefin
   };
   for (const r of rows) {
     yield;
-    exact.set(foldSchoolText(r.name), r.name);
+    const folded = [r.name, ...r.aliases].map(foldSchoolText);
+    exact.set(folded[0]!, r.name);
     names.set(r.name, new Set([r.name, ...r.aliases]));
-    for (const a of r.aliases) claim(foldSchoolText(a), r.name);
+    for (const a of folded.slice(1)) claim(a, r.name);
     for (const a of acronymForms(r.name)) {
       claim(foldSchoolText(a), r.name);
       names.get(r.name)!.add(a);
@@ -266,6 +465,27 @@ export function* schoolIndexSteps(rows: readonly SchoolRow[]): Generator<undefin
     // "University of Minnesota, Twin Cities" -> "University of Minnesota", "Northeastern University Oakland" -> no
     const base = /^(.+?)\s*(?:,|\s[-–]\s)\s*\S.*$/.exec(r.name)?.[1];
     if (base && r.kind === 1) claim(`base:${foldSchoolText(base)}`, r.name);
+    if (r.kind !== 1) continue;
+    // "San Diego State University" -> "San Diego State"
+    const state = /^(.+) state university$/.exec(folded[0]!)?.[1];
+    if (state && !GENERIC.has(state) && !PLACE_STATE.has(state)) note(states, `${state} state`, r.name);
+    const also = ALSO.get(r.name);
+    const systems = new Set(folded.flatMap((n) => [...(SYSTEMS_BY_START.get(startOf(n)) ?? [])]));
+    if (also) systems.add(also.system);
+    for (const system of systems) {
+      const found = new Set(folded.map((n) => campusOf(n, system)));
+      if (also?.system === system) found.add(also.campus);
+      found.delete(undefined);
+      for (const campus of found) {
+        for (const form of campusForms(campus!, system)) note(campuses, form, r.name);
+        // "Fresno State", "Long Beach State"
+        if (system.names[0] === 'california state university') note(campuses, `${campus} state`, r.name);
+      }
+      // "UCSF", "CSULB": the system and the campus in initials, when the school's site is called that
+      const site = /^(?:www\.)?([a-z]{4,5})\.edu$/i.exec(r.domain ?? '')?.[1]?.toLowerCase();
+      if (found.size && site && system.short.some((x) => x.length <= 4 && site.startsWith(x)))
+        note(campuses, site, r.name);
+    }
   }
   const map = new Map<string, string>(exact);
   for (const [key, set] of claims) {
@@ -276,6 +496,23 @@ export function* schoolIndexSteps(rows: readonly SchoolRow[]): Generator<undefin
     if (key.replace(/\s/g, '').length <= 3) continue;
     map.set(key, [...set][0]!);
   }
+  // "Washington State" is the university before it is the community college of that name
+  for (const [key, set] of states) {
+    const rivals = [...(claims.get(key) ?? [])].filter(
+      (c) => !set.has(c) && !/\b(?:community|technical) college\b/i.test(c),
+    );
+    if (set.size === 1 && !rivals.length && !TWO_SCHOOLS.has(key)) map.set(key, [...set][0]!);
+  }
+  // a campus by any name of its system: only where the list's own names are silent, and only when one school fits
+  for (const [key, set] of campuses) {
+    if (map.has(key) || set.size !== 1) continue;
+    const school = [...set][0]!;
+    if ([...(claims.get(key) ?? [])].every((c) => c === school)) map.set(key, school);
+  }
+  for (const { names: full, short, main } of SYSTEMS)
+    if (main && known.has(main))
+      for (const key of [...full, ...short.filter((x) => x.length > 3)])
+        if (!map.has(key)) map.set(key, main);
   // a multi-campus base name goes to the campus with the most names students use, when one clearly leads
   const bases = new Map<string, string[]>();
   for (const [key, set] of claims) if (key.startsWith('base:')) bases.set(key.slice(5), [...set]);
@@ -341,10 +578,58 @@ const WELL_KNOWN: Record<string, string> = {
   'university of washington': 'University of Washington',
 };
 
+/** The University of California campuses, which the one-word names above cannot cover ("UC San Diego"). */
+const UC_CAMPUS =
+  /^(?:uc|university of california)(?: at)? (berkeley|davis|irvine|los angeles|merced|riverside|san diego|san francisco|santa barbara|santa cruz)$/;
+
 /** The school a well-known short name surely means ("berkeley", "UCLA", "Georgia Tech"), without the full list. */
 export function knownSchool(text: string): string | undefined {
   const k = foldSchoolText(text);
-  return OVERRIDES[k] ?? WELL_KNOWN[k];
+  const campus = UC_CAMPUS.exec(k)?.[1];
+  return (
+    OVERRIDES[k] ??
+    WELL_KNOWN[k] ??
+    (campus && `University of California, ${campus.replace(/\b[a-z]/g, (c) => c.toUpperCase())}`)
+  );
+}
+
+/** A name written out as a school's: "University of Miami", "Boston College", "UC Davis", "Ohio State", "Georgia Tech". */
+const SCHOOL_WORDS = /\b(?:university|college|polytechnic|school of|institute of technology)\b|\bacademy$/;
+const SCHOOL_FORMS =
+  /^(?:uc|ut|uw|um|umass|unc|cu|iu|suny|cuny|csu|cal|iit|nit) [a-z]|[a-z] (?:state|tech|school)$/;
+/** An organization with a school's word in its name that is an employer: nobody studies there. */
+const NOT_A_SCHOOL =
+  /\b(?:college board|hospitals?|health|healthcare|medical center|credit union|press|bookstore|foundation|club)\b/;
+/**
+ * Short names that mean the school wherever they stand. The list has thousands of others that are also a company
+ * ("Mercer", "Emerson", "Kellogg", "Columbia", and a misspelling that reads "Pfizer"), so a name not here settles
+ * nothing by itself.
+ */
+const SURELY_SCHOOLS = new Set(
+  `berkeley|stanford|harvard|yale|princeton|cornell|dartmouth|georgetown|vanderbilt|caltech|purdue|rutgers|tufts|upenn|wharton
+uchicago|umich|michigan|northwestern|northeastern|duke|jhu|johns hopkins|notre dame|carnegie mellon|uiuc|umass|uconn|mizzou|uoft
+uwaterloo|stony brook|boston u|u of t|u of m|u of michigan|u penn|case western|holy cross|william and mary|texas a and m|tamu
+berkeley haas|berkeley met|michigan ross|stanford gsb|mit sloan|eth zurich|byu|oxford|cambridge|de anza|cal poly|cooper union`.split(
+    /[|\n]/,
+  ),
+);
+
+/**
+ * Whether the words beside a title surely name a school, with nothing else known of the person. Only asked of a name
+ * the list knows or one that is written out as a school's.
+ */
+export function surelySchool(text: string, known: boolean): boolean {
+  const k = foldSchoolText(text);
+  if (NOT_A_SCHOOL.test(k)) return false;
+  if (SCHOOL_WORDS.test(k)) return true;
+  if (!known) return false;
+  // "UCLA", "MIT", "SJSU": initials, as the school writes them
+  if (
+    /^[a-z]{3,6}$/.test(k) &&
+    (k in OVERRIDES ? k.length <= 4 : /^[A-Z.]+$/.test(text.trim()) && /^u|u$|^cs/.test(k))
+  )
+    return k !== 'tuck' && k !== 'haas' && k !== 'penn';
+  return SCHOOL_FORMS.test(k) || SURELY_SCHOOLS.has(k);
 }
 
 // own keys only: a word like "constructor" or "toString" in someone's data must not find a built-in

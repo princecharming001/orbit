@@ -16,7 +16,7 @@
  * the top 3", "each of them") or a research question ("who should I talk to for IB?").
  */
 import { INDUSTRY_WORDS, type TitleFamily } from '@orbit/core/search';
-import { compileSearch } from './searchCompile';
+import { compileSearch, roleWords, withoutNamedJobs } from './searchCompile';
 
 /** The channel the student named, as the drafting tools take it. */
 export type AskedChannel = 'linkedin' | 'email';
@@ -87,7 +87,7 @@ const PHRASE_WORD = new RegExp(
 
 /** Words that mean several people the student describes, never one they name. */
 const PEOPLE =
-  /\b(people|ppl|folks|women|men|girls|guys|ladies|everyone|everybody|anyone|anybody|whoever|contacts|connections|friends|alumni|alums?|grads|graduates|classmates|students|mentors|bankers|analysts|associates|consultants|engineers|swes|developers|pms|product managers|designers|investors|vcs|angels|recruiters|founders|co-?founders|lawyers|attorneys|marketers|researchers|professors|traders|quants|interns|managers|partners|directors|vps|executives|employees|professionals|ones)\b/i;
+  /\b(people|ppl|folks|women|men|girls|guys|ladies|everyone|everybody|anyone|anybody|whoever|contacts|connections|friends|alumni|alums?|grads|graduates|classmates|students|mentors|bankers|analysts|associates|consultants|engineers|scientists|swes|developers|pms|product managers|designers|investors|vcs|angels|recruiters|founders|co-?founders|lawyers|attorneys|marketers|researchers|professors|traders|quants|interns|managers|partners|directors|vps|executives|employees|professionals|ones)\b/i;
 
 /** People already on the table: the thread's own follow-ups read these ("draft to the top 3", "each of them"). */
 const ON_THE_TABLE =
@@ -166,12 +166,14 @@ function readWho(who: string): Omit<DraftAskInput, 'ask' | 'channel' | 'count' |
   const roles: string[] = [];
   for (const p of spec?.positions ?? []) {
     if (p.negate) continue;
-    if (p.role?.founder) roles.push('founders');
-    roles.push(...(p.role?.families ?? []));
+    roles.push(...roleWords(p.role));
   }
-  for (const [re, family] of FIELDS) if (re.test(who)) roles.push(family);
+  // a job named by its title is only that job: "data scientists" are not everyone in data and ML
+  const fields = withoutNamedJobs(who);
+  for (const [re, family] of FIELDS) if (re.test(fields)) roles.push(family);
   // "product designers" is design, "sales engineers" engineering: the noun the phrase ends on wins over its modifier
-  const said = uniq(roles);
+  // "banking analysts" are the people in banking, and not every analyst
+  const said = uniq(roles).filter((r, _, all) => r !== 'analyst' || all.length === 1);
   if (said.length) out.roles = said.includes('design') ? said.filter((r) => r !== 'product') : said;
   const companies = uniq([
     ...(spec?.positions ?? []).flatMap((p) => (p.negate ? [] : (p.company?.names ?? []))),

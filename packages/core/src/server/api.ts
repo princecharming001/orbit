@@ -1385,6 +1385,60 @@ export interface FriendNetworkResponse {
   nextCursor: string | null;
 }
 /**
+ * POST /friends/find: everyone the viewer's friends and fellow group members share, searched at once by plain words.
+ * The three lists are ANDed, the words inside one are ORed, and at least one list must hold a word. Each list takes at
+ * most 24 words of 2 to 60 characters.
+ *
+ * A word matches where a word of the text starts, whatever the case: at the start of the text, or after a character
+ * that is not a letter or a digit. "recruit" finds "Technical Recruiter"; "hr" finds "HR Manager" and "HRBP", never
+ * "three"; "human resources" finds that phrase. Everything in it is plain text, no wildcards.
+ */
+export interface FriendsFindRequest {
+  /** any of these at the start of a word in the shared title; empty or absent = any title */
+  titles?: string[];
+  /** any of these at the start of a word in the shared company name, or equal to its whole domain; empty or absent = any company */
+  companies?: string[];
+  /** any of these at the start of a word in the shared school; empty or absent = any school */
+  schools?: string[];
+  /** default 200, max 400 */
+  limit?: number;
+}
+/** Someone a friend or classmate shares: once, with everyone the viewer can reach them through. Never the viewer, their own friends and fellow group members, nor anyone they already have. */
+export interface FriendsFindPerson {
+  /** the shared person's id in the first `via` owner's network */
+  personId: string;
+  displayName: string;
+  title: string | null;
+  company: string | null;
+  companyDomain: string | null;
+  linkedinSlug: string | null;
+  school: string | null;
+  isAlumni: boolean;
+  photoUrl: string | null;
+  /** who the caller can reach this person through: the closest first, friends before classmates, at most 10 */
+  via: {
+    friendUserId: string;
+    /** the friend's or classmate's own name */
+    name: string;
+    /** "friend", or the group's short name when the caller only shares a group with them */
+    label: string;
+    /** the shared person's id in that owner's network (what an intro ask names) */
+    targetId: string;
+    closeness: 1 | 2 | 3;
+  }[];
+}
+export interface FriendsFindResponse {
+  /** the closest first, then people reachable through a friend before those only a group reaches, then by name */
+  people: FriendsFindPerson[];
+  /**
+   * how many distinct people matched before the limit. Capped: the server reads the 4,000 closest matching rows (and as
+   * many again for friends who share only some companies), so a very common word counts only the people in those
+   */
+  total: number;
+  /** how many friends and classmates were searched */
+  owners: number;
+}
+/**
  * POST /friends/routes { target }: the routes through friends to one of the viewer's people or to a company, and
  * nothing else. Read from the friends' projections alone: no LinkedIn lookup, no reading queued, nothing stored.
  * Each path is you, the friend, the person, shaped and scored as /paths/find shapes a friend route.
@@ -2162,6 +2216,7 @@ export const API_ROUTES = [
   '/friends/shares/:friendUserId',
   '/friends/shares',
   '/friends/network',
+  '/friends/find',
   '/friends/asks',
   '/friends/asks/:id/respond',
   '/friends/asks/respond',

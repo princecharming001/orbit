@@ -28399,8 +28399,8 @@ async function thread(ctx) {
   );
   const answered = new Set(all.filter((p) => !p.deleted_at && p.parent_id).map((p) => p.parent_id));
   const rows = all.filter((p) => !p.deleted_at || answered.has(p.id));
-  const [[view3], posts] = await Promise.all([threadViews(ctx.db, [t]), postViews(ctx.db, me2, rows)]);
-  const out = { thread: view3, posts };
+  const [[view4], posts] = await Promise.all([threadViews(ctx.db, [t]), postViews(ctx.db, me2, rows)]);
+  const out = { thread: view4, posts };
   return json(200, out);
 }
 async function underPostLimit(ctx, me2) {
@@ -28443,11 +28443,11 @@ async function startThread(ctx) {
         returning id`;
       return { threadId: t3.id, postId: await addPost(tx, t3.id, def.slug, me2, bodyText, now) };
     });
-    const [[t2], view4] = await Promise.all([
+    const [[t2], view5] = await Promise.all([
       threadIn(ctx.db, def.slug, made2.threadId).then((x) => threadViews(ctx.db, [x])),
       postViewOf(ctx.db, me2, made2.postId)
     ]);
-    const out2 = { thread: t2, post: view4 };
+    const out2 = { thread: t2, post: view5 };
     return json(200, out2);
   }
   const company = text3(b, "company", 80);
@@ -28471,11 +28471,11 @@ async function startThread(ctx) {
     const postId = await addPost(tx, t2.id, def.slug, me2, bodyText, now);
     return { threadId: t2.id, postId };
   });
-  const [[t], view3] = await Promise.all([
+  const [[t], view4] = await Promise.all([
     threadIn(ctx.db, def.slug, made.threadId).then((x) => threadViews(ctx.db, [x])),
     postViewOf(ctx.db, me2, made.postId)
   ]);
-  const out = { thread: t, post: view3 };
+  const out = { thread: t, post: view4 };
   return json(200, out);
 }
 async function livePost(db2, me2, slug, id) {
@@ -28485,8 +28485,8 @@ async function livePost(db2, me2, slug, id) {
   return row;
 }
 async function postResponse(ctx, me2, id, extra = {}) {
-  const [view3, standing] = await Promise.all([postViewOf(ctx.db, me2, id), standingOf2(ctx.db, me2)]);
-  const out = { post: view3, standing, ...extra };
+  const [view4, standing] = await Promise.all([postViewOf(ctx.db, me2, id), standingOf2(ctx.db, me2)]);
+  const out = { post: view4, standing, ...extra };
   return json(200, out);
 }
 async function reply(ctx) {
@@ -32120,7 +32120,11 @@ async function ownerPage(db2, ownerId2, allowed2, o) {
 }
 function underModes(friends, rows) {
   const byOwner = /* @__PURE__ */ new Map();
-  for (const r of rows) byOwner.set(r.owner_user_id, [...byOwner.get(r.owner_user_id) ?? [], r]);
+  for (const r of rows) {
+    const mine = byOwner.get(r.owner_user_id);
+    if (mine) mine.push(r);
+    else byOwner.set(r.owner_user_id, [r]);
+  }
   const out = [];
   for (const friend of friends) {
     const mine = byOwner.get(friend.userId);
@@ -32166,21 +32170,25 @@ async function sharesAtCompany(db2, friends, company, domain) {
   return underModes(friends, rows);
 }
 async function selfKeys(db2, viewerId) {
+  return accountKeys(db2, [viewerId]);
+}
+async function accountKeys(db2, userIds) {
+  const ids2 = [...userIds];
   const rows = await db2.sql`
-    select 'email' as kind, email as value from orbit.users where id = ${viewerId}::uuid
+    select 'email' as kind, email as value from orbit.users where id = any(${ids2}::uuid[])
     union all
     select 'email', p.primary_email from orbit.people p
-     where p.user_id = ${viewerId}::uuid and p.is_self and p.primary_email is not null
+     where p.user_id = any(${ids2}::uuid[]) and p.is_self and p.primary_email is not null
     union all
     select 'linkedin_member', p.linkedin_member_id from orbit.people p
-     where p.user_id = ${viewerId}::uuid and p.is_self and p.linkedin_member_id is not null
+     where p.user_id = any(${ids2}::uuid[]) and p.is_self and p.linkedin_member_id is not null
     union all
     select 'linkedin_slug', p.linkedin_slug from orbit.people p
-     where p.user_id = ${viewerId}::uuid and p.is_self and p.linkedin_slug is not null
+     where p.user_id = any(${ids2}::uuid[]) and p.is_self and p.linkedin_slug is not null
     union all
     select i.kind, i.value_norm from orbit.person_identities i
       join orbit.people p on p.id = i.person_id and p.is_self
-     where i.user_id = ${viewerId}::uuid and i.kind in ('email', 'linkedin_member', 'linkedin_slug')`;
+     where i.user_id = any(${ids2}::uuid[]) and i.kind in ('email', 'linkedin_member', 'linkedin_slug')`;
   const keys = { members: [], slugs: [], emailHashes: [], names: [] };
   for (const r of rows) {
     if (!r.value) continue;
@@ -32289,14 +32297,14 @@ async function matchShares(db2, viewerId, shares3, hidden = NO_SOURCES.hidden) {
 }
 function samePeople(shares3) {
   const parent = /* @__PURE__ */ new Map();
-  const find3 = (x) => {
+  const find4 = (x) => {
     let r = x;
     while (parent.get(r) !== r) r = parent.get(r);
     parent.set(x, r);
     return r;
   };
   const join2 = (a, b) => {
-    const [x, y] = [find3(a), find3(b)];
+    const [x, y] = [find4(a), find4(b)];
     if (x === y) return;
     if (x < y) parent.set(y, x);
     else parent.set(x, y);
@@ -32316,7 +32324,7 @@ function samePeople(shares3) {
     }
   }
   const out = /* @__PURE__ */ new Map();
-  for (const s of shares3) out.set(s.person_id, find3(s.person_id));
+  for (const s of shares3) out.set(s.person_id, find4(s.person_id));
   return out;
 }
 var CLOSENESS_P = { 1: 0.35, 2: 0.6, 3: 0.85 };
@@ -32326,6 +32334,337 @@ function closenessPhrase(closeness, firstName) {
 var friendNode = (userId) => `friend:${userId}`;
 var friendPersonNode = (personId) => `friend_person:${personId}`;
 var isFriendNode = (id) => id.startsWith("friend:");
+
+// packages/core/src/search/fields.ts
+var FIELDS = [
+  {
+    key: "math",
+    label: "math",
+    said: [
+      "math",
+      "maths",
+      "mathematics",
+      "applied math",
+      "applied maths",
+      "applied mathematics",
+      "pure math"
+    ],
+    on: [
+      "math",
+      "maths",
+      "mathematics",
+      "mathematical",
+      "applied math",
+      "applied mathematics",
+      "mathematical sciences"
+    ]
+  },
+  {
+    key: "statistics",
+    label: "stats",
+    said: ["stats", "statistics", "statistical science"],
+    on: ["statistics", "stats", "statistical", "statistical science"]
+  },
+  {
+    key: "cs",
+    label: "CS",
+    said: ["cs", "compsci", "comp sci", "computer science", "cse"],
+    on: [
+      "cs",
+      "computer science",
+      "comp sci",
+      "compsci",
+      "eecs",
+      "cse",
+      "computing",
+      "software engineering",
+      "electrical engineering and computer science",
+      "electrical engineering & computer science"
+    ]
+  },
+  {
+    key: "eecs",
+    label: "EECS",
+    said: ["eecs"],
+    on: [
+      "eecs",
+      "electrical engineering and computer science",
+      "electrical engineering & computer science",
+      "computer science",
+      "electrical engineering"
+    ]
+  },
+  {
+    key: "ee",
+    label: "EE",
+    said: ["ee", "ece", "electrical engineering", "electrical and computer engineering"],
+    on: ["ee", "ece", "eecs", "electrical engineering", "electrical and computer engineering"]
+  },
+  {
+    key: "computer engineering",
+    label: "computer engineering",
+    said: ["computer engineering", "compe"],
+    on: ["computer engineering", "ece", "electrical and computer engineering"]
+  },
+  {
+    key: "data science",
+    label: "data science",
+    said: ["data science"],
+    on: ["data science", "data sciences", "data analytics"]
+  },
+  {
+    key: "econ",
+    label: "econ",
+    said: ["econ", "economics"],
+    on: ["econ", "economics", "economic", "mathematical economics"]
+  },
+  {
+    key: "finance",
+    label: "finance",
+    said: ["finance"],
+    on: ["finance", "financial engineering", "financial economics"],
+    loose: true
+  },
+  {
+    key: "accounting",
+    label: "accounting",
+    said: ["accounting"],
+    on: ["accounting", "accountancy"],
+    loose: true
+  },
+  {
+    key: "business",
+    label: "business",
+    said: ["business", "business administration", "bba", "commerce"],
+    on: ["business", "business administration", "bba", "commerce", "management", "haas", "wharton"],
+    loose: true
+  },
+  {
+    key: "marketing",
+    label: "marketing",
+    said: ["marketing"],
+    on: ["marketing"],
+    loose: true
+  },
+  {
+    key: "physics",
+    label: "physics",
+    said: ["physics", "applied physics", "astrophysics"],
+    on: ["physics", "astrophysics", "applied physics"]
+  },
+  {
+    key: "chemistry",
+    label: "chemistry",
+    said: ["chem", "chemistry"],
+    on: ["chemistry", "chem", "chemical biology"]
+  },
+  {
+    key: "biology",
+    label: "bio",
+    said: ["bio", "biology", "mcb", "molecular biology", "biological sciences", "integrative biology"],
+    on: [
+      "bio",
+      "biology",
+      "biological sciences",
+      "biological",
+      "mcb",
+      "molecular biology",
+      "cell biology",
+      "integrative biology",
+      "biochemistry"
+    ]
+  },
+  {
+    key: "neuroscience",
+    label: "neuroscience",
+    said: ["neuro", "neuroscience"],
+    on: ["neuroscience", "neurobiology", "neuro"]
+  },
+  {
+    key: "bioengineering",
+    label: "bioengineering",
+    said: ["bioe", "bioengineering", "biomedical engineering", "bme"],
+    on: ["bioengineering", "biomedical engineering", "bme", "bioe", "biological engineering"]
+  },
+  {
+    key: "mechanical engineering",
+    label: "mechanical engineering",
+    said: ["meche", "mech e", "mechanical engineering"],
+    on: ["mechanical engineering", "meche", "mechanical"]
+  },
+  {
+    key: "civil engineering",
+    label: "civil engineering",
+    said: ["civil engineering", "cee"],
+    on: ["civil engineering", "civil and environmental engineering", "cee"]
+  },
+  {
+    key: "chemical engineering",
+    label: "chemical engineering",
+    said: ["cheme", "chem e", "chemical engineering"],
+    on: ["chemical engineering", "cheme", "chemical and biomolecular engineering"]
+  },
+  {
+    key: "industrial engineering",
+    label: "IEOR",
+    said: ["ieor", "industrial engineering", "operations research", "orie"],
+    on: [
+      "ieor",
+      "industrial engineering",
+      "operations research",
+      "orie",
+      "industrial and systems engineering"
+    ]
+  },
+  {
+    key: "aerospace engineering",
+    label: "aerospace",
+    said: ["aero", "aerospace", "aerospace engineering", "aero astro"],
+    on: ["aerospace", "aeronautics", "astronautics", "aeronautical"]
+  },
+  {
+    key: "materials science",
+    label: "materials science",
+    said: ["materials science", "mse"],
+    on: ["materials science", "materials engineering", "mse"]
+  },
+  {
+    key: "engineering",
+    label: "engineering",
+    said: ["engineering"],
+    on: ["engineering", "eecs", "meche", "ieor"],
+    loose: true
+  },
+  {
+    key: "cognitive science",
+    label: "cog sci",
+    said: ["cogsci", "cog sci", "cognitive science"],
+    on: ["cognitive science", "cogsci", "cog sci"]
+  },
+  {
+    key: "psychology",
+    label: "psych",
+    said: ["psych", "psychology"],
+    on: ["psychology", "psych"]
+  },
+  {
+    key: "political science",
+    label: "poli sci",
+    said: ["poli sci", "polisci", "political science", "politics", "government"],
+    on: ["political science", "polisci", "poli sci", "politics", "government", "political economy"]
+  },
+  {
+    key: "international relations",
+    label: "international relations",
+    said: ["international relations", "international affairs"],
+    on: ["international relations", "international affairs", "international studies"]
+  },
+  {
+    key: "public policy",
+    label: "public policy",
+    said: ["public policy"],
+    on: ["public policy", "policy"]
+  },
+  {
+    key: "public health",
+    label: "public health",
+    said: ["public health"],
+    on: ["public health", "global health"]
+  },
+  {
+    key: "history",
+    label: "history",
+    said: ["history"],
+    on: ["history"],
+    loose: true
+  },
+  {
+    key: "english",
+    label: "English",
+    said: ["english", "english literature", "literature"],
+    on: ["english", "literature"],
+    loose: true
+  },
+  {
+    key: "philosophy",
+    label: "philosophy",
+    said: ["philosophy"],
+    on: ["philosophy"]
+  },
+  {
+    key: "sociology",
+    label: "sociology",
+    said: ["sociology"],
+    on: ["sociology"]
+  },
+  {
+    key: "anthropology",
+    label: "anthropology",
+    said: ["anthropology"],
+    on: ["anthropology"]
+  },
+  {
+    key: "linguistics",
+    label: "linguistics",
+    said: ["linguistics"],
+    on: ["linguistics"]
+  },
+  {
+    key: "environmental science",
+    label: "environmental science",
+    said: ["environmental science", "environmental studies"],
+    on: ["environmental science", "environmental studies", "environmental"]
+  },
+  {
+    key: "architecture",
+    label: "architecture",
+    said: ["architecture"],
+    on: ["architecture"],
+    loose: true
+  },
+  {
+    key: "design",
+    label: "design",
+    said: ["design"],
+    on: ["design"],
+    loose: true
+  },
+  {
+    key: "art history",
+    label: "art history",
+    said: ["art history"],
+    on: ["art history", "history of art"]
+  },
+  {
+    key: "music",
+    label: "music",
+    said: ["music"],
+    on: ["music"],
+    loose: true
+  },
+  {
+    key: "communications",
+    label: "communications",
+    said: ["communications", "comms", "media studies"],
+    on: ["communications", "communication", "media studies"],
+    loose: true
+  },
+  {
+    key: "journalism",
+    label: "journalism",
+    said: ["journalism"],
+    on: ["journalism"],
+    loose: true
+  },
+  {
+    key: "nursing",
+    label: "nursing",
+    said: ["nursing"],
+    on: ["nursing"],
+    loose: true
+  }
+];
+var BY_KEY = new Map(FIELDS.map((f3) => [f3.key, f3]));
 
 // packages/core/src/search/titles.ts
 var FAMILY_PATTERNS = [
@@ -32339,15 +32678,15 @@ var FAMILY_PATTERNS = [
   ],
   [
     "engineering",
-    /\b(ingeniero|ingeniera|ingenieur|ingenieurin|ingenieure|engenheiro|engenheira|ingegnere|desarrollador|entwickler|developpeur|engineer|engineers|engineering|developer|programmer|fullstack|full stack|frontend|front end|backend|back end|devops|sre|site reliability|web developer|coder)\b/
+    /\b(ingeniero|ingeniera|ingenieur|ingenieurin|ingenieure|engenheiro|engenheira|ingegnere|desarrollador|entwickler|developpeur|engineer|engineers|engineering|developer|programmer|software development|fullstack|full stack|frontend|front end|backend|back end|devops|sre|site reliability|web developer|coder|mle|mts|member of (?:the )?technical staff)\b/
   ],
   [
     "data_ml",
-    /\b(data scientist|data science|data engineer|data analyst|data analytics|statistician|applied scientist|quant|quantitative (researcher|analyst|trader|developer)|(machine learning|ml|ai|deep learning|nlp|computer vision|llm) (engineer|researcher|scientist|research|engineering|lead|architect|developer|intern)|analytics (engineer|manager|lead|analyst))\b/
+    /\b(data scientist|data science|data engineer|data analyst|data analytics|statistician|applied scientist|quant|quantitative (researcher|analyst|trader|developer)|mle|(machine learning|ml|ai|deep learning|nlp|computer vision|llm) (engineer|researcher|scientist|research|engineering|lead|architect|developer|intern)|analytics (engineer|manager|lead|analyst))\b/
   ],
   [
     "research",
-    /\b(researcher|scientist|phd|postdoc|post doctoral|professor|research (assistant|associate|engineer|fellow|scientist|intern|lead|analyst|scholar|staff|director|manager)|ra)\b/
+    /\b(researcher|(?<!data )scientist|phd|postdoc|post doctoral|professor|research (assistant|associate|engineer|fellow|scientist|intern|lead|analyst|scholar|staff|director|manager)|ra)\b/
   ],
   [
     "product",
@@ -32431,6 +32770,7 @@ var FAMILY_PATTERNS = [
     /\b(army|navy|air force|marine corps|marines|veteran|usmc|usaf|national guard|lieutenant|sergeant|captain usa|officer candidate|rotc|space force|coast guard)\b/
   ]
 ];
+var STUDENT_FAMILY = FAMILY_PATTERNS.find(([f3]) => f3 === "student")[1];
 var FIELD_WORDS = [
   [
     "engineering",
@@ -32541,8 +32881,34 @@ function readInvesting(title, org, otherJob = false) {
   return void 0;
 }
 var cache3 = /* @__PURE__ */ new Map();
+var CHIEF = String.raw`(?:ceo|cto|cfo|coo|cmo|cpo|cro|cio|ciso|chro|cxo|president|vice president|[se]?vp|managing (?:director|partner)|general partner|chairman|chairwoman|chair|chief \w+(?: \w+)? officer)s?|c-?suite`;
+var SOMEONE_ELSE = [
+  // ("From Intern to CEO" got there)
+  [
+    new RegExp(
+      String.raw`(?<!\bfrom\b[^|,]*)\b(?:to|for|with|under|supporting|assisting|advising|coaching|(?:office|desk) of)\s+(?:(?:the|our|a|an)\s+)?(?:(?!and\b|the\b)[\w'’]+\s+)?(?:${CHIEF})\b(?:['’]s)?(?:\s*(?:&|and|,|\/)\s*(?:the\s+)?(?:${CHIEF})\b)*`,
+      "gi"
+    ),
+    " "
+  ],
+  [
+    /\b(?:ceo|cto|cfo|coo|cmo|cpo|president|c-?suite)(?:['’]?s|s['’])?\s+(?=(?:office|assistant|aide|coach|advis[oe]r)\b)/gi,
+    ""
+  ],
+  // an award is no job
+  [
+    /\b(?:president|dean|chair(?:man)?|ceo|chancellor|provost)(?:['’]?s|s['’])\s+(?:club|list|award|circle|council|cup|medal|honou?rs?|scholar\w*)\b/gi,
+    " "
+  ]
+];
+var ownTitle = remembered((title) => {
+  const t = SOMEONE_ELSE.reduce((x, [re, as]) => x.replace(re, as), title);
+  return t === title ? title : t.replace(/\s+/g, " ").replace(/[\s|,&/–—-]+$/, "").trim();
+});
+var PAST_ASIDE = /\s*[([](?:ex|former|formerly|previous|previously|prev)\b[^)\]]*(?:[)\]]|$)/gi;
+var NOT_A_STUDENT = /\bstudents? (?:loans?|success|affairs|services?|life|outreach|engagement|experience|support|programs?|recruit\w*|housing|accounts?|financ\w*|health|conduct|activities|records|employment|advis\w*|counsel\w*|coordinators?|recruiters?)\b|\b(?:dean|director|head|office) of (?:\w+ )?students?\b|\bundergrad(?:uate)? (?:studies|education|programs?|admissions|affairs|advis\w*|research (?:coordinator|program))\b|\b(?:cfa|cpa|cfp|cma|frm|caia|pmp|cissp|bar(?: exam)?)\b(?: (?:level|part|exam) ?\w*)* candidates?\b/gi;
 function readTitle(title, org) {
-  const whole = (title ?? "").trim();
+  const whole = (title ?? "").replace(PAST_ASIDE, " ").trim();
   const key2 = `${whole}\0${org ?? ""}`;
   const hit = cache3.get(key2);
   if (hit) return hit;
@@ -32550,7 +32916,7 @@ function readTitle(title, org) {
   const held2 = parts.filter(
     (x) => !/^(?:ex|former|formerly|previous|previously|prev)\b[\s.-]/i.test(x.trim())
   );
-  const raw = held2.length && held2.length < parts.length ? held2.join(", ") : whole;
+  const raw = ownTitle(held2.length && held2.length < parts.length ? held2.join(", ") : whole);
   const t = ` ${normalizeTitle(foldAccents(raw))} `;
   const families = /* @__PURE__ */ new Set();
   const cut = (x) => x.replace(/(?<!\bgo)\s(?:to|for)\s.*$/i, " ");
@@ -32559,6 +32925,8 @@ function readTitle(title, org) {
   if (does.trim()) {
     for (const [f3, re] of FAMILY_PATTERNS) if (re.test(does) || re.test(doesRaw)) families.add(f3);
   }
+  const own3 = raw.replace(NOT_A_STUDENT, " ");
+  if (own3 !== raw && !STUDENT_FAMILY.test(own3.toLowerCase())) families.delete("student");
   const sentence2 = (
     // (an emoji or a dash in front does not make it a title)
     SENTENCE_START.test(raw.replace(/^[^\p{L}\p{N}]+/u, "")) || !/[,|/•·]/.test(raw) && raw.split(/\s+/).filter(Boolean).length > 9
@@ -32583,8 +32951,9 @@ function readTitle(title, org) {
   }
   const earlyEmployee = EARLY.test(t);
   if (earlyEmployee && !/\b(co ?founder|founder)\b/.test(t)) families.delete("founder");
+  if (/\bfounders? fellow(?:ship)?\b/.test(t)) families.delete("founder");
   const yearOnly = YEAR_ONLY.test(t.toLowerCase());
-  const status4 = yearOnly ? "student" : titleStatus(raw);
+  const status4 = yearOnly ? "student" : titleStatus(own3);
   const maybe = [];
   for (const [re, fams] of AMBIGUOUS)
     if (re.test(raw)) {
@@ -32608,7 +32977,7 @@ function readTitle(title, org) {
     families.delete("product");
   const read4 = {
     families: [...families],
-    seniority: yearOnly ? "student" : raw ? seniorityOfTitle(raw, founder, families.size > 0) : void 0,
+    seniority: yearOnly ? "student" : raw ? seniorityOfTitle(own3, founder, families.size > 0) : void 0,
     founder,
     club,
     status: status4,
@@ -32624,12 +32993,14 @@ function foldAccents(s) {
 }
 function seniorityOfTitle(raw, founder, hasFamily) {
   const t = ` ${normalizeTitle(raw)} `;
-  if (/\b(intern|internship|summer analyst|summer associate|co ?op)\b/.test(t)) return "intern";
+  if (/\b(intern|internship|summer (?:analyst|associate|consultant|engineer|researcher)|co ?op)\b/.test(t))
+    return "intern";
   const level = titleLevel(raw);
   if (founder) return "c_level";
   if (/\bchief\b|\b(ceo|cto|coo|cfo|cpo|cmo)\b|\bpresident\b(?! of)/.test(t) && !/\bvice president\b/.test(t))
     return "c_level";
   if (/\b(general partner|managing partner|managing director|partner)\b/.test(t)) return "c_level";
+  if (/\bsoftware development manager\b/.test(t)) return "manager";
   switch (level) {
     case "student":
       return "student";
@@ -32651,6 +33022,384 @@ function seniorityOfTitle(raw, founder, hasFamily) {
       return hasFamily ? "mid" : void 0;
   }
 }
+var NOT_PLURAL = /(?:ss|us|is|ics|ops)$|^(?:sales|operations|comms|communications|relations|resources|partnerships|ios|aws|saas|news|series|mts)$/i;
+function singularWord(w) {
+  if (w.length < 3 || !/s$/i.test(w) || NOT_PLURAL.test(w)) return w;
+  if (/[^aeiou]ies$/i.test(w) && w.length > 4) return w.replace(/ies$/i, "y");
+  if (/(?:ch|sh|x|ss)es$/i.test(w)) return w.slice(0, -2);
+  return w.slice(0, -1);
+}
+function singularTitle(text7) {
+  return text7.trim().replace(/[A-Za-z]+(?=\s*$|\s+of\s|\s+to\s+the\s|\s*[,/&]|\s+(?:and|or)\s)/gi, singularWord);
+}
+function readQueryTitle(text7) {
+  const one = singularTitle(text7);
+  let r = readTitle(one);
+  if (!r.families.length && one !== text7.trim()) r = readTitle(text7);
+  const words11 = normalizeTitle(one);
+  const bare3 = words11.split(" ").length <= 2;
+  return { families: r.families, seniority: bare3 || r.seniority === "mid" ? void 0 : r.seniority, words: words11 };
+}
+var GENERIC_TITLES = {
+  investing: /^(investor|vc|venture capitalist|venture capital)$/,
+  founder: /^(founder|co founder|cofounder)$/,
+  engineering: /^(engineer|engineering|software engineer|software engineering|developer|software developer|programmer)$/,
+  design: /^(designer|design)$/,
+  people_recruiting: /^(recruiter|recruiting|recruitment)$/,
+  product: /^(product manager|product management|product)$/,
+  sales: /^(sales|salesperson|salespeople|sales rep|sales representative)$/,
+  marketing: /^(marketer|marketing)$/,
+  consulting: /^(consultant|consulting|management consultant|management consulting|strategy consultant)$/,
+  banking: /^(banker|banking|investment banker|investment banking)$/,
+  research: /^(researcher|research)$/,
+  student: /^(student)$/,
+  creator: /^(creator|content creator)$/,
+  operations: /^(operations|ops)$/,
+  growth: /^(growth)$/
+};
+function genericFamilies(words11, families) {
+  const w = words11.trim();
+  const one = w.replace(/s$/, "");
+  return [...families].filter((f3) => GENERIC_TITLES[f3]?.test(w) || GENERIC_TITLES[f3]?.test(one));
+}
+var FIELD_NAMES = {
+  "hedge fund": "finance",
+  "hedge funds": "finance",
+  logistics: "operations",
+  law: "legal",
+  legal: "legal",
+  talent: "people_recruiting",
+  "talent acquisition": "people_recruiting",
+  recruiting: "people_recruiting",
+  people: "people_recruiting",
+  hr: "people_recruiting",
+  "human resources": "people_recruiting",
+  "people operations": "people_recruiting",
+  "people ops": "people_recruiting",
+  health: "healthcare",
+  healthcare: "healthcare",
+  "health care": "healthcare",
+  medicine: "healthcare",
+  medical: "healthcare",
+  "growth equity": "investing",
+  media: "media",
+  journalism: "media",
+  finance: "finance",
+  accounting: "finance",
+  vc: "investing",
+  venture: "investing",
+  "venture capital": "investing",
+  pe: "investing",
+  "private equity": "investing",
+  investing: "investing",
+  ib: "banking",
+  banking: "banking",
+  "investment banking": "banking",
+  executive: "executive",
+  eng: "engineering",
+  software: "engineering",
+  data: "data_ml",
+  ml: "data_ml",
+  ai: "data_ml",
+  "machine learning": "data_ml",
+  education: "education_academia",
+  academia: "education_academia",
+  government: "policy_government",
+  policy: "policy_government",
+  biotech: "life_sciences",
+  "life sciences": "life_sciences",
+  "life science": "life_sciences",
+  "real estate": "real_estate",
+  "customer success": "customer",
+  "customer support": "customer"
+};
+Object.setPrototypeOf(FIELD_NAMES, null);
+function fieldFamily(said2) {
+  const k = said2.trim().toLowerCase().replace(/[\s-]+/g, " ");
+  const own3 = FIELD_NAMES[k];
+  if (own3) return own3;
+  const q = readQueryTitle(k);
+  return genericFamilies(q.words, q.families).find((f3) => f3 !== "founder" && f3 !== "student");
+}
+var LEVEL_NAMES = {
+  intern: ["intern"],
+  manager: ["manager"],
+  director: ["director_head"],
+  vp: ["vp"],
+  "vice president": ["vp"],
+  executive: ["vp", "c_level"],
+  "c suite": ["c_level"],
+  "c level": ["c_level"],
+  cxo: ["c_level"]
+};
+Object.setPrototypeOf(LEVEL_NAMES, null);
+var PEOPLE_WORDS = "people|peoples|folks?|ppl|persons?|professionals?|pros?|workers?|staff|teams?|experts?|guys?|gals?|bros?|talent|types?|wizards?|nerds?|geeks?|gurus?|ninjas?|rock ?stars?|whiz(?:zes)?|junkies";
+var PEOPLE_AFTER = new RegExp(String.raw`(?<!\bof)\s+(?:${PEOPLE_WORDS})$`, "i");
+var PEOPLE_IN = new RegExp(
+  String.raw`^(?:(?:the|any|all|some|other)\s+)?(?:(?:${PEOPLE_WORDS}|anyone|someone|everyone|anybody|somebody|everybody|those)\s+(?:(?:who|that)\s+)?|(?:who|that)\s+)(?:(?:works?|working|are|is)\s+(?:in|on|as)\s+|(?:is|are)\s+|(?:do|does|doing)\s+|in\s+)(?:(?:the|an?)\s+)?`,
+  "i"
+);
+var LEVEL_SAID = /^associate\b|\b(?:senior|junior|staff|principal|lead|leader|leadership|executive|head|director|vice president|intern|manager|entry level|entry|mid level|mid|of|in)\b/g;
+var LEADERSHIP = ["director_head", "vp", "c_level"];
+var fieldOfTitle = remembered((title) => {
+  const t = normalizeTitle(title);
+  const field = t.replace(LEVEL_SAID, " ").replace(/\s+/g, " ").trim();
+  const f3 = field && field !== t ? fieldFamily(field) : void 0;
+  return f3 === "executive" ? void 0 : f3;
+});
+var RECRUITERS = ["recruiter", "recruiting", "talent acquisition", "sourcer", "headhunter"];
+var ALSO_SAID = {
+  // (a "summer analyst" asked for is that, and no other intern)
+  intern: ["internship", "co op", "summer analyst", "summer associate"],
+  "summer intern": ["intern", "internship", "co op", "summer analyst", "summer associate"],
+  bizops: ["business operations", "biz ops", "strategy and operations", "strategy operations"],
+  "business operations": ["bizops", "biz ops"],
+  // whom they recruit is before the word, which a recruiter's own title rarely says
+  "tech recruiter": RECRUITERS,
+  "tech recruiting": RECRUITERS,
+  "technical recruiter": RECRUITERS,
+  "technical recruiting": RECRUITERS,
+  "technology recruiter": RECRUITERS,
+  "technology recruiting": RECRUITERS,
+  "university recruiter": RECRUITERS,
+  "university recruiting": RECRUITERS,
+  "campus recruiter": RECRUITERS,
+  "campus recruiting": RECRUITERS,
+  "talent acquisition": RECRUITERS,
+  // a registered nurse is a nurse, and a nurse may be another kind
+  nurse: ["rn"],
+  nursing: ["nurse", "rn"],
+  faculty: ["professor", "lecturer", "instructor"],
+  mobile: ["ios", "android"],
+  "mobile engineer": [
+    "mobile developer",
+    "ios engineer",
+    "ios developer",
+    "android engineer",
+    "android developer"
+  ],
+  "mobile developer": [
+    "mobile engineer",
+    "ios engineer",
+    "ios developer",
+    "android engineer",
+    "android developer"
+  ],
+  "frontend engineer": ["frontend developer"],
+  "backend engineer": ["backend developer"],
+  "fullstack engineer": ["fullstack developer"],
+  "web engineer": ["web developer"],
+  "ios developer": ["ios engineer"],
+  "ios engineer": ["ios developer"],
+  "android developer": ["android engineer"],
+  "android engineer": ["android developer"],
+  infra: ["infrastructure"],
+  "infra engineer": ["infrastructure engineer"],
+  qa: ["quality assurance"],
+  comms: ["communications"],
+  communications: ["comms"],
+  pr: ["public relations"],
+  "public relations": ["pr"],
+  partnerships: ["partnership"],
+  teaching: ["teacher", "instructor"],
+  undergrad: ["undergraduate"]
+};
+Object.setPrototypeOf(ALSO_SAID, null);
+var NEAR_JOB = {
+  "ui designer": ["ux designer", "product designer"],
+  "ux designer": ["ui designer", "product designer"],
+  "product designer": ["ux designer", "ui designer"]
+};
+Object.setPrototypeOf(NEAR_JOB, null);
+var SAME_WORD = Object.fromEntries(
+  [
+    "finance financial",
+    "accounting accountant",
+    "banking banker",
+    "nurse nursing",
+    "teacher teaching",
+    "trader trading",
+    "quant quantitative",
+    "editor editorial editing",
+    "writer writing",
+    "strategy strategist strategic",
+    "statistics statistician statistical",
+    "mathematics mathematician mathematical math",
+    "economist economics economic",
+    "photographer photography",
+    "pharmacist pharmacy",
+    "dentist dental dentistry",
+    "therapist therapy",
+    "scientist science",
+    "trainer training",
+    "coach coaching",
+    "planner planning",
+    "insurance insurer",
+    "clinic clinical clinician",
+    "electronics electronic",
+    "property properties",
+    "podcast podcaster podcasting",
+    "biochemist biochemistry",
+    "chemist chemistry",
+    "auditor audit auditing",
+    "architect architecture",
+    "administrator administration administrative",
+    "communications communication comms",
+    "analytics analytic",
+    "robotics robot robotic",
+    "genetics genetic geneticist",
+    "environment environmental",
+    "political politics",
+    "machine machines",
+    "infrastructure infra",
+    "platform platforms",
+    "operator operators",
+    "journalist journalism",
+    "education educator educational",
+    "legal law",
+    "investment investments investing",
+    "postdoc postdoctoral",
+    "cybersecurity security"
+  ].flatMap((g) => g.split(" ").map((w, _, all) => [w, all[0]]))
+);
+Object.setPrototypeOf(SAME_WORD, null);
+var subjectOf = remembered((w) => {
+  const own3 = SAME_WORD[w];
+  if (own3) return own3;
+  const science = /^(\w{2,}olog)(?:y|ies|ists?|ical)$/.exec(w)?.[1];
+  if (science) return science;
+  const one = w.length > 3 && /[^su]s$/.test(w) && !/(?:ics|ies|is)$/.test(w) ? w.slice(0, -1) : w;
+  return SAME_WORD[one] ?? one;
+});
+var leads = (r) => {
+  const t = normalizeTitle(ownTitle(r.title ?? "")).replace(/\bchief of staff\b.*$/, " ");
+  return r.seniority && LEADERSHIP.includes(r.seniority) && /\b(?:chief|c[a-z]{1,2}o|president|vp|head|director|founder|(?:managing|general) partner)\b/.test(t) ? "yes" : void 0;
+};
+var chiefOf = (r) => r.seniority === "c_level" && /\bchief\b|\bpresident\b|\bc[a-z]{1,2}o\b/.test(normalizeTitle(ownTitle(r.title ?? ""))) && !/\bchief of staff\b/.test(normalizeTitle(r.title)) ? "yes" : void 0;
+var FREELANCE = /\b(?:freelanc(?:e|er|ing)|self[- ]employed|independent (?:\w+ )?(?:consultant|contractor|designer|developer|writer|artist|producer|photographer|researcher|journalist|advisor))\b/i;
+var CRYPTO = /\b(?:crypto\w*|blockchain|web ?3|defi|bitcoin|ethereum|nfts?)\b/i;
+var freelances = (r) => FREELANCE.test(`${r.title ?? ""} | ${r.org ?? ""}`) ? "yes" : void 0;
+var inCrypto = (r) => CRYPTO.test(`${r.title ?? ""} | ${r.org ?? ""}`) ? "likely" : void 0;
+var SPECIAL_ASKS = {
+  leader: leads,
+  leadership: leads,
+  "c suite": chiefOf,
+  "c level": chiefOf,
+  cxo: chiefOf,
+  operator: (r) => {
+    const t = normalizeTitle(r.title);
+    if (/^operator$|^operator (?:and|&) /.test(t)) return "yes";
+    return r.families.includes("operations") || /\b(?:coo|chief operating officer)\b/.test(t) ? "likely" : void 0;
+  },
+  freelancer: freelances,
+  freelance: freelances,
+  crypto: inCrypto,
+  cryptocurrency: inCrypto,
+  blockchain: inCrypto,
+  web3: inCrypto,
+  "web 3": inCrypto
+};
+Object.setPrototypeOf(SPECIAL_ASKS, null);
+var itemsOf = remembered(
+  (title) => title.replace(PAST_ASIDE, " ").split(/\s*[,;|•·]\s*|\s+[-–—]\s+/).flatMap((item) => {
+    const parts = item.split(/\s*\/\s*/).filter((x) => x.trim());
+    if (parts.length < 2) return [item];
+    const noun = /^\S+\s+(.+)$/.exec(parts.at(-1).trim())?.[1];
+    if (!noun || !JOB_NOUN.test(noun.toLowerCase())) return parts;
+    const last = noun.split(" ").at(-1);
+    return parts.flatMap(
+      (x, i) => i === parts.length - 1 || JOB_NOUN.test(normalizeTitle(x)) || fieldFamily(x) === "investing" ? [x] : [.../* @__PURE__ */ new Set([`${x} ${noun}`, `${x} ${last}`])]
+    );
+  })
+);
+var FIELD_OF_JOB = {
+  engineer: "engineering",
+  scientist: "science",
+  designer: "design",
+  manager: "management",
+  consultant: "consulting",
+  recruiter: "recruiting",
+  banker: "banking",
+  analyst: "analytics"
+};
+Object.setPrototypeOf(FIELD_OF_JOB, null);
+var plainOf = (title) => foldAccents(title).toLowerCase().replace(/[.'’]/g, "").replace(/\b(?:swe|sde)\b/g, "software engineer");
+var ITEMS = /\s*[,;:|•·▪/+&()[\]–—]\s*|\s+-\s+|\s+and\s+/;
+var PAST_ITEM = /^(?:ex|former|formerly|previous|previously|prev|past|incoming|aspiring|future)\b/;
+var JOB_NOUN = /\b(?:\w+(?:neer|ist|yst|gner|oper|nager|cher|iter|ultant|arian|ographer|ordinator|istrator)|programmer|interns?|internship|co op|lead|head|director|president|chief|officer|founder|partner|associate|assistant|fellow|staff|architect|professor|prof|lecturer|instructor|dean|provost|chancellor|faculty|trustee|doctor|physician|surgeon|resident|nurse|clinician|paramedic|emt|aide|postdoc|postdoctoral|post doctoral|post doc|scholar|investigator|counsel|counselor|attorney|lawyer|paralegal|clerk|coach|trainer|advisor|adviser|tutor|mentor|ambassador|member|volunteer|representative|editor|author|producer|director|supervisor|superintendent|inspector|planner|buyer|broker|banker|trader|auditor|controller|comptroller|registrar|bursar|curator|operator|driver|worker|helper|cook|chef|guard|secretary|sysadmin|admin|webmaster|accountant|assistantship|gsi|gsr|ta|ra|pi|pm|vp|ceo|cto|coo|cfo|cio|sre|mle|mts)s?\b/;
+var SCHOOL_OFFICE = /\b(?:talent|recruit\w*|human resources|hr|people operations|people ops|payroll|admissions?|enrollment|athletics|facilities|maintenance|custodial|housing|dining|it|information technology|help ?desk|(?:tech|technical|customer|user|desktop) support|business development|partnerships|fundraising|advancement|major gifts|(?:donor|alumni|media|community|government|external|public) (?:relations|affairs)|student (?:affairs|success|services|life)|career services|advising|operations(?! research)|sales|procurement|purchasing|outreach|product management|strategy|growth|consulting|customer|compliance|procurement|administrative|office|department|services|teaching|coaching|(?<!operations )research|lab|laboratory|clinic)\b|^(?:product|development|events|security|administration|library|legal)$|\b(?:facilities|network|platform|security|dev ?ops|infrastructure|site reliability|data|web|cloud|it|field|sales|solutions|support|customer|product|building|campus|plant|production|broadcast|audio|sound) engineering\b/;
+var DEGREE = /\b(?:bs|bsc|ba|bba|beng|btech|bfa|ms|msc|ma|mba|meng|mtech|mfa|mfin|macc|mph|mpp|mps|phd|dphil|edd|jd|llm|llb|md|dds|dmd|pharmd|dnp|masters?|bachelors?|doctorate|doctoral)\b/;
+var SAYS_STUDY = [
+  /\b(?:students?|student athletes?|undergrad(?:uate)?s?|freshman|sophomore)$/,
+  /^(?:\w+ ){0,3}(?:students?|undergrad(?:uate)?s?) (?:at|in|of|studying|majoring|pursuing|from|with)\b/,
+  // a major in the army is not one, and "Major Accounts" are accounts
+  /(?<!^)(?<!\b(?:army|marines?|corps|force|sergeant|guard) )\b(?:majors?|minors?)$/,
+  /\b(?:major|minor)(?:s|ing)? in\b|\b(?:majoring|minoring|studying|pursuing)\b|\bclass of (?:20)?\d\d\b|\bdegree\b/,
+  new RegExp(`(?:${DEGREE.source}|\\bgraduate\\b).*\\bcandidates?$`)
+];
+var WORK_TOO = new Set(
+  "finance accounting business marketing architecture design communications journalism nursing".split(" ")
+);
+var oneOf = (words11) => `\\b(?:${[...new Set(words11)].join("|")})\\b`;
+var SUBJECT = new RegExp(
+  [
+    oneOf(FIELDS.filter((f3) => !WORK_TOO.has(f3.key)).flatMap((f3) => f3.said)),
+    String.raw`\b(?!(?:bio|nano)?technology\b)\w+ology\b`,
+    String.raw`\b(?:\w+ (?:studies|sciences?|engineering)|engineering|operations research|astronomy|geography|genetics|robotics|informatics|business administration|public administration|information systems|hci|human computer interaction|philosophy|religion|classics|kinesiology|humanities|liberal arts|pre ?med|pre ?law|premed|prelaw|entrepreneurship)\b`
+  ].join("|")
+);
+var SUBJECT_OR_WORK = new RegExp(
+  `${oneOf(FIELDS.filter((f3) => WORK_TOO.has(f3.key)).flatMap((f3) => f3.said))}|${String.raw`\b(?:analytics|advertising|public relations|real estate|supply chain|management|machine learning|artificial intelligence|ml|ai|cyber ?security|law|medicine|education|film|ux)\b`}`
+);
+var studyOf = remembered((title) => {
+  const found = /* @__PURE__ */ new Set();
+  for (const item of plainOf(title).replace(NOT_A_STUDENT, " , work , ").split(ITEMS)) {
+    const t = item.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!t || PAST_ITEM.test(t)) continue;
+    if (SAYS_STUDY.some((re) => re.test(t))) found.add("said");
+    else if (JOB_NOUN.test(t) || SCHOOL_OFFICE.test(t)) return "none";
+    else {
+      const degree = DEGREE.test(t);
+      const subject = SUBJECT.test(t);
+      const either = SUBJECT_OR_WORK.test(t);
+      if (degree && (subject || either) || t === "computer science") found.add("said");
+      else if (subject) found.add("subject");
+      else if (either || degree) found.add("either");
+    }
+  }
+  return found.has("said") ? "said" : found.has("subject") ? "subject" : found.has("either") ? "either" : "none";
+});
+var SAYS_SOFTWARE = /\b(?:software|developer|programmer|coder|full ?stack|front ?end|back ?end|web|mobile|ios|android|cloud|dev ?ops|sre|site reliability|data|ai|ml|artificial intelligence|machine learning|deep learning|nlp|computer vision|llm)\b/;
+var BRANCH = String.raw`(?:mechanical|electrical|electromechanical|chemical|civil|structural|biomedical|biological|bioprocess|industrial|environmental|geotechnical|geological|agricultural|architectural|metallurgical|mechatronics?|thermal|thermodynamics|thermofluids?|fluids?|combustion|turbines?|optical|optics|photonics|hydraulics?|hydrology|pneumatics?|aeronautical|aerodynamics?|aerospace|aeronautics|avionics|astronautical|propulsion|spacecraft|satellite|flight|nuclear|petroleum|reservoir|drilling|mining|materials|metallurgy|polymers?|ceramics?|composites?|manufacturing|process(?! automation)|hvac|mep|piping|plumbing|welding|automotive|powertrain|vehicle|marine|naval|ocean|acoustics?|audio|sound|broadcast|clinical|medical|traffic|transportation|highway|bridge|rail|railway|construction|water|water resources|wastewater|sanitary|irrigation|soil|food|textiles?|plastics?|forest|forestry|hardware|electronics|circuits?|pcb|analog|asic|fpga|vlsi|rtl|rf|antenna|semiconductor|silicon|wafer|power|battery|energy|plant|packaging|lab|laboratory|tissue|biomaterials|cnc|mecanic[oa]|meccanic[oa]|electric[oa]|eletric[oa]|elettric[oa]|electronic[oa]|eletronic[oa]|electromecanic[oa]|mecatronic[oa]|quimic[oa]|chimic[oa]|estructural|estrutural|ambiental|ambientale|aeronautic[oa]|aeroespacial|biomedic[oa]|geotecnic[oa]|industriale|civile|agronom[oa]|(?:de|em) (?:minas|materiales|materiais|petroleo|producao|alimentos))`;
+var BRANCH_AFTER = "systems?|design|development|test|testing|project|product|equipment|controls?|maintenance|automation|field|quality|validation|research|integration|operations|safety|reliability|engineering|senior|staff|lead|principal|associate|junior|plant|component|device|devices|embedded|firmware";
+var ENGINEER_WORD = String.raw`(?:bio)?engineer(?:ing|s)?`;
+var ENGINEER_ABROAD = "(?:ingenier[oa]|engenheir[oa]|ingegnere|ingenieur[a-z]*)";
+var BRANCH_ENGINEER = new RegExp(
+  String.raw`\b${BRANCH}(?: (?:${BRANCH_AFTER}|${BRANCH}))* ${ENGINEER_WORD}\b|\b${ENGINEER_WORD} (?:intern |manager )?(?:in |of )?${BRANCH}$|\b${ENGINEER_ABROAD} (?:en |in )?${BRANCH}\b|\bbioengineer(?:ing|s)?\b`
+);
+var ONLY_BRANCH = new RegExp(
+  String.raw`^${BRANCH}(?: (?:${BRANCH_AFTER}|${BRANCH}|team|group|department))*$`
+);
+var ANY_ENGINEER = new RegExp(String.raw`\b(?:${ENGINEER_WORD}|${ENGINEER_ABROAD})\b`);
+function titleItems(title) {
+  return plainOf(title).split(/\s*[,;|•·()[\]–—]\s*|\s+-\s+/).flatMap((segment) => {
+    const parts = segment.split(/\s*[/&+]\s*|\s+and\s+/).map(
+      (x) => x.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()
+    ).filter(Boolean);
+    const at3 = parts.findIndex((x) => ANY_ENGINEER.test(x));
+    return parts.map((x, i) => i < at3 && !JOB_NOUN.test(x) ? `${x} engineer` : x);
+  });
+}
+var otherBranch = remembered((title) => {
+  const items = titleItems(title);
+  const engineers = items.filter((t) => ANY_ENGINEER.test(t));
+  const beside = items.some((t) => ONLY_BRANCH.test(t));
+  if (!engineers.length) return beside && items.every((t) => ONLY_BRANCH.test(t));
+  return engineers.every(
+    (t) => !SAYS_SOFTWARE.test(t) && (BRANCH_ENGINEER.test(t) || beside && PLAIN_ENGINEER.test(t))
+  );
+});
+var PLAIN_ENGINEER = /^(?:(?:senior|staff|lead|principal|associate|junior|student|graduate|summer|project|design|test|research) )*engineer(?:ing|s)?(?: (?:intern|internship|co op|manager|lead|student|director|i|ii|iii|iv|\d))*$/;
 
 // packages/core/src/search/companies.ts
 var COMPANY_KINDS = [
@@ -38319,12 +39068,12 @@ async function feedRows(db2, userId, o) {
   const page3 = rows.slice(0, limit);
   return { rows: page3, ...rows.length > limit ? { next: feedCursor(page3[page3.length - 1]) } : {} };
 }
-async function listCards(db2, userId, view3, now, page3 = {}) {
+async function listCards(db2, userId, view4, now, page3 = {}) {
   const cards2 = async () => {
-    if (view3 === "feed") return feedRows(db2, userId, page3);
+    if (view4 === "feed") return feedRows(db2, userId, page3);
     const rows2 = await db2.sql`
       select * from orbit.comment_posts
-       where user_id = ${userId}::uuid and status = any(${VIEW[view3]}::text[])
+       where user_id = ${userId}::uuid and status = any(${VIEW[view4]}::text[])
        order by case when status = 'queued' then 0 else 1 end,
                 case when status = 'posted' then posted_at_ts end desc nulls last,
                 case when status in ('ready','posting','failed') then score end desc nulls last,
@@ -38366,7 +39115,7 @@ async function listCards(db2, userId, view3, now, page3 = {}) {
       focusSet: !!settings5.focusSet
     },
     ...next ? { nextCursor: next } : {},
-    ...view3 === "feed" && !next && (c?.fresh ?? 0) > 0 ? { refilling: true } : {},
+    ...view4 === "feed" && !next && (c?.fresh ?? 0) > 0 ? { refilling: true } : {},
     counts: {
       ready: c?.ready ?? 0,
       drafted: c?.drafted ?? 0,
@@ -39286,15 +40035,15 @@ var gated = (run) => async (ctx) => {
 var VIEWS = ["feed", "ready", "posted", "skipped"];
 async function list4(ctx) {
   const b = await body(ctx, true);
-  const view3 = VIEWS.find((v) => v === b.view) ?? "ready";
+  const view4 = VIEWS.find((v) => v === b.view) ?? "ready";
   if (b.cursor !== void 0 && typeof b.cursor !== "string") throw badRequest("cursor is text");
   if (b.limit !== void 0 && (typeof b.limit !== "number" || !Number.isFinite(b.limit)))
     throw badRequest("limit is a number");
   const now = ctx.now();
-  if (view3 === "feed" && !b.cursor) await settleQueuedDms(ctx.db, ctx.userId, now);
+  if (view4 === "feed" && !b.cursor) await settleQueuedDms(ctx.db, ctx.userId, now);
   return json(
     200,
-    await listCards(ctx.db, ctx.userId, view3, now, {
+    await listCards(ctx.db, ctx.userId, view4, now, {
       ...typeof b.cursor === "string" ? { cursor: b.cursor } : {},
       ...typeof b.limit === "number" ? { limit: b.limit } : {}
     })
@@ -39497,6 +40246,139 @@ var commentsRoutes = {
   "/comments/settings": { method: "POST", auth: true, run: gated(settings2) },
   "/comments/look": { method: "POST", auth: true, run: gated(look) }
 };
+
+// supabase/functions/_shared/friends/find.ts
+var FIND_LIMIT = 200;
+var FIND_LIMIT_MAX = 400;
+var FIND_ROWS = 4e3;
+var FIND_VIA_MAX = 10;
+var atWordStart = (terms) => terms.length ? `(^|[^[:alnum:]])(${terms.map((x) => x.toLowerCase().replace(/[!-/:-@[-`{-~]/g, "\\$&")).join("|")})` : null;
+var closenessOf = (r) => Math.max(1, Math.min(3, Number(r.share.closeness)));
+var viaFriend = (r) => !!r.friend.friendshipId;
+function byReach(a, b) {
+  return closenessOf(b) - closenessOf(a) || Number(viaFriend(b)) - Number(viaFriend(a)) || a.friend.name.localeCompare(b.friend.name) || a.friend.userId.localeCompare(b.friend.userId) || a.share.person_id.localeCompare(b.share.person_id);
+}
+function byHuman(a, b) {
+  const [x, y] = [a[0], b[0]];
+  return closenessOf(y) - closenessOf(x) || Number(b.some(viaFriend)) - Number(a.some(viaFriend)) || x.share.display_name.localeCompare(y.share.display_name) || x.share.person_id.localeCompare(y.share.person_id);
+}
+var isKnown = (s, known2) => !!s.linkedin_member_id && known2.members.has(s.linkedin_member_id) || !!s.linkedin_slug && known2.slugs.has(s.linkedin_slug.toLowerCase()) || !!s.email_hash && known2.emailHashes.has(s.email_hash);
+async function knownOnOrbit(db2, viewerId, owners) {
+  const friends = await db2.sql`
+    select case when a = ${viewerId}::uuid then b else a end as id from orbit.friendships
+     where status = 'active' and (a = ${viewerId}::uuid or b = ${viewerId}::uuid)`;
+  const ids2 = /* @__PURE__ */ new Set([viewerId, ...owners.map((f3) => f3.userId), ...friends.map((f3) => f3.id)]);
+  const keys = await accountKeys(db2, [...ids2]);
+  return {
+    members: new Set(keys.members),
+    slugs: new Set(keys.slugs),
+    emailHashes: new Set(keys.emailHashes)
+  };
+}
+async function humansIn(db2, viewerId, rows, known2, hidden) {
+  const shares3 = rows.map((r) => r.share);
+  const own3 = await matchShares(db2, viewerId, shares3, hidden);
+  const same = samePeople(shares3);
+  const humans = /* @__PURE__ */ new Map();
+  const out = /* @__PURE__ */ new Set();
+  for (const r of rows) {
+    const k = same.get(r.share.person_id);
+    const human = humans.get(k);
+    if (human) human.push(r);
+    else humans.set(k, [r]);
+    if (own3.has(r.share.person_id) || isKnown(r.share, known2)) out.add(k);
+  }
+  const kept2 = [...humans].filter(([k]) => !out.has(k)).map(([, human]) => human.sort(byReach));
+  return kept2.sort(byHuman);
+}
+var anywhere = (terms) => terms.map((x) => `%${x.toLowerCase().replace(/[%_\\]/g, "\\$&")}%`);
+var startsWord = (field, likes, pattern) => `case when lower(${field}) like any(${likes}::text[]) then lower(${field}) ~ ${pattern}::text else false end`;
+function matching(db2, owners, o) {
+  if (!owners.length) return Promise.resolve([]);
+  return db2.query(
+    `select ${SHARE_SELECT} from orbit.friend_shares s
+      where s.owner_user_id = any($1::uuid[])
+        and ($2::text is null or ${startsWord("s.title", "$7", "$2")})
+        and ($3::text is null or ${startsWord("s.company", "$8", "$3")} or lower(s.company_domain) = any($4::text[]))
+        and ($5::text is null or ${startsWord("s.school", "$9", "$5")})
+      order by s.closeness desc, (s.owner_user_id = any($6::uuid[])) desc, s.display_name, s.person_id
+      limit ${FIND_ROWS}`,
+    [
+      owners.map((f3) => f3.userId),
+      atWordStart(o.titles),
+      atWordStart(o.companies),
+      o.companies.map((c) => c.toLowerCase()),
+      atWordStart(o.schools),
+      owners.filter((f3) => f3.friendshipId).map((f3) => f3.userId),
+      anywhere(o.titles),
+      anywhere(o.companies),
+      anywhere(o.schools)
+    ]
+  );
+}
+function view(human, matched) {
+  const face = (human.find((r) => matched.has(r.share.person_id)) ?? human[0]).share;
+  const any = (k) => face[k] ?? human.find((r) => r.share[k])?.share[k] ?? null;
+  const seen = /* @__PURE__ */ new Set();
+  const ways = human.filter((r) => !seen.has(r.friend.userId) && seen.add(r.friend.userId)).slice(0, FIND_VIA_MAX);
+  return {
+    personId: ways[0].share.person_id,
+    displayName: face.display_name,
+    title: face.title,
+    company: face.company,
+    companyDomain: face.company_domain,
+    linkedinSlug: any("linkedin_slug"),
+    school: any("school"),
+    isAlumni: face.is_alumni,
+    photoUrl: any("photo_url"),
+    via: ways.map((r) => ({
+      friendUserId: r.friend.userId,
+      name: r.friend.name,
+      label: sharingLabel(r.friend),
+      targetId: r.share.person_id,
+      closeness: closenessOf(r)
+    }))
+  };
+}
+async function findThroughFriends(db2, viewerId, o) {
+  const friends = (await sharingFriends(db2, viewerId)).filter((f3) => f3.mode !== "none");
+  if (!friends.length) return { people: [], total: 0, owners: 0 };
+  const [known2, whole, some] = await Promise.all([
+    knownOnOrbit(db2, viewerId, friends),
+    matching(
+      db2,
+      friends.filter((f3) => f3.mode === "all"),
+      o
+    ),
+    matching(
+      db2,
+      friends.filter((f3) => f3.mode === "companies"),
+      o
+    )
+  ]);
+  const rows = underModes(friends, [...whole, ...some]);
+  if (!rows.length) return { people: [], total: 0, owners: friends.length };
+  const matched = new Set(rows.map((r) => r.share.person_id));
+  const humans = await humansIn(db2, viewerId, rows, known2, o.hidden);
+  let page3 = humans.slice(0, o.limit);
+  let total = humans.length;
+  const shown3 = page3.flat().map((r) => r.share);
+  const uniq = (xs) => [...new Set(xs.filter((x) => !!x))];
+  const everyRow = await sharesByKeys(db2, friends, {
+    members: uniq(shown3.map((s) => s.linkedin_member_id)),
+    slugs: uniq(shown3.map((s) => s.linkedin_slug?.toLowerCase())),
+    emailHashes: uniq(shown3.map((s) => s.email_hash)),
+    names: []
+  });
+  const have = new Set(shown3.map((s) => s.person_id));
+  const more3 = everyRow.filter((r) => !have.has(r.share.person_id));
+  if (more3.length) {
+    const whole2 = await humansIn(db2, viewerId, [...page3.flat(), ...more3], known2, o.hidden);
+    total -= page3.length - whole2.length;
+    page3 = whole2;
+  }
+  return { people: page3.map((h) => view(h, matched)), total, owners: friends.length };
+}
 
 // supabase/functions/_shared/friends/forward.ts
 function forwardSubject(i) {
@@ -40882,6 +41764,36 @@ async function network(ctx) {
   };
   return json(200, out);
 }
+var FIND_TERMS_MAX = 24;
+function findTerms(b, key2) {
+  const v = b[key2];
+  if (v === void 0 || v === null) return [];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== "string"))
+    throw badRequest(`${key2} is a list of words`);
+  if (v.length > FIND_TERMS_MAX) throw badRequest(`${key2} holds at most ${FIND_TERMS_MAX} words`);
+  const terms = v.map((x) => x.trim().toLowerCase());
+  if (terms.some((x) => x.length < 2 || x.length > 60 || x.includes("\0")))
+    throw badRequest(`each of ${key2} is 2 to 60 characters`);
+  return [...new Set(terms)];
+}
+async function find(ctx) {
+  const b = await body(ctx);
+  const titles = findTerms(b, "titles");
+  const companies = findTerms(b, "companies");
+  const schools = findTerms(b, "schools");
+  if (!titles.length && !companies.length && !schools.length)
+    throw badRequest("name a title, a company or a school");
+  const asked = typeof b.limit === "number" && Number.isFinite(b.limit) ? Math.floor(b.limit) : FIND_LIMIT;
+  const src = await sourcesFor(ctx.db, ctx.userId, ctx.offered);
+  const out = await findThroughFriends(ctx.db, ctx.userId, {
+    titles,
+    companies,
+    schools,
+    limit: Math.max(1, Math.min(FIND_LIMIT_MAX, asked)),
+    hidden: src.hidden
+  });
+  return json(200, out);
+}
 async function routes(ctx) {
   const b = await body(ctx);
   const t = b.target ?? {};
@@ -41143,7 +42055,7 @@ async function askFriend(ctx, o) {
     ]
   );
   const went = o.linkedin ? await sendAsk(ctx, row) : { row };
-  const [view3] = await Promise.all([
+  const [view4] = await Promise.all([
     askView(db2, went.row),
     logAudit(ctx, "friends.ask", "friend_intro_asks", row.id, { friendUserId }),
     // a card that suggested this ask, if one is still open, is done
@@ -41151,7 +42063,7 @@ async function askFriend(ctx, o) {
     // the two are in a bounty chat: a line there leads to the ask
     noteIntroAsk(db2, row, target.display_name, now).catch(() => void 0)
   ]);
-  return { ask: view3, ...went.notSent ? { notSent: went.notSent } : {} };
+  return { ask: view4, ...went.notSent ? { notSent: went.notSent } : {} };
 }
 async function respond(ctx, askId, b) {
   const db2 = ctx.db;
@@ -41169,11 +42081,11 @@ async function respond(ctx, askId, b) {
   if (action === "decline") {
     await db2.sql`
       update orbit.friend_intro_asks set status = 'declined', answered_at = ${now}::timestamptz where id = ${askId}::uuid`;
-    const [view4] = await Promise.all([
+    const [view5] = await Promise.all([
       askView(db2, { ...r, status: "declined", answered_at: now }),
       logAudit(ctx, "friends.ask.decline", "friend_intro_asks", askId, {})
     ]);
-    const out2 = { ask: view4, draft: null };
+    const out2 = { ask: view5, draft: null };
     return json(200, out2);
   }
   const [target] = await db2.sql`
@@ -41213,7 +42125,7 @@ async function respond(ctx, askId, b) {
        where id = ${askId}::uuid`;
     return d.id;
   });
-  const [view3, [draft2]] = await Promise.all([
+  const [view4, [draft2]] = await Promise.all([
     askView(db2, { ...r, status: "forwarded", answered_at: now, forwarded_message_id: draftId }),
     db2.sql`select * from orbit.drafts where id = ${draftId}::uuid`,
     logAudit(ctx, "friends.ask.forward", "friend_intro_asks", askId, { draftId }),
@@ -41221,7 +42133,7 @@ async function respond(ctx, askId, b) {
     settleBountyForAsk(db2, r, now).catch(() => void 0)
   ]);
   const out = {
-    ask: view3,
+    ask: view4,
     draft: toServerDraft(draft2)
   };
   return json(200, out);
@@ -41261,6 +42173,7 @@ var friendRoutes = {
   "/friends/preview": { method: "GET|POST", auth: true, run: preview },
   "/friends/shares": { method: "POST", auth: true, run: sharesFlat },
   "/friends/network": { method: "POST", auth: true, run: network },
+  "/friends/find": { method: "POST", auth: true, run: find },
   "/friends/routes": { method: "POST", auth: true, run: routes },
   "/friends/asks": {
     method: "GET|POST",
@@ -41457,7 +42370,7 @@ async function members(ctx) {
     me2,
     rows.map((r) => r.id)
   );
-  const view3 = (r) => ({
+  const view4 = (r) => ({
     userId: r.id,
     name: nameOf2(r),
     avatarUrl: r.avatar_url,
@@ -41473,8 +42386,8 @@ async function members(ctx) {
   const self = rows.find((r) => r.id === me2);
   const out = {
     slug: def.slug,
-    members: rows.filter((r) => r.id !== me2).map(view3),
-    ...self ? { self: view3(self) } : {},
+    members: rows.filter((r) => r.id !== me2).map(view4),
+    ...self ? { self: view4(self) } : {},
     total: Math.max(0, rows[0]?.total ?? 0)
   };
   return json(200, out);
@@ -42091,7 +43004,7 @@ async function stopped(db2, now, a) {
     return "Sending from here is paused for the moment. Drafts are kept in Orbit.";
   return a.linkedin ? switchedOff(off, { ...who, needs: ["linkedin"] }) : void 0;
 }
-function view(r, now) {
+function view2(r, now) {
   const expired = r.state === "open" && new Date(r.expires_at).getTime() <= now.getTime();
   return {
     id: r.id,
@@ -42102,7 +43015,7 @@ function view(r, now) {
     results: r.results ?? []
   };
 }
-async function find(db2, userId, key2) {
+async function find2(db2, userId, key2) {
   let row;
   if ("code" in key2) {
     const hash = await sha256Hex(key2.code);
@@ -42116,20 +43029,20 @@ async function find(db2, userId, key2) {
   return row;
 }
 async function getSend(db2, userId, key2, now) {
-  return view(await find(db2, userId, key2), now);
+  return view2(await find2(db2, userId, key2), now);
 }
 async function cancelSend(db2, userId, key2, now) {
-  const r = await find(db2, userId, key2);
+  const r = await find2(db2, userId, key2);
   const [done4] = await db2.sql`
     update orbit_private.connect_sends set state = 'cancelled', finished_at = ${now}::timestamptz
      where id = ${r.id}::uuid and state = 'open' returning *`;
-  return view(done4 ?? await find(db2, userId, { id: r.id }), now);
+  return view2(done4 ?? await find2(db2, userId, { id: r.id }), now);
 }
 var sane = (s) => s.replaceAll("\0", "").replace(/\p{Surrogate}/gu, "");
 async function editSend(db2, userId, key2, edit3, now) {
-  const r = await find(db2, userId, key2);
+  const r = await find2(db2, userId, key2);
   const closed = () => new HttpError(409, "send_closed", "This Send box is no longer open. Ask for a new one.");
-  if (view(r, now).state !== "open" || !r.items.some((i) => i.draftId === edit3.draftId)) throw closed();
+  if (view2(r, now).state !== "open" || !r.items.some((i) => i.draftId === edit3.draftId)) throw closed();
   const body2 = sane(edit3.body).replace(/\r\n?/g, "\n").trim();
   if (!body2) throw new HttpError(400, "empty", "The message is empty.");
   if (body2.length > 2e4) throw new HttpError(400, "too_long", "The message is too long.");
@@ -42153,12 +43066,12 @@ async function editSend(db2, userId, key2, edit3, now) {
                  from jsonb_array_elements(items) with ordinality as t(i, n))
        where id = ${r.id}::uuid and state = 'open' returning *`;
     if (!done4) throw closed();
-    return view(done4, now);
+    return view2(done4, now);
   });
 }
 async function pressSend(s, userId, key2, opts) {
   const now = s.now();
-  const found = await find(s.db, userId, key2);
+  const found = await find2(s.db, userId, key2);
   const no2 = await stopped(s.db, s.now, { userId, appId: found.app_id, linkedin: false });
   if (no2) throw new HttpError(409, "switched_off", no2);
   const [claimed] = await s.db.sql`
@@ -42176,23 +43089,23 @@ async function pressSend(s, userId, key2, opts) {
                and finished_at > ${new Date(now.getTime() - SEND_TTL_MS)}::timestamptz returning *`;
     if (again) return carryOn(s, userId, again, opts.behind);
   }
-  if (!claimed) return view(await find(s.db, userId, { id: found.id }), now);
+  if (!claimed) return view2(await find2(s.db, userId, { id: found.id }), now);
   return carryOn(s, userId, claimed, opts.behind);
 }
 var STALLED_MS = 9e4;
 var RESUME_MS = 60 * 6e4;
 async function pollSend(s, userId, key2, behind) {
-  const r = await find(s.db, userId, key2);
+  const r = await find2(s.db, userId, key2);
   const now = s.now();
   const last = r.progress_at ? new Date(r.progress_at).getTime() : 0;
   if (r.state === "done" && r.results?.some((x) => x.status === "sending"))
-    return view(await settle2(s.db, userId, r), now);
-  if (r.state !== "sending" || now.getTime() - last < STALLED_MS) return view(r, now);
+    return view2(await settle2(s.db, userId, r), now);
+  if (r.state !== "sending" || now.getTime() - last < STALLED_MS) return view2(r, now);
   const [claimed] = await s.db.sql`
     update orbit_private.connect_sends set progress_at = ${now}::timestamptz
      where id = ${r.id}::uuid and state = 'sending'
        and progress_at <= ${new Date(now.getTime() - STALLED_MS)}::timestamptz returning *`;
-  if (!claimed) return view(await find(s.db, userId, { id: r.id }), now);
+  if (!claimed) return view2(await find2(s.db, userId, { id: r.id }), now);
   return carryOn(s, userId, claimed, behind);
 }
 async function settle2(db2, userId, r) {
@@ -42216,10 +43129,10 @@ async function settle2(db2, userId, r) {
 async function carryOn(s, userId, r, behind) {
   if (r.items.length > 1 && behind) {
     behind(sendAll(s, userId, r));
-    return view(r, s.now());
+    return view2(r, s.now());
   }
   await sendAll(s, userId, r);
-  return view(await find(s.db, userId, { id: r.id }), s.now());
+  return view2(await find2(s.db, userId, { id: r.id }), s.now());
 }
 async function sendAll(s, userId, r) {
   const done4 = new Set((r.results ?? []).map((x) => x.draftId));
@@ -42873,7 +43786,7 @@ async function refresh2(ctx) {
     }
     return out;
   };
-  const isKnown = (known2, memberId, url) => {
+  const isKnown2 = (known2, memberId, url) => {
     const slug = linkedInSlugOf(url);
     return known2.has(`m:${memberId}`) || !!slug && known2.has(`s:${slug}`);
   };
@@ -42917,7 +43830,7 @@ async function refresh2(ctx) {
   const waiting = [];
   for (const r of pool2) {
     if (exclude.has(r.external_id) || taken.has(r.external_id)) continue;
-    if (isKnown(poolKnown, r.external_id, r.candidate.linkedinUrl)) continue;
+    if (isKnown2(poolKnown, r.external_id, r.candidate.linkedinUrl)) continue;
     const key2 = queryOf(r);
     if (picked.length < want && room(key2)) take4(r, key2);
     else waiting.push(r);
@@ -43017,7 +43930,7 @@ async function refresh2(ctx) {
         const fresh2 = [];
         for (const { q, p, i } of seen) {
           if (had.has(p.memberId) || taken.has(p.memberId) || exclude.has(p.memberId)) continue;
-          if (isKnown(known2, p.memberId, p.profileUrl)) continue;
+          if (isKnown2(known2, p.memberId, p.profileUrl)) continue;
           if (unnamedProfile(p.name)) continue;
           had.add(p.memberId);
           fresh2.push({
@@ -44701,7 +45614,7 @@ function reasonFor2(c) {
   if (c.same_org && c.current_org) return `Also at ${c.current_org}`;
   return "On Orbit";
 }
-function view2(c, me2) {
+function view3(c, me2) {
   const headline = c.current_title && c.current_org ? `${c.current_title} at ${c.current_org}` : c.current_org || (c.school ? `${c.school}${yy(c.grad_year)}` : null);
   const pending = c.rel_status === "pending";
   const reason2 = reasonFor2(c);
@@ -44792,7 +45705,7 @@ async function suggest(ctx) {
     now
   });
   const ranked = found.filter((c) => !(c.rel_status === "pending" && c.requested_by !== me2)).sort(byCloseness(now));
-  const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map((c) => view2(c, me2));
+  const onOrbit = ranked.slice(skipOrbit, skipOrbit + SUGGEST_ON_ORBIT).map((c) => view3(c, me2));
   const invite3 = await toInvite(ctx.db, me2, u2.school, now, skipInvite, hidden);
   const out = {
     onOrbit,
@@ -44823,7 +45736,7 @@ async function search(ctx) {
     hidden: (await sourcesFor(ctx.db, me2, ctx.offered)).hidden,
     now
   });
-  const results = found.sort(byCloseness(now)).slice(0, SEARCH_RESULTS).map((c) => view2(c, me2));
+  const results = found.sort(byCloseness(now)).slice(0, SEARCH_RESULTS).map((c) => view3(c, me2));
   const out = { results };
   return json(200, out);
 }
@@ -46245,7 +47158,7 @@ var overviewRoutes = {
 };
 
 // supabase/functions/orbit-api/routes/paths.ts
-async function find2(ctx) {
+async function find3(ctx) {
   const b = await body(ctx);
   const target = b.target;
   if (!target || typeof target !== "object" || Array.isArray(target)) throw badRequest("target is required");
@@ -46370,7 +47283,7 @@ async function unclose(ctx) {
   return json(200, await pairState(ctx.db, userId, a, b));
 }
 var pathRoutes = {
-  "/paths/find": { method: "POST", auth: true, run: find2 },
+  "/paths/find": { method: "POST", auth: true, run: find3 },
   "/paths/close-to": { method: "POST", auth: true, run: closeTo },
   "/intros/ask": { method: "POST", auth: true, run: ask3 },
   "/pairs/block": { method: "POST", auth: true, run: block4 },
@@ -47028,10 +47941,10 @@ function widePlan(card, title) {
   ];
   return [...new Set(qs2.filter((q) => !!q?.trim()))].slice(0, WIDE_QUERIES);
 }
-function followUps(card, leads, ran) {
+function followUps(card, leads2, ran) {
   const name = quote(card.fullName);
   const out = [];
-  for (const lead of leads) {
+  for (const lead of leads2) {
     const l = lead.replace(/["“”]/g, "").trim();
     if (l.length < 3 || l.length > 60) continue;
     if (card.names.some((n) => l.toLowerCase().includes(n))) continue;
@@ -47252,7 +48165,7 @@ ${p.text}` };
       ms: deps2.clock() - t1,
       n: readings2.filter(Boolean).length
     });
-    const leads2 = [];
+    const leads3 = [];
     named3.forEach((p, i) => {
       const x = readings2[i];
       if (!x || x.match === "no") return;
@@ -47272,17 +48185,17 @@ ${p.text}` };
         facts,
         text: factsText(facts)
       });
-      leads2.push(...x.leads);
+      leads3.push(...x.leads);
       if (match === "yes")
         for (const l of p.profiles) {
           const h = profileHandle(l);
           if (h) handles.add(h);
         }
     });
-    return leads2;
+    return leads3;
   };
   const reserve2 = 3e3;
-  let leads = await take4(await search5(widePlan(card, input.title)), WIDE_PAGES);
+  let leads2 = await take4(await search5(widePlan(card, input.title)), WIDE_PAGES);
   if (handles.size && left() > 2e4) {
     const t0 = deps2.clock();
     const found = await findAccounts([...handles], {
@@ -47298,7 +48211,7 @@ ${p.text}` };
       n: found.length
     });
     if (found.length)
-      leads.push(
+      leads2.push(
         ...await take4(
           found.map((a) => ({ url: a.url, title: `${a.site}: ${a.handle}` })),
           FOLLOW_PAGES
@@ -47314,10 +48227,10 @@ ${p.text}` };
       out.notes.push("follow-up searches stopped: cost cap");
       break;
     }
-    const next = followUps(card, leads, ran);
+    const next = followUps(card, leads2, ran);
     if (!next.length) break;
     out.rounds = round2;
-    leads = await take4(await search5(next), FOLLOW_PAGES);
+    leads2 = await take4(await search5(next), FOLLOW_PAGES);
   }
   out.costUsd = round42(out.costUsd);
   out.pages.sort(
@@ -49690,8 +50603,8 @@ var ROMAN = {
   v: "lead",
   "5": "lead"
 };
-var JOB_NOUN = "(engineer|developer|analyst|specialist|technician|scientist|designer|associate|administrator|consultant|accountant|representative|coordinator|programmer|architect|researcher|level|tester|operator|writer|editor|agent|officer|auditor|underwriter|planner|buyer|advisor|adviser)";
-var NUMBERED = new RegExp(` ${JOB_NOUN} (i{1,3}|iv|v|[1-5]) (?!d |\\+)`);
+var JOB_NOUN2 = "(engineer|developer|analyst|specialist|technician|scientist|designer|associate|administrator|consultant|accountant|representative|coordinator|programmer|architect|researcher|level|tester|operator|writer|editor|agent|officer|auditor|underwriter|planner|buyer|advisor|adviser)";
+var NUMBERED = new RegExp(` ${JOB_NOUN2} (i{1,3}|iv|v|[1-5]) (?!d |\\+)`);
 function managerLevel(t) {
   if (!/ managers? /.test(t)) return void 0;
   if (/ senior managers? /.test(t)) return "lead";
@@ -50438,7 +51351,7 @@ function cosineOf(a, b, table) {
   if (!na || !nb) return 0;
   return Math.min(1, dot / Math.sqrt(na * nb));
 }
-var FIELDS = [
+var FIELDS2 = [
   [
     "computer science",
     /\bcomputer science\b|\bcomp(?:uter)? sci\b|\bcomputing\b/i,
@@ -50490,10 +51403,10 @@ var FIELDS = [
   ],
   ["communications", /\bcommunications\b|\bjournalism\b|\benglish\b|\bliberal arts\b/i, void 0, "social"]
 ];
-var FIELD_GROUP = new Map(FIELDS.map(([k, , , g]) => [k, g]));
+var FIELD_GROUP = new Map(FIELDS2.map(([k, , , g]) => [k, g]));
 function fieldsNamedIn(text7) {
   if (!text7) return [];
-  const out = FIELDS.filter(([, re, caps]) => re.test(text7) || !!caps?.test(text7)).map(([k]) => k);
+  const out = FIELDS2.filter(([, re, caps]) => re.test(text7) || !!caps?.test(text7)).map(([k]) => k);
   const specific = out.some((k) => k !== "engineering" && /engineering|computer science/.test(k));
   return specific ? out.filter((k) => k !== "engineering") : out;
 }
@@ -61864,13 +62777,13 @@ async function more2(s, deps2, userId, searchId) {
   });
   return out.unread.length ? { ...res, done: true } : res;
 }
-async function list12(s, userId, view3 = "matches", o = {}) {
+async function list12(s, userId, view4 = "matches", o = {}) {
   rolePlacesReady();
   const stored2 = await confirmedProfile(s.db, userId);
   const latest2 = await latestSearch(s.db, userId);
   const coverage = latest2 ? await coverageOf(s.db, !!latest2.sources?.linkedin) : void 0;
   if (!stored2) return { matches: [], ...latest2 ? { searchId: latest2.id } : {} };
-  const rows = view3 === "saved" ? await matchesWhere(s.db, userId, { statuses: ["saved", "applied", "interviewing"] }) : (
+  const rows = view4 === "saved" ? await matchesWhere(s.db, userId, { statuses: ["saved", "applied", "interviewing"] }) : (
     // the latest search's rows (what it no longer lists stays out), and postings scored on their own
     await matchesWhere(s.db, userId, {
       ...latest2 ? { searchId: latest2.id, loose: true } : {},
@@ -61880,13 +62793,13 @@ async function list12(s, userId, view3 = "matches", o = {}) {
     })
   );
   const matches = await withJobs(s.db, rows, { evidenceHash: stored2.evidenceHash, profile: stored2.profile });
-  if (view3 === "matches" && o.rest && latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash) {
+  if (view4 === "matches" && o.rest && latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash) {
     const have = new Set(matches.map((m) => m.id));
     for (const m of await restOf(s.db, userId, latest2.id, stored2)) if (!have.has(m.id)) matches.push(m);
   }
   const current = !!latest2 && latest2.status !== "dropped" && latest2.evidence_hash === stored2.evidenceHash;
   let more3;
-  if (view3 === "matches" && o.filter && current) {
+  if (view4 === "matches" && o.filter && current) {
     const listed = await listMore(s, userId, stored2, o.filter);
     const have = new Map(matches.map((m, i) => [m.id, i]));
     for (const m of listed) if (!have.has(m.id)) matches.push(m);
@@ -61956,11 +62869,11 @@ async function readOne(s, deps2, userId, matchId) {
   rolePlacesReady();
   const stored2 = await confirmedProfile(s.db, userId);
   if (!stored2) return { problem: NO_PROFILE };
-  const find3 = () => s.db.query(
+  const find4 = () => s.db.query(
     `select ${MATCH_COLUMNS} from orbit.role_matches m where m.id = $1::uuid and m.user_id = $2::uuid`,
     [matchId, userId]
   );
-  let [row] = await find3();
+  let [row] = await find4();
   const [jr] = row ? await jobsById(s.db, [row.job_id]) : [];
   if (!row || !jr) throw new HttpError(404, "not_found", "no such role");
   const current = { evidenceHash: stored2.evidenceHash, profile: stored2.profile };
@@ -61983,7 +62896,7 @@ async function readOne(s, deps2, userId, matchId) {
       [{ id: row.job_id, rank: Number(row.rank) }],
       stored2.evidenceHash
     );
-    [row] = await find3();
+    [row] = await find4();
     if (!row) throw new HttpError(404, "not_found", "no such role");
   }
   const claimed = await claimRows(s.db, userId, { ids: [row.id], n: 1, now });
@@ -62663,11 +63576,11 @@ function filterOf(raw) {
 }
 async function listRoute(ctx) {
   const b = await body(ctx, true);
-  const view3 = b.view === "saved" ? "saved" : "matches";
-  const filter = view3 === "matches" ? filterOf(b.filter) : void 0;
+  const view4 = b.view === "saved" ? "saved" : "matches";
+  const filter = view4 === "matches" ? filterOf(b.filter) : void 0;
   return json(
     200,
-    await list12(ctx.services(), ctx.userId, view3, { rest: b.rest === true, ...filter ? { filter } : {} })
+    await list12(ctx.services(), ctx.userId, view4, { rest: b.rest === true, ...filter ? { filter } : {} })
   );
 }
 async function score(ctx) {
@@ -67911,6 +68824,7 @@ var FREE_TIER_ROUTES = /* @__PURE__ */ new Set([
   "/friends/preview",
   "/friends/shares",
   "/friends/network",
+  "/friends/find",
   "/friends/routes",
   "/friends/asks",
   "/friends/asks/respond",

@@ -4,6 +4,7 @@ import type { ChoiceOption } from '../types';
 import { ADD_SOMEONE, bareNewPerson, isMetStatement, isWhereMetAnswer, metNote } from './metNote';
 import type { MatchablePerson } from './people-match';
 import type { RouterIntent } from './router';
+import { kindFrom } from './routerNetwork';
 import type { ThreadContext } from './routerThread';
 import { shortenMessage } from './shorten';
 
@@ -162,6 +163,13 @@ export const NOTHING_TO_CONFIRM: RouterIntent = {
   kind: 'text',
   text: 'There is nothing to confirm right now. What should I do? Say it like: write to {name}.',
 };
+
+/**
+ * A whole message that only asks for the same people through friends: "through friends", "anyone through my friends?",
+ * "who can my friends introduce", "friends' people". "Ask my friend Ana for an intro to Dan" is not one.
+ */
+const THROUGH_FRIENDS =
+  /^(?:(?:ok(?:ay)?|and|now|what about|how about),? )?(?:(?:is there |do you see )?(?:anyone|anybody|any|someone|people|more|others?|them|it|try|look|search|find (?:me )?(?:some|more|people|them)?|show (?:me )?(?:some|more|people|them)?) ?)?(?:else )?(?:through|via|from) (?:(?:my|our|the) )?(?:friends?|groups?|classmates?|friends (?:and|or) groups?)$|^(?:and )?(?:who|anyone|anybody|who else) (?:can|could|do|does|that) (?:my |our )?(?:friends?|groups?|classmates?)(?: (?:can|could))? (?:introduce|intro|know|connect)(?: (?:me|us))?(?: (?:to|with))?$|^(?:and |show (?:me )?|what about |how about )?(?:my )?friends?['’]?s?['’]? (?:people|contacts|networks?|connections)$/;
 
 const YES =
   /^(yes|yeah|yep|yup|ya|sure|ok(?:ay)?,? do (?:it|that)|do it|do that|go ahead|go for it|let'?s do (?:it|that)|please do|yes,? please|sounds good,? do it|that one|ok go|yes do it|sure,? go ahead|perfect,? do it|let'?s go)$/i;
@@ -395,13 +403,44 @@ export function followUp(text: string, t: ThreadContext, h: FollowHelpers): Rout
       return h.viaTool('undo_stage_move', { personId }, undefined, 'undo a move');
   }
 
+  // ---- "through friends", "who can my friends introduce": the same search, among the people friends share ----
+  const searched = t.table?.setId ?? t.onlyOne?.setId;
+  if (searched && THROUGH_FRIENDS.test(lower))
+    return h.viaTool(
+      'search_network_more',
+      { setId: searched, action: 'friends' },
+      undefined,
+      'look through friends',
+    );
+
   // ---- "show more", "the others", "the rest", "why": about the list of people just shown ----
+  const wantsMore =
+    /^(?:and |what about |how about |show |see |give me |any )?(?:the )?(?:more|others?|rest|rest of them|remaining(?: ones)?|other ones|other people|more people|more of them)$/.test(
+      lower,
+    );
+  if (t.onlyOne?.newPeople && wantsMore)
+    return {
+      kind: 'text',
+      text: 'Those are all the people I found for that. Name a company, a school or a city and I will look there.',
+    };
+  if (t.onlyOne && wantsMore)
+    // the search found one person: more of them are past the student's own people (when the chat went on to them in
+    // that same turn, asking again would list the same people: said above)
+    return h.viaTool(
+      'find_people',
+      { purpose: kindFrom(t.onlyOne.ask) ?? 'advice', query: t.onlyOne.ask.slice(0, 300) },
+      undefined,
+      'find more people',
+    );
+  if (t.onlyOne && /^why(?: (?:them|him|her|this person))?$/.test(lower))
+    return h.viaTool(
+      'search_network_more',
+      { setId: t.onlyOne.setId, action: 'explain', personId: t.onlyOne.person.id },
+      undefined,
+      'say why they fit',
+    );
   if (t.table) {
-    if (
-      /^(?:and |what about |how about |show |see |give me |any )?(?:the )?(?:more|others?|rest|rest of them|remaining(?: ones)?|other ones|other people|more people|more of them)$/.test(
-        lower,
-      )
-    )
+    if (wantsMore)
       return h.viaTool(
         'search_network_more',
         { setId: t.table.setId, action: 'more' },

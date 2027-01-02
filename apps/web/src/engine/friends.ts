@@ -15,6 +15,8 @@ import type {
   FriendShare,
   FriendShareMode,
   FriendSuggestion,
+  FriendsFindRequest,
+  FriendsFindResponse,
   FriendsLinkResponse,
   FriendsSuggestResponse,
   InviteSuggestion,
@@ -365,6 +367,21 @@ export async function friendShares(
 export async function groupNetwork(user: Pick<User, 'id'>, query: FriendNetworkRequest) {
   if (!friendsAvailable(user)) return needsAccount();
   const r = await callApi('/friends/network', query);
+  if (!r.ok) return fail(r);
+  return { ok: true as const, value: r.value };
+}
+
+/**
+ * Everyone any friend or fellow group member shares, searched at once by words for a title, a company and a school.
+ * The student and the people they already have are never among them. Never stored.
+ */
+export async function findThroughFriends(
+  user: Pick<User, 'id'>,
+  query: FriendsFindRequest,
+  opts: { signal?: AbortSignal } = {},
+): Promise<FriendsResult<FriendsFindResponse>> {
+  if (!friendsAvailable(user)) return needsAccount();
+  const r = await callApi('/friends/find', query, opts);
   if (!r.ok) return fail(r);
   return { ok: true as const, value: r.value };
 }

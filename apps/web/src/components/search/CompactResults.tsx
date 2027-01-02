@@ -329,11 +329,13 @@ export function CompactResults({
   // never narrower than its heading, which one check alone would be
   const checks =
     !under && criteria.length > 0 ? Math.max(40, Math.min(criteria.length, CHECKS_SHOWN + 1) * 24) : 0;
+  // nobody fits and the closest people are listed: the column beside each says why, in a sentence that needs room
+  const closest = rows.length > 0 && rows.every((r) => !!r.aside);
   // box, person, way in, the small answers, closeness, button
   const columns = [
     '20px',
-    'minmax(0,2.1fr)',
-    under ? undefined : 'minmax(0,1fr)',
+    closest ? 'minmax(0,1.2fr)' : 'minmax(0,2.1fr)',
+    under ? undefined : closest ? 'minmax(0,1.5fr)' : 'minmax(0,1fr)',
     checks ? `${checks}px` : undefined,
     '56px',
     onAdd ? '36px' : undefined,
@@ -360,7 +362,7 @@ export function CompactResults({
           testId="find-pick-all"
         />
         <span>Person</span>
-        {!under && <span>Way in</span>}
+        {!under && <span>{closest ? 'Why' : 'Way in'}</span>}
         {!!checks && (
           <span
             title={
@@ -415,13 +417,15 @@ export function CompactResults({
           ) : personId ? (
             <Saved personId={personId} name={r.name} note={notes?.[r.key]} />
           ) : null;
-          const way = asides?.[r.key] ? (
+          // a row that is not a match says why it is listed, where the way in would be
+          const aside = asides?.[r.key] ?? r.aside;
+          const way = aside ? (
             <span
-              className={cx('block truncate text-[13px] text-ink-3', !under && 'pl-7')}
-              title={asides[r.key]}
+              className={cx('block truncate text-[13px] text-ink-3', !under && !closest && 'pl-7')}
+              title={aside}
               data-testid="find-aside"
             >
-              {asides[r.key]}
+              {aside}
             </span>
           ) : (
             <WayIn row={r} />
@@ -477,7 +481,7 @@ export function CompactResults({
                   />
                 )}
                 <span className="flex min-w-0 items-center gap-2.5">
-                  {noMatch ? (
+                  {noMatch || r.aside ? (
                     <Avatar name={r.name} src={r.photoUrl} id={personId} size={30} />
                   ) : (
                     // how well they match stays out of the way until their photo is rested on (or tapped)

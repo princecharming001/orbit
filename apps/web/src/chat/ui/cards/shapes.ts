@@ -917,6 +917,72 @@ export function readPeopleTable(d: unknown): { query: string; result: PeopleSear
   };
 }
 
+/** No filters set, and only the student's own people: a kept search's rows came from their network. (Written out
+ * here so reading a kept card does not load the search engine.) */
+const KEPT_FILTERS: PeopleSearchResult['form']['filters'] = {
+  titles: [],
+  families: [],
+  roleNeed: 'must',
+  seniority: [],
+  places: [],
+  placesNeed: 'must',
+  currentCompanies: [],
+  companies: [],
+  companiesNeed: 'must',
+  schools: [],
+  keywords: [],
+  keywordsNeed: 'must',
+  reach: 'mine',
+};
+
+/**
+ * A network search kept before it carried its table (and any that comes without one): its rows as the same table, so
+ * a search is never drawn as a list card of its own. The people who fit; else the closest, each with why it is there.
+ */
+export function readKeptPeopleTable(d: unknown): { query: string; result: PeopleSearchResult } | undefined {
+  const o = obj(unpack(d));
+  if (!Array.isArray(o.rows) || typeof o.setId !== 'string') return undefined;
+  const person = (r: unknown) => obj(obj(r).person);
+  const valid = (r: unknown) => typeof person(r).id === 'string' && typeof person(r).displayName === 'string';
+  const fits = o.rows.filter((r) => valid(r) && (obj(r).band === 'strong' || obj(r).band === 'likely'));
+  const closest = arr(o.fallback).flatMap((s) => arr(obj(s).rows).filter(valid));
+  const from = fits.length ? fits : closest;
+  const seen = new Set<string>();
+  const rows: PeopleSearchResult['rows'] = [];
+  for (const r of from) {
+    const p = person(r);
+    const id = p.id as string;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const why = str(obj(r).evidence);
+    rows.push({
+      key: `p:${id}`,
+      personId: id,
+      name: p.displayName as string,
+      photoUrl: str(p.photoUrl),
+      linkedinUrl: str(p.linkedinUrl),
+      // no job on file: the headline is the line under the name
+      title: str(p.currentTitle) ?? (str(p.currentOrganizationRaw) ? undefined : str(p.headline)),
+      company: str(p.currentOrganizationRaw),
+      ...(str(p.currentTitle) || str(p.currentOrganizationRaw) ? { headline: str(p.headline) } : {}),
+      match: fits.length ? (obj(r).band === 'strong' ? 100 : 85) : 0,
+      checks: [],
+      ...(fits.length ? { evidence: why } : { aside: why ?? 'Close to what you asked' }),
+    });
+  }
+  if (!rows.length) return undefined;
+  return {
+    query: str(o.ask) ?? '',
+    result: {
+      form: { ask: str(o.ask) ?? '', filters: KEPT_FILTERS, criteria: [] },
+      rows,
+      counts: { network: rows.length, outside: 0 },
+      notes: [],
+      unchecked: false,
+    },
+  };
+}
+
 export function readList(d: unknown): { title?: string; items: ListRow[] } {
   const o = obj(unpack(d));
   const items = arr(o.items)

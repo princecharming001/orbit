@@ -338,7 +338,7 @@ export async function sharingFriends(db: Db, viewerId: string): Promise<SharingF
   });
 }
 
-const SHARE_SELECT = `s.owner_user_id, s.person_id, s.display_name, s.title, s.company, s.company_domain,
+export const SHARE_SELECT = `s.owner_user_id, s.person_id, s.display_name, s.title, s.company, s.company_domain,
        s.linkedin_member_id, s.linkedin_slug, s.email_hash, s.school, s.is_alumni, s.closeness::int as closeness,
        s.photo_url, s.updated_at`;
 
@@ -548,9 +548,13 @@ export interface PersonKeys {
 }
 
 /** Apply each friend's own mode to rows read for several friends at once. */
-function underModes(friends: readonly SharingFriend[], rows: ShareRow[]): FriendShareRow[] {
+export function underModes(friends: readonly SharingFriend[], rows: ShareRow[]): FriendShareRow[] {
   const byOwner = new Map<string, ShareRow[]>();
-  for (const r of rows) byOwner.set(r.owner_user_id, [...(byOwner.get(r.owner_user_id) ?? []), r]);
+  for (const r of rows) {
+    const mine = byOwner.get(r.owner_user_id);
+    if (mine) mine.push(r);
+    else byOwner.set(r.owner_user_id, [r]);
+  }
   const out: FriendShareRow[] = [];
   for (const friend of friends) {
     const mine = byOwner.get(friend.userId);
@@ -619,21 +623,27 @@ export async function sharesAtCompany(
  * never a route ("Ana knows you") nor a person at a company.
  */
 export async function selfKeys(db: Db, viewerId: string): Promise<PersonKeys> {
+  return accountKeys(db, [viewerId]);
+}
+
+/** The same for several Orbit accounts at once, all their keys together, in one statement however many there are. */
+export async function accountKeys(db: Db, userIds: readonly string[]): Promise<PersonKeys> {
+  const ids = [...userIds];
   const rows = await db.sql<{ kind: string; value: string | null }>`
-    select 'email' as kind, email as value from orbit.users where id = ${viewerId}::uuid
+    select 'email' as kind, email as value from orbit.users where id = any(${ids}::uuid[])
     union all
     select 'email', p.primary_email from orbit.people p
-     where p.user_id = ${viewerId}::uuid and p.is_self and p.primary_email is not null
+     where p.user_id = any(${ids}::uuid[]) and p.is_self and p.primary_email is not null
     union all
     select 'linkedin_member', p.linkedin_member_id from orbit.people p
-     where p.user_id = ${viewerId}::uuid and p.is_self and p.linkedin_member_id is not null
+     where p.user_id = any(${ids}::uuid[]) and p.is_self and p.linkedin_member_id is not null
     union all
     select 'linkedin_slug', p.linkedin_slug from orbit.people p
-     where p.user_id = ${viewerId}::uuid and p.is_self and p.linkedin_slug is not null
+     where p.user_id = any(${ids}::uuid[]) and p.is_self and p.linkedin_slug is not null
     union all
     select i.kind, i.value_norm from orbit.person_identities i
       join orbit.people p on p.id = i.person_id and p.is_self
-     where i.user_id = ${viewerId}::uuid and i.kind in ('email', 'linkedin_member', 'linkedin_slug')`;
+     where i.user_id = any(${ids}::uuid[]) and i.kind in ('email', 'linkedin_member', 'linkedin_slug')`;
   const keys: PersonKeys = { members: [], slugs: [], emailHashes: [], names: [] };
   for (const r of rows) {
     if (!r.value) continue;

@@ -4,7 +4,7 @@
  * is the confirmed share of what was asked, and one run joins the student's own people with people found outside.
  */
 import type { SourcedCandidate } from '@orbit/core';
-import type { QuerySpec, Row } from '@orbit/core/search';
+import { compileSpec, lintSpec, type QuerySpec, type Row, type SearchContext } from '@orbit/core/search';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const net = vi.hoisted(() => ({ runNetworkSearch: vi.fn(), worldOfSet: vi.fn() }));
@@ -194,6 +194,33 @@ describe('the form as a spec', () => {
     expect(f.filters.currentCompanies).toEqual(['Stripe']);
     expect(f.extra?.positions).toEqual([{ role: { families: ['engineering'] }, when: 'past' }]);
     expect(specOf(f).positions).toHaveLength(2);
+  });
+});
+
+describe('a chat result opened as a table asks for the same people', () => {
+  it.each<[string, NonNullable<QuerySpec['positions']>[number]['role']]>([
+    ['a list of levels', { seniority: ['director_head', 'vp'] }],
+    ['two named jobs', { titles: ['data scientist', 'lawyer'] }],
+    ['jobs with their own levels', { titles: ['design manager', 'VP of engineering'] }],
+    ['a kind of work beside a title', { families: ['engineering'], titles: ['data scientist'], broad: true }],
+    ['a kind of work with no title of its own', { families: ['finance'], titles: ['nurse'], broad: true }],
+    ['founders or engineers', { families: ['engineering'], founder: true, either: true }],
+  ])('%s', (_name, role) => {
+    const ask = 'who do I know';
+    const given = lintSpec({ ask, positions: [{ role }] }).spec;
+    const back = lintSpec(specOf(formOf(given))).spec;
+    const who = (s: QuerySpec) => {
+      const c = compileSpec(s, { now: Date.UTC(2026, 11, 1) } as SearchContext).positions[0]!;
+      return {
+        families: [...(c.families ?? [])].sort(),
+        jobs: c.jobs.map((j) => j.wordings),
+        levels: [...(c.seniorities ?? [])].sort(),
+        broad: c.broad,
+        founder: !!c.spec.role?.founder,
+        either: !!c.spec.role?.either,
+      };
+    };
+    expect(who(back)).toEqual(who(given));
   });
 });
 

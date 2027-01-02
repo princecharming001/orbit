@@ -95,6 +95,64 @@ describe('search_network never ends empty', () => {
     expect((t.fallback ?? []).flatMap((s) => s.rows).length).toBeGreaterThan(0);
     expect(t.topic).toBe('SpaceX');
   }, 60_000);
+
+  it('recruiters in a city nobody is in: the recruiters elsewhere, and never an internal key', async () => {
+    const env = await execute(
+      'search_network',
+      { ask: 'recruiters in Zzyzxville', roles: ['recruiters'], places: ['Zzyzxville'] },
+      makeCtx(user, { caller: 'llm' }),
+    );
+    const t = ui(env);
+    // Orbit cannot place the city, so nobody is ruled out by it: the people who do the job are listed without it
+    expect(t.counts.strong + t.counts.likely).toBeGreaterThan(0);
+    expect(env.summary).toMatch(
+      /^Nobody you know is a recruiter in Zzyzxville\. These are the recruiters you know/,
+    );
+    // every string a person or the model reads; the kept spec's own fields are data, not text
+    const said: string[] = [env.summary];
+    const read =
+      /^(topic|missed|why|label|evidence|replyStyle|nextStep|notes|relaxed|applied|title|sub|text)$/;
+    const walk = (v: unknown, key = ''): void => {
+      if (typeof v === 'string') {
+        if (read.test(key)) said.push(v);
+      } else if (v && typeof v === 'object')
+        for (const [k, x] of Object.entries(v)) walk(x, Array.isArray(v) ? key : k);
+    };
+    walk(env.data);
+    walk(modelResult('search_network', env));
+    // the model is told which tools to call by name; nothing else may be joined by underscores
+    const TOOLS = /\b(find_people|web_search|search_network_more|search_network|ask_friend_for_intro)\b/g;
+    for (const line of said) expect(line.replace(TOOLS, '')).not.toMatch(/[a-z]_[a-z]/);
+  }, 60_000);
+});
+
+describe('search_network never shows a list of one', () => {
+  it('one person who fits is said in a sentence, with no table, and more people are one step away', async () => {
+    // a company exactly one person in the demo works at
+    const people = await db.people.where('userId').equals(user.id).toArray();
+    const at = new Map<string, number>();
+    for (const p of people)
+      if (p.currentOrganizationRaw)
+        at.set(p.currentOrganizationRaw, (at.get(p.currentOrganizationRaw) ?? 0) + 1);
+    let checked = 0;
+    for (const [company, n] of at) {
+      if (n !== 1 || checked >= 3) continue;
+      const env = await execute(
+        'search_network',
+        { ask: `who do I know at ${company}`, companies: [company] },
+        makeCtx(user, { caller: 'llm' }),
+      );
+      if (env.kind !== 'text') continue;
+      checked++;
+      const who = people.find((p) => p.currentOrganizationRaw === company)!;
+      expect(env.summary).toContain(who.displayName);
+      const d = (modelResult('search_network', env) as { data: Record<string, unknown> }).data;
+      expect(d.rows).toHaveLength(1);
+      expect(d.nextStep).toMatch(/find_people/);
+      expect(d.replyStyle).toMatch(/no card is shown/);
+    }
+    expect(checked).toBeGreaterThan(0);
+  }, 60_000);
 });
 
 describe('find_people never refuses', () => {

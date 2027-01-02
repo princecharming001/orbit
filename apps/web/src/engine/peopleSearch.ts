@@ -23,6 +23,7 @@ import {
   type Need,
   type PositionSpec,
   type QuerySpec,
+  type RoleSpec,
   type Row,
   SENIORITIES,
   type SearchSeniority,
@@ -270,6 +271,32 @@ const plainCompany = (p: PositionSpec) =>
   p.company.sizeMin === undefined &&
   p.company.sizeMax === undefined;
 
+/** A kind of work as the title that asks for everyone in it. */
+const TITLE_FOR: Partial<Record<TitleFamily, string>> = {
+  engineering: 'engineer',
+  design: 'designer',
+  product: 'product manager',
+  investing: 'investor',
+  people_recruiting: 'recruiter',
+  sales: 'sales',
+  marketing: 'marketing',
+  consulting: 'consultant',
+  banking: 'banker',
+  research: 'researcher',
+  student: 'student',
+  operations: 'operations',
+};
+/** "Engineers or data scientists": a kind of work asked for whole, beside titles. */
+const needsTitles = (r: RoleSpec) => !!r.broad && !!r.titles?.length && !!r.families?.length;
+/** Its kinds of work as titles; undefined when the role needs none, or one has no word. */
+function asTitles(r: RoleSpec): string[] | undefined {
+  if (!needsTitles(r)) return undefined;
+  const words = (r.families ?? []).map((f) =>
+    f === 'engineering' && r.software ? 'software engineer' : TITLE_FOR[f],
+  );
+  return words.every((w): w is string => !!w) ? words : undefined;
+}
+
 /** A spec as the form: what the dialogs can show goes into fields, the rest is kept as read (`extra`). */
 export function formOf(spec: QuerySpec): SearchForm {
   const filters: FilterForm = { ...EMPTY_FILTERS };
@@ -278,12 +305,15 @@ export function formOf(spec: QuerySpec): SearchForm {
   for (const p of spec.positions ?? []) {
     const simple = !p.negate && p.startedWithinYears === undefined && p.endedWithinYears === undefined;
     const r = p.role;
-    const roleOk = !r || (!r.founder && !r.seniorityAtLeast);
+    const roleOk = !r || (!r.founder && !r.seniorityAtLeast && !(needsTitles(r) && !asTitles(r)));
     const companyOk = !p.company || plainCompany(p);
     if (simple && r && roleOk && companyOk && !roleTaken && (p.when ?? 'current') === 'current') {
       roleTaken = true;
-      filters.titles = clean(r.titles);
-      filters.families = [...(r.families ?? [])];
+      // the form has no field for "everyone in that work, beside the titles", and read back without it the titles
+      // alone would count: said as titles they mean the same people. What has no such word is kept as read
+      const inTitles = asTitles(r);
+      filters.titles = clean([...(inTitles ?? []), ...(r.titles ?? [])]);
+      filters.families = inTitles ? [] : [...(r.families ?? [])];
       filters.seniority = [...(r.seniority ?? [])];
       filters.roleNeed = p.need ?? 'must';
       if (p.company?.names?.length) filters.currentCompanies = clean(p.company.names);
@@ -700,6 +730,11 @@ export interface ResultRow {
   connected?: boolean;
   /** what Orbit has with one of the student's own people, dated, when the search asks about contact */
   contact?: string;
+  /**
+   * Why someone who does not fit the ask is listed all the same ("Not at Google", "You are close, so they may know
+   * someone there"): a search that found nobody lists the closest people, and each row says this where the way in is.
+   */
+  aside?: string;
 }
 
 export interface PeopleSearchResult {
@@ -853,11 +888,23 @@ function contactOfRow(v: ContactView | undefined): Pick<ResultRow, 'contact'> {
   return line ? { contact: line } : {};
 }
 
-function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow[] {
+function networkRows(
+  set: SearchSet,
+  form: SearchForm,
+  read: boolean,
+  /** only these people, in the search's own order (a later page of the same search) */
+  only?: ReadonlySet<string>,
+): ResultRow[] {
+  const listed = set.result.rows.filter((r) => listable(r, read) && (!only || only.has(r.id)));
+  const row = rowMaker(set, form);
+  return listed.slice(0, 60).map(row);
+}
+
+/** One of the student's own people as the table draws them: who they are, the way in, the match and the answers. */
+function rowMaker(set: SearchSet, form: SearchForm): (r: Row) => ResultRow {
   const world = worldOfSet(set.id);
   const docs = new Map((world?.docs ?? []).map((d) => [d.id, d]));
-  const listed = set.result.rows.filter((r) => listable(r, read));
-  return listed.slice(0, 60).map((r): ResultRow => {
+  return (r): ResultRow => {
     const p: Person | undefined = world?.people.get(r.id);
     const rel = world?.ctx.rel(r.id);
     const level = BAND_LEVEL[rel?.band ?? 'faint'] ?? 0;
@@ -920,7 +967,7 @@ function networkRows(set: SearchSet, form: SearchForm, read: boolean): ResultRow
       email: mailAddress(p),
       ...(form.filters.contact ? contactOfRow(rel?.contact) : {}),
     };
-  });
+  };
 }
 
 function outsideRows(
@@ -975,7 +1022,113 @@ function outsideRows(
  * A search of the student's own network that already ran (the chat's search_network), as the table Find people
  * draws: the same rows, read from the same result, under the same rule for who is listed.
  */
-export function tableOfSet(set: SearchSet): PeopleSearchResult {
+export function tableOfSet(set: SearchSet, only?: ReadonlySet<string>): PeopleSearchResult {
+  const { form, judged } = formOfSet(set);
+  const rows = networkRows(set, form, judged, only).sort(compareRows);
+  return {
+    form,
+    rows,
+    counts: { network: rows.length, outside: 0 },
+    notes: [...new Set(set.say ?? [])],
+    unchecked: rows.length > 0 && form.criteria.length > 0 && !judged,
+    ...(leftOutOf(set) ? { leftOut: leftOutOf(set) } : {}),
+  };
+}
+
+/** Someone a search lists though they do not fit it, and why, in the order to list them. */
+export interface ClosestPerson {
+  personId: string;
+  name: string;
+  title?: string;
+  company?: string;
+  why: string;
+}
+
+/**
+ * A search that found nobody, as the same table: the closest people, one a row, in the order given, each saying why
+ * it is listed where the way in would be. Nobody here fits the ask, so no row reads as a match: the number behind a
+ * photo is what their answers earn and never a full one.
+ */
+export function tableOfClosest(set: SearchSet, closest: readonly ClosestPerson[]): PeopleSearchResult {
+  const { form, judged } = formOfSet(set);
+  const rows = rowsOfPeople(set, form, closest).map((r, i) => ({
+    ...r,
+    match: Math.min(r.match, CLOSEST_MATCH_MAX),
+    aside: closest.find((c) => `p:${c.personId}` === r.key)?.why ?? closest[i]?.why,
+  }));
+  return {
+    form,
+    rows,
+    counts: { network: rows.length, outside: 0 },
+    notes: [...new Set(set.say ?? [])],
+    unchecked: rows.length > 0 && form.criteria.length > 0 && !judged,
+  };
+}
+
+/**
+ * These people of a search that already ran, as the table, in the order given: a later page of the same search, or
+ * people the search counts as fitting that the table's own rule would hold back until they are read.
+ */
+export function tableOfListed(
+  set: SearchSet,
+  people: readonly Omit<ClosestPerson, 'why'>[],
+): PeopleSearchResult {
+  const { form, judged } = formOfSet(set);
+  const rows = rowsOfPeople(set, form, people);
+  return {
+    form,
+    rows,
+    counts: { network: rows.length, outside: 0 },
+    notes: [...new Set(set.say ?? [])],
+    unchecked: rows.length > 0 && form.criteria.length > 0 && !judged,
+    ...(leftOutOf(set) ? { leftOut: leftOutOf(set) } : {}),
+  };
+}
+
+/** Table rows for these people, once each: from the search's own row where it has one, else from what is known. */
+function rowsOfPeople(
+  set: SearchSet,
+  form: SearchForm,
+  people: readonly Omit<ClosestPerson, 'why'>[],
+): ResultRow[] {
+  const found = new Map(set.result.rows.map((r) => [r.id, r]));
+  const row = rowMaker(set, form);
+  const held = worldOfSet(set.id)?.people;
+  const seen = new Set<string>();
+  const rows: ResultRow[] = [];
+  for (const c of people) {
+    if (seen.has(c.personId)) continue;
+    seen.add(c.personId);
+    const r = found.get(c.personId);
+    const p = held?.get(c.personId);
+    rows.push(
+      r
+        ? row(r)
+        : {
+            key: `p:${c.personId}`,
+            personId: c.personId,
+            name: c.name,
+            photoUrl: p?.photoUrl,
+            linkedinUrl: p?.linkedinUrl,
+            title: c.title ?? p?.currentTitle,
+            company: c.company ?? p?.currentOrganizationRaw,
+            match: 0,
+            checks: form.criteria.map((k) => ({
+              id: k.id,
+              answer: 'unknown' as const,
+              evidence: 'Not checked',
+            })),
+          },
+    );
+  }
+  return rows;
+}
+
+/** The most a person who does not fit the ask can read as: under every "likely" match (85). */
+export const CLOSEST_MATCH_MAX = 60;
+
+/** The form a kept search stands for, and whether a reader went over its people. */
+function formOfSet(set: SearchSet): { form: SearchForm; judged: boolean } {
   const read = formOf(set.spec);
   // what the search had no reader for stays in the table as a column that says "not checked" (and holds the match
   // under 100), so a list that did not check "Indian women" never reads as a full match for them
@@ -990,15 +1143,7 @@ export function tableOfSet(set: SearchSet): PeopleSearchResult {
     criteria: [...read.criteria, ...skipped].slice(0, MAX_CRITERIA),
   };
   const judged = !(set.judgeUnavailable || set.noJudge || !claudeReachable('chat', 'judge'));
-  const rows = networkRows(set, form, judged).sort(compareRows);
-  return {
-    form,
-    rows,
-    counts: { network: rows.length, outside: 0 },
-    notes: [...new Set(set.say ?? [])],
-    unchecked: rows.length > 0 && form.criteria.length > 0 && !judged,
-    ...(leftOutOf(set) ? { leftOut: leftOutOf(set) } : {}),
-  };
+  return { form, judged };
 }
 
 /** What the outside search is for, from the ask: investors mean fundraising; else the student's first goal. */

@@ -677,11 +677,13 @@ export async function llmSearchJudge<T extends z.ZodTypeAny>(
   buildUser: (wrap: Wrap) => string,
   schema: T,
   maxTokens: number,
+  signal?: AbortSignal,
 ): Promise<z.infer<T> | undefined> {
   return runParse('chat', system, buildUser, schema, 'low', maxTokens, {
     shared: 'judge',
     quiet: true,
     model: LIGHT_MODEL,
+    signal,
   });
 }
 

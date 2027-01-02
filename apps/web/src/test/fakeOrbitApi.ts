@@ -20,6 +20,7 @@ import type {
   FriendShare,
   FriendShareMode,
   FriendSuggestion,
+  FriendsFindPerson,
   Goal,
   InboxListResponse,
   InviteSuggestion,
@@ -2064,6 +2065,98 @@ export function createFakeOrbitApi(
           nextCursor: from + 50 < all.length ? `c${from + 50}` : null,
         });
       }
+      case '/friends/find': {
+        // everyone any friend or classmate shares (the server's friends/find.ts): the lists ANDed, the words in one ORed
+        const lists: Record<'titles' | 'companies' | 'schools', string[]> = {
+          titles: [],
+          companies: [],
+          schools: [],
+        };
+        for (const key of ['titles', 'companies', 'schools'] as const) {
+          const v = body[key] ?? [];
+          if (!Array.isArray(v) || v.some((x) => typeof x !== 'string'))
+            return error(400, 'bad_request', `${key} is a list of words`);
+          if (v.length > 24) return error(400, 'bad_request', `${key} holds at most 24 words`);
+          const terms = (v as string[]).map((x) => x.trim().toLowerCase());
+          if (terms.some((x) => x.length < 2 || x.length > 60))
+            return error(400, 'bad_request', `each of ${key} is 2 to 60 characters`);
+          lists[key] = terms;
+        }
+        const { titles, companies, schools } = lists;
+        if (!titles.length && !companies.length && !schools.length)
+          return error(400, 'bad_request', 'name a title, a company or a school');
+        const has = (text: string | null, terms: string[]) =>
+          !terms.length || terms.some((t) => !!text && hasWordStart(text, t));
+        const ids = new Set([
+          ...state.friends.map((f) => f.userId),
+          ...state.groups.filter((g) => g.joined).flatMap((g) => g.members.map((m) => m.userId)),
+        ]);
+        const owners = [...ids]
+          .map((id) => sharer(state, id))
+          .filter((f) => f !== undefined)
+          .filter((f) => f.theirMode !== 'none');
+        const keyOf = (s: FakeFriendShare) => s.linkedinSlug?.toLowerCase() ?? s.personId;
+        // whoever the student already knows on Orbit, sharing or not. The server joins them by account; a friend here has
+        // no LinkedIn to join by, so their name stands for it
+        const members = state.groups.filter((g) => g.joined).flatMap((g) => g.members);
+        const onOrbit = new Set([...state.friends, ...members].map((f) => f.name.toLowerCase()));
+        const slugs = new Set(
+          members.flatMap((m) => m.linkedinUrl?.toLowerCase().split('/in/')[1]?.split('/')[0] ?? []),
+        );
+        const known = (s: FakeFriendShare) =>
+          s.personId === state.user.id ||
+          ids.has(s.personId) ||
+          onOrbit.has(s.displayName.toLowerCase()) ||
+          slugs.has(s.linkedinSlug?.toLowerCase() ?? '');
+        // the student, those, and the people they already have are left out, whoever's row says so
+        const theirs = new Set(
+          owners.flatMap((f) =>
+            visibleShares(f)
+              .filter((s) => s.matchesPersonId || known(s))
+              .map(keyOf),
+          ),
+        );
+        const fits = (s: FakeFriendShare) =>
+          has(s.title, titles) &&
+          (has(s.company, companies) || companies.includes(s.companyDomain?.toLowerCase() ?? '')) &&
+          has(s.school, schools);
+        const found = new Map<string, FriendsFindPerson>();
+        const rows = owners.flatMap((f) => visibleShares(f).map((s) => ({ f, s })));
+        // whoever matched first; then anyone else who shares them, even under an older title, is a way too
+        for (const { s } of rows)
+          if (fits(s) && !theirs.has(keyOf(s)) && !found.has(keyOf(s))) {
+            const { closeness: _c, ...pub } = publicShare(s);
+            found.set(keyOf(s), { ...pub, photoUrl: pub.photoUrl ?? null, via: [] });
+          }
+        for (const { f, s } of rows)
+          found.get(keyOf(s))?.via.push({
+            friendUserId: f.userId,
+            name: f.name,
+            label: f.group ?? 'friend',
+            targetId: s.personId,
+            closeness: s.closeness,
+          });
+        const viaFriend = (v: { label: string }) => Number(v.label === 'friend');
+        for (const p of found.values()) {
+          p.via.sort(
+            (a, b) =>
+              b.closeness - a.closeness || viaFriend(b) - viaFriend(a) || a.name.localeCompare(b.name),
+          );
+          p.via = p.via.slice(0, 10);
+          p.personId = p.via[0]!.targetId;
+        }
+        const all = [...found.values()].sort(
+          (a, b) =>
+            b.via[0]!.closeness - a.via[0]!.closeness ||
+            Number(b.via.some(viaFriend)) - Number(a.via.some(viaFriend)) ||
+            a.displayName.localeCompare(b.displayName),
+        );
+        return json(200, {
+          people: all.slice(0, Math.max(1, Math.min(400, Number(body.limit ?? 200)))),
+          total: all.length,
+          owners: owners.length,
+        });
+      }
       case '/friends/routes': {
         // the friends' routes alone (plan 29 A5): no route search behind them
         const target = (body.target ?? {}) as { personId?: string; company?: string; domain?: string };
@@ -2669,6 +2762,12 @@ function visibleShares(
   if (f.theirMode === 'companies')
     return f.people.filter((p) => p.companyDomain && f.theirCompanyDomains.includes(p.companyDomain));
   return f.people;
+}
+
+/** The server's rule for a word of /friends/find: where a word starts, after anything but a letter or a digit. */
+export function hasWordStart(text: string, term: string): boolean {
+  const plain = term.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${plain}`, 'u').test(text.toLowerCase());
 }
 
 /** The projection row as the server would send it: never the fake's own join hint. */

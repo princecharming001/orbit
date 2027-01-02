@@ -37,9 +37,10 @@ describe('a kind of person at a company is a search over the people you know', (
     expect(compileSearch('search for an analyst at Evercore')?.positions?.[0]?.role?.titles).toEqual([
       'analyst',
     ]);
+    // "manager" is a level, not a job of its own: as a title it was dropped and the search listed every engineer
     expect(compileSearch('who at Ramp is an engineering manager')?.positions?.[0]?.role).toMatchObject({
       families: ['engineering'],
-      titles: ['manager'],
+      seniority: ['manager'],
     });
   });
 

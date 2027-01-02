@@ -21,6 +21,13 @@ export function pathTieWords(level: number): string {
 
 function PathCell({ row }: { row: ResultRow }) {
   const p = row.path;
+  // someone who is not a match says why they are listed, in place of the way in
+  if (row.aside)
+    return (
+      <span className="block truncate text-ink-3" title={row.aside} data-testid="find-aside">
+        {row.aside}
+      </span>
+    );
   // nobody the student knows leads to them, and no shared school or company either: said, not left blank
   if (!p)
     return (
@@ -395,7 +402,7 @@ export function ResultsTable({
                     ) : null}
                   </Td>
                   <Td className="tabular-nums" data-testid="find-match">
-                    {r.match}%
+                    {r.aside ? '' : `${r.match}%`}
                   </Td>
                   {r.checks.map((k) => (
                     <Td key={k.id} data-testid="find-check">

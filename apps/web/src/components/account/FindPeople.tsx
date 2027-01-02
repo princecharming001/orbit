@@ -519,6 +519,8 @@ export function FindPeople({
   };
   // everyone the search found, people the student knows and new ones together
   const total = result ? result.counts.network + result.counts.outside : 0;
+  // nobody fits and the closest people are listed, each with why: never counted as matches
+  const closest = rows.length > 0 && rows.every((r) => !!r.aside);
   // Connect is offered only when Orbit can send a request from the student's own LinkedIn; until that is known,
   // and whenever it cannot, the button is Save
   const [canConnect, setCanConnect] = useState(false);
@@ -763,9 +765,11 @@ export function FindPeople({
               >
                 {/* a card in the chat lists the first rows only: the header says how many there are in all
                     ("40 of 60 matches") */}
-                {total > rows.length
-                  ? `${rows.length} of ${total} matches`
-                  : `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}`}
+                {closest
+                  ? `${rows.length} closest`
+                  : total > rows.length
+                    ? `${rows.length} of ${total} matches`
+                    : `${rows.length} ${rows.length === 1 ? 'match' : 'matches'}`}
               </span>
             )}
           </div>

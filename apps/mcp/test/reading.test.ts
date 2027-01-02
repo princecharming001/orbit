@@ -111,6 +111,35 @@ describe('search_people', () => {
     expect(out.text).not.toContain('Secret Person');
   });
 
+  it('a city nobody with that job lives in gets nobody: the city is never let go of', async () => {
+    for (const i of [0, 1, 2, 3, 4, 5]) {
+      const id = await addPerson(t, me.id, {
+        name: `Pat Number${i}`,
+        title: 'Technical Recruiter',
+        org: `Brightpan ${i}`,
+      });
+      await t.db.sql`
+        insert into orbit.facet_assertions (user_id, person_id, kind, value, positive, source)
+        values (${me.id}::uuid, ${id}::uuid, 'place', 'Boston, Massachusetts, United States', true, 'census')`;
+    }
+    const boston = await a.call('search_people', { fields: ['people_recruiting'], places: ['Boston'] });
+    expect(boston.text).toContain('Pat Number5');
+    const denver = await a.call('search_people', { fields: ['people_recruiting'], places: ['Denver'] });
+    expect(denver.text).toMatch(/^Nobody among the student's 6 people fits\./);
+    expect(denver.text).not.toMatch(/Pat Number|without this part/);
+  });
+
+  it('a level nobody in that work has: the ones a level up or down, and the part let go of is named', async () => {
+    await addPerson(t, me.id, { name: 'Ines Calder', title: 'Software Engineer', org: 'Plainco' });
+    await addPerson(t, me.id, { name: 'Theo Marsh', title: 'Engineering Manager', org: 'Saltpan' });
+    const r = await a.call('search_people', { fields: ['engineering'], seniority: ['senior'] });
+    expect(r.text).toContain('Ines Calder');
+    expect(r.text).toContain('Theo Marsh');
+    expect(r.text).toContain(
+      'Nobody fits everything asked. These fit without this part: one level up or down.',
+    );
+  });
+
   it('asks for a filter when none is given, and refuses one it does not know', async () => {
     expect((await a.call('search_people', {})).isError).toBe(true);
     expect((await a.call('search_people', { nonsense: 1 }).catch(() => ({ isError: true }))).isError).toBe(
@@ -130,6 +159,40 @@ describe('search_people', () => {
     const out = await a.call('search_people', { channel: 'email', talked_within_days: 30 });
     expect(out.text).toContain('Priya');
     expect(out.text).not.toContain('Sam');
+  });
+});
+
+describe('search_people with blank filters', () => {
+  const BLANKS = [
+    'titles',
+    'companies',
+    'schools',
+    'industries',
+    'places',
+    'keywords',
+    'tags',
+    'study',
+    'yc_batches',
+  ];
+  it.each([...BLANKS.map((k) => ({ [k]: [''] })), { titles: ['', '  '], schools: [' '], name: ' ' }])(
+    '%j asks for nothing, so it is asked what to look for',
+    async (args) => {
+      await network();
+      const out = await a.call('search_people', args);
+      expect(out.isError).toBe(true);
+      expect(out.text).toContain('Give at least one filter');
+    },
+  );
+
+  it('a blank beside a filter changes nothing', async () => {
+    await network();
+    const plain = await a.call('search_people', { companies: ['Stripe'] });
+    const padded = await a.call('search_people', {
+      companies: ['', ' Stripe '],
+      titles: [''],
+      schools: [' '],
+    });
+    expect(padded.text).toBe(plain.text);
   });
 });
 

@@ -64,7 +64,21 @@ interface Args {
   page?: number;
 }
 
-export function specOf(a: Args): QuerySpec {
+/** The arguments without blank entries: an assistant sends [""] for a filter it has nothing to say in. */
+const said = (args: Args): Args =>
+  Object.fromEntries(
+    Object.entries(args).map(([k, v]) => [
+      k,
+      Array.isArray(v)
+        ? v.map((x) => String(x).trim()).filter(Boolean)
+        : typeof v === 'string'
+          ? v.trim()
+          : v,
+    ]),
+  ) as Args;
+
+export function specOf(args: Args): QuerySpec {
+  const a = said(args);
   const role = {
     ...(a.titles?.length ? { titles: a.titles } : {}),
     ...(a.fields?.length ? { families: a.fields } : {}),
@@ -245,7 +259,7 @@ export const searchPeople = tool<Args>({
   async run(c, a) {
     const page = a.page ?? 1;
     const w = await c.world();
-    const { name } = a;
+    const name = a.name?.trim();
     // an assistant often sends the other filters empty or false: those ask for nothing
     if (name && specIsEmpty(specOf(a))) {
       const shown = new Set(w.docs.map((d) => d.id));

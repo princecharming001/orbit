@@ -47,6 +47,8 @@ export interface SearchWorld {
   docs: PersonDoc[];
   ctx: SearchContext;
   people: Map<string, Person>;
+  /** how many people a search runs over (the searchable ones), so an answer can be read against a small network */
+  networkSize: number;
 }
 
 /** The people a search runs over: human, not hidden, not the student, never a cold pitch (a list of whom to contact). */
@@ -240,7 +242,7 @@ export async function loadWorld(
     },
     now: Date.now(),
   };
-  return { docs, ctx, people: map };
+  return { docs, ctx, people: map, networkSize: docs.length };
 }
 
 /** Test hook. */

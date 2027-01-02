@@ -31,6 +31,7 @@ import { saysAttached } from '../../engine/files';
 import { linkedInSendWay } from '../../engine/linkedinLive';
 import { linkedinReachFor } from '../../engine/linkedinReach';
 import { requestTrouble } from '../../engine/linkedinSendWords';
+import { withArticle } from '../../engine/networkSearch/nouns';
 import { ASK_SEND_TIME } from '../../engine/pickTime';
 import { cancelSend, isScheduled } from '../../engine/queue';
 import {
@@ -488,7 +489,7 @@ export const createDraft = defineTool({
     // the stage said otherwise than the words did ("schedule coffee" to someone who has not replied): said in plain words
     const note = 'note' in picked ? picked.note : undefined;
     const swapped = note
-      ? `${note} ${r.reopened ? 'This is the message already started' : `Here is a ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} instead`}.`
+      ? `${note} ${r.reopened ? 'This is the message already started' : `Here is ${withArticle(MESSAGE_KIND_LABELS[draft.kind].toLowerCase())} instead`}.`
       : undefined;
     const out = {
       ...(await draftOut(ctx, draft)),
@@ -499,7 +500,7 @@ export const createDraft = defineTool({
     };
     const kindNote =
       draft.kind !== askedKind
-        ? ` Orbit wrote a ${MESSAGE_KIND_LABELS[draft.kind].toLowerCase()} instead: that is what the thread calls for.`
+        ? ` Orbit wrote ${withArticle(MESSAGE_KIND_LABELS[draft.kind].toLowerCase())} instead: that is what the thread calls for.`
         : '';
     const lines = (draft.needsInput ?? []).filter((n) => n !== 'resume');
     const needs =

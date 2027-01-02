@@ -5,39 +5,252 @@
  * The one kind of criterion produced here is who someone is ("brown girls", "Indian guys"), read from each person's name
  * when a model can read: with none, the search drops it and says so, and lists who fits the rest.
  */
-import { INDUSTRY_WORDS, type PositionSpec, type QuerySpec, type TitleFamily } from '@orbit/core/search';
+import {
+  INDUSTRY_WORDS,
+  type PositionSpec,
+  type QuerySpec,
+  type SearchSeniority,
+  type TitleFamily,
+} from '@orbit/core/search';
 import { contactIn } from './contactAsk';
 
-const ROLE_WORDS: [RegExp, { families?: TitleFamily[]; founder?: boolean; titles?: string[] }][] = [
+/** Fields whose leaders are asked for by name: "marketing leaders" are whoever runs it, never everyone in it. */
+const LED = [
+  'engineering',
+  'product',
+  'design',
+  'marketing',
+  'sales',
+  'growth',
+  'operations',
+  'recruiting',
+  'talent',
+  'hr',
+];
+/** Engineers whose job is not building the product: said by name, each is that job and no software engineer. */
+const OTHER_ENGINEERS = [
+  'sales',
+  'solutions',
+  'analytics',
+  'support',
+  'mechanical',
+  'electrical',
+  'civil',
+  'chemical',
+  'hardware',
+];
+/** Words that are a level and nothing else. */
+const LEVELS: [RegExp, SearchSeniority[], string][] = [
+  [/^directors?$/i, ['director_head'], 'director'],
+  [/^(?:vps?|vice presidents?)$/i, ['vp'], 'VP'],
+  [/^managers?$/i, ['manager'], 'manager'],
+  [/^interns?$/i, ['intern'], 'intern'],
+  [/^executives?$/i, ['vp', 'c_level'], 'executive'],
+];
+const LEVEL = '(?:directors?|vps?|vice presidents?|managers?|interns?|executives?)';
+/**
+ * Levels listed with no job beside them ("directors or VPs at Corvant"). "Sales directors or VPs" and "directors or VPs
+ * of sales" say a job too, which this does not read.
+ */
+const LEVELS_LISTED = new RegExp(
+  `(?:^|\\b(?:the|any|all|some|me|which|what|know|knows|are|find|show|list|see|for|with|to|my)\\s+)(${LEVEL}(?:\\s*(?:,\\s*(?:and|or)|,|&|/|\\band\\b|\\bor\\b)\\s*${LEVEL})+)(?!\\s+(?:of|in|for|,|and|or)\\b)(?=\\s|[?.!]|$)`,
+  'i',
+);
+/** One level and nothing else in the Find people box ("managers at Corvant", "interns"). */
+const ONE_LEVEL = new RegExp(
+  `^(?:(?:show|list|find|get)(?: me)? )?(?:(?:all|any|the|my) )*(${LEVEL})(?=\\s+(?:at|from|in)\\s|\\s*[?.!]?$)`,
+  'i',
+);
+/** A level said right before a job: "staff engineers", "senior designers". */
+const LEVEL_BEFORE = /\b(senior|sr\.?|junior|jr\.?|staff|principal|lead|chief|entry[- ]level)\s+$/i;
+function levelsIn(text: string): SearchSeniority[] {
+  const listed = LEVELS_LISTED.exec(text)?.[1];
+  if (!listed) return [];
+  const words = listed.split(/\s*(?:,|&|\/|\band\b|\bor\b)\s*/i).filter(Boolean);
+  return [...new Set(words.flatMap((w) => LEVELS.find(([re]) => re.test(w))?.[1] ?? []))];
+}
+
+/**
+ * The jobs a sentence names, as the model's own search would say them. A row with `named` is one job within a kind of
+ * work ("data scientists", "angels"): the title is what people are matched on, never everyone in the kind of work. The
+ * others name the whole kind of work, and `whole` is the title that says so when a named job stands beside it.
+ * Named jobs come first, and the words they read are used up ("ML engineers" are not engineers of every kind too).
+ */
+const ROLE_WORDS: [
+  RegExp,
+  {
+    families?: TitleFamily[];
+    founder?: boolean;
+    named?: string;
+    whole?: string;
+    /** the named job is a whole kind of work at this level: said alone, it is asked for as that */
+    level?: SearchSeniority;
+  },
+][] = [
   [/\b(co-?founders?|founders?|founding team)\b/i, { founder: true }],
-  [/\b(engineering managers?|eng managers?)\b/i, { families: ['engineering'], titles: ['manager'] }],
-  [/\b(engineers?|swes?|developers?|programmers?)\b/i, { families: ['engineering'] }],
-  [/\b(pms?|product managers?|product people)\b/i, { families: ['product'] }],
-  [/\b(designers?)\b/i, { families: ['design'] }],
-  [/\b(investors?|vcs?|venture capitalists?|angels?)\b/i, { families: ['investing'] }],
-  [/\b(recruiters?)\b/i, { families: ['people_recruiting'] }],
-  [/\b(data scientists?|ml engineers?|ai researchers?)\b/i, { families: ['data_ml'] }],
-  [/\b(researchers?|professors?|phds?)\b/i, { families: ['research', 'education_academia'] }],
-  [/\b(bankers?|analysts? at banks?)\b/i, { families: ['banking'] }],
-  [/\b(consultants?)\b/i, { families: ['consulting'] }],
-  [/\b(analysts?)\b/i, { titles: ['analyst'] }],
-  [/\b(lawyers?|attorneys?)\b/i, { families: ['legal'] }],
-  [/\b(marketers?|marketing (?:people|folks|leaders?)|people in marketing)\b/i, { families: ['marketing'] }],
+  ...LED.map((f): [RegExp, { named: string }] => [
+    new RegExp(`\\b(${f} leaders?)\\b`, 'i'),
+    { named: `${f === 'hr' ? 'HR' : f} leader` },
+  ]),
+  ...OTHER_ENGINEERS.map((f): [RegExp, { named: string }] => [
+    new RegExp(`\\b(${f} engineers?)\\b`, 'i'),
+    { named: `${f} engineer` },
+  ]),
   [
-    /\b(salespeople|sales (?:people|folks|leaders?|reps?)|people in sales|account executives?)\b/i,
-    { families: ['sales'] },
+    /\b(engineering managers?|eng managers?)\b/i,
+    { families: ['engineering'], named: 'engineering manager', level: 'manager' },
   ],
-  [/\b(design (?:people|folks|leaders?)|people in design)\b/i, { families: ['design'] }],
-  [/\b(growth (?:people|folks|leaders?)|people in growth)\b/i, { families: ['growth'] }],
+  [/\b(data scientists?)\b/i, { families: ['data_ml'], named: 'data scientist' }],
   [
-    /\b(operations (?:people|folks|leaders?)|ops (?:people|folks)|people in operations)\b/i,
-    { families: ['operations'] },
+    /\b((?:ml|machine learning) engineers?)\b/i,
+    { families: ['data_ml'], named: 'machine learning engineer' },
+  ],
+  [/\b(ai engineers?)\b/i, { families: ['data_ml'], named: 'AI engineer' }],
+  [/\b(data engineers?)\b/i, { families: ['data_ml'], named: 'data engineer' }],
+  [/\b(data analysts?)\b/i, { families: ['data_ml'], named: 'data analyst' }],
+  [/\b(ai researchers?)\b/i, { families: ['data_ml', 'research'], named: 'AI researcher' }],
+  [
+    /\b((?:ml|machine learning) researchers?)\b/i,
+    { families: ['data_ml', 'research'], named: 'machine learning researcher' },
+  ],
+  [/\b(professors?)\b/i, { families: ['education_academia'], named: 'professor' }],
+  // a degree, not a job: whoever has one or is studying for it, whatever work they do
+  [/\b(phd (?:students?|candidates?))\b/i, { named: 'PhD student' }],
+  [/\b(phds?)\b/i, { named: 'PhD' }],
+  [/\b(angel investors?|angels?)\b/i, { families: ['investing'], named: 'angel investor' }],
+  [/\b(product designers?)\b/i, { families: ['design'], named: 'product designer' }],
+  [/\b(lawyers?|attorneys?)\b/i, { families: ['legal'], named: 'lawyer' }],
+  [
+    /\b(software (?:engineers?|developers?)|swes?|developers?|programmers?)\b/i,
+    { families: ['engineering'], named: 'software engineer' },
   ],
   [
-    /\b(recruiting (?:people|folks|leaders?)|people in recruiting|talent (?:people|folks|leaders?))\b/i,
-    { families: ['people_recruiting'] },
+    /\b(engineers?|engineering (?:people|folks)|people in engineering)\b/i,
+    { families: ['engineering'], whole: 'engineer' },
+  ],
+  [
+    /\b(pms?|product managers?|product (?:people|folks)|people in product)\b/i,
+    { families: ['product'], whole: 'product manager' },
+  ],
+  [/\b(designers?)\b/i, { families: ['design'], whole: 'designer' }],
+  [/\b(investors?|vcs?|venture capitalists?)\b/i, { families: ['investing'], whole: 'investor' }],
+  [/\b(recruiters?)\b/i, { families: ['people_recruiting'], whole: 'recruiter' }],
+  [/\b(researchers?)\b/i, { families: ['research'], whole: 'researcher' }],
+  [/\b(bankers?|analysts? at banks?)\b/i, { families: ['banking'], whole: 'banker' }],
+  [/\b(consultants?)\b/i, { families: ['consulting'], whole: 'consultant' }],
+  [/\b(legal (?:people|folks)|people in legal)\b/i, { families: ['legal'], whole: 'legal' }],
+  [
+    /\b(healthcare (?:people|folks|workers?|professionals?)|people in healthcare)\b/i,
+    { families: ['healthcare'], whole: 'healthcare' },
+  ],
+  [/\b(analysts?)\b/i, { named: 'analyst' }],
+  [
+    /\b(marketers?|marketing (?:people|folks)|people in marketing)\b/i,
+    { families: ['marketing'], whole: 'marketer' },
+  ],
+  [
+    /\b(salespeople|sales (?:people|folks|reps?)|people in sales|account executives?)\b/i,
+    { families: ['sales'], whole: 'sales' },
+  ],
+  [/\b(design (?:people|folks)|people in design)\b/i, { families: ['design'], whole: 'designer' }],
+  [/\b(growth (?:people|folks)|people in growth)\b/i, { families: ['growth'], whole: 'growth' }],
+  [
+    /\b(operations (?:people|folks)|ops (?:people|folks)|people in operations)\b/i,
+    { families: ['operations'], whole: 'operations' },
+  ],
+  [
+    /\b(recruiting (?:people|folks)|people in recruiting|talent (?:people|folks))\b/i,
+    { families: ['people_recruiting'], whole: 'recruiter' },
   ],
 ];
+
+/**
+ * Whether founders stand in a list beside another job ("founders and engineers", "engineers, founders"), which is anyone
+ * in either. "Founders who are engineers" and "engineer founders" are people who are both.
+ */
+function foundersListed(text: string, others: RegExp[]): boolean {
+  const founders = ROLE_WORDS[0]![0].exec(text);
+  if (!founders) return false;
+  return others.some((re) => {
+    const other = re.exec(text);
+    if (!other) return false;
+    const [a, b] = founders.index < other.index ? [founders, other] : [other, founders];
+    const between = text.slice(a.index + a[0].length, b.index);
+    return /[,&/+]|\b(?:and|or|plus)\b/i.test(between) && !/\b(?:who|that|which|whose)\b/i.test(between);
+  });
+}
+
+/** The job a sentence asks for. Several jobs are a list: anyone in one of them fits. */
+function roleIn(text: string, box = false): NonNullable<PositionSpec['role']> {
+  const role: NonNullable<PositionSpec['role']> = {};
+  const hits: (typeof ROLE_WORDS)[number][1][] = [];
+  const read: RegExp[] = [];
+  let left = text;
+  for (const [re, r] of ROLE_WORDS) {
+    const at = re.exec(left);
+    if (!at) continue;
+    if (r.founder) role.founder = true;
+    else {
+      // "senior designers" are designers at that level, which the search reads from the words
+      const level = LEVEL_BEFORE.exec(left.slice(0, at.index))?.[1];
+      const job = r.level ? undefined : (r.named ?? r.whole);
+      hits.push(level && job && r.families ? { named: `${level.toLowerCase()} ${job}` } : r);
+      read.push(re);
+    }
+    if (r.named) left = left.replace(new RegExp(re, 'gi'), ' , ');
+  }
+  const listed = !!role.founder && foundersListed(text, read);
+  const only = hits.length === 1 && !role.founder ? hits[0]! : undefined;
+  if (only?.level) return { families: only.families, seniority: [only.level] };
+  if (!hits.length && !role.founder) {
+    const levels = levelsIn(text);
+    if (levels.length) return { seniority: levels };
+    const one = box ? ONE_LEVEL.exec(text)?.[1] : undefined;
+    return one ? { titles: [LEVELS.find(([re]) => re.test(one))![2]] } : role;
+  }
+  const named = hits.filter((h) => h.named);
+  const whole = hits.filter((h) => !h.named);
+  // a whole kind of work beside a named job: only the whole one is open to everyone in it
+  const families = (whole.length ? whole : named).flatMap((h) => h.families ?? []);
+  const titles = [
+    // founders as one of the jobs listed: the engine reads a list of titles as anyone in one of them
+    ...(listed ? ['founder'] : []),
+    ...named.map((h) => h.named!),
+    ...(named.length || listed ? whole.map((h) => h.whole!) : []),
+  ];
+  if (families.length) role.families = [...new Set(families)];
+  if (titles.length) role.titles = [...new Set(titles)];
+  return role;
+}
+
+/** The kind of work a title stands for when it is the name of all of it ("engineer"). */
+const WHOLE_TITLES = new Map(
+  ROLE_WORDS.flatMap(([, r]) => (r.whole ? [[r.whole, r.families ?? []]] : [])) as [string, TitleFamily[]][],
+);
+
+/**
+ * The jobs of a role as separate words, each of which means the same alone: a whole kind of work by its name
+ * ("engineering"), and a named job by its title ("data scientist"), never by the kind of work it is in.
+ */
+export function roleWords(role: PositionSpec['role']): string[] {
+  if (!role) return [];
+  if (role.seniority?.length && !role.families?.length && !role.titles?.length && !role.founder)
+    return LEVELS.filter(([, l]) => l.every((x) => role.seniority!.includes(x))).map(([, , said]) => said);
+  const level = ROLE_WORDS.find(([, r]) => r.level && role.seniority?.includes(r.level))?.[1].named;
+  return [
+    ...(role.founder ? ['founders'] : []),
+    ...(role.titles?.length
+      ? role.titles.flatMap((t): string[] => (t === 'founder' ? [] : (WHOLE_TITLES.get(t) ?? [t])))
+      : level
+        ? [level]
+        : (role.families ?? [])),
+  ];
+}
+
+/** The sentence without the jobs it names, for a reader of the fields of work that are left in it. */
+export function withoutNamedJobs(text: string): string {
+  return ROLE_WORDS.reduce((t, [re, r]) => (r.named ? t.replace(new RegExp(re, 'gi'), ' , ') : t), text);
+}
 
 /**
  * Who someone is, as students say it, and the criterion each word is read as (from the person's name). "Brown" is how
@@ -315,13 +528,7 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
   const lower = t.toLowerCase();
   // a bare batch ("W25 founders") is YC too; the case-sensitive capital keeps "s23" in prose out
   const yc = /\b(y ?c|y combinator)\b/i.test(t) || /\b[WSFX]'?\d{2}\b/.test(t);
-  const role: PositionSpec['role'] = {};
-  for (const [re, r] of ROLE_WORDS)
-    if (re.test(t)) {
-      if (r.founder) role.founder = true;
-      if (r.families) role.families = [...new Set([...(role.families ?? []), ...r.families])];
-      if (r.titles) role.titles = [...new Set([...(role.titles ?? []), ...r.titles])];
-    }
+  const role = roleIn(t, opts.any);
   // "indian guys at google": typed in lower case, a single word after "at" is the company when the sentence is about
   // who someone is and names no school
   const lowerAt =
@@ -332,7 +539,8 @@ export function compileSearch(text: string, opts: { any?: boolean } = {}): Query
       : undefined;
   const companies = yc ? [] : companiesIn(t).length ? companiesIn(t) : lowerAt ? [lowerAt] : [];
   const spec: QuerySpec = { ask: typed };
-  const hasRole = !!role.founder || !!role.families?.length || !!role.titles?.length;
+  const hasRole =
+    !!role.founder || !!role.families?.length || !!role.titles?.length || !!role.seniority?.length;
   if (yc || hasRole || companies.length) {
     const position: PositionSpec = {};
     if (hasRole) position.role = role;

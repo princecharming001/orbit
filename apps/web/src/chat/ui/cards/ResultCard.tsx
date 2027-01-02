@@ -88,7 +88,6 @@ import {
   KnownPeopleCard,
   knowsWord,
 } from './PeopleCards';
-import { PeopleTableCard, readTable } from './PeopleTable';
 import { PlanFit } from './PlanFit';
 import {
   CardHead,
@@ -123,6 +122,7 @@ import {
   readError,
   readFacts,
   readImport,
+  readKeptPeopleTable,
   readList,
   readNote,
   readPeople,
@@ -240,9 +240,11 @@ function Envelope({ env, block, actions }: { env: ResultEnvelope; block: ToolBlo
       return readPeople(d).length ? <KnownPeople env={env} actions={actions} /> : <Summary env={env} />;
     case 'people_table': {
       // the same table Discover's Find people draws, when the search came with one
-      const found = readPeopleTable(d);
+      // (a search kept before it carried its table is drawn as the same table: never a list card of its own)
+      const found = readPeopleTable(d) ?? readKeptPeopleTable(d);
       if (found) return <FoundTableCard env={env} block={block} table={found} />;
-      return readTable(d) ? <PeopleTableCard env={env} send={actions.send} /> : <Summary env={env} />;
+      // nobody to list: the sentence, and the reply goes on from there
+      return <Summary env={env} />;
     }
     case 'outreach': {
       const data = readOutreachData(d);

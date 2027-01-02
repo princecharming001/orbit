@@ -101,6 +101,19 @@ describe('parseMapQuery', () => {
     expect(readingOf(parseMapQuery('founders at Google')!.spec)).toBe('founders at Google');
     expect(parseMapQuery('Cornell alumni at Figma')?.reading).toBe('Cornell alumni at Figma');
     expect(parseMapQuery('recruiter')?.reading).toBe('recruiters');
+    const said = (q: string) => readingOf(parseMapQuery(q)!.spec);
+    // levels with no job beside them are said as those levels
+    expect(
+      readingOf({
+        ask: 'x',
+        positions: [{ role: { seniority: ['director_head', 'vp'] }, company: { names: ['Corvant'] } }],
+      }),
+    ).toBe('directors or VPs at Corvant');
+    expect(readingOf({ ask: 'x', positions: [{ role: { titles: ['HR leader'] } }] })).toBe('HR leaders');
+    expect(said('data scientists at Stripe')).toBe('data scientists at Stripe');
+    expect(said('engineers and data scientists at Stripe')).toBe('data scientists or engineers at Stripe');
+    expect(said('engineering managers at Stripe')).toBe('engineering managers at Stripe');
+    expect(said('founders and engineers at Stripe')).toBe('founders or engineers at Stripe');
     expect(parseMapQuery('pm at meta in sf')?.reading).toBe('PMs at Meta in SF');
     expect(parseMapQuery('alumni at Figma')?.reading).toBe('alumni of your school at Figma');
     expect(parseMapQuery('everyone at Stripe')?.reading).toBe('people at Stripe');
@@ -240,6 +253,18 @@ describe('findMapPeople', () => {
     // the engine files a product designer under product too; the manager is first
     expect(pms.ids[0]).toBe('m1');
     expect(pms.ids).not.toContain('r1');
+  });
+
+  it('lists the people at one level of a company', async () => {
+    const ask = parseMapQuery('managers at Ramp')!;
+    expect(ask.reading).toBe('managers at Ramp');
+    expect((await findMapPeople(USER, ask)).ids).toEqual(['m1']);
+  });
+
+  it('keeps the level said before a job', async () => {
+    const ask = parseMapQuery('senior engineers at Stripe')!;
+    expect(ask.reading).toBe('senior engineers at Stripe');
+    expect((await findMapPeople(USER, ask)).ids).toEqual(['e2']);
   });
 
   it('lists people at a company named without "at"', async () => {

@@ -500,6 +500,52 @@ describe('Find people inside a chat card: a search that already ran', () => {
     expect($$('find-people')).toHaveLength(2);
   });
 
+  it('a search that found nobody is the same table: the closest people, each saying why, none called a match', async () => {
+    const near: ResultRow = {
+      ...own,
+      key: 'p:p5',
+      personId: 'p5',
+      name: 'Noa Near',
+      match: 40,
+      aside: 'Not at Accel',
+    };
+    const ask: ResultRow = {
+      ...own,
+      key: 'p:p6',
+      personId: 'p6',
+      name: 'Kit Close',
+      match: 0,
+      checks: [],
+      aside: 'You are close, so they may know an investor',
+    };
+    await act(async () => {
+      root.render(
+        <MemoryRouter>
+          <FindPeople
+            userId="u1"
+            storeKey="chat-find:tool-closest"
+            seed={{ query: 'seed investors', result: result([near, ask]) }}
+            embedded
+            heading="seed investors"
+          />
+        </MemoryRouter>,
+      );
+    });
+    const rows = $$('find-result');
+    expect(rows.map((r) => $('find-name', r)?.textContent)).toEqual(['Noa Near', 'Kit Close']);
+    // why each is listed, where the way in would be
+    expect($$('find-aside').map((x) => x.textContent)).toEqual([
+      'Not at Accel',
+      'You are close, so they may know an investor',
+    ]);
+    // never counted as matches, and no match number behind a photo
+    expect($('find-count')?.textContent).toBe('2 closest');
+    expect($$('find-match')).toHaveLength(0);
+    // no card of its own kind: no sections, no headings
+    expect($('people-fallback')).toBeNull();
+    expect(host.textContent).not.toContain('Closest in your network');
+  });
+
   it('"Discover" opens the same search there, picks and added people and all', async () => {
     sourcing.addSourced.mockResolvedValue({ ok: true, here: Promise.resolve(true), people: [{ id: 'p77' }] });
     await mountCard();

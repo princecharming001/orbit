@@ -1,5 +1,14 @@
-import { keysFor } from '@orbit/core/search';
+import {
+  buildFactsIndex,
+  buildPersonDoc,
+  keysFor,
+  lintSpec,
+  type QuerySpec,
+  runSpec,
+  type SearchContext,
+} from '@orbit/core/search';
 import { describe, expect, it } from 'vitest';
+import { searchNetworkSpec } from '../../tools/search';
 import { compileSearch } from '../searchCompile';
 
 describe('compileSearch', () => {
@@ -96,6 +105,195 @@ describe('compileSearch', () => {
       { text: 'Has an Indian name' },
       { text: 'Is a woman' },
     ]);
+  });
+
+  it('reads a named job as that title, and a whole kind of work as the kind', () => {
+    const role = (said: string) => compileSearch(`${said} in my network`)?.positions?.[0]?.role;
+    expect(role('data scientists')).toEqual({ families: ['data_ml'], titles: ['data scientist'] });
+    expect(role('ML engineers')).toEqual({ families: ['data_ml'], titles: ['machine learning engineer'] });
+    expect(role('AI researchers')?.titles).toEqual(['AI researcher']);
+    expect(role('professors')).toEqual({ families: ['education_academia'], titles: ['professor'] });
+    expect(role('angels')).toEqual({ families: ['investing'], titles: ['angel investor'] });
+    expect(role('angel investors')).toEqual(role('angels'));
+    expect(role('lawyers')?.titles).toEqual(['lawyer']);
+    expect(role('software engineers')).toEqual({ families: ['engineering'], titles: ['software engineer'] });
+    // a level within a kind of work: "manager" as a title says no job, and every engineer came back
+    expect(role('engineering managers')).toEqual({ families: ['engineering'], seniority: ['manager'] });
+    expect(role('engineering managers and data scientists')?.titles).toEqual([
+      'engineering manager',
+      'data scientist',
+    ]);
+    // a list with founders in it is anyone in it; founders who do a job are both
+    expect(role('founders and engineers')).toEqual({
+      founder: true,
+      families: ['engineering'],
+      titles: ['founder', 'engineer'],
+    });
+    // the search tool takes it as it is
+    expect(searchNetworkSpec.input.safeParse(compileSearch('founders and engineers i know')).success).toBe(
+      true,
+    );
+    expect(role('data scientists, engineers and founders')?.titles).toEqual([
+      'founder',
+      'data scientist',
+      'engineer',
+    ]);
+    expect(role('founders who are engineers')).toEqual({ founder: true, families: ['engineering'] });
+    expect(role('founders')).toEqual({ founder: true });
+    for (const [said, family] of [
+      ['engineers', 'engineering'],
+      ['researchers', 'research'],
+      ['investors', 'investing'],
+      ['designers', 'design'],
+    ])
+      expect(role(said!)).toEqual({ families: [family] });
+    // one of each: everyone in the whole kind of work, and only that job of the other
+    expect(role('investors and data scientists')).toEqual({
+      families: ['investing'],
+      titles: ['data scientist', 'investor'],
+    });
+  });
+
+  it('means the same people as the same jobs asked for by title', () => {
+    const people = {
+      ds: ['Data Scientist', 'Maplewick'],
+      da: ['Marketing Data Lead', 'Maplewick'],
+      mle: ['Machine Learning Engineer', 'Fernway'],
+      swe: ['Software Engineer', 'Maplewick'],
+      prof: ['Professor of Biology', 'Northfield'],
+      ta: ['Teaching Assistant', 'Northfield'],
+      angel: ['Angel Investor', 'Self'],
+      vc: ['Venture Capital Associate', 'Anfold'],
+      res: ['Undergraduate Researcher', 'Fernway Lab'],
+      mech: ['Mechanical Engineering', 'Northfield University'],
+      cs: ['Computer Science', 'Northfield University'],
+      em: ['Engineering Manager', 'Maplewick'],
+      pm: ['Product Manager', 'Maplewick'],
+      cofounder: ['Co-Founder', 'Saltmarsh'],
+    };
+    const docs = Object.entries(people).map(([id, [currentTitle, currentOrganizationRaw]]) =>
+      buildPersonDoc({ id, displayName: id, currentTitle, currentOrganizationRaw, tags: [] }, [], {}),
+    );
+    const ctx = {
+      facts: buildFactsIndex([]),
+      rel: () => undefined,
+      channels: {},
+      mySchools: [],
+      now: Date.UTC(2026, 11, 1),
+    } as unknown as SearchContext;
+    const found = (spec: QuerySpec) =>
+      runSpec(lintSpec(spec).spec!, docs, ctx)
+        .rows.filter((r) => r.band === 'strong' || r.band === 'likely')
+        .map((r) => r.id)
+        .sort();
+    const both = (said: string, families: string[]) => {
+      const mine = found(compileSearch(`${said} in my network`)!);
+      expect(mine).toEqual(found({ ask: said, positions: [{ role: { families: families as never } }] }));
+      return mine;
+    };
+    expect(both('data scientists', ['data scientists'])).toEqual(['ds']);
+    expect(both('ML engineers', ['ML engineers'])).toEqual(['mle']);
+    expect(both('software engineers', ['software engineers'])).toEqual(['em', 'mle', 'swe']);
+    expect(both('engineers', ['engineers'])).toEqual(['em', 'mle', 'swe']);
+    expect(both('engineering managers', ['engineering managers'])).toEqual(['em']);
+    expect(
+      both('engineering managers and data scientists', ['engineering managers', 'data scientists']),
+    ).toEqual(['ds', 'em']);
+    expect(both('founders and engineers', ['founders', 'engineers'])).toEqual([
+      'cofounder',
+      'em',
+      'mle',
+      'swe',
+    ]);
+    expect(
+      both('founders, product managers and data scientists', ['founders', 'PMs', 'data scientists']),
+    ).toEqual(['cofounder', 'ds', 'pm']);
+    expect(both('professors', ['professors'])).toEqual(['prof']);
+    expect(both('angels', ['angel investors'])).toEqual(['angel']);
+    expect(both('investors', ['investors'])).toEqual(['angel', 'vc']);
+    expect(both('researchers', ['researchers'])).toEqual(['prof', 'res']);
+    expect(both('investors and data scientists', ['investors', 'data scientists'])).toEqual([
+      'angel',
+      'ds',
+      'vc',
+    ]);
+  });
+
+  it('reads a degree, a field of work and its leaders as what was asked', () => {
+    const role = (t: string) => compileSearch(t)?.positions?.[0]?.role;
+    expect(role('PhDs in my network')).toEqual({ titles: ['PhD'] });
+    expect(role('PhD students at MIT')).toEqual({ titles: ['PhD student'] });
+    expect(role('marketing leaders at Stripe')).toEqual({ titles: ['marketing leader'] });
+    expect(role('engineering people at Stripe')).toEqual({ families: ['engineering'] });
+    expect(role('people in product at Stripe')).toEqual({ families: ['product'] });
+    expect(role('legal people')).toEqual({ families: ['legal'] });
+    expect(role('people in healthcare')).toEqual({ families: ['healthcare'] });
+    const lookup = () => undefined;
+    const doc = (title: string, org: string) =>
+      buildPersonDoc(
+        {
+          id: title,
+          displayName: 'Wren Talloway',
+          headline: `${title} @ ${org}`,
+          currentTitle: title,
+          currentOrganizationRaw: org,
+          tags: [],
+        },
+        [],
+        { isSchool: lookup },
+      );
+    const off = { connected: false };
+    const ctx: SearchContext = {
+      facts: buildFactsIndex([]),
+      schools: { lookup } as never,
+      rel: () => undefined,
+      channels: { email: off, meeting: off, text: off, linkedin: off },
+      mySchools: [],
+      now: Date.parse('2027-01-01'),
+    };
+    const found = (t: string) =>
+      runSpec(
+        lintSpec(compileSearch(t) as QuerySpec).spec,
+        [
+          doc('PhD Student', 'MIT'),
+          doc('VP of Marketing', 'Dunlark'),
+          doc('Marketing Coordinator', 'Dunlark'),
+        ],
+        ctx,
+      )
+        .rows.filter((r) => r.band === 'strong')
+        .map((r) => r.id);
+    expect(found('PhDs in my network')).toEqual(['PhD Student']);
+    expect(found('marketing leaders in my network')).toEqual(['VP of Marketing']);
+  });
+
+  it('reads levels listed alone as those levels, and other engineers as their own job', () => {
+    const role = (t: string) => compileSearch(t, { any: true })?.positions?.[0]?.role;
+    expect(role('directors or VPs at Corvant')).toEqual({ seniority: ['director_head', 'vp'] });
+    expect(role('managers and interns at Corvant')).toEqual({ seniority: ['manager', 'intern'] });
+    expect(role('directors and engineers at Corvant')).toEqual({ families: ['engineering'] });
+    // a job beside the levels is not dropped for them
+    expect(role('directors or VPs of sales at Corvant')?.seniority).toBeUndefined();
+    expect(role('sales directors or VPs at Corvant')?.seniority).toBeUndefined();
+    for (const f of ['sales', 'solutions', 'analytics', 'mechanical'])
+      expect(role(`${f} engineers at Corvant`)).toEqual({ titles: [`${f} engineer`] });
+    expect(role('software engineers at Corvant')?.families).toEqual(['engineering']);
+  });
+
+  it('keeps a level said before a job', () => {
+    const titles = (q: string) => compileSearch(q)?.positions?.[0]?.role?.titles;
+    expect(titles('staff engineers at Corvant')).toEqual(['staff engineer']);
+    expect(titles('senior designers at Corvant')).toEqual(['senior designer']);
+    expect(titles('chief engineers at Corvant')).toEqual(['chief engineer']);
+    expect(compileSearch('engineers at Corvant')?.positions?.[0]?.role).toEqual({
+      families: ['engineering'],
+    });
+  });
+
+  it('reads one level alone in the Find people box only', () => {
+    const role = (q: string, any: boolean) => compileSearch(q, { any })?.positions?.[0]?.role;
+    expect(role('managers at Corvant', true)).toEqual({ titles: ['manager'] });
+    expect(role('managers at Corvant', false)?.titles).toBeUndefined();
   });
 
   it('leaves other questions alone', () => {

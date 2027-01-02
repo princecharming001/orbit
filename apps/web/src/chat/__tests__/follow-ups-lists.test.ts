@@ -139,6 +139,7 @@ describe('the same follow-ups in a real thread', () => {
     ['who do I know at McKinsey', 'draft a message to him', 'who is the closest', 'what did he say'],
     ['PMs at Stripe', 'show more', 'why'],
     ['find people at Goldman Sachs', 'draft to the second one'],
+    ['Bankers in my network', 'show more', 'why'],
   ];
 
   beforeAll(async () => {
@@ -176,8 +177,19 @@ describe('the same follow-ups in a real thread', () => {
     expect(said!.tools).toEqual(['show_conversation']);
   });
 
+  it('after one person said in a sentence: new people follow in the same turn, never a list of one', () => {
+    const [first, more, why] = steps[2]!;
+    // one person, then new people in the same turn: the chat takes that step itself when no AI does
+    expect(first!.summaries[0]).toMatch(/is the one person you know who fits/);
+    expect(first!.tools).toEqual(['search_network_spec', 'find_people']);
+    // "show more" after that never lists the same new people again
+    expect(more!.tools).toEqual([]);
+    expect(more!.lead).toMatch(/^Those are all the people I found for that\./);
+    expect(why!.tools).toEqual(['search_network_more']);
+  });
+
   it('after a search table: show more answers and why points at the lines', () => {
-    const [, more, why] = steps[2]!;
+    const [, more, why] = steps[4]!;
     expect(more!.tools).toEqual(['search_network_more']);
     expect(more!.card).not.toMatch(/No exact match/);
     expect(why!.lead).toBe('The line under each name says why they are in the list.');
