@@ -19,7 +19,13 @@ import { execute, registry } from '../../../registry';
 import type { ChatEngine, ResultEnvelope, ResultKind, TurnEvent } from '../../../types';
 import { ResultCard } from '../../../ui/cards/ResultCard';
 import { FOLD_FROM } from '../../../ui/cards/SendList';
-import { readChoices, readDrafts, unpack } from '../../../ui/cards/shapes';
+import {
+  readChoices,
+  readDrafts,
+  readKeptPeopleTable,
+  readPeopleTable,
+  unpack,
+} from '../../../ui/cards/shapes';
 import { NOW } from '../../helpers';
 import {
   type AccountId,
@@ -649,7 +655,16 @@ async function renderCard(
       .map((el) => el.textContent!.trim())
       .concat([...host.querySelectorAll('textarea')].map((t) => t.value))
       .join('\n');
-    return { text, rows, chips };
+    // a search's table is drawn for a signed-in student only, and nobody is signed in here: its words stand in for
+    // it (who is listed, their job, and why a person who is not a match is there)
+    const table =
+      env.kind === 'people_table' ? (readPeopleTable(env.data) ?? readKeptPeopleTable(env.data)) : undefined;
+    const listed = (table?.result.rows ?? [])
+      .map((r) =>
+        [r.name, [r.title, r.company].filter(Boolean).join(' at '), r.aside].filter(Boolean).join(' / '),
+      )
+      .join('\n');
+    return { text: [text, listed].filter(Boolean).join('\n'), rows, chips };
   } finally {
     act(() => root.unmount());
     host.remove();

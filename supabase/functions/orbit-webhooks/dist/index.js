@@ -5812,6 +5812,9 @@ var alike = remembered((pair) => {
 function withoutLadder(t) {
   return t.replace(/\s+\b(i{1,3}|iv|v|[1-5]|l[1-9])\s*$/i, "").trim();
 }
+function titleLevel(title) {
+  return title ? levelOf(title) ?? void 0 : void 0;
+}
 var levelOf = remembered((title) => {
   const t = ` ${withoutLadder(normalizeTitle(title))} `;
   if (!t.trim()) return null;
@@ -5834,6 +5837,17 @@ var levelOf = remembered((title) => {
   if (/\b(junior|associate|analyst|entry|apprentice|fellow|assistant|graduate)\b/.test(t)) return "entry";
   return "mid";
 });
+function titleStatus(text3) {
+  const t = ` ${(text3 ?? "").toLowerCase()} `;
+  if (/\b(aspiring|seeking|looking for|open to (work|opportunities|roles)|future|hopeful|wannabe)\b/.test(t))
+    return "aspiring";
+  if (/\bincoming\b/.test(t)) return "incoming";
+  if (/\b(student|undergrad(uate)?|candidate|class of|studying|major(ing)?|freshman|sophomore|junior at|senior at)\b|'\d{2}\b/.test(
+    t
+  ))
+    return "student";
+  return "working";
+}
 for (const table of [FUNCTION_TITLE, FUNCTION_SEARCH_TITLE, WORD_FORM, NEAR])
   Object.setPrototypeOf(table, null);
 
@@ -6204,6 +6218,1072 @@ var villageTokenSchema = envelope(
     expires_at: z2.number().nullish()
   })
 );
+
+// packages/core/src/search/fields.ts
+var FIELDS = [
+  {
+    key: "math",
+    label: "math",
+    said: [
+      "math",
+      "maths",
+      "mathematics",
+      "applied math",
+      "applied maths",
+      "applied mathematics",
+      "pure math"
+    ],
+    on: [
+      "math",
+      "maths",
+      "mathematics",
+      "mathematical",
+      "applied math",
+      "applied mathematics",
+      "mathematical sciences"
+    ]
+  },
+  {
+    key: "statistics",
+    label: "stats",
+    said: ["stats", "statistics", "statistical science"],
+    on: ["statistics", "stats", "statistical", "statistical science"]
+  },
+  {
+    key: "cs",
+    label: "CS",
+    said: ["cs", "compsci", "comp sci", "computer science", "cse"],
+    on: [
+      "cs",
+      "computer science",
+      "comp sci",
+      "compsci",
+      "eecs",
+      "cse",
+      "computing",
+      "software engineering",
+      "electrical engineering and computer science",
+      "electrical engineering & computer science"
+    ]
+  },
+  {
+    key: "eecs",
+    label: "EECS",
+    said: ["eecs"],
+    on: [
+      "eecs",
+      "electrical engineering and computer science",
+      "electrical engineering & computer science",
+      "computer science",
+      "electrical engineering"
+    ]
+  },
+  {
+    key: "ee",
+    label: "EE",
+    said: ["ee", "ece", "electrical engineering", "electrical and computer engineering"],
+    on: ["ee", "ece", "eecs", "electrical engineering", "electrical and computer engineering"]
+  },
+  {
+    key: "computer engineering",
+    label: "computer engineering",
+    said: ["computer engineering", "compe"],
+    on: ["computer engineering", "ece", "electrical and computer engineering"]
+  },
+  {
+    key: "data science",
+    label: "data science",
+    said: ["data science"],
+    on: ["data science", "data sciences", "data analytics"]
+  },
+  {
+    key: "econ",
+    label: "econ",
+    said: ["econ", "economics"],
+    on: ["econ", "economics", "economic", "mathematical economics"]
+  },
+  {
+    key: "finance",
+    label: "finance",
+    said: ["finance"],
+    on: ["finance", "financial engineering", "financial economics"],
+    loose: true
+  },
+  {
+    key: "accounting",
+    label: "accounting",
+    said: ["accounting"],
+    on: ["accounting", "accountancy"],
+    loose: true
+  },
+  {
+    key: "business",
+    label: "business",
+    said: ["business", "business administration", "bba", "commerce"],
+    on: ["business", "business administration", "bba", "commerce", "management", "haas", "wharton"],
+    loose: true
+  },
+  {
+    key: "marketing",
+    label: "marketing",
+    said: ["marketing"],
+    on: ["marketing"],
+    loose: true
+  },
+  {
+    key: "physics",
+    label: "physics",
+    said: ["physics", "applied physics", "astrophysics"],
+    on: ["physics", "astrophysics", "applied physics"]
+  },
+  {
+    key: "chemistry",
+    label: "chemistry",
+    said: ["chem", "chemistry"],
+    on: ["chemistry", "chem", "chemical biology"]
+  },
+  {
+    key: "biology",
+    label: "bio",
+    said: ["bio", "biology", "mcb", "molecular biology", "biological sciences", "integrative biology"],
+    on: [
+      "bio",
+      "biology",
+      "biological sciences",
+      "biological",
+      "mcb",
+      "molecular biology",
+      "cell biology",
+      "integrative biology",
+      "biochemistry"
+    ]
+  },
+  {
+    key: "neuroscience",
+    label: "neuroscience",
+    said: ["neuro", "neuroscience"],
+    on: ["neuroscience", "neurobiology", "neuro"]
+  },
+  {
+    key: "bioengineering",
+    label: "bioengineering",
+    said: ["bioe", "bioengineering", "biomedical engineering", "bme"],
+    on: ["bioengineering", "biomedical engineering", "bme", "bioe", "biological engineering"]
+  },
+  {
+    key: "mechanical engineering",
+    label: "mechanical engineering",
+    said: ["meche", "mech e", "mechanical engineering"],
+    on: ["mechanical engineering", "meche", "mechanical"]
+  },
+  {
+    key: "civil engineering",
+    label: "civil engineering",
+    said: ["civil engineering", "cee"],
+    on: ["civil engineering", "civil and environmental engineering", "cee"]
+  },
+  {
+    key: "chemical engineering",
+    label: "chemical engineering",
+    said: ["cheme", "chem e", "chemical engineering"],
+    on: ["chemical engineering", "cheme", "chemical and biomolecular engineering"]
+  },
+  {
+    key: "industrial engineering",
+    label: "IEOR",
+    said: ["ieor", "industrial engineering", "operations research", "orie"],
+    on: [
+      "ieor",
+      "industrial engineering",
+      "operations research",
+      "orie",
+      "industrial and systems engineering"
+    ]
+  },
+  {
+    key: "aerospace engineering",
+    label: "aerospace",
+    said: ["aero", "aerospace", "aerospace engineering", "aero astro"],
+    on: ["aerospace", "aeronautics", "astronautics", "aeronautical"]
+  },
+  {
+    key: "materials science",
+    label: "materials science",
+    said: ["materials science", "mse"],
+    on: ["materials science", "materials engineering", "mse"]
+  },
+  {
+    key: "engineering",
+    label: "engineering",
+    said: ["engineering"],
+    on: ["engineering", "eecs", "meche", "ieor"],
+    loose: true
+  },
+  {
+    key: "cognitive science",
+    label: "cog sci",
+    said: ["cogsci", "cog sci", "cognitive science"],
+    on: ["cognitive science", "cogsci", "cog sci"]
+  },
+  {
+    key: "psychology",
+    label: "psych",
+    said: ["psych", "psychology"],
+    on: ["psychology", "psych"]
+  },
+  {
+    key: "political science",
+    label: "poli sci",
+    said: ["poli sci", "polisci", "political science", "politics", "government"],
+    on: ["political science", "polisci", "poli sci", "politics", "government", "political economy"]
+  },
+  {
+    key: "international relations",
+    label: "international relations",
+    said: ["international relations", "international affairs"],
+    on: ["international relations", "international affairs", "international studies"]
+  },
+  {
+    key: "public policy",
+    label: "public policy",
+    said: ["public policy"],
+    on: ["public policy", "policy"]
+  },
+  {
+    key: "public health",
+    label: "public health",
+    said: ["public health"],
+    on: ["public health", "global health"]
+  },
+  {
+    key: "history",
+    label: "history",
+    said: ["history"],
+    on: ["history"],
+    loose: true
+  },
+  {
+    key: "english",
+    label: "English",
+    said: ["english", "english literature", "literature"],
+    on: ["english", "literature"],
+    loose: true
+  },
+  {
+    key: "philosophy",
+    label: "philosophy",
+    said: ["philosophy"],
+    on: ["philosophy"]
+  },
+  {
+    key: "sociology",
+    label: "sociology",
+    said: ["sociology"],
+    on: ["sociology"]
+  },
+  {
+    key: "anthropology",
+    label: "anthropology",
+    said: ["anthropology"],
+    on: ["anthropology"]
+  },
+  {
+    key: "linguistics",
+    label: "linguistics",
+    said: ["linguistics"],
+    on: ["linguistics"]
+  },
+  {
+    key: "environmental science",
+    label: "environmental science",
+    said: ["environmental science", "environmental studies"],
+    on: ["environmental science", "environmental studies", "environmental"]
+  },
+  {
+    key: "architecture",
+    label: "architecture",
+    said: ["architecture"],
+    on: ["architecture"],
+    loose: true
+  },
+  {
+    key: "design",
+    label: "design",
+    said: ["design"],
+    on: ["design"],
+    loose: true
+  },
+  {
+    key: "art history",
+    label: "art history",
+    said: ["art history"],
+    on: ["art history", "history of art"]
+  },
+  {
+    key: "music",
+    label: "music",
+    said: ["music"],
+    on: ["music"],
+    loose: true
+  },
+  {
+    key: "communications",
+    label: "communications",
+    said: ["communications", "comms", "media studies"],
+    on: ["communications", "communication", "media studies"],
+    loose: true
+  },
+  {
+    key: "journalism",
+    label: "journalism",
+    said: ["journalism"],
+    on: ["journalism"],
+    loose: true
+  },
+  {
+    key: "nursing",
+    label: "nursing",
+    said: ["nursing"],
+    on: ["nursing"],
+    loose: true
+  }
+];
+var BY_KEY = new Map(FIELDS.map((f) => [f.key, f]));
+
+// packages/core/src/search/titles.ts
+var FAMILY_PATTERNS = [
+  [
+    "founder",
+    /\b(founder|co founder|cofounder|founding (ceo|cto|coo|partner)|stealth startup|stealth mode|owner of|fundador|fundadora|grunder|grunderin|fondateur|fondatrice|fondatore|fondatrice|oprichter|zalozyciel|kurucu)\b|创始人|創業者|創辦人|창업자/
+  ],
+  [
+    "executive",
+    /\b(chief \w+ officer|chief of staff|president|general manager|managing director|executive director|ceo|cto|coo|cfo)\b/
+  ],
+  [
+    "engineering",
+    /\b(ingeniero|ingeniera|ingenieur|ingenieurin|ingenieure|engenheiro|engenheira|ingegnere|desarrollador|entwickler|developpeur|engineer|engineers|engineering|developer|programmer|software development|fullstack|full stack|frontend|front end|backend|back end|devops|sre|site reliability|web developer|coder|mle|mts|member of (?:the )?technical staff)\b/
+  ],
+  [
+    "data_ml",
+    /\b(data scientist|data science|data engineer|data analyst|data analytics|statistician|applied scientist|quant|quantitative (researcher|analyst|trader|developer)|mle|(machine learning|ml|ai|deep learning|nlp|computer vision|llm) (engineer|researcher|scientist|research|engineering|lead|architect|developer|intern)|analytics (engineer|manager|lead|analyst))\b/
+  ],
+  [
+    "research",
+    /\b(researcher|(?<!data )scientist|phd|postdoc|post doctoral|professor|research (assistant|associate|engineer|fellow|scientist|intern|lead|analyst|scholar|staff|director|manager)|ra)\b/
+  ],
+  [
+    "product",
+    /\b(product manager|product management|product lead|head of product|product owner|associate product manager|technical program manager|program manager|director of product|vice president of product|vice president product|chief product officer|cpo|group product manager|product director)\b/
+  ],
+  [
+    "design",
+    /\b(designer|ux|ui|user research|user researcher|creative director|art director|illustrator|(product|graphic|visual|interaction|web|motion|brand|ux|ui|experience|service|industrial|game) design|head of design|design (lead|director|manager|partner|intern)|chief design officer)\b/
+  ],
+  [
+    "sales",
+    /\b(sales|account executive|account manager|business development|sdr|bdr|solutions consultant|revenue operations)\b/
+  ],
+  [
+    "marketing",
+    /\b(marketing|marketer|public relations|seo|demand gen|cmo|social media (manager|strategist|lead|marketing|coordinator)|content (marketing|strategist|strategy|manager|lead|writer)|communications (manager|director|lead|specialist|officer|associate)|brand (manager|strategist|strategy|marketing|director|lead)|pr (manager|specialist|director))\b/
+  ],
+  [
+    "growth",
+    /\b(head of growth|growth (lead|manager|marketer|marketing|engineer|hacker|strategist|director|associate|analyst|intern|operations|product manager)|vice president of growth|vice president growth|user acquisition|lifecycle (marketing|manager)|retention (marketing|manager))\b/
+  ],
+  [
+    "operations",
+    /\b(operations (manager|lead|associate|analyst|director|specialist|coordinator|intern)|head of operations|director of operations|vice president of operations|chief operating officer|coo|bizops|business operations|strategy & operations|strategy and operations|supply chain|logistics|procurement|program coordinator|project manager|chief of staff)\b/
+  ],
+  [
+    "finance",
+    /\b(finance|financial analyst|fp&a|financial planning analysis|accountant|accounting|controller|treasury|cpa|audit|tax|actuar\w*|wealth (manager|management|advisor|adviser)|asset management|hedge fund|trader|sales trading|equity research|credit analyst|portfolio manager|chief financial officer)\b/
+  ],
+  [
+    "consulting",
+    /\b(consultant|consulting|strategy consultant|management consultant|engagement manager|case team|business analyst at (mckinsey|bain|bcg|deloitte|accenture))\b/
+  ],
+  [
+    "banking",
+    /\b(investment banking|investment banker|banker|mergers acquisitions|capital markets|leveraged finance|restructuring|coverage|ecm|dcm)\b/
+  ],
+  [
+    "legal",
+    /\b(counsel|attorney|lawyer|paralegal|law clerk|jd|associate at .* llp|legal (counsel|intern|assistant|analyst|operations|director|officer|specialist|advisor))\b/
+  ],
+  [
+    "people_recruiting",
+    /\b(recruit\w*|sourcer|talent (acquisition|partner|lead|manager|director|scout|sourcer|specialist|advisor|operations|matchmaker)|head of talent|people (operations|ops|partner|team|lead|manager)|head of people|chief people officer|vice president of people|human resources|hr|hrbp|university relations|executive search|headhunter|staffing)\b/
+  ],
+  [
+    "customer",
+    /\b(customer success|customer support|customer experience|support engineer|solutions engineer|implementation|onboarding specialist)\b/
+  ],
+  [
+    "education_academia",
+    /\b(professor|lecturer|teacher|instructor|tutor|teaching assistant|ta|dean|faculty|educator)\b/
+  ],
+  [
+    "healthcare",
+    /\b(physician|doctor|md|nurse|rn|resident|surgeon|clinician|pharmacist|dentist|therapist|emt|paramedic|medical (student|doctor|assistant|scribe|officer|director|resident)|clinical (research coordinator|nurse|director|lead|fellow|pharmacist|psychologist))\b/
+  ],
+  [
+    "student",
+    /\b(student|undergrad\w*|graduate student|grad student|phd candidate|mba candidate|candidate|class of|freshman|sophomore|junior at|senior at|incoming|estudiante|etudiant|etudiante|studentin|estudante|studente|alumno|alumna)\b/
+  ],
+  ["creator", /\b(creator|content creator|youtuber|podcast\w*|writer|author|influencer|streamer)\b/],
+  [
+    "policy_government",
+    /\b(legislative|congress\w*|senator|senate|assembly|city council|mayor|diplomat|foreign service|civil servant|state department|white house|regulatory affairs|public affairs|policy (analyst|advisor|adviser|director|fellow|researcher|manager|lead|associate|intern))\b/
+  ],
+  [
+    "media",
+    /\b(journalist|reporter|editor|producer|newsroom|broadcast\w*|anchor|correspondent|filmmaker|photographer|videographer)\b/
+  ],
+  [
+    "life_sciences",
+    /\b(biotech\w*|biolog\w*|chemist\w*|biochem\w*|pharma\w*|genomic\w*|neuroscien\w*|immunolog\w*|molecular|life sciences|clinical research|wet lab|bioinformatic\w*|bioengineer\w*)\b/
+  ],
+  [
+    "real_estate",
+    /\b(real estate|realtor|broker|property manag\w*|leasing|acquisitions associate at .*(properties|realty|reit))\b/
+  ],
+  [
+    "military",
+    /\b(army|navy|air force|marine corps|marines|veteran|usmc|usaf|national guard|lieutenant|sergeant|captain usa|officer candidate|rotc|space force|coast guard)\b/
+  ]
+];
+var STUDENT_FAMILY = FAMILY_PATTERNS.find(([f]) => f === "student")[1];
+var FIELD_WORDS = [
+  [
+    "engineering",
+    /\b(software|firmware|embedded|infrastructure|platform|mobile|ios|android|hardware|robotics)\b/
+  ],
+  ["data_ml", /\b(analytics|ml|ai|machine learning|deep learning|nlp|computer vision|llm|data)\b/],
+  ["research", /\b(research|lab)\b/],
+  ["product", /\b(product)\b/],
+  ["design", /\b(design)\b/],
+  ["sales", /\b(partnerships|revenue|go to market|gtm)\b/],
+  ["marketing", /\b(brand|content|communications|comms|social media|pr)\b/],
+  ["growth", /\b(growth|lifecycle|retention)\b/],
+  ["operations", /\b(operations|ops)\b/],
+  ["finance", /\b(financial|wealth|credit)\b/],
+  ["legal", /\b(legal)\b/],
+  ["people_recruiting", /\b(talent|people)\b/],
+  ["education_academia", /\b(curriculum|education)\b/],
+  ["healthcare", /\b(clinical|medical|healthcare)\b/],
+  ["creator", /\b(newsletter)\b/],
+  ["policy_government", /\b(policy|government|public sector|federal)\b/]
+];
+var SENTENCE_START = /^(?:i|we|my|our|helping|help|making|turning|empowering|solving|bridging|playing|bringing|text|get|keep|most|it'?s|its|your|you|on a mission|driven by|passionate|obsessed)\b/i;
+var TITLE_FILLER = /^(?:head|lead|leader|leadership|director|manager|vice|president|vp|chief|officer|senior|junior|staff|principal|associate|intern|team|member|global|of|the|and|at|in|for|&|\+|\/|-)$/;
+function isFieldTitle(t) {
+  const words2 = t.trim().split(" ").filter(Boolean);
+  if (!words2.length || words2.length > 5) return false;
+  return words2.every((w) => TITLE_FILLER.test(w) || FIELD_WORDS.some(([, re]) => re.test(` ${w} `)));
+}
+var EARLY = /\b(founding (?:\w+ ){0,2}(engineer|designer|team|member|pm|product|scientist|researcher|hire|employee|ae|gtm|marketer|recruiter|analyst|operator|associate|healthcare)|first (engineer|hire|employee)|employee #?\d{1,2})\b/;
+var YEAR_ONLY = /^\s*(rising\s+)?(freshman|sophomore|junior|senior|first year|second year|third year|fourth year|final year)\s*$/;
+var AMBIGUOUS = [
+  [/(^|[^a-z])pm([^a-z]|$)/i, ["product", "operations", "finance"]],
+  [/(^|[^a-z])ta([^a-z]|$)/i, ["education_academia", "people_recruiting"]],
+  [/(^|[^a-z])ra([^a-z]|$)/i, ["research", "healthcare"]],
+  [/(^|[^a-z])ae([^a-z]|$)/i, ["sales", "engineering"]],
+  [/(^|[^a-z])ib([^a-z]|$)/i, ["banking", "student"]],
+  [/(^|[^a-z])se([^a-z]|$)/i, ["engineering", "sales"]]
+];
+var CLUB = /\b(hackers|club|society|association|chapter|council|fraternity|sorority|hackathon|conference|league|committee|ambassador|initiative|student|students|campus|undergraduate|alliance|collective|guild|union|nonprofit|non profit|501c3|magazine|journal)\b/;
+var INVESTING_ORG = /\b(ventures?|venture partners|venture capital|vc|capital|seed fund|angels|fund|funds)\b/;
+var MAYBE_INVESTING_ORG = /\b(holdings|equity|investments?|asset management|family office|partners)\b/;
+var NOT_INVESTING_ORG = /\b(capital one|bank|banking|credit|insurance|mutual|llp|law|consult\w*|advis\w*|records|factory|city|human capital management|network|club|society|association|studio|hedge fund|real estate|realty|properties)\b/;
+var FUND_ROLE = /^(?:(?:co ?founder|founder|ceo)\s*(?:&|and|,|\/)\s*)?(?:(?:senior|junior|managing|general|founding|venture|investment|investing|early stage|growth|seed|vice president|vp)\s*(?:&|and|,|\/)?\s*)*(?:partner|principal|associate|analyst|vice president|vp|managing director|md|director|gp|lp|investor|investing|investments?|investment team|portfolio manager)(?:\s*(?:&|and|,|\/)\s.*)?$/;
+var INVESTING_ROLE = /\b(partner|principal|associate|analyst|vice president|managing director|investment|investments|investing|portfolio|gp|lp|fellow|scout)\b/;
+var NOT_INVESTING = [
+  /\binvestor[\s-]+(relations?|ready|capital|visibility|updates?|decks?|outreach|network|day|days|pitch\w*|materials|communications?|reporting|portal|experience|education|protection|sentiment|meetings?|readiness|introductions?|intros?|signals)\b/g,
+  /\b(vc|venture|venture capital|pe|private equity|investor)(\s*(&|and|\/)\s*(vc|venture|venture capital|pe|private equity))?[\s-]+(backed|funded)\b/g,
+  /\bbacked by\b[^|]*/g,
+  /\b(venture capital|vc|private equity|pe|startup|fund)(\s*(&|and|\/)\s*(venture capital|vc|private equity|pe|startup|fund))?\s+(lawyer|law|attorney|counsel|recruit\w*|talent|club|network|society|association|community|newsletter|podcast|conference|summit|course|program|bootcamp|fellowship|enthusiast|student|aspirant|ecosystem|firms?)\b/g,
+  /\b(girls|women|students?|kids|break|breaking|getting) in(to)? (vc|venture capital|private equity)\b/g,
+  /\binvestment bank\w*\b/g,
+  /\b(aspiring|future|wannabe|incoming|interested in|passionate about|curious about|exploring|learning|studying)\b[^|,]*/g,
+  /\b(to|for|with|serving|helping|supporting|connecting|partnering with)\b[^|,@]*\b(vcs?|venture capital|private equity|pe|investors?|funds?)\b/g,
+  /\b(return|returns|roi) (from|on) [^|,]*\binvestments?\b/g
+];
+var VC_KIND = /^(?:(?:pre ?seed|seed|early|late|growth)(?:[\s-]stage)?|deep ?tech|ai|fintech|health\w*|bio\w*|climate|consumer|enterprise|b2b|saas|crypto|web3|software|hardware|impact|tech|corporate|solo|emerging)$/;
+var OTHER_JOB_TAIL = /\b(consult\w*|lawyer|attorney|recruit\w*|engineer\w*|student|writer|journalist|reporter|advis\w*|research\w*)\b/;
+function readInvesting(title, org, otherJob = false) {
+  const fold4 = (x) => ` ${foldAccents(x).toLowerCase().replace(/[^a-z0-9&/|,@\s-]/g, " ").replace(/\s+/g, " ").trim()} `;
+  const whole = fold4(title);
+  if (!whole.trim()) return void 0;
+  const o = fold4(org ?? "");
+  let t = whole;
+  for (const re of NOT_INVESTING) t = t.replace(re, " ");
+  t = ` ${t.replace(/\s+/g, " ").trim()} `;
+  const banker = /\b(investment bank\w*|banker|mergers|m&a)\b/.test(whole);
+  if (/\binvestor\b/.test(t)) return "sure";
+  if (/\b(venture capitalist|general partner|limited partner|venture partner|investment partner)\b/.test(t))
+    return "sure";
+  if (/\b(angel invest\w*|business angel|super angel|angel syndicate)\b/.test(t)) return "sure";
+  if (/\b(venture capital|vc|private equity|growth equity|venture) (associate|analyst|principal|partner|professional|investing|investments?)\b/.test(
+    t
+  ))
+    return "sure";
+  if (/\b(investment (associate|analyst|principal|professional|manager|director|team)|head of investments?|chief investment officer|investing (in|at)|invests in)\b/.test(
+    t
+  ))
+    return "sure";
+  if (/^ (?:\w+ (?:&|and|\/|,) )?(investments?|investing|venture investing|investment team)( (&|and|\/|,|in|for) .*)? $/.test(
+    t
+  ))
+    return "sure";
+  const vc = /^ (.*?)\s?(?:vc|venture capital|private equity)( (?:&|and|\/|,) (.*))? $/.exec(t);
+  if (vc) {
+    const before = (vc[1] ?? "").trim();
+    if ((!before || VC_KIND.test(before)) && !OTHER_JOB_TAIL.test(vc[3] ?? "")) return "sure";
+  }
+  if (!banker) {
+    const body2 = t.trim();
+    if (!NOT_INVESTING_ORG.test(o) && FUND_ROLE.test(body2)) {
+      if (INVESTING_ORG.test(o)) return "sure";
+      if (MAYBE_INVESTING_ORG.test(o)) return "maybe";
+    }
+    const inTitle = /^(.+?)\s*(?:,| - | at | of |@)\s*(.+)$/.exec(body2);
+    if (inTitle && FUND_ROLE.test(inTitle[1].trim()) && !NOT_INVESTING_ORG.test(inTitle[2])) {
+      if (INVESTING_ORG.test(inTitle[2])) return "sure";
+      if (MAYBE_INVESTING_ORG.test(inTitle[2])) return "maybe";
+    }
+  }
+  if (banker) return void 0;
+  if (/\bscout\b/.test(t))
+    return /\b(venture|vc|capital|fund|speedrun|investor|investing|ventures)\b/.test(`${t} ${o}`) ? "maybe" : void 0;
+  if (/\b(venture capital|vc|private equity|angel|family office|investing)\b/.test(t)) return "maybe";
+  if (/^ (\S+ ){0,2}investments?\b/.test(t) && !otherJob) return "maybe";
+  const firm = !NOT_INVESTING_ORG.test(o) && (INVESTING_ORG.test(o) || MAYBE_INVESTING_ORG.test(o));
+  if (firm && INVESTING_ROLE.test(t)) return "maybe";
+  if (firm && INVESTING_ORG.test(o) && !otherJob) return "maybe";
+  return void 0;
+}
+var cache = /* @__PURE__ */ new Map();
+var CHIEF = String.raw`(?:ceo|cto|cfo|coo|cmo|cpo|cro|cio|ciso|chro|cxo|president|vice president|[se]?vp|managing (?:director|partner)|general partner|chairman|chairwoman|chair|chief \w+(?: \w+)? officer)s?|c-?suite`;
+var SOMEONE_ELSE = [
+  // ("From Intern to CEO" got there)
+  [
+    new RegExp(
+      String.raw`(?<!\bfrom\b[^|,]*)\b(?:to|for|with|under|supporting|assisting|advising|coaching|(?:office|desk) of)\s+(?:(?:the|our|a|an)\s+)?(?:(?!and\b|the\b)[\w'’]+\s+)?(?:${CHIEF})\b(?:['’]s)?(?:\s*(?:&|and|,|\/)\s*(?:the\s+)?(?:${CHIEF})\b)*`,
+      "gi"
+    ),
+    " "
+  ],
+  [
+    /\b(?:ceo|cto|cfo|coo|cmo|cpo|president|c-?suite)(?:['’]?s|s['’])?\s+(?=(?:office|assistant|aide|coach|advis[oe]r)\b)/gi,
+    ""
+  ],
+  // an award is no job
+  [
+    /\b(?:president|dean|chair(?:man)?|ceo|chancellor|provost)(?:['’]?s|s['’])\s+(?:club|list|award|circle|council|cup|medal|honou?rs?|scholar\w*)\b/gi,
+    " "
+  ]
+];
+var ownTitle = remembered((title) => {
+  const t = SOMEONE_ELSE.reduce((x, [re, as]) => x.replace(re, as), title);
+  return t === title ? title : t.replace(/\s+/g, " ").replace(/[\s|,&/–—-]+$/, "").trim();
+});
+var PAST_ASIDE = /\s*[([](?:ex|former|formerly|previous|previously|prev)\b[^)\]]*(?:[)\]]|$)/gi;
+var NOT_A_STUDENT = /\bstudents? (?:loans?|success|affairs|services?|life|outreach|engagement|experience|support|programs?|recruit\w*|housing|accounts?|financ\w*|health|conduct|activities|records|employment|advis\w*|counsel\w*|coordinators?|recruiters?)\b|\b(?:dean|director|head|office) of (?:\w+ )?students?\b|\bundergrad(?:uate)? (?:studies|education|programs?|admissions|affairs|advis\w*|research (?:coordinator|program))\b|\b(?:cfa|cpa|cfp|cma|frm|caia|pmp|cissp|bar(?: exam)?)\b(?: (?:level|part|exam) ?\w*)* candidates?\b/gi;
+function readTitle(title, org) {
+  const whole = (title ?? "").replace(PAST_ASIDE, " ").trim();
+  const key2 = `${whole}\0${org ?? ""}`;
+  const hit = cache.get(key2);
+  if (hit) return hit;
+  const parts = whole.split(/\s*[,;•·]\s*/);
+  const held = parts.filter(
+    (x) => !/^(?:ex|former|formerly|previous|previously|prev)\b[\s.-]/i.test(x.trim())
+  );
+  const raw = ownTitle(held.length && held.length < parts.length ? held.join(", ") : whole);
+  const t = ` ${normalizeTitle(foldAccents(raw))} `;
+  const families = /* @__PURE__ */ new Set();
+  const cut = (x) => x.replace(/(?<!\bgo)\s(?:to|for)\s.*$/i, " ");
+  const does = cut(t);
+  const doesRaw = cut(raw);
+  if (does.trim()) {
+    for (const [f, re] of FAMILY_PATTERNS) if (re.test(does) || re.test(doesRaw)) families.add(f);
+  }
+  const own = raw.replace(NOT_A_STUDENT, " ");
+  if (own !== raw && !STUDENT_FAMILY.test(own.toLowerCase())) families.delete("student");
+  const sentence = (
+    // (an emoji or a dash in front does not make it a title)
+    SENTENCE_START.test(raw.replace(/^[^\p{L}\p{N}]+/u, "")) || !/[,|/•·]/.test(raw) && raw.split(/\s+/).filter(Boolean).length > 9
+  );
+  const inPassing = [];
+  if (sentence) {
+    for (const f of [...families])
+      if (f !== "founder" && f !== "student") {
+        families.delete(f);
+        inPassing.push(f);
+      }
+  }
+  const saidJob = families.size > 0;
+  const fieldOnly = [];
+  if (t.trim()) {
+    const short = isFieldTitle(t.trim());
+    for (const [f, re] of FIELD_WORDS)
+      if (!families.has(f) && re.test(does)) {
+        if (short) families.add(f);
+        else fieldOnly.push(f);
+      }
+  }
+  const earlyEmployee = EARLY.test(t);
+  if (earlyEmployee && !/\b(co ?founder|founder)\b/.test(t)) families.delete("founder");
+  if (/\bfounders? fellow(?:ship)?\b/.test(t)) families.delete("founder");
+  const yearOnly = YEAR_ONLY.test(t.toLowerCase());
+  const status = yearOnly ? "student" : titleStatus(own);
+  const maybe = [];
+  for (const [re, fams] of AMBIGUOUS)
+    if (re.test(raw)) {
+      for (const f of fams) if (!families.has(f)) maybe.push(f);
+    }
+  const qualifier = /\bproduct (?:design(?:er)?|marketing|engineer(?:ing)?|analyst|operations|support|sales)\b/i;
+  const aside = qualifier.test(raw) && saidJob ? "product" : void 0;
+  for (const f of [...fieldOnly, ...inPassing])
+    if (!families.has(f) && !maybe.includes(f) && f !== aside) maybe.push(f);
+  const orgText = ` ${normalizeTitle(org ?? "")} `;
+  const investing = raw ? readInvesting(raw, org, saidJob) : void 0;
+  if (investing === "sure") families.add("investing");
+  else if (investing === "maybe" && !maybe.includes("investing")) maybe.push("investing");
+  const club = CLUB.test(orgText) || families.has("founder") && CLUB.test(t);
+  const founder = families.has("founder") && !club && status !== "aspiring";
+  if (!founder) families.delete("founder");
+  if (status === "student" || status === "incoming") families.add("student");
+  if (families.has("product") && families.has("design") && /\bproduct design/.test(t))
+    families.delete("product");
+  if (families.has("product") && families.has("marketing") && /\bproduct marketing/.test(t))
+    families.delete("product");
+  const read = {
+    families: [...families],
+    seniority: yearOnly ? "student" : raw ? seniorityOfTitle(own, founder, families.size > 0) : void 0,
+    founder,
+    club,
+    status,
+    earlyEmployee,
+    maybe
+  };
+  if (cache.size > 5e4) cache.clear();
+  cache.set(key2, read);
+  return read;
+}
+function foldAccents(s) {
+  return s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+}
+function seniorityOfTitle(raw, founder, hasFamily) {
+  const t = ` ${normalizeTitle(raw)} `;
+  if (/\b(intern|internship|summer (?:analyst|associate|consultant|engineer|researcher)|co ?op)\b/.test(t))
+    return "intern";
+  const level = titleLevel(raw);
+  if (founder) return "c_level";
+  if (/\bchief\b|\b(ceo|cto|coo|cfo|cpo|cmo)\b|\bpresident\b(?! of)/.test(t) && !/\bvice president\b/.test(t))
+    return "c_level";
+  if (/\b(general partner|managing partner|managing director|partner)\b/.test(t)) return "c_level";
+  if (/\bsoftware development manager\b/.test(t)) return "manager";
+  switch (level) {
+    case "student":
+      return "student";
+    case "entry":
+      return "entry";
+    case "mid":
+      return hasFamily ? "mid" : void 0;
+    case "senior":
+      return "senior";
+    case "lead":
+      return /\bmanager\b/.test(t) ? "manager" : "staff_lead";
+    case "director":
+      return "director_head";
+    case "vp":
+      return "vp";
+    case "exec":
+      return "c_level";
+    default:
+      return hasFamily ? "mid" : void 0;
+  }
+}
+var NOT_PLURAL = /(?:ss|us|is|ics|ops)$|^(?:sales|operations|comms|communications|relations|resources|partnerships|ios|aws|saas|news|series|mts)$/i;
+function singularWord(w) {
+  if (w.length < 3 || !/s$/i.test(w) || NOT_PLURAL.test(w)) return w;
+  if (/[^aeiou]ies$/i.test(w) && w.length > 4) return w.replace(/ies$/i, "y");
+  if (/(?:ch|sh|x|ss)es$/i.test(w)) return w.slice(0, -2);
+  return w.slice(0, -1);
+}
+function singularTitle(text3) {
+  return text3.trim().replace(/[A-Za-z]+(?=\s*$|\s+of\s|\s+to\s+the\s|\s*[,/&]|\s+(?:and|or)\s)/gi, singularWord);
+}
+function readQueryTitle(text3) {
+  const one = singularTitle(text3);
+  let r = readTitle(one);
+  if (!r.families.length && one !== text3.trim()) r = readTitle(text3);
+  const words2 = normalizeTitle(one);
+  const bare = words2.split(" ").length <= 2;
+  return { families: r.families, seniority: bare || r.seniority === "mid" ? void 0 : r.seniority, words: words2 };
+}
+var GENERIC_TITLES = {
+  investing: /^(investor|vc|venture capitalist|venture capital)$/,
+  founder: /^(founder|co founder|cofounder)$/,
+  engineering: /^(engineer|engineering|software engineer|software engineering|developer|software developer|programmer)$/,
+  design: /^(designer|design)$/,
+  people_recruiting: /^(recruiter|recruiting|recruitment)$/,
+  product: /^(product manager|product management|product)$/,
+  sales: /^(sales|salesperson|salespeople|sales rep|sales representative)$/,
+  marketing: /^(marketer|marketing)$/,
+  consulting: /^(consultant|consulting|management consultant|management consulting|strategy consultant)$/,
+  banking: /^(banker|banking|investment banker|investment banking)$/,
+  research: /^(researcher|research)$/,
+  student: /^(student)$/,
+  creator: /^(creator|content creator)$/,
+  operations: /^(operations|ops)$/,
+  growth: /^(growth)$/
+};
+function genericFamilies(words2, families) {
+  const w = words2.trim();
+  const one = w.replace(/s$/, "");
+  return [...families].filter((f) => GENERIC_TITLES[f]?.test(w) || GENERIC_TITLES[f]?.test(one));
+}
+var FIELD_NAMES = {
+  "hedge fund": "finance",
+  "hedge funds": "finance",
+  logistics: "operations",
+  law: "legal",
+  legal: "legal",
+  talent: "people_recruiting",
+  "talent acquisition": "people_recruiting",
+  recruiting: "people_recruiting",
+  people: "people_recruiting",
+  hr: "people_recruiting",
+  "human resources": "people_recruiting",
+  "people operations": "people_recruiting",
+  "people ops": "people_recruiting",
+  health: "healthcare",
+  healthcare: "healthcare",
+  "health care": "healthcare",
+  medicine: "healthcare",
+  medical: "healthcare",
+  "growth equity": "investing",
+  media: "media",
+  journalism: "media",
+  finance: "finance",
+  accounting: "finance",
+  vc: "investing",
+  venture: "investing",
+  "venture capital": "investing",
+  pe: "investing",
+  "private equity": "investing",
+  investing: "investing",
+  ib: "banking",
+  banking: "banking",
+  "investment banking": "banking",
+  executive: "executive",
+  eng: "engineering",
+  software: "engineering",
+  data: "data_ml",
+  ml: "data_ml",
+  ai: "data_ml",
+  "machine learning": "data_ml",
+  education: "education_academia",
+  academia: "education_academia",
+  government: "policy_government",
+  policy: "policy_government",
+  biotech: "life_sciences",
+  "life sciences": "life_sciences",
+  "life science": "life_sciences",
+  "real estate": "real_estate",
+  "customer success": "customer",
+  "customer support": "customer"
+};
+Object.setPrototypeOf(FIELD_NAMES, null);
+function fieldFamily(said) {
+  const k = said.trim().toLowerCase().replace(/[\s-]+/g, " ");
+  const own = FIELD_NAMES[k];
+  if (own) return own;
+  const q = readQueryTitle(k);
+  return genericFamilies(q.words, q.families).find((f) => f !== "founder" && f !== "student");
+}
+var LEVEL_NAMES = {
+  intern: ["intern"],
+  manager: ["manager"],
+  director: ["director_head"],
+  vp: ["vp"],
+  "vice president": ["vp"],
+  executive: ["vp", "c_level"],
+  "c suite": ["c_level"],
+  "c level": ["c_level"],
+  cxo: ["c_level"]
+};
+Object.setPrototypeOf(LEVEL_NAMES, null);
+var PEOPLE_WORDS = "people|peoples|folks?|ppl|persons?|professionals?|pros?|workers?|staff|teams?|experts?|guys?|gals?|bros?|talent|types?|wizards?|nerds?|geeks?|gurus?|ninjas?|rock ?stars?|whiz(?:zes)?|junkies";
+var PEOPLE_AFTER = new RegExp(String.raw`(?<!\bof)\s+(?:${PEOPLE_WORDS})$`, "i");
+var PEOPLE_IN = new RegExp(
+  String.raw`^(?:(?:the|any|all|some|other)\s+)?(?:(?:${PEOPLE_WORDS}|anyone|someone|everyone|anybody|somebody|everybody|those)\s+(?:(?:who|that)\s+)?|(?:who|that)\s+)(?:(?:works?|working|are|is)\s+(?:in|on|as)\s+|(?:is|are)\s+|(?:do|does|doing)\s+|in\s+)(?:(?:the|an?)\s+)?`,
+  "i"
+);
+var LEVEL_SAID = /^associate\b|\b(?:senior|junior|staff|principal|lead|leader|leadership|executive|head|director|vice president|intern|manager|entry level|entry|mid level|mid|of|in)\b/g;
+var LEADERSHIP = ["director_head", "vp", "c_level"];
+var fieldOfTitle = remembered((title) => {
+  const t = normalizeTitle(title);
+  const field = t.replace(LEVEL_SAID, " ").replace(/\s+/g, " ").trim();
+  const f = field && field !== t ? fieldFamily(field) : void 0;
+  return f === "executive" ? void 0 : f;
+});
+var RECRUITERS = ["recruiter", "recruiting", "talent acquisition", "sourcer", "headhunter"];
+var ALSO_SAID = {
+  // (a "summer analyst" asked for is that, and no other intern)
+  intern: ["internship", "co op", "summer analyst", "summer associate"],
+  "summer intern": ["intern", "internship", "co op", "summer analyst", "summer associate"],
+  bizops: ["business operations", "biz ops", "strategy and operations", "strategy operations"],
+  "business operations": ["bizops", "biz ops"],
+  // whom they recruit is before the word, which a recruiter's own title rarely says
+  "tech recruiter": RECRUITERS,
+  "tech recruiting": RECRUITERS,
+  "technical recruiter": RECRUITERS,
+  "technical recruiting": RECRUITERS,
+  "technology recruiter": RECRUITERS,
+  "technology recruiting": RECRUITERS,
+  "university recruiter": RECRUITERS,
+  "university recruiting": RECRUITERS,
+  "campus recruiter": RECRUITERS,
+  "campus recruiting": RECRUITERS,
+  "talent acquisition": RECRUITERS,
+  // a registered nurse is a nurse, and a nurse may be another kind
+  nurse: ["rn"],
+  nursing: ["nurse", "rn"],
+  faculty: ["professor", "lecturer", "instructor"],
+  mobile: ["ios", "android"],
+  "mobile engineer": [
+    "mobile developer",
+    "ios engineer",
+    "ios developer",
+    "android engineer",
+    "android developer"
+  ],
+  "mobile developer": [
+    "mobile engineer",
+    "ios engineer",
+    "ios developer",
+    "android engineer",
+    "android developer"
+  ],
+  "frontend engineer": ["frontend developer"],
+  "backend engineer": ["backend developer"],
+  "fullstack engineer": ["fullstack developer"],
+  "web engineer": ["web developer"],
+  "ios developer": ["ios engineer"],
+  "ios engineer": ["ios developer"],
+  "android developer": ["android engineer"],
+  "android engineer": ["android developer"],
+  infra: ["infrastructure"],
+  "infra engineer": ["infrastructure engineer"],
+  qa: ["quality assurance"],
+  comms: ["communications"],
+  communications: ["comms"],
+  pr: ["public relations"],
+  "public relations": ["pr"],
+  partnerships: ["partnership"],
+  teaching: ["teacher", "instructor"],
+  undergrad: ["undergraduate"]
+};
+Object.setPrototypeOf(ALSO_SAID, null);
+var NEAR_JOB = {
+  "ui designer": ["ux designer", "product designer"],
+  "ux designer": ["ui designer", "product designer"],
+  "product designer": ["ux designer", "ui designer"]
+};
+Object.setPrototypeOf(NEAR_JOB, null);
+var SAME_WORD = Object.fromEntries(
+  [
+    "finance financial",
+    "accounting accountant",
+    "banking banker",
+    "nurse nursing",
+    "teacher teaching",
+    "trader trading",
+    "quant quantitative",
+    "editor editorial editing",
+    "writer writing",
+    "strategy strategist strategic",
+    "statistics statistician statistical",
+    "mathematics mathematician mathematical math",
+    "economist economics economic",
+    "photographer photography",
+    "pharmacist pharmacy",
+    "dentist dental dentistry",
+    "therapist therapy",
+    "scientist science",
+    "trainer training",
+    "coach coaching",
+    "planner planning",
+    "insurance insurer",
+    "clinic clinical clinician",
+    "electronics electronic",
+    "property properties",
+    "podcast podcaster podcasting",
+    "biochemist biochemistry",
+    "chemist chemistry",
+    "auditor audit auditing",
+    "architect architecture",
+    "administrator administration administrative",
+    "communications communication comms",
+    "analytics analytic",
+    "robotics robot robotic",
+    "genetics genetic geneticist",
+    "environment environmental",
+    "political politics",
+    "machine machines",
+    "infrastructure infra",
+    "platform platforms",
+    "operator operators",
+    "journalist journalism",
+    "education educator educational",
+    "legal law",
+    "investment investments investing",
+    "postdoc postdoctoral",
+    "cybersecurity security"
+  ].flatMap((g) => g.split(" ").map((w, _, all) => [w, all[0]]))
+);
+Object.setPrototypeOf(SAME_WORD, null);
+var subjectOf = remembered((w) => {
+  const own = SAME_WORD[w];
+  if (own) return own;
+  const science = /^(\w{2,}olog)(?:y|ies|ists?|ical)$/.exec(w)?.[1];
+  if (science) return science;
+  const one = w.length > 3 && /[^su]s$/.test(w) && !/(?:ics|ies|is)$/.test(w) ? w.slice(0, -1) : w;
+  return SAME_WORD[one] ?? one;
+});
+var leads = (r) => {
+  const t = normalizeTitle(ownTitle(r.title ?? "")).replace(/\bchief of staff\b.*$/, " ");
+  return r.seniority && LEADERSHIP.includes(r.seniority) && /\b(?:chief|c[a-z]{1,2}o|president|vp|head|director|founder|(?:managing|general) partner)\b/.test(t) ? "yes" : void 0;
+};
+var chiefOf = (r) => r.seniority === "c_level" && /\bchief\b|\bpresident\b|\bc[a-z]{1,2}o\b/.test(normalizeTitle(ownTitle(r.title ?? ""))) && !/\bchief of staff\b/.test(normalizeTitle(r.title)) ? "yes" : void 0;
+var FREELANCE = /\b(?:freelanc(?:e|er|ing)|self[- ]employed|independent (?:\w+ )?(?:consultant|contractor|designer|developer|writer|artist|producer|photographer|researcher|journalist|advisor))\b/i;
+var CRYPTO = /\b(?:crypto\w*|blockchain|web ?3|defi|bitcoin|ethereum|nfts?)\b/i;
+var freelances = (r) => FREELANCE.test(`${r.title ?? ""} | ${r.org ?? ""}`) ? "yes" : void 0;
+var inCrypto = (r) => CRYPTO.test(`${r.title ?? ""} | ${r.org ?? ""}`) ? "likely" : void 0;
+var SPECIAL_ASKS = {
+  leader: leads,
+  leadership: leads,
+  "c suite": chiefOf,
+  "c level": chiefOf,
+  cxo: chiefOf,
+  operator: (r) => {
+    const t = normalizeTitle(r.title);
+    if (/^operator$|^operator (?:and|&) /.test(t)) return "yes";
+    return r.families.includes("operations") || /\b(?:coo|chief operating officer)\b/.test(t) ? "likely" : void 0;
+  },
+  freelancer: freelances,
+  freelance: freelances,
+  crypto: inCrypto,
+  cryptocurrency: inCrypto,
+  blockchain: inCrypto,
+  web3: inCrypto,
+  "web 3": inCrypto
+};
+Object.setPrototypeOf(SPECIAL_ASKS, null);
+var itemsOf = remembered(
+  (title) => title.replace(PAST_ASIDE, " ").split(/\s*[,;|•·]\s*|\s+[-–—]\s+/).flatMap((item) => {
+    const parts = item.split(/\s*\/\s*/).filter((x) => x.trim());
+    if (parts.length < 2) return [item];
+    const noun = /^\S+\s+(.+)$/.exec(parts.at(-1).trim())?.[1];
+    if (!noun || !JOB_NOUN.test(noun.toLowerCase())) return parts;
+    const last = noun.split(" ").at(-1);
+    return parts.flatMap(
+      (x, i) => i === parts.length - 1 || JOB_NOUN.test(normalizeTitle(x)) || fieldFamily(x) === "investing" ? [x] : [.../* @__PURE__ */ new Set([`${x} ${noun}`, `${x} ${last}`])]
+    );
+  })
+);
+var FIELD_OF_JOB = {
+  engineer: "engineering",
+  scientist: "science",
+  designer: "design",
+  manager: "management",
+  consultant: "consulting",
+  recruiter: "recruiting",
+  banker: "banking",
+  analyst: "analytics"
+};
+Object.setPrototypeOf(FIELD_OF_JOB, null);
+var plainOf = (title) => foldAccents(title).toLowerCase().replace(/[.'’]/g, "").replace(/\b(?:swe|sde)\b/g, "software engineer");
+var ITEMS = /\s*[,;:|•·▪/+&()[\]–—]\s*|\s+-\s+|\s+and\s+/;
+var PAST_ITEM = /^(?:ex|former|formerly|previous|previously|prev|past|incoming|aspiring|future)\b/;
+var JOB_NOUN = /\b(?:\w+(?:neer|ist|yst|gner|oper|nager|cher|iter|ultant|arian|ographer|ordinator|istrator)|programmer|interns?|internship|co op|lead|head|director|president|chief|officer|founder|partner|associate|assistant|fellow|staff|architect|professor|prof|lecturer|instructor|dean|provost|chancellor|faculty|trustee|doctor|physician|surgeon|resident|nurse|clinician|paramedic|emt|aide|postdoc|postdoctoral|post doctoral|post doc|scholar|investigator|counsel|counselor|attorney|lawyer|paralegal|clerk|coach|trainer|advisor|adviser|tutor|mentor|ambassador|member|volunteer|representative|editor|author|producer|director|supervisor|superintendent|inspector|planner|buyer|broker|banker|trader|auditor|controller|comptroller|registrar|bursar|curator|operator|driver|worker|helper|cook|chef|guard|secretary|sysadmin|admin|webmaster|accountant|assistantship|gsi|gsr|ta|ra|pi|pm|vp|ceo|cto|coo|cfo|cio|sre|mle|mts)s?\b/;
+var SCHOOL_OFFICE = /\b(?:talent|recruit\w*|human resources|hr|people operations|people ops|payroll|admissions?|enrollment|athletics|facilities|maintenance|custodial|housing|dining|it|information technology|help ?desk|(?:tech|technical|customer|user|desktop) support|business development|partnerships|fundraising|advancement|major gifts|(?:donor|alumni|media|community|government|external|public) (?:relations|affairs)|student (?:affairs|success|services|life)|career services|advising|operations(?! research)|sales|procurement|purchasing|outreach|product management|strategy|growth|consulting|customer|compliance|procurement|administrative|office|department|services|teaching|coaching|(?<!operations )research|lab|laboratory|clinic)\b|^(?:product|development|events|security|administration|library|legal)$|\b(?:facilities|network|platform|security|dev ?ops|infrastructure|site reliability|data|web|cloud|it|field|sales|solutions|support|customer|product|building|campus|plant|production|broadcast|audio|sound) engineering\b/;
+var DEGREE = /\b(?:bs|bsc|ba|bba|beng|btech|bfa|ms|msc|ma|mba|meng|mtech|mfa|mfin|macc|mph|mpp|mps|phd|dphil|edd|jd|llm|llb|md|dds|dmd|pharmd|dnp|masters?|bachelors?|doctorate|doctoral)\b/;
+var SAYS_STUDY = [
+  /\b(?:students?|student athletes?|undergrad(?:uate)?s?|freshman|sophomore)$/,
+  /^(?:\w+ ){0,3}(?:students?|undergrad(?:uate)?s?) (?:at|in|of|studying|majoring|pursuing|from|with)\b/,
+  // a major in the army is not one, and "Major Accounts" are accounts
+  /(?<!^)(?<!\b(?:army|marines?|corps|force|sergeant|guard) )\b(?:majors?|minors?)$/,
+  /\b(?:major|minor)(?:s|ing)? in\b|\b(?:majoring|minoring|studying|pursuing)\b|\bclass of (?:20)?\d\d\b|\bdegree\b/,
+  new RegExp(`(?:${DEGREE.source}|\\bgraduate\\b).*\\bcandidates?$`)
+];
+var WORK_TOO = new Set(
+  "finance accounting business marketing architecture design communications journalism nursing".split(" ")
+);
+var oneOf = (words2) => `\\b(?:${[...new Set(words2)].join("|")})\\b`;
+var SUBJECT = new RegExp(
+  [
+    oneOf(FIELDS.filter((f) => !WORK_TOO.has(f.key)).flatMap((f) => f.said)),
+    String.raw`\b(?!(?:bio|nano)?technology\b)\w+ology\b`,
+    String.raw`\b(?:\w+ (?:studies|sciences?|engineering)|engineering|operations research|astronomy|geography|genetics|robotics|informatics|business administration|public administration|information systems|hci|human computer interaction|philosophy|religion|classics|kinesiology|humanities|liberal arts|pre ?med|pre ?law|premed|prelaw|entrepreneurship)\b`
+  ].join("|")
+);
+var SUBJECT_OR_WORK = new RegExp(
+  `${oneOf(FIELDS.filter((f) => WORK_TOO.has(f.key)).flatMap((f) => f.said))}|${String.raw`\b(?:analytics|advertising|public relations|real estate|supply chain|management|machine learning|artificial intelligence|ml|ai|cyber ?security|law|medicine|education|film|ux)\b`}`
+);
+var studyOf = remembered((title) => {
+  const found = /* @__PURE__ */ new Set();
+  for (const item of plainOf(title).replace(NOT_A_STUDENT, " , work , ").split(ITEMS)) {
+    const t = item.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
+    if (!t || PAST_ITEM.test(t)) continue;
+    if (SAYS_STUDY.some((re) => re.test(t))) found.add("said");
+    else if (JOB_NOUN.test(t) || SCHOOL_OFFICE.test(t)) return "none";
+    else {
+      const degree = DEGREE.test(t);
+      const subject = SUBJECT.test(t);
+      const either = SUBJECT_OR_WORK.test(t);
+      if (degree && (subject || either) || t === "computer science") found.add("said");
+      else if (subject) found.add("subject");
+      else if (either || degree) found.add("either");
+    }
+  }
+  return found.has("said") ? "said" : found.has("subject") ? "subject" : found.has("either") ? "either" : "none";
+});
+var SAYS_SOFTWARE = /\b(?:software|developer|programmer|coder|full ?stack|front ?end|back ?end|web|mobile|ios|android|cloud|dev ?ops|sre|site reliability|data|ai|ml|artificial intelligence|machine learning|deep learning|nlp|computer vision|llm)\b/;
+var BRANCH = String.raw`(?:mechanical|electrical|electromechanical|chemical|civil|structural|biomedical|biological|bioprocess|industrial|environmental|geotechnical|geological|agricultural|architectural|metallurgical|mechatronics?|thermal|thermodynamics|thermofluids?|fluids?|combustion|turbines?|optical|optics|photonics|hydraulics?|hydrology|pneumatics?|aeronautical|aerodynamics?|aerospace|aeronautics|avionics|astronautical|propulsion|spacecraft|satellite|flight|nuclear|petroleum|reservoir|drilling|mining|materials|metallurgy|polymers?|ceramics?|composites?|manufacturing|process(?! automation)|hvac|mep|piping|plumbing|welding|automotive|powertrain|vehicle|marine|naval|ocean|acoustics?|audio|sound|broadcast|clinical|medical|traffic|transportation|highway|bridge|rail|railway|construction|water|water resources|wastewater|sanitary|irrigation|soil|food|textiles?|plastics?|forest|forestry|hardware|electronics|circuits?|pcb|analog|asic|fpga|vlsi|rtl|rf|antenna|semiconductor|silicon|wafer|power|battery|energy|plant|packaging|lab|laboratory|tissue|biomaterials|cnc|mecanic[oa]|meccanic[oa]|electric[oa]|eletric[oa]|elettric[oa]|electronic[oa]|eletronic[oa]|electromecanic[oa]|mecatronic[oa]|quimic[oa]|chimic[oa]|estructural|estrutural|ambiental|ambientale|aeronautic[oa]|aeroespacial|biomedic[oa]|geotecnic[oa]|industriale|civile|agronom[oa]|(?:de|em) (?:minas|materiales|materiais|petroleo|producao|alimentos))`;
+var BRANCH_AFTER = "systems?|design|development|test|testing|project|product|equipment|controls?|maintenance|automation|field|quality|validation|research|integration|operations|safety|reliability|engineering|senior|staff|lead|principal|associate|junior|plant|component|device|devices|embedded|firmware";
+var ENGINEER_WORD = String.raw`(?:bio)?engineer(?:ing|s)?`;
+var ENGINEER_ABROAD = "(?:ingenier[oa]|engenheir[oa]|ingegnere|ingenieur[a-z]*)";
+var BRANCH_ENGINEER = new RegExp(
+  String.raw`\b${BRANCH}(?: (?:${BRANCH_AFTER}|${BRANCH}))* ${ENGINEER_WORD}\b|\b${ENGINEER_WORD} (?:intern |manager )?(?:in |of )?${BRANCH}$|\b${ENGINEER_ABROAD} (?:en |in )?${BRANCH}\b|\bbioengineer(?:ing|s)?\b`
+);
+var ONLY_BRANCH = new RegExp(
+  String.raw`^${BRANCH}(?: (?:${BRANCH_AFTER}|${BRANCH}|team|group|department))*$`
+);
+var ANY_ENGINEER = new RegExp(String.raw`\b(?:${ENGINEER_WORD}|${ENGINEER_ABROAD})\b`);
+function titleItems(title) {
+  return plainOf(title).split(/\s*[,;|•·()[\]–—]\s*|\s+-\s+/).flatMap((segment) => {
+    const parts = segment.split(/\s*[/&+]\s*|\s+and\s+/).map(
+      (x) => x.replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim()
+    ).filter(Boolean);
+    const at3 = parts.findIndex((x) => ANY_ENGINEER.test(x));
+    return parts.map((x, i) => i < at3 && !JOB_NOUN.test(x) ? `${x} engineer` : x);
+  });
+}
+var otherBranch = remembered((title) => {
+  const items = titleItems(title);
+  const engineers = items.filter((t) => ANY_ENGINEER.test(t));
+  const beside = items.some((t) => ONLY_BRANCH.test(t));
+  if (!engineers.length) return beside && items.every((t) => ONLY_BRANCH.test(t));
+  return engineers.every(
+    (t) => !SAYS_SOFTWARE.test(t) && (BRANCH_ENGINEER.test(t) || beside && PLAIN_ENGINEER.test(t))
+  );
+});
+var PLAIN_ENGINEER = /^(?:(?:senior|staff|lead|principal|associate|junior|student|graduate|summer|project|design|test|research) )*engineer(?:ing|s)?(?: (?:intern|internship|co op|manager|lead|student|director|i|ii|iii|iv|\d))*$/;
 
 // packages/core/src/search/companies.ts
 var MORE_SUFFIXES = /* @__PURE__ */ new Set([
@@ -8293,14 +9373,14 @@ function foldWord(s) {
 function foldWords(s) {
   return transliterate(s).toLowerCase().split(/[\s\-‐–—_]+/).map((w) => w.replace(/[^a-z]/g, "")).filter(Boolean);
 }
-var cache = /* @__PURE__ */ new Map();
+var cache2 = /* @__PURE__ */ new Map();
 function foldName(name) {
   const key2 = typeof name === "string" || !name ? `w\0${name ?? ""}` : `p\0${name.first}\0${name.last}\0${name.full}`;
-  const hit = cache.get(key2);
+  const hit = cache2.get(key2);
   if (hit) return hit;
   const folded = fold2(typeof name === "string" || !name ? parseName(name) : name);
-  if (cache.size > 5e4) cache.clear();
-  cache.set(key2, folded);
+  if (cache2.size > 5e4) cache2.clear();
+  cache2.set(key2, folded);
   return folded;
 }
 function fold2(parts) {

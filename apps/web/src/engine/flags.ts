@@ -6,14 +6,20 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/schema';
 
-/** networkSearch (plan 32): search_network and its card; off, "who fits" asks go to the name and company search */
+/**
+ * networkSearch (plan 32): search_network and its card; off, "who fits" asks go to the name and company search.
+ * friendsInSearch: a thin search also looks through the people friends and groups share (networkSearch/through.ts).
+ * growNudge: a thin search ends on one way to grow who the student can reach (networkSearch/grow.ts).
+ */
 export type Flag =
   | 'targetPlan'
   | 'chatsView'
   | 'activityLine'
   | 'weekReview'
   | 'trustLadder'
-  | 'networkSearch';
+  | 'networkSearch'
+  | 'friendsInSearch'
+  | 'growNudge';
 
 /** Flags turned off for everyone, here in the code: the one-commit off switch. */
 const OFF: ReadonlySet<Flag> = new Set<Flag>([]);

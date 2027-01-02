@@ -17,6 +17,7 @@ import {
   relaxSteps,
   runSpec,
   shouldRelax,
+  THIN,
 } from '@orbit/core/search';
 import MiniSearch from 'minisearch';
 import { db } from '../../db/schema';
@@ -24,8 +25,22 @@ import { claudeReachable } from '../../integrations/anthropic';
 import { callApi, isServerUser } from '../../integrations/orbitApi';
 import { companyFacts, refreshFacets, refreshProfiles } from './data';
 import { loadWorld, type SearchWorld } from './docs';
-import { JUDGE_FIRST, judge, openQuestions, screen } from './judge';
+import { JUDGE_BATCH, JUDGE_FIRST, judge, openQuestions, screen } from './judge';
 import { lookupsFor, runLookups } from './lookup';
+
+/** a search that found fewer people than this is thin: it reads further and says what widening would bring */
+export { THIN };
+
+/** the most people one thin search reads in all, the first pass included */
+export const THIN_JUDGE_MAX = 200;
+/**
+ * How long a thin search may spend reading further in all, a slow answer included. When it is up the search answers
+ * with what has come back; what comes later is kept for "show more" and never changes the answer given.
+ */
+export const THIN_READ_MS = 10_000;
+
+/** widenings offered with a thin answer */
+const WIDEN_MAX = 2;
 
 export interface SearchRowView {
   personId: string;
@@ -74,6 +89,12 @@ export interface SearchSet {
   screenFailed?: boolean;
   /** LinkedIn profiles read while the student waited (plan 33) */
   profilesRead: number;
+  /** how many people the search ran over (the searchable ones): few results from 300 people is not few from 8,000 */
+  networkSize: number;
+  /** for a thin answer, what widenings would add to it, the one to offer first (absent when nothing would) */
+  widen?: { label: string; adds: number }[];
+  /** how many of its rows have been handed over, so the next ones start there whatever the first page's size was */
+  shown: number;
   at: number;
 }
 
@@ -89,6 +110,12 @@ export type SearchFailure = { ok: false; reason: 'empty' | 'unknown_set'; messag
 
 const sets = new Map<string, SearchSet>();
 let seq = 0;
+/**
+ * A few letters that differ with every page load, so a card from before a reload never names a set made after it
+ * (its "more", "explain" and friends steps then say the search is no longer open, instead of acting on another search).
+ * Tests keep the plain "rs1", "rs2".
+ */
+const LOAD_MARK = import.meta.env.MODE === 'test' ? '' : `${Math.random().toString(36).slice(2, 6)}_`;
 const MAX_SETS = 20;
 
 export function getSet(id: string): SearchSet | undefined {
@@ -176,13 +203,20 @@ function needsTouches(spec: QuerySpec): boolean {
 }
 
 /** The rows the judge should read next: likely first, then unchecked with a clue, in the order shown. */
-function toJudge(set: SearchSet, docs: Map<string, PersonDoc>, limit: number, only?: Set<string>) {
+function toJudge(
+  set: SearchSet,
+  docs: Map<string, PersonDoc>,
+  limit: number,
+  only?: Set<string>,
+  skip?: ReadonlySet<string>,
+) {
   const items: { doc: PersonDoc; questions: ReturnType<typeof openQuestions> }[] = [];
   for (const band of ['strong', 'likely', 'unchecked'] as const)
     for (const r of set.result.rows) {
       if (items.length >= limit) break;
       if (r.band !== band || set.judgedIds.has(r.id)) continue;
       if (only && !only.has(r.id)) continue;
+      if (skip?.has(r.id)) continue;
       const qs = openQuestions(r);
       const doc = docs.get(r.id);
       if (qs.length && doc) items.push({ doc, questions: qs });
@@ -194,19 +228,38 @@ function remainingFor(set: SearchSet): number {
   return set.result.rows.filter((r) => !set.judgedIds.has(r.id) && openQuestions(r).length).length;
 }
 
+/** Reads the next people; returns the ones handed over (after a first pass only some of them may have been read). */
 async function judgeMore(
   set: SearchSet,
   world: SearchWorld,
   limit: number,
   signal?: AbortSignal,
   only?: Set<string>,
-): Promise<void> {
+): Promise<string[]> {
   const docs = new Map(world.docs.map((d) => [d.id, d]));
   // after a first pass, everyone it kept is handed over: the ones read before are free, `limit` are read anew, so
   // the same search again reads further down the list instead of the same people
   const items = toJudge(set, docs, only ? limit * 6 : limit, only);
-  if (!items.length) return;
-  const out = await judge(set.userId, set.ask, items, signal, world.ctx.facts, only ? limit : undefined);
+  if (items.length) await readItems(set, world, items, signal, only ? limit : undefined);
+  return items.map((it) => it.doc.id);
+}
+
+/** Judges these people and keeps the answers on the set. */
+async function readItems(
+  set: SearchSet,
+  world: SearchWorld,
+  items: ReturnType<typeof toJudge>,
+  signal?: AbortSignal,
+  maxNew?: number,
+): Promise<void> {
+  keepRead(set, items, await judge(set.userId, set.ask, items, signal, world.ctx.facts, maxNew));
+}
+
+function keepRead(
+  set: SearchSet,
+  items: ReturnType<typeof toJudge>,
+  out: Awaited<ReturnType<typeof judge>>,
+): void {
   for (const [id, m] of out.answers) {
     const merged = set.judged.get(id) ?? new Map<string, JudgedAnswer>();
     for (const [k, v] of m) merged.set(k, v);
@@ -215,6 +268,139 @@ async function judgeMore(
   for (const it of items) if (out.answers.has(it.doc.id)) set.judgedIds.add(it.doc.id);
   set.judgeFailed += out.failed;
   set.judgeUnavailable ||= !!out.unavailable;
+}
+
+/**
+ * Reads these people for at most `ms`, and keeps what came back by then. The reader is not cut off when the time is up
+ * (only when the student stops it): its late answers go to the reader's own cache, so "show more" has them for free,
+ * and never into this set, whose ask may have changed by then.
+ */
+async function readWithin(
+  set: SearchSet,
+  world: SearchWorld,
+  items: ReturnType<typeof toJudge>,
+  ms: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  let waiting = true;
+  // the reader's own batches, each kept as it comes: one slow answer does not take the quick ones with it
+  const batches: (typeof items)[] = [];
+  for (let i = 0; i < items.length; i += JUDGE_BATCH) batches.push(items.slice(i, i + JUDGE_BATCH));
+  const reading = Promise.all(
+    batches.map(async (b) => {
+      const out = await judge(set.userId, set.ask, b, signal, world.ctx.facts);
+      if (waiting) keepRead(set, b, out);
+    }),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
+  try {
+    await Promise.race([
+      reading,
+      new Promise<void>((res) => {
+        timer = setTimeout(res, ms);
+        stop = () => res();
+        signal?.addEventListener('abort', stop, { once: true });
+      }),
+    ]);
+  } finally {
+    waiting = false;
+    clearTimeout(timer);
+    if (stop) signal?.removeEventListener('abort', stop);
+  }
+}
+
+/** A must-have criterion holds this row only because nobody has read it yet. */
+const unreadMust = (r: Row) => r.checks.some((c) => c.unread && c.need === 'must');
+
+/**
+ * Whether "nobody fits" would be false because people were not read against a must-have: nobody could be (`down`), or
+ * not everyone was (`some`). Undefined when everyone who could fit was read.
+ */
+export function notAllRead(set: SearchSet): 'down' | 'some' | undefined {
+  if (!set.result.rows.some((r) => r.band !== 'no' && unreadMust(r))) return undefined;
+  return set.judgeUnavailable || set.noJudge || !set.judgedIds.size ? 'down' : 'some';
+}
+
+/**
+ * The people a search really found. A must-have criterion nobody has read yet makes a row "likely" only by default,
+ * so those rows are not counted: a hundred unread people would otherwise hide that nobody has been found.
+ */
+export function foundCount(result: RunResult): number {
+  return result.rows.filter((r) => (r.band === 'strong' || r.band === 'likely') && !unreadMust(r)).length;
+}
+
+/**
+ * A thin answer after the first read: the next people down the list are read too, a batch at a time, until five are
+ * found, nobody is left to read, the search has read THIN_JUDGE_MAX, or THIN_READ_MS has passed. `read` is how many it
+ * has read already and `tried` who they were: nobody is tried twice, and a batch nobody came back from ends it, so a
+ * failing reader is not asked for ever.
+ */
+async function readFurther(
+  set: SearchSet,
+  world: SearchWorld,
+  read: number,
+  tried: Set<string>,
+  again: () => void,
+  signal?: AbortSignal,
+  only?: Set<string>,
+  /** there are more people to read, so the wait is about to begin */
+  onStart?: () => void,
+): Promise<void> {
+  const docs = new Map(world.docs.map((d) => [d.id, d]));
+  let total = read;
+  const started = Date.now();
+  const left = () => THIN_READ_MS - (Date.now() - started);
+  while (
+    foundCount(set.result) < THIN &&
+    total < THIN_JUDGE_MAX &&
+    left() > 0 &&
+    !set.judgeUnavailable &&
+    !signal?.aborted
+  ) {
+    const items = toJudge(set, docs, Math.min(JUDGE_FIRST, THIN_JUDGE_MAX - total), only, tried);
+    if (!items.length) return;
+    if (total === read) onStart?.();
+    for (const it of items) tried.add(it.doc.id);
+    total += items.length;
+    const before = set.judgedIds.size;
+    await readWithin(set, world, items, left(), signal);
+    if (set.judgedIds.size === before) return;
+    again();
+  }
+}
+
+/**
+ * What each widening of the ask would add to a thin answer. Worked out from what Orbit already has and the answers
+ * already judged: nothing is read or looked up for it, and the answer itself does not change.
+ */
+function widenOptions(
+  set: SearchSet,
+  spec: QuerySpec,
+  world: SearchWorld,
+  lexical?: Map<string, number>,
+  onlyIds?: Set<string>,
+): { label: string; adds: number }[] | undefined {
+  const { strong, likely } = set.result.counts;
+  if (strong + likely === 0 || strong + likely >= THIN) return undefined;
+  // a criterion nobody has read counts as likely, so the number would promise people who may not fit
+  if (spec.criteria?.some((c) => (c.need ?? 'must') === 'must')) return undefined;
+  const fits = (r: Row) => r.band === 'strong' || r.band === 'likely';
+  // everyone the table lists, someone whose city is unknown too: a widening adds only who is not there yet
+  const have = new Set(set.result.rows.filter((r) => r.band !== 'no').map((r) => r.id));
+  const out = relaxSteps(spec, { goFurther: true })
+    .map((step) => ({
+      label: step.label,
+      adds: runSpec(step.spec, world.docs, world.ctx, { lexical, onlyIds, judged: set.judged }).rows.filter(
+        (r) => fits(r) && !have.has(r.id),
+      ).length,
+    }))
+    .filter((w) => w.adds > 0);
+  // the narrowest change that makes it enough, else the one that adds the most; the steps come narrowest first
+  const first =
+    out.find((w) => strong + likely + w.adds >= THIN) ??
+    out.reduce<(typeof out)[number] | undefined>((a, w) => (a && a.adds >= w.adds ? a : w), undefined);
+  return first && [first, ...out.filter((w) => w !== first)].slice(0, WIDEN_MAX);
 }
 
 /**
@@ -423,6 +609,14 @@ export async function runNetworkSearch(
     judgeFirst?: number;
     /** look at a long list in a first pass, so the close read goes to the people who could fit (the table) */
     screen?: boolean;
+    /**
+     * For the chat's own search (search_network, and the no-key router's form of it) and nobody else: a thin answer
+     * is widened past the city and past people listed only as possible, reads further down the list, and says what
+     * widening would add. Left out, a search is what it has always been: the People page, drafts, any new caller.
+     */
+    goFurther?: boolean;
+    /** with `goFurther`: a thin answer is about to read further, so whatever can run beside that may start */
+    onThin?: (set: SearchSet) => void;
   } = {},
 ): Promise<SearchOutcome | SearchFailure> {
   const linted = lintSpec(input, { router: opts.caller === 'router' });
@@ -461,7 +655,7 @@ export async function runNetworkSearch(
       : undefined;
   let lexical = spec.keywords?.terms.length ? lexicalScores(world.docs, spec.keywords.terms) : undefined;
   const set: SearchSet = {
-    id: `rs${++seq}`,
+    id: `rs${LOAD_MARK}${++seq}`,
     userId: user.id,
     ask: spec.ask,
     askHash: hashString(JSON.stringify({ ...spec, ask: '', refine: undefined, lint: undefined })),
@@ -480,6 +674,8 @@ export async function runNetworkSearch(
     judgeFailed: 0,
     judgeUnavailable: false,
     profilesRead: 0,
+    networkSize: world.networkSize,
+    shown: opts.shown ?? 25,
     at: Date.now(),
   };
   // read the profiles of the people a profile could settle, then look again with what they say
@@ -490,6 +686,7 @@ export async function runNetworkSearch(
       world = await loadWorld(user, { touches: needsTouches(spec) });
       world.ctx.noJudge = !claudeReachable('chat', 'judge');
       set.noJudge = world.ctx.noJudge;
+      set.networkSize = world.networkSize;
       lexical = spec.keywords?.terms.length ? lexicalScores(world.docs, spec.keywords.terms) : undefined;
       set.result = runSpec(spec, world.docs, world.ctx, {
         lexical,
@@ -498,10 +695,11 @@ export async function runNetworkSearch(
       });
     }
   }
-  // relax only when the network really said no (not when it is merely unchecked)
+  // relax only when the network really said no (not when it is merely unchecked, unless the search goes further),
   // and never when the contact filter alone left everyone out: the answer then is that the student has talked to them
-  if (shouldRelax(set.result) && !set.result.contactOut?.length) {
-    for (const step of relaxSteps(spec)) {
+  const goFurther = !!opts.goFurther;
+  if (shouldRelax(set.result, { goFurther }) && !set.result.contactOut?.length) {
+    for (const step of relaxSteps(spec, { goFurther })) {
       const r = runSpec(step.spec, world.docs, world.ctx, { lexical, onlyIds });
       if (r.counts.strong + r.counts.likely > 0) {
         set.spec = step.spec;
@@ -514,9 +712,41 @@ export async function runNetworkSearch(
   if (!world.ctx.noJudge) {
     const first = opts.judgeFirst ?? JUDGE_FIRST;
     const only = opts.screen ? await firstPass(set, world, first, opts.signal) : undefined;
-    await judgeMore(set, world, first, opts.signal, only);
+    const before = set.judgedIds.size;
+    const handed = await judgeMore(set, world, first, opts.signal, only);
+    rerun(set, world, lexical, onlyIds);
+    const read = set.judgedIds.size - before;
+    // not when the first pass over a long list failed: the reader is struggling, and the table says who is unread
+    if (goFurther && read && !set.screenFailed)
+      await readFurther(
+        set,
+        world,
+        read + set.judgeFailed,
+        new Set(only ? [] : handed),
+        () => rerun(set, world, lexical, onlyIds),
+        opts.signal,
+        only,
+        () => opts.onThin?.(set),
+      );
+  }
+  // widened, and once read nobody fits that either: back to the ask as it was made, so what is said is about it
+  if (goFurther && set.relaxed && !foundCount(set.result)) {
+    set.spec = spec;
+    set.relaxed = undefined;
+    // a job or school was read against the widened ask; only what a criterion asks is the same question
+    for (const [id, answers] of set.judged) {
+      const kept = new Map([...answers].filter(([key]) => key.startsWith('criterion:')));
+      if (kept.size) set.judged.set(id, kept);
+      else {
+        // nothing read of them still counts, so "show more" may read them against the ask as it was made
+        set.judged.delete(id);
+        set.judgedIds.delete(id);
+      }
+    }
     rerun(set, world, lexical, onlyIds);
   }
+  const widen = goFurther ? widenOptions(set, spec, world, lexical, onlyIds) : undefined;
+  if (widen) set.widen = widen;
   set.say.push(...contactNotes(set.spec, set.result, world));
   keep(set);
   worlds.set(set.id, { world, lexical, onlyIds });
@@ -533,15 +763,18 @@ const worlds = new Map<
   { world: SearchWorld; lexical?: Map<string, number>; onlyIds?: Set<string> }
 >();
 
+/** The people a kept set was narrowed to ("only these"), when it was. */
+export const onlyIdsOfSet = (setId: string): Set<string> | undefined => worlds.get(setId)?.onlyIds;
+
 /** The people a kept set ran over, for the next rungs of an empty answer (ladder.ts). */
 export function worldOfSet(setId: string): SearchWorld | undefined {
   return worlds.get(setId)?.world;
 }
 
-/** "Check more": judges the next people of a kept set and shows the next page. */
+/** "Check more": judges the next people of a kept set and shows the rows after the ones already handed over. */
 export async function moreOfSet(
   setId: string,
-  opts: { page?: number; pageSize?: number; signal?: AbortSignal } = {},
+  opts: { pageSize?: number; signal?: AbortSignal } = {},
 ): Promise<SearchOutcome | SearchFailure> {
   const set = sets.get(setId);
   const w = worlds.get(setId);
@@ -551,14 +784,13 @@ export async function moreOfSet(
     await judgeMore(set, w.world, JUDGE_FIRST, opts.signal);
     rerun(set, w.world, w.lexical, w.onlyIds);
   }
-  const size = opts.pageSize ?? 25;
-  const page = opts.page ?? 1;
+  const from = set.shown;
+  const next = set.result.rows.slice(from, from + (opts.pageSize ?? 25));
+  set.shown = from + next.length;
   return {
     ok: true,
     set,
-    rows: set.result.rows
-      .slice(page * size, page * size + size)
-      .map((r) => rowView(r, w.world.people, w.world)),
+    rows: next.map((r) => rowView(r, w.world.people, w.world)),
     remaining: remainingFor(set),
   };
 }
@@ -578,16 +810,27 @@ export function bandOfSet(setId: string, band: 'strong' | 'likely', limit = 50):
 }
 
 /** Why one person is (or is not) in a kept set: every check with its evidence. */
-export function explainInSet(setId: string, personId: string): SearchRowView | undefined {
+export function explainInSet(
+  setId: string,
+  personId: string,
+  /** the ask as it was made, for a set that was widened: every check is then of that ask */
+  asked?: QuerySpec,
+): SearchRowView | undefined {
   const set = sets.get(setId);
   const w = worlds.get(setId);
   if (!set || !w) return undefined;
-  const row = set.result.rows.find((r) => r.id === personId);
+  const row = asked ? undefined : set.result.rows.find((r) => r.id === personId);
   if (row) return rowView(row, w.world.people, w.world);
   // not listed: evaluate them alone to say which check said no
   const doc = w.world.docs.find((d) => d.id === personId);
   if (!doc) return undefined;
-  const alone = evaluateDoc(doc, compileSpec(set.spec, w.world.ctx), w.world.ctx, { judged: set.judged });
+  // a job or a school was read against the widened ask; what a criterion asks is the same question
+  const judged = asked
+    ? new Map(
+        [...set.judged].map(([id, a]) => [id, new Map([...a].filter(([k]) => k.startsWith('criterion:')))]),
+      )
+    : set.judged;
+  const alone = evaluateDoc(doc, compileSpec(asked ?? set.spec, w.world.ctx), w.world.ctx, { judged });
   return rowView(alone, w.world.people, w.world);
 }
 

@@ -3,8 +3,10 @@
  * best people are about the ask (CH-09). It never says "No exact match" and then lists people with no word about what
  * was dropped, and a filter on how recently the student talked to someone is said, not assumed.
  */
+
+import { TITLE_FAMILIES } from '@orbit/core/search';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { partsOf } from '../../engine/networkSearch/ladder';
+import { partsOf, topicOf } from '../../engine/networkSearch/ladder';
 import { clearPrefs } from '../../integrations/prefs';
 import { compileSearch } from '../agent/searchCompile';
 import { Session } from './sim/offline/runner';
@@ -29,6 +31,16 @@ describe('an ask is split into the things it requires', () => {
       'is a PM',
       'has been out of touch for a year',
     ]);
+  });
+});
+
+describe('a kind of work is said in plain words', () => {
+  it('no internal key is ever the topic', () => {
+    for (const f of TITLE_FAMILIES)
+      expect(topicOf({ ask: 'anyone', positions: [{ role: { families: [f] } }] }), f).not.toContain('_');
+    expect(topicOf({ ask: 'anyone', positions: [{ role: { families: ['people_recruiting'] } }] })).toBe(
+      'recruiting',
+    );
   });
 });
 

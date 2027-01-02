@@ -7,7 +7,7 @@
 import type { ContactFilter } from '../scoring/contact';
 import type { RelationshipType } from '../types';
 import type { CompanyKind, Stage } from './companies';
-import type { SearchSeniority, TitleFamily } from './titles';
+import type { SearchSeniority, TitleFamily, WorkKind } from './titles';
 
 export type Need = 'must' | 'nice';
 export type When = 'current' | 'past' | 'ever';
@@ -34,6 +34,13 @@ export interface RoleSpec {
    * "Analytics Engineers" unless those were asked for. A title with one of them is not a match.
    */
   exceptTitles?: string[];
+  /**
+   * set by lint: the engineers asked for were software engineers, so an engineer of another branch (mechanical,
+   * chemical, civil) does not fit. A plain "engineers" keeps every branch.
+   */
+  software?: boolean;
+  /** set by lint: the one kind of investing or consulting asked for ("VCs", "PE people", "management consultants") */
+  kinds?: WorkKind[];
 }
 
 export interface CompanySpec {

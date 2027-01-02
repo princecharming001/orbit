@@ -452,8 +452,15 @@ async function runParse<T extends z.ZodTypeAny>(
   maxTokens: number,
   /** `shared`: without a key of their own, the call may go through Orbit's shared access; `quiet`: a failure is not
    * shown in Settings (a background pass the student did not ask for); `model`: the model on the student's own key
-   * (Orbit's shared access only serves the chat model); `onText`: the raw answer so far, as it is written */
-  opts: { shared?: SharedCall; quiet?: boolean; model?: string; onText?: (raw: string) => void } = {},
+   * (Orbit's shared access only serves the chat model); `onText`: the raw answer so far, as it is written;
+   * `signal`: the student's Stop ends the call itself (one answered in one piece) */
+  opts: {
+    shared?: SharedCall;
+    quiet?: boolean;
+    model?: string;
+    onText?: (raw: string) => void;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<z.infer<T> | undefined> {
   // Another tab may have removed the key, turned this feature off or used up today's budget.
   await refreshPrefs();
@@ -491,7 +498,7 @@ async function runParse<T extends z.ZodTypeAny>(
     };
     const whole = () => {
       reserveRequest();
-      return c.messages.parse(params);
+      return opts.signal ? c.messages.parse(params, { signal: opts.signal }) : c.messages.parse(params);
     };
     const res = opts.onText
       ? await streamed(c, params, opts.onText).catch((e: unknown) => {
@@ -665,11 +672,13 @@ export async function llmSearchJudge<T extends z.ZodTypeAny>(
   buildUser: (wrap: Wrap) => string,
   schema: T,
   maxTokens: number,
+  signal?: AbortSignal,
 ): Promise<z.infer<T> | undefined> {
   return runParse('chat', system, buildUser, schema, 'low', maxTokens, {
     shared: 'judge',
     quiet: true,
     model: LIGHT_MODEL,
+    signal,
   });
 }
 

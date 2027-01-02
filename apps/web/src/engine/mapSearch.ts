@@ -43,6 +43,20 @@ const SAID: Partial<Record<TitleFamily, string>> = { people_recruiting: 'recruit
 const FAMILY_WORDS_OF = (f: TitleFamily) =>
   SAID[f] ?? (FAMILY_LABELS[f] ?? f.replace(/_/g, ' ')).toLowerCase();
 
+/** Several of a job: "data scientists". A field's own name ("sales", "growth") has no plural. */
+const pluralOf = (title: string) => (/(?:s|growth|legal|healthcare)$/i.test(title) ? title : `${title}s`);
+
+/** A level asked for with no kind of work beside it, as a student says it. */
+const LEVEL_SAID: Record<string, string> = {
+  director_head: 'directors',
+  vp: 'VPs',
+  c_level: 'executives',
+  entry: 'people starting out',
+  mid: 'mid level people',
+  senior: 'senior people',
+  staff_lead: 'leads',
+};
+
 /** The words a reading is said in, from what the spec asks. */
 export function readingOf(spec: QuerySpec): string {
   // "Cornell alumni, engineering at Stripe in New York": who they are, what they do and where
@@ -51,9 +65,17 @@ export function readingOf(spec: QuerySpec): string {
   if (spec.relationship?.alumOfMySchool) who.push('alumni of your school');
   const what: string[] = [];
   for (const p of spec.positions ?? []) {
-    const role = [p.role?.founder ? 'founders' : '', ...(p.role?.families ?? []).map(FAMILY_WORDS_OF)]
-      .filter(Boolean)
-      .join(' or ');
+    // a job named by its title is said as that, not as the kind of work it is in
+    const jobs = p.role?.titles?.length
+      ? p.role.titles.filter((t) => t !== 'founder').map(pluralOf)
+      : !p.role?.families?.length
+        ? (p.role?.seniority ?? []).map((l) => LEVEL_SAID[l] ?? pluralOf(l.replace(/_/g, ' ')))
+        : p.role.families.map((f) =>
+            p.role?.seniority?.length
+              ? `${FAMILY_WORDS_OF(f)} ${p.role.seniority.map((l) => pluralOf(l.replace(/_/g, ' '))).join(' or ')}`
+              : FAMILY_WORDS_OF(f),
+          );
+    const role = [p.role?.founder ? 'founders' : '', ...jobs].filter(Boolean).join(' or ');
     const at = p.company?.names?.length ? `at ${p.company.names.map(tidyCompany).join(' or ')}` : '';
     // a company with no role: "people at Stripe"
     what.push(
@@ -112,7 +134,8 @@ const FILLER = new Set(
 function unreadWordsBeforeAt(t: string, spec: QuerySpec): string[] {
   const at = t.search(/\s+at\s+/i);
   if (at <= 0) return [];
-  if (spec.positions?.some((p) => p.role?.families?.length || p.role?.founder)) return [];
+  if (spec.positions?.some((p) => p.role?.families?.length || p.role?.titles?.length || p.role?.founder))
+    return [];
   if (spec.schools?.length || spec.relationship?.alumOfMySchool || spec.keywords?.terms.length) return [];
   return t
     .slice(0, at)

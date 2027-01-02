@@ -22,6 +22,9 @@
  *                                                  first (also POST /friends/shares {friendUserId, q?, personId?})
  *   POST /friends/network {friendUserIds, people, q, minCloseness}
  *                                                → several people's networks searched as one, friends or not
+ *   POST /friends/find {titles?, companies?, schools?, limit?}
+ *                                                → everyone any friend or classmate shares, searched at once by words
+ *                                                  for a title, a company and a school (friends/find.ts)
  *   POST /friends/routes {target}                → the routes through friends to a person or a company, and nothing
  *                                                  else (paths/friendRoutes.ts)
  *   POST /friends/asks {friendUserId, targetPersonId, note, linkedin?}
@@ -55,6 +58,7 @@ import type {
   FriendShareMode,
   FriendSharesResponse,
   FriendsAcceptResponse,
+  FriendsFindResponse,
   FriendsInviteResponse,
   FriendsListResponse,
   FriendsSettingsResponse,
@@ -67,6 +71,7 @@ import { randomToken } from '../../_shared/crypto.ts';
 import type { Db } from '../../_shared/db.ts';
 import { friendInviteEmail } from '../../_shared/email/messages.ts';
 import { drawnPicture } from '../../_shared/email/pictures.ts';
+import { FIND_LIMIT, FIND_LIMIT_MAX, findThroughFriends } from '../../_shared/friends/find.ts';
 import { forwardBody, forwardSubject } from '../../_shared/friends/forward.ts';
 import { GROUP_MAX, groupNetwork } from '../../_shared/friends/groupNetwork.ts';
 import { type InviteWords, inviteWords } from '../../_shared/friends/inviteWords.ts';
@@ -1191,6 +1196,41 @@ async function network(ctx: Ctx): Promise<Response> {
   return json(200, out);
 }
 
+const FIND_TERMS_MAX = 24;
+
+/** One list of words for /friends/find: each 2 to 60 characters once trimmed, a repeat counted once. */
+function findTerms(b: Record<string, unknown>, key: string): string[] {
+  const v = b[key];
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.some((x) => typeof x !== 'string'))
+    throw badRequest(`${key} is a list of words`);
+  if (v.length > FIND_TERMS_MAX) throw badRequest(`${key} holds at most ${FIND_TERMS_MAX} words`);
+  const terms = (v as string[]).map((x) => x.trim().toLowerCase());
+  if (terms.some((x) => x.length < 2 || x.length > 60 || x.includes('\0')))
+    throw badRequest(`each of ${key} is 2 to 60 characters`);
+  return [...new Set(terms)];
+}
+
+/** Everyone any friend or fellow group member shares with the student, by words (friends/find.ts). */
+async function find(ctx: Ctx): Promise<Response> {
+  const b = await body(ctx);
+  const titles = findTerms(b, 'titles');
+  const companies = findTerms(b, 'companies');
+  const schools = findTerms(b, 'schools');
+  if (!titles.length && !companies.length && !schools.length)
+    throw badRequest('name a title, a company or a school');
+  const asked = typeof b.limit === 'number' && Number.isFinite(b.limit) ? Math.floor(b.limit) : FIND_LIMIT;
+  const src = await sourcesFor(ctx.db, ctx.userId!, ctx.offered);
+  const out: FriendsFindResponse = await findThroughFriends(ctx.db, ctx.userId!, {
+    titles,
+    companies,
+    schools,
+    limit: Math.max(1, Math.min(FIND_LIMIT_MAX, asked)),
+    hidden: src.hidden,
+  });
+  return json(200, out);
+}
+
 /** The routes through friends to one of the student's people or to a company (paths/friendRoutes.ts). */
 async function routes(ctx: Ctx): Promise<Response> {
   const b = await body(ctx);
@@ -1689,6 +1729,7 @@ export const friendRoutes: Record<string, Route> = {
   '/friends/preview': { method: 'GET|POST', auth: true, run: preview },
   '/friends/shares': { method: 'POST', auth: true, run: sharesFlat },
   '/friends/network': { method: 'POST', auth: true, run: network },
+  '/friends/find': { method: 'POST', auth: true, run: find },
   '/friends/routes': { method: 'POST', auth: true, run: routes },
   '/friends/asks': {
     method: 'GET|POST',

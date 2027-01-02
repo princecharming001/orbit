@@ -194,7 +194,9 @@ describe('every company tool asks first on the demo (Juniper Health and Juniper 
       { ask: 'PMs at Stripe', roles: ['product'], companies: ['Stripe'] },
       makeCtx(user, { caller: 'llm' }),
     );
-    expect(s.kind).toBe('people_table');
+    // the demo has one PM at Stripe: one person is said in a sentence, never a table of one
+    expect(s.kind).toBe('text');
+    expect(s.summary).toMatch(/ is the one person you know who fits: /);
   });
 
   it('after a pick, the same name means that company for the rest of the conversation', async () => {

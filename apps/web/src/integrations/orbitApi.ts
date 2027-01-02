@@ -85,6 +85,8 @@ import type {
   FriendsAcceptResponse,
   FriendsDeclineRequest,
   FriendsEndRequest,
+  FriendsFindRequest,
+  FriendsFindResponse,
   FriendsInviteRequest,
   FriendsInviteResponse,
   FriendsLinkResponse,
@@ -640,6 +642,7 @@ export interface ApiRoutes {
   '/friends/preview': [FriendPreviewRequest, FriendPreviewResponse];
   '/friends/shares': [FriendSharesRequest, FriendSharesResponse];
   '/friends/network': [FriendNetworkRequest, FriendNetworkResponse];
+  '/friends/find': [FriendsFindRequest, FriendsFindResponse];
   '/friends/routes': [FriendRoutesRequest, FriendRoutesResponse];
   '/friends/asks': [FriendAskRequest | Record<string, never>, FriendAskResponse | FriendAsksResponse];
   '/friends/asks/respond': [FriendAskRespondByIdRequest, FriendAskRespondResponse];
@@ -1361,6 +1364,7 @@ const OTHER_READS = new Set([
   '/memory/search',
   '/friends/shares',
   '/friends/network',
+  '/friends/find',
   '/friends/groups/members',
   '/friends/groups/forum',
   '/friends/groups/forum/posts',

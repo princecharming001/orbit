@@ -6,6 +6,7 @@
 import { normalizeTitle } from '../recommend/title';
 import { CONTACT_FILTER_LABELS, type ContactView, contactAnswer, contactLine } from '../scoring/contact';
 import type { RelationshipType } from '../types';
+import { remembered } from '../util/memo';
 import {
   type CompanyFact,
   type FactsIndex,
@@ -23,7 +24,7 @@ import { type DocRole, docText, EVIDENCE_RANK, type EvidenceSource, type PersonD
 import { fieldLabel, fieldOnRecord, fieldRecordWords } from './fields';
 import { canonicalBatch } from './headline';
 import type { PlaceIndex, PlaceTarget } from './places';
-import type { SchoolIndex } from './schools';
+import { knownSchool, type SchoolIndex, surelySchool } from './schools';
 import type {
   Channel,
   CompanySpec,
@@ -36,11 +37,29 @@ import type {
 } from './spec';
 import { WARMTH_RANK } from './spec';
 import {
+  atSeniority,
+  fieldAsked,
+  fieldOfTitle,
+  genericFamilies,
+  inWork,
   isGenericTitle,
+  isOtherEngineering,
+  isRungOfFirm,
+  leadsWork,
+  levelAsked,
+  levelOfGeneric,
+  nearJobs,
+  ownTitle,
   readQueryTitle,
+  readStudy,
+  runsInterns,
   SENIORITY_RANK,
   type SearchSeniority,
   sameJobTitles,
+  saysFieldOf,
+  singularTitle,
+  specialAsk,
+  subjectOf,
   type TitleFamily,
   titleSays,
 } from './titles';
@@ -114,6 +133,147 @@ export interface SearchContext {
   noJudge?: boolean;
 }
 
+/** One job asked for by name within a kind of work ("data scientist", "angel investor"). */
+interface NamedJob {
+  /** its title and the other names of the same job */
+  wordings: string[];
+  /** the kinds of work a neighbour of it has to be in: "machine learning engineer" is an engineer's job */
+  families: Set<TitleFamily>;
+  /** the starts of the words that set it apart ("angel", "data"); a short one ("ml") is the whole word */
+  distinct: string[];
+  /** the same words whole, which a title is checked by */
+  subjects: string[];
+  /** the levels its title says ("data science intern") */
+  seniorities?: Set<SearchSeniority>;
+  /** the level its name says ("finance director"): someone in the field at another level is not one */
+  level?: Set<SearchSeniority>;
+  /** the field it names beside that level ("AI director"): anyone in it at the level may be one */
+  field?: TitleFamily;
+  /** it says software ("senior software engineer"): no other branch of engineering is it */
+  software?: boolean;
+  /** a whole kind of work at a level ("senior engineer"): anyone in it at that level, whatever their title's words */
+  whole?: Set<TitleFamily>;
+  /** whoever runs that work ("engineering leaders"): the CTO too, and nobody below a director */
+  leaders?: boolean;
+  /** only the chief of it ("chief engineers") */
+  chief?: boolean;
+  /** students are what was asked for ("PhD students", "CS majors") */
+  study?: StudyAsk;
+  /** jobs close to it, which may be who was meant */
+  near: string[];
+  /** "partners", "associates": of a firm, and no one's "business partner" or "sales associate" */
+  rung?: 'partner' | 'associate';
+  /** an everyday ask no title is written in ("leaders", "freelancers") */
+  special?: ReturnType<typeof specialAsk>;
+}
+
+/** Students asked for: what they study, and for what degree, when the ask says. Neither means any student. */
+interface StudyAsk {
+  subject?: string;
+  degree?: StudyDegree;
+  /** the degree itself was asked for ("PhDs", "MBAs"): who has it, and who is studying for it */
+  holders?: boolean;
+  /** the class years asked for ("seniors", "class of 2027") */
+  years?: Set<number>;
+  /** the word for that year, as people write it of themselves ("Junior @ UCLA") */
+  yearSaid?: RegExp;
+}
+type StudyDegree = 'undergrad' | 'grad' | 'masters' | 'mba' | 'law' | 'medical' | 'phd' | 'high_school';
+
+/** The words of an ask for students, which are not the subject they study. */
+const STUDENT_WORDS =
+  /\b(?:students?|majors?|minors?|undergrads?|undergraduates?|candidates?|phds?|doctoral|college|university|uni|current)\b/g;
+/** The degree an ask for students names, and the words their own line says it in. The first that fits is the one. */
+const STUDENT_DEGREES: [StudyDegree, RegExp, RegExp][] = [
+  ['high_school', /\bhigh school(?:ers?)?\b/, /\bhigh school\b/],
+  ['phd', /\b(?:phds?|doctoral|doctorate)\b/, /\b(?:phd|ph d|doctoral|doctorate|dphil)\b/],
+  ['mba', /\bmba\b|\bbusiness school\b/, /\bmba\b/],
+  [
+    'law',
+    /\b(?:law(?: school)?|jd)\b/,
+    /\b(?:jd|j d|llm|law (?:school )?(?:student|candidate)|law school|juris doctor)\b/,
+  ],
+  [
+    'medical',
+    /\b(?:medical(?: school)?|med(?: school)?|medicine|md)\b/,
+    /\b(?:md|m d|medical (?:school )?(?:student|candidate)|med student|medical school|doctor of medicine|medicine)\b/,
+  ],
+  [
+    'masters',
+    /\bmasters?\b|\bmaster s\b/,
+    /\b(?:masters?|master s|ms|msc|ma|meng|m eng|mfin|mps|mpp|mph|mtech|mfa|macc|mba)\b/,
+  ],
+  [
+    'grad',
+    /\b(?:grad(?:uate)?)(?: school)?\b/,
+    /\b(?<!under)(?:graduate|grad|masters?|ms|msc|ma|mba|meng|phd|doctoral|jd|llm|md|mfa|mph|mpp|mfin|macc)\b/,
+  ],
+  [
+    'undergrad',
+    /\b(?:undergrad(?:uate)?s?|bachelors?|freshm[ae]n|sophomores?)\b/,
+    /\b(?:undergrad\w*|bachelors?|bs|bsc|ba|bba|btech|freshman|sophomore|class of \d+)\b/,
+  ],
+];
+
+/** A degree and nothing else: "PhDs", "MBA holders", "master's". */
+const BARE_DEGREE =
+  /^(?:phd|ph d|doctorate|mba|jd|md|masters?|master s|ms|msc)(?: (?:holders?|grads?|graduates?))?$/;
+/** How many years from the end of this school year each class finishes college. */
+const CLASS_YEAR: [RegExp, number[], RegExp][] = [
+  [/\bfreshman\b/, [3], /\b(?:freshman|first year)\b/],
+  [/\bsophomore\b/, [2], /\b(?:sophomore|second year)\b/],
+  [
+    /\bjunior\b/,
+    [1],
+    /^(?:rising )?junior\b(?= (?:at|studying|majoring|student|in)\b|$)|\bjunior (?:at|student)\b/,
+  ],
+  [
+    /\bsenior\b/,
+    [0],
+    /^(?:rising )?senior\b(?= (?:at|studying|majoring|student|in)\b|$)|\bsenior (?:at|student)\b/,
+  ],
+  [/\bupperclassman\b/, [0, 1], /\b(?:junior|senior) (?:at|student)\b|^(?:junior|senior)$/],
+  [/\bunderclassman\b/, [2, 3], /\b(?:freshman|sophomore)\b/],
+];
+
+function studyAsked(words: string, said: string, now: number): StudyAsk | undefined {
+  const plain = plainWords(singularTitle(said));
+  const classOf = /^(?:the )?class of (?:20)?(\d\d)(?: students?)?$/.exec(plain);
+  if (classOf) return { years: new Set([2000 + Number(classOf[1])]) };
+  if (BARE_DEGREE.test(plain)) {
+    const degree = STUDENT_DEGREES.find(([, asked]) => asked.test(plain))?.[0] ?? 'masters';
+    return { degree, holders: true };
+  }
+  if (!/\b(?:students?|majors?|minors?|undergrads?|undergraduates?|candidates?)\b/.test(words))
+    return undefined;
+  const year = /\bstudent$/.test(words) ? CLASS_YEAR.find(([re]) => re.test(words)) : undefined;
+  const degree =
+    STUDENT_DEGREES.find(([d, asked]) => asked.test(words) && !(year && d === 'undergrad'))?.[0] ??
+    (year ? 'undergrad' : undefined);
+  const asked = STUDENT_DEGREES.find(([d]) => d === degree)?.[1];
+  const subject = [asked, year?.[0]]
+    .reduce((w, re) => (re ? w.replace(new RegExp(re, 'g'), ' ') : w), words)
+    .replace(STUDENT_WORDS, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const at = new Date(now);
+  const ends = at.getUTCFullYear() + (at.getUTCMonth() >= 6 ? 1 : 0);
+  return {
+    ...(subject ? { subject } : {}),
+    ...(degree ? { degree } : {}),
+    ...(year ? { years: new Set(year[1].map((n) => ends + n)), yearSaid: year[2] } : {}),
+  };
+}
+
+/** A title or a degree in plain words: "J.D. Candidate" is "jd candidate". */
+const plainWords = remembered((t) =>
+  t
+    .toLowerCase()
+    .replace(/[.'’]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim(),
+);
+
 interface CompiledPosition {
   spec: PositionSpec;
   index: number;
@@ -126,6 +286,10 @@ interface CompiledPosition {
   broad: boolean;
   /** when not broad: the starts of the words that set the job apart ("angel", "data") */
   distinct: string[];
+  /** the jobs asked for by name, each answered on its own: a list of them is OR */
+  jobs: NamedJob[];
+  /** a list of jobs, each compiled as if it were asked for alone */
+  each?: CompiledPosition[];
   seniorities?: Set<SearchSeniority>;
   batches?: Set<string>;
   industry?: string[];
@@ -168,10 +332,26 @@ const DEGREE_RE: Record<string, RegExp> = {
 
 /** The words those titles are made of: never what sets one job apart from the rest of its kind. */
 const GENERIC_WORDS = new Set(
-  'investor vc venture capitalist capital founder cofounder engineer software developer programmer designer recruiter recruiting product sales marketer marketing consultant researcher student creator operations'.split(
+  'investor vc venture capitalist capital founder cofounder engineer software developer programmer designer recruiter recruiting product sales marketer marketing consultant researcher student creator operations engineering design consulting research'.split(
     ' ',
   ),
 );
+
+/** Short words for the same field: an "AI Engineer" may be the machine learning engineer asked for, a reader settles it. */
+const SAME_FIELD: Record<string, string[]> = { ml: ['ml', 'ai'], ai: ['ai', 'ml'] };
+Object.setPrototypeOf(SAME_FIELD, null);
+
+/** The words of a title asked for that set the job apart from the rest of its kind. */
+const ownWords = (words: string) =>
+  words.split(' ').filter((w) => !LEVEL_ONLY.has(w) && !GENERIC_WORDS.has(w.replace(/s$/, '')));
+
+/** The starts of those words, to fetch rows by: loose on purpose, as each row is then checked. */
+const distinctWords = (words: string): string[] =>
+  ownWords(words).flatMap((w) => SAME_FIELD[w] ?? (w.length >= 3 ? [w.slice(0, 5)] : []));
+
+/** Their subjects, to check a title by: whole words, as "physician" and "physical" start alike. */
+const subjectWords = (words: string): string[] =>
+  ownWords(words).flatMap((w) => SAME_FIELD[w] ?? (w.length >= 3 ? [subjectOf(w)] : []));
 
 /** Words that say how senior a job is and not what the job is. */
 const LEVEL_ONLY = new Set([
@@ -215,9 +395,32 @@ export function isLevelOnly(words: string): boolean {
   return ws.length > 0 && ws.every((w) => LEVEL_ONLY.has(w) || LEVEL_ONLY.has(w.replace(/s$/, '')));
 }
 
+/**
+ * A list of jobs as each of them alone. Read together, one job's words change how the next is read ("analyst" beside
+ * "chief of staff" would be a mere rung). A title beside a kind of work is one ask, unless lint said both were asked for.
+ */
+function eachJob(role: RoleSpec | undefined): RoleSpec[] | undefined {
+  const { families, titles, broad, either, software, founder, ...shared } = role ?? {};
+  if (!titles?.length || (families?.length && !broad)) return undefined;
+  // "investor, partner, principal, associate" is one job said by all its rungs, and no lawyer's or shop's associate
+  const rungs = titles.filter((t) => /^(?:partner|principal|associate|analyst)s?$/i.test(t.trim()));
+  const investors = [...(families ?? []), ...titles.flatMap((t) => readQueryTitle(t).families)];
+  if (rungs.length > 1 && investors.length && investors.every((f) => f === 'investing')) return undefined;
+  const saysSoftware = (t: string) => /\b(?:software|developers?|programmers?|swes?|sdes?)\b/i.test(t);
+  const all: RoleSpec[] = titles.map((t) => ({
+    ...shared,
+    titles: [t],
+    ...(saysSoftware(t) ? { software: true } : {}),
+  }));
+  if (families?.length) all.push({ ...shared, families, ...(software ? { software } : {}) });
+  if (founder && either) all.push({ ...shared, founder });
+  if (all.length < 2) return undefined;
+  return founder && !either ? all.map((r) => ({ ...r, founder })) : all;
+}
+
 export function compileSpec(spec: QuerySpec, ctx: SearchContext): CompiledSpec {
   const unresolved: string[] = [];
-  const positions = (spec.positions ?? []).map((p, index): CompiledPosition => {
+  const compile = (p: PositionSpec, index: number): CompiledPosition => {
     const keys = p.company?.names?.length
       ? new Set(p.company.names.flatMap((n) => keysFor(n, p.company?.withSubsidiaries !== false)))
       : undefined;
@@ -225,37 +428,70 @@ export function compileSpec(spec: QuerySpec, ctx: SearchContext): CompiledSpec {
     const titleWords: string[] = [];
     const seniorities = new Set<SearchSeniority>(p.role?.seniority ?? []);
     const levelWords: string[] = [];
+    const asked = new Map<string, ReturnType<typeof readQueryTitle> & { said: string }>();
+    const read = new Set<TitleFamily>(families);
     for (const t of p.role?.titles ?? []) {
       const q = readQueryTitle(t);
-      for (const f of q.families) families.add(f);
-      if (q.seniority && !p.role?.seniorityAtLeast) seniorities.add(q.seniority);
+      // "MDs" alone are managing directors and doctors: both are found. Beside a kind of work it is the rung
+      const doctorToo = /^mds?$/i.test(t.trim()) && !families.size;
+      const level = !!q.words && isLevelOnly(q.words) && !doctorToo;
+      // a rung is not a kind of work: "VPs" are not every executive
+      if (!level) for (const f of q.families) read.add(f);
+      if (level && q.seniority && !p.role?.seniorityAtLeast) seniorities.add(q.seniority);
       // "partner", "associate", "principal": a rung, held in every line of work. Beside a kind of work it narrows
       // nothing by itself (a "Front Desk Associate" is no VC), so it is not a title to match on
-      if (q.words && isLevelOnly(q.words)) levelWords.push(q.words);
-      else if (q.words) titleWords.push(q.words);
+      if (level) levelWords.push(q.words);
+      else if (q.words) {
+        titleWords.push(q.words);
+        asked.set(q.words, { ...q, said: t });
+      }
     }
     // with no kind of work asked for, the rung is all there is to go on ("partners at Sequoia")
-    if (!families.size) titleWords.push(...levelWords);
+    if (!read.size) titleWords.push(...levelWords);
     // "investors", "engineers", "founders" name the whole kind of work: anyone in it fits. "angel investors",
     // "chiefs of staff", "data scientists" name one job within it: the kind of work alone is not that job
-    const isGeneric = (w: string) => isGenericTitle(w, families);
+    const isGeneric = (w: string) => isGenericTitle(w, read);
     const broad = !titleWords.length || !!p.role?.broad || titleWords.some(isGeneric);
+    // the kinds of work everyone fits by: the ones asked for and the ones a title names whole. One job within another
+    // kind of work ("engineers, data scientists") adds that job, never all of its kind
+    for (const f of broad ? titleWords.flatMap((w) => genericFamilies(w, read)) : read) families.add(f);
+    const jobs = titleWords
+      .filter((w) => !broad || !isGeneric(w))
+      .map((said): NamedJob => {
+        const q = asked.get(said);
+        // ("mid-level data scientist": no title says "mid", so the job is asked for and the level is checked)
+        const w = said.replace(/^mid(?: level)? (?=\S)/, '');
+        const own = q?.families.length ? q.families : [...(p.role?.families ?? [])];
+        const head = genericFamilies(w.split(' ').at(-1)!, own);
+        const whole = levelOfGeneric(w);
+        const levels =
+          whole?.seniorities ?? (w !== said ? (['mid'] as const) : q?.seniority ? [q.seniority] : []);
+        const level = w === said ? levelAsked(w) : 'mid';
+        return {
+          wordings: sameJobTitles(w),
+          families: new Set(head.length ? head : own),
+          distinct: distinctWords(w),
+          subjects: subjectWords(w),
+          seniorities: !p.role?.seniorityAtLeast && levels.length ? new Set(levels) : undefined,
+          level: !p.role?.seniorityAtLeast && level ? new Set([level]) : undefined,
+          field: level ? fieldAsked(w) : undefined,
+          software: /\b(?:software|developer|programmer)\b/.test(w),
+          whole: whole && new Set(whole.families),
+          leaders: whole?.leaders,
+          chief: whole?.chief,
+          study: studyAsked(w, q?.said ?? w, ctx.now),
+          near: nearJobs(w),
+          rung: w === 'partner' || w === 'associate' ? w : undefined,
+          special: specialAsk(w),
+        };
+      });
     // the other wordings asked for beside the kind of work ("venture partner", "sourcer"). The kind of work's own
     // word ("investor") is not one: whether a title that has it is an investor's is what reading the title decides
     const wordings = [...new Set(titleWords.filter((w) => !isGeneric(w)).flatMap(sameJobTitles))];
     // a job asked for by name is asked for by its other names too ("lawyers" are attorneys and counsel)
     const named = [...new Set(titleWords.flatMap(sameJobTitles))];
     // the words that set the job apart ("angel", "data"): someone in the kind of work whose title has one may be it
-    const distinct = broad
-      ? []
-      : [
-          ...new Set(
-            titleWords
-              .flatMap((w) => w.split(' '))
-              .filter((w) => w.length >= 3 && !LEVEL_ONLY.has(w) && !GENERIC_WORDS.has(w.replace(/s$/, '')))
-              .map((w) => w.slice(0, 5)),
-          ),
-        ];
+    const distinct = broad ? [] : [...new Set(titleWords.flatMap(distinctWords))];
     const batches = p.company?.yc?.batches?.length
       ? new Set(p.company.yc.batches.map((b) => canonicalBatch(b) ?? b.toUpperCase()))
       : undefined;
@@ -281,6 +517,7 @@ export function compileSpec(spec: QuerySpec, ctx: SearchContext): CompiledSpec {
       wordings,
       broad,
       distinct,
+      jobs,
       seniorities: seniorities.size ? seniorities : undefined,
       batches,
       industry: p.company?.industries?.length ? industryTerms(p.company.industries) : undefined,
@@ -288,8 +525,10 @@ export function compileSpec(spec: QuerySpec, ctx: SearchContext): CompiledSpec {
       roleHints,
       companyHints,
       label: positionLabel(p),
+      each: eachJob(p.role)?.map((role) => compile({ ...p, role }, index)),
     };
-  });
+  };
+  const positions = (spec.positions ?? []).map(compile);
   const schools = (spec.schools ?? []).map((s, index): CompiledSchool => {
     const names = new Set<string>();
     for (const n of s.names) {
@@ -390,10 +629,13 @@ const andAll = (answers: Answer[]): Answer =>
 const negateAnswer = (a: Answer): Answer =>
   a === 'yes' ? 'no' : a === 'no' ? 'yes' : a === 'likely' ? 'unknown' : 'likely';
 
+/** One pattern per word asked for: a search asks the same few of every person. */
+const wordPattern = remembered(
+  (w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`, 'i'),
+  2_000,
+);
 function hasWord(text: string, w: string): boolean {
-  if (!w) return false;
-  const esc = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|[^a-z0-9])${esc}([^a-z0-9]|$)`, 'i').test(text);
+  return !!w && wordPattern(w).test(text);
 }
 
 interface RoleResult {
@@ -414,6 +656,356 @@ interface RoleResult {
 /** the titles a startup's founders usually hold */
 const FOUNDERISH_TITLE = /\b(?:ceo|cto|chief executive officer|chief technology officer)\b/i;
 
+/** Whether they are at this school now, as far as their education says: no class year behind them. */
+const attending = (ds: { gradYear?: number }, now: number) =>
+  !ds.gradYear || ds.gradYear >= new Date(now).getUTCFullYear() - 1;
+
+/** The place beside a title, and a class year written on it: "UC Berkeley || Chess", "UC San Diego ’29". */
+function placeOf(org: string): { name: string; year?: number } {
+  const place = org.split('|')[0]!;
+  const y = /\s*[‘’'`]?(\d{4}|\d{2})\s*$/.exec(place);
+  if (!y) return { name: place.trim() };
+  return { name: place.slice(0, y.index).trim(), year: Number(y[1]) + (y[1]!.length === 2 ? 2000 : 0) };
+}
+
+/**
+ * Someone whose line is only their school ("CS @ UC Berkeley", "UCLA '28") has no job on file, and is a student: their
+ * school entries read as that, for an ask for students. `all`: every school they list, for a degree or a class year.
+ */
+function schoolRoles(doc: PersonDoc, now: number, all: boolean): DocRole[] {
+  const working = doc.roles.some((r) => r.current && r.title);
+  const year = new Date(now).getUTCFullYear();
+  return doc.schools.flatMap((ds): DocRole[] => {
+    // beside a job, only a class year still to come says they are a student ("SWE Intern @ Coppermill | CS @ UCLA '28")
+    if (!all && working && !(ds.gradYear && ds.gradYear > year)) return [];
+    const says = !!readStudy(ds.field);
+    // (a degree or a class year asked for: every school they list is read, and the ask decides)
+    if (!all && !attending(ds, now)) return [];
+    if (all) {
+      if (!ds.gradYear && !ds.degree && !says) return [];
+    } else if (!(says ? ds.source === 'headline' || ds.gradYear : ds.gradYear)) return [];
+    return [
+      {
+        title: says ? ds.field : `${ds.field ?? ''} Student`.trim(),
+        org: ds.name,
+        orgKey: orgKey(ds.name),
+        families: [],
+        maybe: [],
+        founder: false,
+        earlyEmployee: false,
+        club: false,
+        current: true,
+        source: ds.source,
+        evidence: ds.evidence,
+      },
+    ];
+  });
+}
+
+/**
+ * Their school entries that say something the title's own line does not: one from their profile, one with a class year,
+ * one naming another subject. ("Marketing @ Emerson" alone also reads as an entry for Emerson College.)
+ */
+function otherEntries(doc: PersonDoc, role: DocRole, school?: string) {
+  const t = normalizeTitle(role.title);
+  return doc.schools.filter(
+    (ds) =>
+      (!school || ds.name === school) &&
+      (ds.source !== 'headline' || !!ds.gradYear || (!!ds.field && normalizeTitle(ds.field) !== t)),
+  );
+}
+
+/**
+ * Whether the person studies what their title says: 'yes', 'maybe' (a subject that is a job at a school too, with
+ * nothing else to settle it), or undefined for a job. Only 'yes' keeps someone out of the work they name.
+ */
+function studying(
+  doc: PersonDoc,
+  role: DocRole,
+  kind: ReturnType<typeof kindOfOrg>,
+  ctx: SearchContext,
+): 'yes' | 'maybe' | undefined {
+  const read = readStudy(role.title);
+  if (!read || read === 'said') return read && 'yes';
+  let entries: PersonDoc['schools'];
+  if (role.org) {
+    // "UC Berkeley || Research Intern", "UC San Diego ’29": the place, without the rest of their line or their year
+    const { name, year } = placeOf(role.org);
+    const school = ctx.schools?.lookup(name);
+    if (!school && kind !== 'university') return undefined;
+    entries = otherEntries(doc, role, school ?? name);
+    // a class year, here or in another line of theirs that says the same ("Marketing @ Stanford University '28")
+    const years = doc.roles
+      .filter((r) => r.org && r.title === role.title)
+      .map((r) => placeOf(r.org!).year ?? 0)
+      .concat(year ?? 0)
+      .filter(Boolean);
+    // "Engineering @ Emerson": the company, unless a year or their education says the college. "PhD @ Columbia" is the
+    // university often enough for an ask for students to say it may be
+    if (!surelySchool(name, !!school) && !entries.length && !years.length)
+      return knownSchool(name) ? 'maybe' : undefined;
+    if (years.some((y) => attending({ gradYear: y }, ctx.now))) return 'yes';
+  } else {
+    // the same words with no place, when their school entry or another line of theirs puts them at a school
+    const t = normalizeTitle(role.title);
+    entries = doc.schools.filter((ds) => normalizeTitle(ds.field) === t);
+    if (!entries.length)
+      return doc.roles
+        .filter((r) => !!r.org && normalizeTitle(r.title) === t)
+        .map((r) => studying(doc, r, kindOfOrg(r.org), ctx))
+        .find(Boolean);
+  }
+  if (read === 'subject') return 'yes';
+  const student =
+    entries.some((ds) => attending(ds, ctx.now)) ||
+    doc.roles.some((r) => r !== role && r.current && r.families.includes('student'));
+  return student ? 'yes' : 'maybe';
+}
+
+/** Doctors, whose "MD" is the degree. After anyone else's job, or a town, it may be the state. */
+const DOCTOR =
+  /\b(?:physician|doctor|surgeon|resident|hospitalist|psychiatrist|pediatrician|internist|anesthesiologist|\w+ologist|radiologist|medical director|chief medical officer)\b/;
+/** The parts of a line, each of which says one thing. */
+const LINE_ITEMS = /\s*[,;|•·()]\s*|\s+[-–—]\s+/;
+
+/** Whether a line of theirs says they have a degree or are studying for it. Work around a degree does not. */
+function lineSaysDegree(line: string, degree: StudyDegree, ctx: SearchContext): boolean {
+  const says = STUDENT_DEGREES.find(([d]) => d === degree)![2];
+  let before = '';
+  for (const item of line.split(LINE_ITEMS)) {
+    const [job = '', place] = item.split(/\s+@\s+/);
+    const t = plainWords(job);
+    const prior = before;
+    before = t || before;
+    if (!says.test(t)) continue;
+    if (readStudy(job) === 'said') return true;
+    const m =
+      /^(.*?)\s?\b(?:phd|ph d|mba|jd|j d|md)(?: (?:researcher|fellow|intern|class of \d+|(?:in|at|from) .+))?$/.exec(
+        t,
+      );
+    if (!m) continue;
+    const ahead = m[1]!;
+    if (degree === 'medical') {
+      // "Physician, MD", "MD @ UCSF", "MD in Cardiology"; never "Nurse in Bethesda, MD"
+      if (!ahead && t !== 'md') return true;
+      if (!ahead && ((place && ctx.schools?.lookup(place)) || (DOCTOR.test(prior) && !/ in /.test(prior))))
+        return true;
+      continue;
+    }
+    // "PhD in Physics", "Physics PhD", "Wharton MBA"; never "PhD Recruiter" or "Hiring MBA"
+    if (!ahead || readStudy(ahead) || ctx.schools?.lookup(ahead)) return true;
+  }
+  return false;
+}
+
+/** The degree after a name: "Wren Talloway, PhD". In capitals, as it is written there and a name is not. */
+const NAME_DEGREE: Partial<Record<StudyDegree, RegExp>> = {
+  phd: /[\s,(]Ph\.?\s?D\b/i,
+  mba: /[\s,(]M\.?B\.?A\b/,
+  law: /[,(]\s*J\.?D\b/,
+  medical: /[,(]\s*M\.?D\b/,
+};
+
+/** Whether a person has a degree or is studying for it, by their education, their name or a line of their own. */
+function holdsDegree(doc: PersonDoc, role: DocRole, degree: StudyDegree, ctx: SearchContext): boolean {
+  const says = STUDENT_DEGREES.find(([d]) => d === degree)![2];
+  // (an entry read from the headline holds the words beside a school's name, which may be a job there)
+  if (
+    doc.schools.some(
+      (ds) => ds.source !== 'headline' && says.test(plainWords(`${ds.degree ?? ''} ${ds.field ?? ''}`)),
+    )
+  )
+    return true;
+  return (
+    !!NAME_DEGREE[degree]?.test(doc.name) ||
+    lineSaysDegree(doc.headline ?? '', degree, ctx) ||
+    lineSaysDegree([role.title, role.org].filter(Boolean).join(' @ '), degree, ctx)
+  );
+}
+
+/** Whether a person fits an ask for students, and how surely, by one of their titles and their education. */
+function fitsStudy(
+  doc: PersonDoc,
+  role: DocRole,
+  school: string | undefined,
+  study: 'yes' | 'maybe' | undefined,
+  ask: StudyAsk,
+  ctx: SearchContext,
+): 'yes' | 'likely' | undefined {
+  const { title } = role;
+  const own = plainWords(title ?? '');
+  if (ask.holders && holdsDegree(doc, role, ask.degree!, ctx)) return 'yes';
+  // "class of 2027": whoever finishes then, whatever else they do
+  if (ask.years && !ask.yearSaid) {
+    const said = /\bclass of (?:20)?(\d\d)\b/.exec(own);
+    const fits =
+      (!!said && ask.years.has(2000 + Number(said[1]))) ||
+      doc.schools.some((ds) => !!ds.gradYear && ask.years!.has(ds.gradYear));
+    return fits ? 'yes' : undefined;
+  }
+  const entries = doc.schools.filter((ds) => (!school || ds.name === school) && attending(ds, ctx.now));
+  let sure = study === 'yes';
+  if (ask.degree) {
+    const [, , says] = STUDENT_DEGREES.find(([d]) => d === ask.degree)!;
+    // "PhD Researcher": a job's word, and still someone doing a PhD
+    const doing = ask.degree === 'phd' && /\bphd (?:researcher|fellow|intern)\b/.test(own);
+    const named =
+      says.test(own) ||
+      (!!study &&
+        entries.some((ds) =>
+          says.test(
+            plainWords(`${ds.degree ?? ''} ${ds.field ?? ''} ${ask.degree === 'high_school' ? ds.name : ''}`),
+          ),
+        ));
+    if (named) sure ||= doing;
+    else {
+      // a student whose line names no degree may be an undergraduate, and is not said to be anything else
+      const other = STUDENT_DEGREES.some(([d, , re]) => d !== 'undergrad' && re.test(own));
+      if (ask.degree !== 'undergrad' || other) return undefined;
+      sure = false;
+    }
+    if (!study && !doing) return undefined;
+  } else if (!study) return undefined;
+  if (ask.subject) {
+    const wanted = [ask.subject];
+    const field =
+      fieldOnRecord(title, wanted) === 'yes' ||
+      entries.some((ds) => fieldOnRecord(ds.field, wanted) === 'yes');
+    if (!field) return undefined;
+  }
+  if (ask.years) {
+    const years = entries.map((ds) => ds.gradYear).filter(Boolean) as number[];
+    // the year on file decides; with none, what they call themselves
+    return (years.length ? years.some((y) => ask.years!.has(y)) : ask.yearSaid!.test(own))
+      ? 'yes'
+      : undefined;
+  }
+  return sure ? 'yes' : 'likely';
+}
+
+/**
+ * Whether a title is one of the jobs asked for by name: it says the job, or it may be it (in the same kind of work, with
+ * a word that sets the job apart), or it is another job. What someone studies is not a job they hold: "Data Science" at
+ * a university is a major, and only an ask for students ("PhD students") reads it.
+ */
+function checkJobs(
+  role: DocRole,
+  jobs: NamedJob[],
+  study: 'yes' | 'maybe' | undefined,
+  doc: PersonDoc,
+  ctx: SearchContext,
+): 'yes' | 'likely' | undefined {
+  if (!role.title) return undefined;
+  const tokens = normalizeTitle(ownTitle(role.title)).split(' ');
+  let best: 'likely' | undefined;
+  for (const j of jobs) {
+    if (j.special) {
+      const a = j.special(role);
+      if (a === 'yes' && study !== 'yes') return 'yes';
+      if (a && study !== 'yes') best = 'likely';
+      continue;
+    }
+    if (j.rung && !isRungOfFirm(role.title, j.rung)) continue;
+    if (j.study) {
+      const school = role.org ? ctx.schools?.lookup(placeOf(role.org).name) : undefined;
+      // (the letters alone are a managing director only as the whole title, and never at a school)
+      if (
+        j.wordings.includes('managing director') &&
+        (/\bmanaging director\b/i.test(role.title) || (!school && /^\s*md\s*(?:,|$)/i.test(role.title)))
+      )
+        return 'yes';
+      if (study === 'yes' && !j.study.holders && j.wordings.some((w) => titleSays(role.title, w) === 'yes'))
+        return 'yes';
+      // a title that says student is one, whatever job it says beside it ("Engineer, CS Student")
+      const fits = fitsStudy(
+        doc,
+        role,
+        school,
+        study ?? (role.families.includes('student') ? 'yes' : undefined),
+        j.study,
+        ctx,
+      );
+      if (fits === 'yes') return 'yes';
+      if (fits) best = 'likely';
+      continue;
+    }
+    if (j.leaders) {
+      if (study === 'yes') continue;
+      if (!leadsWork(role, j.whole!, j.chief)) {
+        // ("VP, People & Culture": the level is sure, and the field is one the title may be in)
+        if (leadsWork({ ...role, families: role.maybe }, j.whole!, j.chief)) best = 'likely';
+        continue;
+      }
+      // (executives are above a director)
+      if (role.seniority === 'director_head' && !j.seniorities?.has('director_head')) continue;
+      // ("chief engineer" is a title of its own, and the CTO may be who was meant)
+      if (!j.chief || j.wordings.some((w) => titleSays(role.title, w) === 'yes')) return 'yes';
+      best = 'likely';
+      continue;
+    }
+    if (j.seniorities && !atSeniority(role, j.seniorities)) continue;
+    // a title that says no level is somewhere in the middle: an "Analyst" is not the junior one asked for
+    if (
+      j.level?.has('entry') &&
+      !/\b(?:junior|entry|associate|assistant|trainee|graduate|incoming)\b/.test(tokens.join(' '))
+    )
+      continue;
+    if (j.wordings.includes('intern') && runsInterns(role.title)) continue;
+    if (study === 'yes') {
+      // a subject that is no kind of work ("computer science") is asked of its students too
+      const subject = !j.whole && !j.field && !j.level && !j.families.size;
+      if (subject && j.wordings.some((w) => titleSays(role.title!, w) === 'yes')) return 'yes';
+      continue;
+    }
+    const other = !!j.software && isOtherEngineering(role.title);
+    if (j.whole && role.families.some((f) => j.whole!.has(f) && !(other && f === 'engineering')))
+      return 'yes';
+    // "AE" is an account executive when it is the title, and too many other things inside one
+    if (j.wordings.includes('account executive') && /^\s*ae\s*(?:,|$)/i.test(role.title)) return 'yes';
+    const said = j.wordings.map((w) => titleSays(role.title, w));
+    if (said.includes('yes')) return 'yes';
+    // the field and the level in any order, or the level in the same field. Another level is another job
+    const own = j.level && levelAsked(tokens.join(' '));
+    const level = !j.level || atSeniority(role, j.level) || (!!own && j.level.has(own));
+    if (j.level && level && j.wordings.some((w) => saysFieldOf(role.title!, w))) return 'yes';
+    const job = j.wordings[0]!;
+    const near =
+      level &&
+      // (a CFO is no near thing to a financial analyst, nor a math teacher to a teaching assistant)
+      !(STARTS_OUT.test(job) && !j.level && ABOVE.has(role.seniority!)) &&
+      !(/\bassistant$/.test(job) && !/\b(?:assistant|ta|aide|tutor)\b/.test(tokens.join(' '))) &&
+      // ("Director of Financial Planning" may be a finance director: the level is sure, the field nearly)
+      (role.families.some((f) => j.families.has(f)) ||
+        (!!j.level && role.maybe.some((f) => j.families.has(f)))) &&
+      j.subjects.some((d) => tokens.some((t) => subjectOf(t) === d));
+    const inField =
+      level &&
+      !!j.field &&
+      ([...role.families, ...role.maybe].includes(j.field) || fieldOfTitle(role.title) === j.field) &&
+      !(other && j.field === 'engineering');
+    const beside = level && j.near.some((w) => titleSays(role.title, w) === 'yes');
+    if (near || inField || beside || said.includes('likely')) best = 'likely';
+  }
+  return best;
+}
+
+/** Jobs people start in, and the levels that are far above them. */
+const STARTS_OUT = /\b(?:analyst|associate|assistant|coordinator|specialist|representative)$/;
+const ABOVE = new Set<SearchSeniority>(['director_head', 'vp', 'c_level']);
+
+/** An engineer and nothing else, at any step: "Software Engineer II", "Senior Software Engineer". */
+const PLAIN_ENGINEER_TITLE =
+  /^(?:(?:senior|staff|principal|lead|junior|associate|founding) )*(?:software |software development )?(?:engineer|developer|programmer)(?: (?:i|ii|iii|iv|v|\d))?$/;
+/**
+ * The part of a title that names the job, for words that rule people out. "Software Engineer, Analytics" is an engineer
+ * and the rest says where; "Manager, Software Engineering" is read whole. An intern is one wherever the title says it.
+ */
+function ownJob(title: string, except: readonly string[]): string {
+  const [first = '', ...rest] = title.split(/\s*[,;|•·(]\s*|\s+[-–—]\s+/);
+  if (!rest.length || !PLAIN_ENGINEER_TITLE.test(normalizeTitle(first))) return title;
+  return except.some((w) => /\bintern/i.test(w)) && /\bintern(?:ship)?\b/i.test(title) ? title : first;
+}
+
 function checkRole(
   role: DocRole,
   spec: RoleSpec | undefined,
@@ -421,61 +1013,106 @@ function checkRole(
   kindHint: ReturnType<typeof kindOfOrg>,
   startup = false,
   listed = false,
-  flags: { unsettled?: boolean } = {},
+  flags: { unsettled?: boolean },
+  doc: PersonDoc,
+  ctx: SearchContext,
 ): Answer {
   if (!spec) return 'yes';
+  if (c.each) {
+    // several jobs asked for: whoever is in one of them, as surely as the job they fit best
+    let best: Answer = 'no';
+    let unsettled = false;
+    for (const one of c.each) {
+      const own: { unsettled?: boolean } = {};
+      const a = checkRole(role, one.spec.role, one, kindHint, startup, listed, own, doc, ctx);
+      if (ANSWER_RANK[a] > ANSWER_RANK[best]) {
+        best = a;
+        unsettled = !!own.unsettled;
+      }
+      if (best === 'yes') break;
+    }
+    if (unsettled) flags.unsettled = true;
+    return best;
+  }
   const parts: Answer[] = [];
   const hasTitle = !!role.title;
+  // read only when the answer rests on it: most people are in another kind of work, and a network is thousands of them
+  let studyRead = false;
+  let studied: ReturnType<typeof studying>;
+  const study = () => {
+    if (!studyRead) {
+      studied = studying(doc, role, kindHint, ctx);
+      studyRead = true;
+    }
+    return studied;
+  };
   // "engineers" are not the engineering managers or the analytics engineers, unless those were asked for
   if (spec.exceptTitles?.length && hasTitle) {
-    const t = ` ${normalizeTitle(role.title ?? '')} `;
-    if (spec.exceptTitles.some((w) => w.trim() && t.includes(` ${normalizeTitle(w).trim()} `))) return 'no';
+    const t = ` ${normalizeTitle(ownJob(role.title ?? '', spec.exceptTitles))} `;
+    // as said, or one of them: "managers" rules out a manager, and "solutions" is its own word
+    const inTitle = (w: string) => !!w.trim() && t.includes(` ${normalizeTitle(w).trim()} `);
+    if (spec.exceptTitles.some((w) => inTitle(w) || inTitle(singularTitle(w)))) return 'no';
   }
   if (c.families) {
-    const inKind = role.families.some((f) => c.families!.has(f));
-    const maybeKind = role.maybe.some((f) => c.families!.has(f));
-    const said = (c.broad ? c.wordings : c.titleWords).map((w) => titleSays(role.title, w));
-    const says = said.includes('yes');
-    const mentions = !says && said.includes('likely');
-    if (!c.broad) {
-      // one job within a kind of work: their title says it, or it may (in the kind of work, with a word that sets
-      // the job apart), or it is another job
-      const near =
-        inKind &&
-        c.distinct.some((d) =>
-          normalizeTitle(role.title ?? '')
-            .split(' ')
-            .some((t) => t.startsWith(d)),
-        );
-      if (says) parts.push('yes');
-      else if (near || mentions) {
+    // a subject someone studies puts them in no kind of work but the students; and another branch's engineer is no
+    // software engineer, when those were asked for
+    // (a PhD student's work is research)
+    const doctoral = () => /\b(?:phd|ph d|doctoral)\b/.test(plainWords(role.title ?? ''));
+    const counts = (f: TitleFamily) =>
+      c.families!.has(f) &&
+      (f === 'student' || study() !== 'yes' || (f === 'research' && doctoral())) &&
+      !(f === 'engineering' && !!spec.software && isOtherEngineering(role.title));
+    const students = c.families.has('student');
+    // ("Banking Manager": a field and a level, which the title's own reading may leave in no kind of work)
+    const saysField = () => {
+      const f = role.title && !role.families.length ? fieldOfTitle(role.title) : undefined;
+      return !!f && counts(f);
+    };
+    const inKind =
+      role.families.some((f) => counts(f) && inWork(role, f, spec.kinds) === 'yes') ||
+      saysField() ||
+      (students && study() === 'yes');
+    // (whoever is in the kind of work asked for needs no second look)
+    if (c.broad && inKind) parts.push('yes');
+    else {
+      const maybeKind =
+        role.maybe.some((f) => counts(f) && inWork(role, f, spec.kinds, false)) ||
+        role.families.some((f) => counts(f) && inWork(role, f, spec.kinds)) ||
+        (students && study() === 'maybe');
+      const said = c.jobs.length ? checkJobs(role, c.jobs, study(), doc, ctx) : undefined;
+      const says = said === 'yes';
+      const mentions = said === 'likely';
+      if (!c.broad) {
+        // one job within a kind of work
+        if (says) parts.push('yes');
+        else if (mentions) {
+          flags.unsettled = true;
+          parts.push('likely');
+        } else parts.push(hasTitle || role.founder ? 'no' : 'unknown');
+      } else if (maybeKind) {
+        // "PM" at a hedge fund is a portfolio manager; elsewhere a product manager
+        const fin = kindHint === 'hedge_fund' || kindHint === 'pe' || kindHint === 'bank';
+        const sure = c.families.has('finance') && fin;
+        if (!sure) flags.unsettled = true;
+        parts.push(sure ? 'yes' : 'likely');
+      } else if (says) parts.push('yes');
+      else if (mentions) {
         flags.unsettled = true;
         parts.push('likely');
       } else parts.push(hasTitle || role.founder ? 'no' : 'unknown');
-    } else if (inKind) parts.push('yes');
-    else if (maybeKind) {
-      // "PM" at a hedge fund is a portfolio manager; elsewhere a product manager
-      const fin = kindHint === 'hedge_fund' || kindHint === 'pe' || kindHint === 'bank';
-      const sure = c.families.has('finance') && fin;
-      if (!sure) flags.unsettled = true;
-      parts.push(sure ? 'yes' : 'likely');
-    } else if (says) parts.push('yes');
-    else if (mentions) {
-      flags.unsettled = true;
-      parts.push('likely');
-    } else parts.push(hasTitle || role.founder ? 'no' : 'unknown');
+    }
   } else if (c.titleWords.length) {
-    const said = c.titleWords.map((w) => titleSays(role.title, w));
-    if (said.includes('yes')) parts.push('yes');
-    else if (said.includes('likely')) {
+    const said = checkJobs(role, c.jobs, study(), doc, ctx);
+    if (said === 'yes') parts.push('yes');
+    else if (said === 'likely') {
       // the words are in a longer line that may only mention the job
       flags.unsettled = true;
       parts.push('likely');
     } else parts.push(hasTitle ? 'no' : 'unknown');
   }
   if (c.seniorities || spec.seniorityAtLeast) {
-    if (!role.seniority) parts.push(hasTitle ? 'no' : 'unknown');
-    else if (c.seniorities?.has(role.seniority)) parts.push('yes');
+    if (c.seniorities && atSeniority(role, c.seniorities)) parts.push('yes');
+    else if (!role.seniority) parts.push(hasTitle ? 'no' : 'unknown');
     else if (spec.seniorityAtLeast)
       parts.push(SENIORITY_RANK[role.seniority] >= SENIORITY_RANK[spec.seniorityAtLeast] ? 'yes' : 'no');
     else parts.push('no');
@@ -488,11 +1125,13 @@ function checkRole(
     if (listed) parts.push('yes');
     else if (role.founder && !role.club && kindHint !== 'student_org' && kindHint !== 'university')
       parts.push(role.weak ? 'likely' : 'yes');
-    else if (startup && !role.club && FOUNDERISH_TITLE.test(role.title ?? '')) parts.push('likely');
+    else if (startup && !role.club && FOUNDERISH_TITLE.test(ownTitle(role.title ?? ''))) parts.push('likely');
     else parts.push(hasTitle || role.earlyEmployee || role.club ? 'no' : 'unknown');
     // founders were one of several jobs asked for: the better of the two answers stands
     if (inWork && ANSWER_RANK[work] > ANSWER_RANK[parts[0]!]) return work;
   }
+  // a role was asked for and nothing in it could be checked: nobody fits by default. Words to rule out are a check
+  if (!parts.length && !spec.exceptTitles?.length && Object.keys(spec).length) return 'no';
   return andAll(parts);
 }
 
@@ -645,7 +1284,9 @@ export function checkPosition(doc: PersonDoc, c: CompiledPosition, ctx: SearchCo
   const p = c.spec;
   const when = p.when ?? 'current';
   let best: (RoleResult & { rank: number }) | undefined;
-  for (const role of doc.roles) {
+  const students = !p.company && (c.families?.has('student') || c.jobs.some((j) => j.study));
+  const schooling = c.jobs.some((j) => j.study?.holders || (j.study?.years && !j.study.yearSaid));
+  for (const role of students ? [...doc.roles, ...schoolRoles(doc, ctx.now, schooling)] : doc.roles) {
     if (role.future) continue;
     if (when === 'current' && !role.current) continue;
     if (when === 'past' && role.current) continue;
@@ -661,7 +1302,7 @@ export function checkPosition(doc: PersonDoc, c: CompiledPosition, ctx: SearchCo
     const startup = role.saysYc || !!fact?.ycBatch || (fact?.teamSize !== undefined && fact.teamSize <= 50);
     const founderListed = p.role?.founder ? listedFounder(doc.name, fact) : undefined;
     const flags: { unsettled?: boolean } = {};
-    const r = checkRole(role, p.role, c, kind, startup, !!founderListed, flags);
+    const r = checkRole(role, p.role, c, kind, startup, !!founderListed, flags, doc, ctx);
     const co = checkCompany(role, p.company, c, ctx, text, doc);
     if (founderListed)
       co.evidence = `${co.evidence} (YC lists ${doc.name.split(' ')[0]} as ${founderListed.title?.trim() || 'a founder'})`;

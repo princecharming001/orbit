@@ -451,6 +451,7 @@ export const FREE_TIER_ROUTES: ReadonlySet<string> = new Set([
   '/friends/preview',
   '/friends/shares',
   '/friends/network',
+  '/friends/find',
   '/friends/routes',
   '/friends/asks',
   '/friends/asks/respond',

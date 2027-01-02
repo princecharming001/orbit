@@ -4,12 +4,27 @@
  * card about the student's own school, and one email follow-up. It now answers with one drafts result: a LinkedIn
  * draft for each of the bankers the student knows, the kind picked from their history, and nothing else.
  */
-import type { CoffeeChat, OutboundMessage, User } from '@orbit/core';
+import type { CoffeeChat, OutboundMessage, Person, User } from '@orbit/core';
 import { newId } from '@orbit/core';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** The reader, when a test scripts one; otherwise the real one. */
+const reader = vi.hoisted(() => ({ judge: undefined as undefined | ((...a: unknown[]) => unknown) }));
+vi.mock('../../integrations/anthropic', async (orig) => {
+  const real = await orig<typeof import('../../integrations/anthropic')>();
+  return {
+    ...real,
+    claudeReachable: (...a: Parameters<typeof real.claudeReachable>) =>
+      reader.judge ? true : real.claudeReachable(...a),
+    llmSearchJudge: (...a: Parameters<typeof real.llmSearchJudge>) =>
+      reader.judge ? reader.judge(...a) : real.llmSearchJudge(...a),
+  };
+});
+
 import { db } from '../../db/schema';
 import { loadDemo } from '../../engine/demo';
-import { resetSearchSetsForTests } from '../../engine/networkSearch';
+import { resetSearchSetsForTests, runNetworkSearch } from '../../engine/networkSearch';
+import { resetDocsForTests } from '../../engine/networkSearch/docs';
 import { setLlmClientFactoryForTests } from '../../integrations/anthropic';
 import { clearPrefs, writePrefs } from '../../integrations/prefs';
 import { createChatEngine } from '../agent';
@@ -85,6 +100,19 @@ describe('reading a draft ask', () => {
       schools: ['Berkeley'],
       roles: ['consulting'],
     });
+  });
+
+  it('a named job is that job, and a list keeps every job in it', () => {
+    const roles = (who: string) => readDraftAsk(`draft messages to the ${who} I know`)?.input.roles;
+    expect(roles('data scientists')).toEqual(['data scientist']);
+    expect(roles('engineers and data scientists')).toEqual(['data scientist', 'engineering']);
+    expect(roles('software engineers')).toEqual(['software engineer']);
+    expect(roles('engineering managers')).toEqual(['engineering manager']);
+    expect(roles('founders and engineers')).toEqual(['founders', 'engineering']);
+    expect(roles('product designers')).toEqual(['product designer']);
+    // the field is what was asked for, never every analyst there is
+    expect(roles('banking analysts')).toEqual(['banking']);
+    expect(roles('bankers')).toEqual(['banking']);
   });
 
   it('a judgement only a model can make is left to the model', () => {
@@ -537,4 +565,356 @@ describe('with the model: the same answer, and no way to show a search for a dra
     );
     expect(alumni.summary).toMatch(/ is the one person you know who fits/);
   });
+});
+
+describe('who is written to when nobody fits the whole ask', () => {
+  const NEW_YORK = 'New York, New York, United States';
+  const BOSTON = 'Boston, Massachusetts, United States';
+  const NAMES = ['Ines Calder', 'Theo Marsh', 'Lena Voss'];
+  /** The demo student with these people and nobody else. */
+  async function only(rows: Partial<Person>[]): Promise<void> {
+    const one = (await db.people.where('userId').equals(user.id).first())!;
+    await db.people.where('userId').equals(user.id).delete();
+    await db.people.bulkPut(
+      rows.map(
+        (r, i) =>
+          ({
+            id: `only${i}`,
+            userId: user.id,
+            displayName: NAMES[i] ?? `Pat Number${i}`,
+            firstName: (NAMES[i] ?? 'Pat').split(' ')[0],
+            lastName: NAMES[i]?.split(' ')[1] ?? `Number${i}`,
+            nameNormalized: (NAMES[i] ?? `Pat Number${i}`).toLowerCase(),
+            linkedinUrl: `https://www.linkedin.com/in/only-${i}`,
+            linkedinSlug: `only-${i}`,
+            emails: [],
+            relationshipType: 'unknown',
+            strength: 0.5,
+            interactionCount: 0,
+            sources: ['linkedin'],
+            isHuman: true,
+            tags: [],
+            createdAt: one.createdAt,
+            updatedAt: one.updatedAt,
+            headline: `${r.currentTitle} at ${r.currentOrganizationRaw}`,
+            ...r,
+          }) as unknown as Person,
+      ),
+    );
+    resetDocsForTests();
+    resetSearchSetsForTests();
+  }
+  const scientist = (i: number, location: string) => ({
+    currentTitle: 'Data Scientist',
+    currentOrganizationRaw: `Brightpan ${i}`,
+    location,
+  });
+  const nurse = { currentTitle: 'Nurse', currentOrganizationRaw: 'Saltmarsh Clinic', location: NEW_YORK };
+  const IN_NY = {
+    ask: 'draft linkedin messages to data scientists in New York',
+    channel: 'linkedin',
+    roles: ['data scientists'],
+    places: ['New York'],
+  };
+  const draft = (input: Record<string, unknown>) =>
+    execute('draft_to_matching', input, makeCtx(user, { caller: 'llm', said: String(input.ask) }));
+  type None = { drafts: unknown[]; nobody: boolean; who: string; wider?: string; nextStep: string };
+  const none = (env: ResultEnvelope) => (env.data as { forModel: None }).forModel;
+  const drafts = () => db.outbound.where('userId').equals(user.id).count();
+
+  beforeEach(freshDemo, 90_000);
+  afterEach(() => {
+    reader.judge = undefined;
+    setLlmClientFactoryForTests(undefined);
+  });
+
+  it('one email is "an email message"', async () => {
+    await only([
+      {
+        currentTitle: 'Data Scientist',
+        currentOrganizationRaw: 'Brightpan',
+        primaryEmail: 'one@brightpan.test',
+        emails: ['one@brightpan.test'],
+      },
+    ]);
+    const env = await draft({
+      ask: 'email the data scientists I know',
+      channel: 'email',
+      roles: ['data scientists'],
+    });
+    expect(env.summary).toMatch(/^Drafted an email message to /);
+    expect((env.data as { ui: { line: string } }).ui.line).toMatch(
+      /^1 email draft for the data scientists you know\.$/,
+    );
+  });
+
+  describe('a title that only mentions the job is not written to', () => {
+    const ceo = { currentTitle: 'CEO', currentOrganizationRaw: 'Brightpan', strength: 0.4 };
+    const aide = {
+      currentTitle: 'Helping every new CEO hire well',
+      currentOrganizationRaw: 'Saltmarsh',
+      strength: 0.9,
+    };
+    const ask = { ask: 'draft messages to the CEOs I know', roles: ['CEOs'] };
+
+    it('left out of the drafts, the count and the words', async () => {
+      await only([aide, ceo]);
+      const env = await draft(ask);
+      const d = (env.data as { forModel: { drafts: { personId: string }[] } }).forModel;
+      expect(d.drafts.map((x) => x.personId)).toEqual(['only1']);
+      expect((env.data as { ui: { line: string } }).ui.line).toMatch(
+        /^1 \S* ?draft for the CEOs you know\.$/,
+      );
+      expect(env.summary).not.toContain(NAMES[0]!);
+    });
+
+    it('the only one there is: nothing is drafted, and never as the closest either', async () => {
+      await only([aide]);
+      const before = await drafts();
+      const env = await draft(ask);
+      expect(none(env)).toMatchObject({ nobody: true, drafts: [] });
+      expect(env.summary).toContain("I can't check that right now, so I have not drafted anything.");
+      expect(await drafts()).toBe(before);
+    });
+  });
+
+  it('a list of jobs nobody does: each one is named in the line and in what to look for', async () => {
+    await only([nurse]);
+    const before = await drafts();
+    const env = await draft({
+      ask: 'draft messages to the data scientists or lawyers I know',
+      roles: ['data scientists', 'lawyers'],
+    });
+    expect(env.summary).toContain(
+      'No data scientists or lawyers in your network yet, so there is nobody to draft to.',
+    );
+    expect(none(env).who).toBe('data scientists or lawyers');
+    expect(await drafts()).toBe(before);
+  });
+
+  it('senior engineers, knowing one a level down and one a level up: both are drafted to, and the loosening is said', async () => {
+    await only([
+      {
+        headline: 'Software Engineer at Plainco',
+        currentTitle: 'Software Engineer',
+        currentOrganizationRaw: 'Plainco',
+      },
+      {
+        headline: 'Engineering Manager at Saltpan',
+        currentTitle: 'Engineering Manager',
+        currentOrganizationRaw: 'Saltpan',
+      },
+      nurse,
+    ]);
+    const env = await draft({
+      ask: 'draft messages to the senior engineers I know',
+      roles: ['senior engineers'],
+    });
+    expect(env.kind).toBe('drafts');
+    expect(
+      readDrafts(env.data)
+        .map((r) => r.personName)
+        .sort(),
+    ).toEqual(NAMES.slice(0, 2).sort());
+    const line = (env.data as { ui: { line: string } }).ui.line;
+    expect(line).toMatch(
+      /^Nobody you know is a senior engineer\. One level up or down, 2 people fit\. 2 .*drafts, closest first\.$/,
+    );
+    expect(env.summary).toMatch(
+      /^Nobody you know is a senior engineer\. One level up or down, 2 people fit\./,
+    );
+  });
+
+  it('a level that fits is said in the line, and one nobody near has is said whole', async () => {
+    const eng = (title: string) => ({
+      headline: `${title} at Plainco`,
+      currentTitle: title,
+      currentOrganizationRaw: 'Plainco',
+    });
+    await only([eng('Engineering Manager'), eng('Engineering Manager'), nurse]);
+    const env = await draft({
+      ask: 'draft messages to the engineering managers I know',
+      roles: ['engineering managers'],
+    });
+    expect((env.data as { ui: { line: string } }).ui.line).toMatch(
+      /^2 .*drafts for the engineering managers you know, closest first\.$/,
+    );
+    await only([eng('Software Engineer'), eng('Software Engineer'), nurse]);
+    const vps = await draft({
+      ask: 'draft messages to the VPs of engineering I know',
+      roles: ['VPs of engineering'],
+    });
+    expect(vps.summary).toBe(
+      'No VPs of engineering in your network yet, so there is nobody to draft to. The closest: 2 engineers you know, none at that level.',
+    );
+    expect(none(vps)).toMatchObject({ nobody: true, who: 'VPs of engineering' });
+  });
+
+  it('the job fits and the city does not: nothing is drafted, and the answer says who is nearest', async () => {
+    await only([scientist(0, BOSTON), scientist(1, BOSTON), scientist(2, BOSTON), nurse]);
+    const before = await drafts();
+    const env = await draft(IN_NY);
+    expect(env.kind).toBe('text');
+    expect(await drafts()).toBe(before);
+    expect(env.summary).toBe(
+      'No data scientists in New York in your network yet, so there is nobody to draft to. The closest: 3 data scientists you know, none in New York.',
+    );
+    expect(none(env)).toMatchObject({
+      drafts: [],
+      nobody: true,
+      who: 'data scientists in New York',
+      wider: '3 data scientists you know, none in New York',
+    });
+    expect(none(env).nextStep).toMatch(/ask one short question.*Draft nothing now\./);
+    expect(`${env.summary} ${none(env).nextStep}`).not.toMatch(/[—–!]/);
+    // the same people through a plain search are widened to, so the case is a real one
+    const wide = await runNetworkSearch(
+      user,
+      {
+        ask: 'x',
+        positions: [{ role: { titles: ['data scientist'] } }],
+        places: [{ names: ['New York'] }],
+      },
+      { caller: 'router', goFurther: true },
+    );
+    expect(wide.ok && wide.set.relaxed).toBe('any city');
+    // asked for the wider group, they are written to
+    const again = await draft({
+      ...IN_NY,
+      ask: 'draft to the data scientists in any city',
+      places: undefined,
+    });
+    expect(again.kind, again.summary).toBe('drafts');
+    expect(readDrafts(again.data)).toHaveLength(3);
+  }, 60_000);
+
+  it('someone fits exactly: only they are drafted to, never the ones elsewhere', async () => {
+    await only([scientist(0, NEW_YORK), scientist(1, BOSTON), scientist(2, BOSTON), nurse]);
+    const env = await draft(IN_NY);
+    expect(env.kind, env.summary).toBe('drafts');
+    expect(readDrafts(env.data).map((r) => r.personName)).toEqual(['Ines Calder']);
+  }, 60_000);
+
+  it('nobody in the field: drafts go to the people closest to it, said as that', async () => {
+    await only([
+      {
+        currentTitle: 'Analyst',
+        currentOrganizationRaw: 'Coppermill',
+        headline: 'Analyst, electric utilities',
+      },
+      nurse,
+    ]);
+    const env = await draft({ ask: 'draft notes to people in climate', industries: ['climate'] });
+    expect(env.kind, env.summary).toBe('drafts');
+    expect(readDrafts(env.data).map((r) => r.personName)).toEqual(['Ines Calder']);
+    expect((env.data as { ui: { line: string } }).ui.line).toMatch(
+      /^No people in climate in your network yet\. 1 (LinkedIn )?draft for the people closest to that\./,
+    );
+  }, 60_000);
+
+  it('the closest people are drafted to wherever they live, each marked as a related field', async () => {
+    const utility = (location?: string) => ({
+      currentTitle: 'Analyst',
+      currentOrganizationRaw: 'Coppermill',
+      headline: 'Analyst, electric utilities',
+      location,
+    });
+    await only([utility(BOSTON), utility(NEW_YORK), utility('Zzyzxville')]);
+    const ask = { ask: 'draft notes to people in climate in New York', industries: ['climate'] };
+    const env = await draft({ ...ask, places: ['New York'] });
+    expect(env.kind, env.summary).toBe('drafts');
+    expect(
+      readDrafts(env.data)
+        .map((r) => r.personName)
+        .sort(),
+    ).toEqual(['Ines Calder', 'Lena Voss', 'Theo Marsh']);
+    await only([utility(BOSTON)]);
+    const one = await draft({ ...ask, places: ['New York'] });
+    expect(one.kind, one.summary).toBe('drafts');
+    const { drafts: rows, line } = (one.data as { ui: { drafts: { tier?: string }[]; line: string } }).ui;
+    expect(rows.map((r) => r.tier)).toEqual(['Related field']);
+    expect(line).toMatch(/^No people in climate in New York in your network yet\. 1 .*closest to that\./);
+  }, 60_000);
+
+  it('a criterion nobody was read against: not even the closest people are written to', async () => {
+    await only([
+      {
+        currentTitle: 'Analyst',
+        currentOrganizationRaw: 'Coppermill',
+        headline: 'Analyst, electric utilities',
+      },
+    ]);
+    reader.judge = async () => undefined;
+    setLlmClientFactoryForTests(noWriter);
+    const was = await drafts();
+    const env = await draft({
+      ask: 'draft notes to people in climate who hire interns',
+      industries: ['climate'],
+      criteria: ['hires interns'],
+    });
+    expect(env.kind, env.summary).toBe('text');
+    expect(await drafts()).toBe(was);
+    // the reader is down: that is what is said, never that nobody fits
+    expect(env.summary).toMatch(/^I can't check that right now, so I have not drafted anything\./);
+    expect(none(env).nextStep).toMatch(/this cannot be checked right now, never that nobody fits/);
+    expect(`${env.summary} ${none(env).nextStep}`).not.toMatch(/nobody to draft to|nobody they know fits/i);
+  }, 60_000);
+
+  it('a widening drafts always had says what was widened, in the words a search uses', async () => {
+    const once = (i: number) => ({
+      currentTitle: 'Nurse',
+      currentOrganizationRaw: `Saltmarsh ${i}`,
+      headline: `Nurse at Saltmarsh ${i} | ex-Pellworth`,
+    });
+    await only([once(0), once(1)]);
+    const env = await draft({
+      ask: 'draft linkedin messages to people at Pellworth',
+      channel: 'linkedin',
+      companies: ['Pellworth'],
+    });
+    expect(env.kind, env.summary).toBe('drafts');
+    expect((env.data as { ui: { line: string } }).ui.line).toMatch(
+      /^Nobody you know is at Pellworth\. Counting past jobs, 2 people fit\. 2 LinkedIn drafts, closest first\./,
+    );
+    expect(env.summary).toMatch(
+      /^Nobody you know is at Pellworth\. Counting past jobs, 2 people fit\. Drafted 2 LinkedIn messages to /,
+    );
+  }, 60_000);
+
+  it('a thin search reads 40 people in 4 calls and no further, and nobody unread is drafted to', async () => {
+    await only(Array.from({ length: 120 }, (_, i) => scientist(i, BOSTON)));
+    const judge = vi.fn(async (_s: unknown, build: unknown) => ({
+      people: (build as (w: (t: string, s: string) => string) => string)((_t, s) => s)
+        .split(/\n(?=P\d+ \(answer )/)
+        .filter((b) => /^P\d+ \(answer /.test(b))
+        .map((b) => ({
+          person: /^P\d+/.exec(b)![0],
+          answers: /\(answer ([^)]*)\)/
+            .exec(b)![1]!
+            .split(', ')
+            .map((question) => ({ question, answer: 'no', quote: null })),
+        })),
+    }));
+    reader.judge = judge as never;
+    setLlmClientFactoryForTests(noWriter);
+    const before = await drafts();
+    const input = { ask: 'draft to data scientists who hire interns', roles: ['data scientists'] };
+    const env = await draft({ ...input, criteria: ['hires interns'] });
+    expect(judge).toHaveBeenCalledTimes(4);
+    expect(env.kind, env.summary).toBe('text');
+    expect(await drafts()).toBe(before);
+    expect(env.summary).toBe(
+      "I could not check everyone for that yet, so I have not drafted anything. The closest: 120 data scientists you know; I can't tell who hires interns.",
+    );
+    // the chat's own search of the same people goes on reading
+    judge.mockClear();
+    resetSearchSetsForTests();
+    await db.searchCache.clear();
+    await execute(
+      'search_network',
+      { ...input, ask: 'data scientists who hire interns', criteria: ['hires interns'] },
+      makeCtx(user, { caller: 'llm', said: 'data scientists who hire interns' }),
+    );
+    expect(judge.mock.calls.length).toBe(12);
+  }, 90_000);
 });
